@@ -29,7 +29,7 @@ The categories are root ../../../CLAUDE.md §AppDeps Vocabulary. What auth adds:
 - `auth/session_cookie.ts` — the signed session cookie, named by a bare `session_cookie_name` (`SESSION_COOKIE_NAME`, `__Host-fuz_session`, the default), as on the Rust spine; `create_app_server` refuses a name without `HOST_COOKIE_PREFIX` (`__Host-`), so no other host can set or shadow it: `parse_session_from_cookies` reads it off the `Cookie` lines as `SessionCookieRead` — `absent`, `invalid` (a present cookie that fails to verify, the empty value included) or `valid` with its token and signed expiry; no refresh, the lifetime is an absolute cap signed at mint — and the `Set-Cookie` writers for a route's result (`sign_session_cookie` over a minted token, `format_session_clear_cookie`). The attributes are fixed (`SESSION_COOKIE_ATTRIBUTES`, no option weakens them), and the writers throw on a name or value outside RFC 6265's grammar. The strings and names match the Rust spine's byte for byte.
 - `auth/credential_headers.ts` — the grammar of the three credential headers as pure readers over header lines (`read_session_cookie_value`, `read_bearer_token`, `read_daemon_token`; an `Authorization` or `X-Daemon-Token` sent twice is discarded). Hono-free; twin of the Rust `fuz_auth::credential_headers`, both held to `testing/cross_backend/credential_conformance.json`.
 - `auth/password.ts` — `Password` (creation and change) vs `PasswordProvided` (login and verify): split so tightening creation rules never locks out an existing account. Both carry `sensitivity: 'secret'`.
-- `auth/password_argon2.ts` — `argon2_password_deps` (Argon2id at OWASP parameters, every call behind a bounded `WorkGate` whose refusal is a 503, a stored hash off those parameters refused); `verify_dummy` equalizes timing on an account-lookup miss. Rules: ../../../docs/security.md §Password Hashing.
+- `auth/password_argon2.ts` — `argon2_password_deps` (Argon2id at OWASP parameters, its work behind a bounded `WorkGate` whose refusal is a 503, a stored hash off those parameters refused); `verify_dummy` equalizes timing on an account-lookup miss. Rules: ../../../docs/security.md §Password Hashing.
 - `auth/api_token.ts` — the API token format: the `secret_fuz_token_` prefix exists for secret scanning; the public id (`ApiTokenId`, `to_api_token_id`) is derived from the token; storage is the blake3 hash; the raw token is returned once. `is_api_token_shaped` is the precheck that keeps a malformed bearer from costing a query.
 - `auth/daemon_token.ts` — `DaemonToken`, its shape precheck, `DAEMON_TOKEN_HEADER`, `DaemonTokenState`.
 - `auth/bootstrap_account.ts` — `bootstrap_account`, the one-shot keeper bootstrap: one transaction holds the `bootstrap_lock`, the account and grants, the session and its cookie line, the success row, and last the token burn — a failed burn (`BootstrapTokenBurnError`) rolls everything back and answers `token_file_undeletable`. `read_bootstrap_token` is the read it and `is_bootstrap_available` share. Its success (`BootstrapAccountSuccess`, internal) is the Rust `BootstrapSuccess`: the session token, the account and actor, and the signed `Set-Cookie` line.
@@ -52,7 +52,7 @@ output.
 - `auth/invite_schema.ts`, `auth/app_settings_schema.ts` (a single-row table, `CHECK (id = 1)`) — rows and wire shapes.
 - `auth/role_grant_offer_schema.ts` — `RoleGrantOffer`, `RoleGrantOfferJson`, `to_role_grant_offer_json`.
 - `auth/role_grant_offer_sql.ts` — `ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID` / `ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN` (what the partial unique indexes read a null scope as, so an `ON CONFLICT` target names them), `ROLE_GRANT_OFFER_COLUMNS` and the shared `ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT` CTE tail (homed here, not with the queries, because `role_grant_queries.ts` writes offer rows too and must not import the offer queries).
-- `auth/role_grant_sql.ts` — the liveness predicates every grant and offer read shares (`role_grant_active_sql`, `role_grant_live_sql` for a grant whose actor and account are live too, `offer_pending_predicate`), twins of the Rust spine's.
+- `auth/role_grant_sql.ts` — the liveness predicates grant and offer queries share (`role_grant_active_sql`, `role_grant_live_sql` for a grant whose actor and account are live too, `offer_pending_predicate`), twins of the Rust spine's.
 - `auth/role_grant_offer_notifications.ts` — the offer-lifecycle WS notification specs and their post-commit send helpers (§WS notifications).
 
 ### Queries
@@ -68,7 +68,7 @@ read projects through its table's `*_COLUMNS` const (../../../docs/architecture.
 - `auth/account_queries.ts` — account CRUD (only `query_account_with_password_hash`, the login lookup, returns the hash here; `/password` reads it through its session, `query_session_live_password_hash`; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks (§Row locks).
 - `auth/actor_lookup_queries.ts` / `auth/actor_search_queries.ts` — batched id → label and prefix search; active actors of active accounts only.
 - `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade), `query_role_grant_lock_active` (the pre-commit reconfirm's lock: the named grants `FOR SHARE`, those still standing).
-- `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (every revoke's one supersede rule: the revokee's incoming siblings and each offer its actor made that fails the re-check, an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
+- `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (supersedes the revokee's incoming siblings and each offer its actor made that fails the re-check, an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
 - `auth/session_queries.ts` — server-side sessions (blake3-hashed). `create_capped_session` is the one session minter (row, cap evictions, the raw token the caller signs with `sign_session_cookie`; Hono-free; twin of the Rust one). No touch or renewal: `expires_at` is an absolute cap on the database clock. The cap and the expiry sweep return the ids they remove, so the caller closes their connections after the commit.
 - `auth/api_token_queries.ts` — `query_validate_api_token` (records nothing, refuses an unreadable stored scope) and the separate usage touch the bearer leg runs only once the account is found live; `query_api_token_live_account`, the no-touch re-check sharing the validate query's liveness predicate; the token cap.
 - `auth/invite_queries.ts`, `auth/app_settings_queries.ts`.
@@ -133,7 +133,8 @@ shapes without the handlers and what they import. Shared limits (`DEFAULT_MAX_SE
 **`POST /login` timing floor.** Login 401s are floored (`start_fail_floor`,
 `auth/fail_floor.ts`, shared with signup's 403 / 409; twin of the Rust
 `fuz_auth::timing`) so found-wrong-password and not-found converge, unless the
-work outruns the floor; 429 stays fast by design. A disabled floor is announced once per process.
+work outruns the floor; 429 stays fast by design. A disabled floor is announced
+once per module instance.
 
 **`POST /login` success budget.** `login_success_rate_limiter` (required on
 `AccountRouteOptions`; `default_login_success_rate_limit`) is keyed by the
@@ -260,14 +261,15 @@ sets one `ResolvedAuth` (`RESOLVED_AUTH_KEY`) on a valid credential.
 Account-only — never loads actor or role_grants.
 
 **Authorization runs before input validation**, per route and per action
-(`http/CLAUDE.md` §Validation pipeline for the full phase order). When the
-input declares `acting?: ActingActor` or the auth requires role_grants,
-the authorization phase resolves the acting actor and builds an actor-bound
-`RequestContext`; a malformed selector reads as omitted (it only ever picks
-among actors the account owns, and validation rejects it a step later).
-Account-grain routes run with `RequestContext.actor: null` and no role
-grants (role grants need an acting actor, so the type admits none), so a multi-actor
-account can log out without picking a persona.
+(`http/CLAUDE.md` §Validation pipeline for the full phase order). When
+`auth.actor` isn't `'none'`, the authorization phase resolves the acting actor
+and builds an actor-bound `RequestContext` (account-only when the actor is
+`'optional'`, the account has several, and none is named); a malformed selector
+reads as omitted (it only ever picks among actors the account owns, and
+validation rejects it a step later). Account-grain routes run with
+`RequestContext.actor: null` and no role grants (role grants need an acting
+actor, so the type admits none), so a multi-actor account can log out without
+picking a persona.
 
 `apply_authorization_phase` is pure data — it returns `AuthorizationResult`
 and each transport binds a failure to its wire shape. The one 500 is
@@ -313,8 +315,9 @@ both spines (../../test/CLAUDE.md).
 
 ### Wire timestamp shape
 
-Every wire timestamp is second-precision UTC, the shape both spines emit
-(`timestamp.ts`). Rows get it from the SQL projection
+The spine's own wire timestamps are second-precision UTC, the shape both spines
+emit (`timestamp.ts`); the table browser (`http/db_routes.ts`) sends a row as the
+driver returns it. The spine's queries get the shape from the SQL projection
 (`iso8601_timestamp_column`, `db/sql_columns.ts`, which also owns the one
 rule it costs: an `ORDER BY` in a projected SELECT qualifies its column);
 stamps minted in TS use `to_iso8601_seconds`. `Timestamp` also admits
@@ -353,7 +356,8 @@ The pattern across emit sites:
   the subject whoever initiated (a refused assign that names no actor leaves
   `target_actor_id` null). Use `audit.emit_role_grant_target`.
 - **Offer-shape events** populate `target_actor_id` only when the offer was
-  actor-targeted (`role_grant_offer.to_actor_id` set).
+  actor-targeted (`role_grant_offer.to_actor_id` set; accept and decline
+  always name one).
 - **Account-shape events** (login, logout, signup, bootstrap, password
   change, session/token revoke, app_settings_update) stay account-grain on
   `target_actor_id`. `actor_id` is null except on signup and bootstrap, which

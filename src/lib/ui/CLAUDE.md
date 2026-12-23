@@ -47,8 +47,9 @@ const rpc = $derived(get_rpc());
 ```
 
 The provisioner calls `context.set(() => rpc)` once at the admin route
-shell. Every admin component plus `OpenSignupToggle.svelte` consumes the
-context — RPC adapters are never threaded through props.
+shell. The admin components that call RPC, `OpenSignupToggle.svelte`
+included, consume the contexts — RPC adapters are never threaded through
+props.
 
 ### `$state.raw` Map keyed by id + `$derived` views
 
@@ -84,7 +85,7 @@ attach a `FormState` for Enter-advance + blur-touched validation. While a
 submit is in flight their fields are `readonly` and the `PendingButton` is
 `aria-disabled`, never `disabled` — disabling the focused element drops focus to
 `<body>`. So the handler guards re-entry itself (`if (auth_state.verifying)
-return;`), since Enter and clicks still reach it. Their text comes from
+return;`), since Enter still reaches it. Their text comes from
 `fuz_app_texts_context` (see Texts below), and they word
 `auth_state.verify_error` through `format_auth_error`.
 
@@ -112,9 +113,8 @@ return;`), since Enter and clicks still reach it. Their text comes from
 
 ## Admin
 
-Every admin component below consumes its RPC adapter via the matching
-context and delegates rendering to `Datatable` + `ConfirmButton` for
-destructive actions.
+The table components read their RPC adapter from its context and render with
+`Datatable`, with `ConfirmButton` for destructive actions.
 
 - `AdminAccounts.svelte` — accounts + role_grants + pending offers.
   Consumes `admin_accounts_rpc_context`. Per-row actions: grant (+role
@@ -506,8 +506,8 @@ null`; default returns `null` so callers fall back to the truncated uuid.
   Consumed by `AdminAccounts`, `AdminRoleGrantHistory`, `RoleGrantOfferInbox`,
   `RoleGrantOfferHistory` via the `resolve_scope_label(scope_id, role,
 format_scope, global_label)` helper — `global_label = null` renders no
-  chip (admin tables); `'global'` renders an explicit label (offer
-  surfaces). `RoleGrantOfferInbox` / `RoleGrantOfferHistory` accept a
+  chip (admin tables); the texts' `global_scope` renders an
+  explicit label (offer surfaces). `RoleGrantOfferInbox` / `RoleGrantOfferHistory` accept a
   `format_scope?: FormatScope` prop — same shape as the context, prop
   wins when supplied.
 

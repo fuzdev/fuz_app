@@ -251,10 +251,10 @@ lifecycle, GC policy, and MemoStore are tracked deferrals.
 
 ## Query Modules
 
-`auth/*_queries.ts` and `db/*_queries.ts` hold the raw SQL — every function
-takes `deps: QueryDeps` first and `INSERT … RETURNING` rows pass through
-`assert_row`. Most modules own one table; `auth/account_queries.ts` owns
-`account` + `actor`.
+`auth/*_queries.ts` and `db/*_queries.ts` hold the raw SQL — a query
+function takes its deps first, a `QueryDeps` or a type that extends it, and
+`INSERT … RETURNING` rows pass through `assert_row`. Most modules own one table;
+`auth/account_queries.ts` owns `account` + `actor`.
 
 **Named projections.** A table's reads project through an exported
 column-name const rather than `*`, so a dropped or leftover column fails loud
@@ -303,10 +303,11 @@ the same shape on whichever spine they run.
 creation. Uses an atomic `bootstrap_lock` table to prevent TOCTOU races. Flow: read
 token file → timing-safe compare → hash password → in one transaction: acquire
 the lock, create account + actor + keeper/admin role_grants, mint the session
-(the capped minter, `create_capped_session`), burn the token file → commit. The
+(the capped minter, `create_capped_session`), write the success audit row, burn
+the token file → commit. The
 burn is last, so a failed insert spends nothing, and a burn that fails rolls
 everything back (500 `token_file_undeletable`); the success result carries the
-signed cookie value the route sets.
+`Set-Cookie` line the route sets.
 
 The conditional `UPDATE` on `bootstrap_lock` **is** the existence check — winning
 that row is what authorizes the insert, with no separate "no accounts exist"
@@ -318,9 +319,9 @@ The token file is reached through one seam, a `BootstrapTokenStore`
 read — and `burn_token`; `create_file_bootstrap_token_store(runtime, path)` is
 the file one), passed on the live bootstrap options. Both the boot-time
 availability probe and the request-time token read go through its
-`read_token`, so the probe can never report a window the read would refuse (a
-`0644` or symlinked token file reads as bootstrap-unavailable, with the
-reason logged). The Rust spine's twin is its `BootstrapTokenStore` trait.
+`read_token`. A `0644` or symlinked token file reads as
+bootstrap-unavailable, with the reason logged. The Rust spine's twin is its
+`BootstrapTokenStore` trait.
 
 Once the bootstrap commits, the route sets the new account as the keeper on the
 server's `daemon_token_state` (`BootstrapRouteOptions.daemon_token_state`, which
@@ -500,10 +501,10 @@ as `internal_error`:
 
 The two shapes diverge intentionally: REST clients consume the flat
 `{error, ...}` they have always consumed; JSON-RPC clients consume the
-envelope shape the protocol mandates. Both expose `error.data.reason`
-(REST) / `error.error.data.reason` (JSON-RPC) as the machine-parseable
-discriminant — consumer assertions key on the reason, not the code or
-HTTP status.
+envelope shape the protocol mandates. The machine-parseable
+discriminant is the body's `error` on REST and its `error.data.reason` on
+JSON-RPC — consumer assertions key on it, not the JSON-RPC code or the HTTP
+status.
 
 **Declared input reasons.** An RPC input validation failure answers the
 generic `invalid params` (-32602) with no reason, unless the field the first

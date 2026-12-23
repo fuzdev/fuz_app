@@ -108,9 +108,10 @@ the code.
   the Rust twin decodes positionally and needs no output name). The one
   override in this repo is `iso8601_timestamp_column(alias, column)`, twin
   of `fuz_db::iso8601_timestamp_column` down to the format literal
-  (`to_char(… AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`): every
-  timestamp that reaches the wire projects through it, so both spines
-  serialize the same instant to the same 20-character second-precision UTC
+  (`to_char(… AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`): the
+  spine's own queries project their wire timestamps through it (the table
+  browser, `http/db_routes.ts`, sends a row as the driver returns it), so
+  both spines serialize the same instant to the same second-precision UTC
   string. Each query module builds its override once with
   `iso8601_timestamp_expr(TABLE_COLUMNS, [...timestamp columns])` — typed
   against the const, checked at load — and passes `expr(alias)` at each
@@ -129,8 +130,8 @@ the code.
   its parse without the password or query). The connected body is byte-identical with the Rust
   `fuz_db` twin's; `src/test/db/status.test.ts` pins the shared fixture.
 - `schema_ready.ts` — `/ready` deploy-gate core: `query_public_columns`
-  (keeps `schema_version`, unlike `query_schema_snapshot`), pure
-  `check_schema_drift` / `format_schema_drift` (the `/ready` 503 codes are
+  (keeps `schema_version`, unlike `query_schema_snapshot`), `check_schema_drift`
+  and the pure `format_schema_drift` (the `/ready` 503 codes are
   `ERROR_SCHEMA_DRIFT` / `ERROR_DB_UNREACHABLE` in `http/error_schemas.ts`). Column-presence
   drift detection only (engine-portable); the HTTP route + fixture loader live
   in `http/common_routes.ts`, the gen-time regen helper in

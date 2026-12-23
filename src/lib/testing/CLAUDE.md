@@ -124,8 +124,8 @@ drives the full consent flow (grantor `role_grant_offer_create` → recipient
 that one bypasses the consent flow; this one exercises it end-to-end so the
 suite picks up post-commit fan-out (audit, SSE broadcasts, `_supersede`
 notifications) a direct DB seed would miss. `grantor` and `recipient` accept
-`TestApp | TestAccount` / `TestAccount` so the call site passes the same
-object that already owns the headers + account id, ruling out caller-side
+`TestApp | TestAccount | TestFixture` / `TestAccount` so the call site passes
+the same object that already owns the headers + account id, ruling out caller-side
 mismatch.
 
 ### `audit_drift_guard.ts` — audit-emission validation
@@ -360,7 +360,7 @@ do, so the returned `account.username` is its lowercase.
 Types:
 
 - `TestAppServer extends AppBackend` — adds `account`, `actor`, `api_token`, `api_token_id`, `session_cookie`, `keyring`, `cleanup()`.
-- `TestAppServerOptions` — optional `db`, `db_type`, `migration_namespaces`, `password`, `username`, `password_value`, `roles` (default `DEFAULT_TEST_KEEPER_ROLES`, keeper and admin, as a production bootstrap grants), `audit_factory`. `migration_namespaces` runs extra namespaces after auth in the auto-created in-memory database (mirrors `create_app_backend`); mutually exclusive with `db` (caller-migrated) — passing both throws. The optional `audit_factory` defaults to `default_audit_factory` (no-listener `create_audit_emitter` over the test backend's `{db, log}`); pass a custom factory to compose `on_audit_event` / `audit_log_config`, instrument `emit` with `emit_decorator`, or otherwise replace the emitter. Mirrors `CreateAppBackendOptions`.
+- `TestAppServerOptions` — optional `db`, `db_type`, `migration_namespaces`, `password`, `username`, `password_value`, `roles` (default `DEFAULT_TEST_KEEPER_ROLES`, keeper and admin, as a production bootstrap grants), `audit_factory`. `migration_namespaces` runs extra namespaces after auth in the auto-created in-memory database (mirrors `create_app_backend`); mutually exclusive with `db` (caller-migrated) — a non-empty list beside `db` throws. The optional `audit_factory` defaults to `default_audit_factory` (no-listener `create_audit_emitter` over the test backend's `{db, log}`); pass a custom factory to compose `on_audit_event` / `audit_log_config`, instrument `emit` with `emit_decorator`, or otherwise replace the emitter. Mirrors `CreateAppBackendOptions`.
 - `CreateTestAppOptions extends TestAppServerOptions` (`test_app.ts`, as `TestAccount`, `TestApp` and `SuiteAppOptions`) — adds `session_cookie_name` and `create_route_specs` (required), `rpc_endpoints?: RpcEndpointsSuiteOption` (top-level only — single source of truth, symmetric with the suite-level option), `bootstrap?: BootstrapServerOptions` (top-level only — same precedent as `rpc_endpoints`), and `app_options?: SuiteAppOptions` (`Partial<AppServerOptions>` excluding the five fields the helper manages: `backend`, `session_cookie_name`, `create_route_specs`, `rpc_endpoints`, `bootstrap`), and `exclude_db_invariants?` (§`db_invariant_queries.ts` + `db_invariants.ts`).
 - `TestAccount` — `{account, actor, session_cookie, api_token, create_session_headers, create_bearer_headers}`, the shape both the in-process and cross-process fixtures hand out. `TestAppAccount` (what `TestApp.create_account` returns, in process) adds `api_token_id`; `create_account`'s `api_token_scope` mints a narrowed token (`token_scope_methods([...])`).
 - `TestApp` — `{app, backend, server, surface_spec, surface, route_specs, create_session_headers, create_bearer_headers, create_daemon_token_headers, create_account, assert_db_invariants, cleanup}`. `server` is the assembled `AppServer`, for what `create_app_server` built beyond the lifted fields — `require_audit_sse(test_app.server)` with `audit_log_sse` in `app_options`, `test_app.server.ws_endpoints[path]` — instead of capturing them from a `create_route_specs` closure.
@@ -439,7 +439,7 @@ middleware never sets `TEST_CONTEXT_PRESET_KEY`, and only the symbol counts
 - `SchemaDiff` — tagged-union per drift kind: `table_only_in`, `column_only_in`, `column_field_differs`, `index_only_in`, `index_definition_differs`, `constraint_only_in`, `constraint_differs`, `sequence_only_in`, `sequence_data_type_differs`, `enum_only_in`, `enum_labels_differ` (enum labels compared positionally — declared order is significant).
 - `diff_migration_trackers(a, b)` / `assert_migration_trackers_equal(a, b, labels?)` — the migration-identity twins of the snapshot diff/assert, over two `MigrationTracker`s. `MigrationTrackerDiff` is keyed on `(namespace, name)` (the `schema_version` PK): `tracker_row_only_in` (a migration rename or namespace re-partition), `tracker_sequence_differs` (a re-order), and `tracker_checksum_differs` (two SQL texts under one name, or a checksum only one side recorded).
 
-fuz_app's own spine gates this cross-process via the `cross_backend_parity` project (`schema_parity.cross.test.ts` + the dual-spawn `global_setup_schema_parity.ts`), diffing the TS spine ↔ `testing_spine_stub` full schema — `npm run test:cross:parity`. Both legs run on PostgreSQL there: index definitions are compared as the engine renders them, and pglet (what `memory://` gives a TS backend) leaves sort direction, `NULLS` placement, operator classes and `NULLS NOT DISTINCT` out of `indexdef`, so a snapshot taken on it differs from a PostgreSQL one with identical DDL. fuz_forge has its own TS↔Rust parity gate.
+fuz_app's own spine gates this cross-process via the `cross_backend_parity` project (`schema_parity.cross.test.ts` + the dual-spawn `global_setup_schema_parity.ts`), diffing the TS spine ↔ `testing_spine_stub` schema — `npm run test:cross:parity`. Both legs run on PostgreSQL there: index definitions are compared as the engine renders them, and pglet (what `memory://` gives a TS backend) leaves sort direction, `NULLS` placement, operator classes and `NULLS NOT DISTINCT` out of `indexdef`, so a snapshot taken on it differs from a PostgreSQL one with identical DDL. fuz_forge has its own TS↔Rust parity gate.
 
 ### `schema_ready_fixture.ts` — `sync_expected_schema_fixture`
 
@@ -786,12 +786,12 @@ accepts (`assert_error_schema_valid`, `AppSurfaceSpec.route_error_maps`). No DB 
 
 ### `adversarial_headers.ts` — header injection suite
 
-**Importing it mocks query modules for the whole test file.** It imports
-`middleware.ts`, whose hoisted `vi.mock` replaces `api_token_queries`,
-`account_queries`, and `role_grant_queries` with mocks in the importing
-file — the bearer-path queries become `vi.fn()` stubs returning `undefined`,
-and any other export of those modules throws on access. Keep the suite in its
-own test file.
+**Importing it mocks query modules for every import after it in the test
+file**; an earlier import keeps the real module. It imports `middleware.ts`,
+whose hoisted `vi.mock` replaces `api_token_queries`, `account_queries`, and
+`role_grant_queries` with mocks — the bearer-path queries become `vi.fn()` stubs
+returning `undefined`, and any other export of those modules throws on access.
+Keep the suite in its own test file.
 
 `describe_standard_adversarial_headers(suite_name, options, allowed_origin, extra_cases?)`
 — the standard cases:
@@ -839,7 +839,7 @@ variable, header, or field, update this echo alongside the assertions in
 ### `round_trip.ts` — `describe_round_trip_validation`
 
 For every route spec, fires a valid request with matching auth and validates
-the response against declared schemas. DB-backed via `create_test_app`.
+the response against declared schemas.
 Per-route test (`test.for`) — one line per route in the vitest output; a
 `raw_body` route or a `skip_routes` entry is a skipped line with its reason,
 and a `skip_routes` entry naming no route, or a `raw_body` one, throws.
@@ -966,13 +966,13 @@ interface so assertion helpers and suite bodies work against either impl.
 `wait_for_close(timeout_ms?)` resolves `true` if the server closes the
 socket within the timeout, `false` on timeout (and `true` immediately when
 already closed) — the signal for server-initiated close (e.g. an auth-guard
-revocation), distinct from client-initiated `close()`. Mirrors the SSE frame
-reader's `wait_for_close`. `close_code` is the connection's close code once
-closed (`1006` for a drop without a close frame), `null` while open;
-`close_reason` is the text sent with it (empty when the close carried none),
-`null` while open.
-`request(method, params, {id?, timeout_ms?})` takes `params` as JSON-RPC
-allows (`WsClientRequestParams`: an object, an array, or `undefined`), so an
+revocation), distinct from client-initiated `close()`. `close_code` is the
+connection's close code once closed (`1006` for a drop without a close frame),
+`null` while open; `close_reason` is the text sent with it (empty when the close
+carried none), `null` while open.
+`request(method, params, {id?, timeout_ms?})` takes `params` as an object or
+`undefined` (`WsClientRequestParams`; the type admits an array, which a fuz
+server refuses), so an
 old `request(id, method, params)` call fails to typecheck and, from an
 untyped caller, throws before sending; it generates its id when none is
 given (`request_over_ws_client`, the one body both impls run), and rejects on
@@ -998,7 +998,7 @@ The groups:
    - `no sensitive fields in any output schema` — `sensitive_field_blocklist`, over every route, RPC method and WS method output, and the params the server pushes over WS (a `remote_notification`'s payload, whose `output` is `s.void`, and the request of a `request_response` with `initiator` `'backend'` or `'both'`)
    - `no admin-only fields in non-admin output schemas` — `admin_only_field_blocklist`, over the route outputs a non-admin reaches; routes only, since the blocklist matches by name and domain RPC/WS outputs carry `created_by`/`updated_by` legitimately. Admin-gated means every role in an any-of `roles` (or a WS endpoint's `required_roles`) is `admin` or `keeper`, or the daemon token is required
    - `no sensitive fields in any error schema`
-2. **runtime** (DB-backed via `create_test_app`):
+2. **runtime** (over the `setup_test` fixture):
    - `unauthenticated error responses contain no sensitive fields`
    - `admin routes return 403 for non-admin user` — cross-privilege check
    - `all 2xx responses pass field blocklists` — GETs sorted before POSTs so data-returning routes fire before destructive ones; a mutation sent as the authed account runs on a fresh one (`round_trip_uses_fresh_account`); a public route is sent anonymously and again as an authenticated account (a fresh one for a mutation), since it may answer a caller with more; fails when a route that requires a credential refuses the one sent as unauthenticated (`is_unauthenticated_refusal`), naming the route — a public route's 401 may be its own answer — and when no 2xx JSON response carried a key besides `ok` at any depth, so a sweep that checked nothing never passes; a route that refuses the picked credential with a 403 (`pick_auth_principal`) goes unchecked
@@ -1029,8 +1029,8 @@ The groups:
 2. Per-account rate limiting on login — same username exhausts the bucket; a different username is not blocked.
 3. Per-account success rate limiting on login — wrong passwords leave the success bucket alone, `max_attempts` correct logins fill it, and the next login, correct or wrong, is 429 with `Retry-After`. Needs the account routes to pass `ctx.login_success_rate_limiter`.
 
-Every login under the limit, and each "not blocked" control, must answer the
-401 `REST_INVALID_CREDENTIALS` refusal (status and body) — not merely a
+Every wrong-password login under the limit, and each "not blocked" control, must
+answer the 401 `REST_INVALID_CREDENTIALS` refusal (status and body) — not merely a
 non-429, which a crash would pass.
 
 No bearer group — the bearer path carries no rate limiter on either spine
@@ -1076,11 +1076,11 @@ here either — they don't count against the baseline. The declared paths are
 the route error maps of `surface_source`, middleware included (the origin
 check's 403, the body limit's 413 and 400, and the host gate's 403 where the
 surface declares it), counted per (route, status, code), so
-every error response a test asserts is recorded. The gates' own refusals
-(`MIDDLEWARE_GATE_ERROR_CODES`, `integration_helpers.ts`) are left out of the
-count: they are `describe_middleware_gate_tests`' (below). Override with
-`error_coverage_min?: number` (set to `0` to skip the assertion — useful for
-minimal route sets whose declared error codes outpace the suite's
+the REST error responses its tests check against the map are recorded. The
+gates' own refusals (`MIDDLEWARE_GATE_ERROR_CODES`, `integration_helpers.ts`)
+are left out of the count: they are `describe_middleware_gate_tests`' (below).
+Override with `error_coverage_min?: number` (set to `0` to skip the assertion —
+useful for minimal route sets whose declared error codes outpace the suite's
 denial-path drivers).
 
 Options: `{setup_test, surface_source, capabilities, session_cookie_name,
@@ -1138,8 +1138,8 @@ error coverage. Role grants go through the RPC offer flow
 
 The shared `role_grant_offer_and_accept` helper (`role_grant_helpers.ts`)
 composes both RPCs end-to-end and takes
-`{grantor: TestApp | TestAccount, recipient: TestAccount}` — closing the
-headers/account loop on a single object per party rules out caller-side
+`{grantor: TestApp | TestAccount | TestFixture, recipient: TestAccount}` —
+closing the headers/account loop on a single object per party rules out caller-side
 header/account mismatch. Direct-grant fixtures (test focuses on revoke or
 isolation, not the consent path) go through `create_test_role_grant_direct`
 from `db_entities.ts`.
@@ -1175,9 +1175,8 @@ actions alongside admin / role-grant-offer — easiest is
 `create_standard_rpc_actions`, which bundles all three. Consumers that only
 wire admin will hit `method not found: account_token_create` on first run.
 
-Error coverage counts the admin surface's REST routes alone (`/audit/stream`);
-with one route or none in scope, the floor is skipped with a log line. The RPC
-surface's coverage is `describe_rpc_round_trip_tests`'.
+The 401 probe drives the admin REST routes; `describe_rpc_attack_surface_tests`
+covers the RPC refusals.
 
 ### `audit_completeness.ts` — `describe_audit_completeness_tests`
 
@@ -1257,7 +1256,7 @@ The groups:
    - **keeper rejects non-daemon credentials** — on a method that admits `daemon_token`, each other builtin credential type its gate omits is rejected even when the account has the keeper role. The credential-type gate fires before the role gate (see `auth/CLAUDE.md` §Keeper auth shape).
    - correct auth passes — valid params (`input_overrides` or generated) reach the method's handler, a recording stub answering a generated schema-valid output, at 200
    - GET unauthenticated for `side_effects: false` reads
-2. **RPC adversarial envelopes** — the fixed cases of `create_rpc_envelope_cases(endpoint, {skip_methods?})` (hono-free `rpc_envelope_cases.ts`, shared with the cross-process `describe_rpc_adversarial_cross_tests`): malformed and response-shaped envelopes, batches, unknown methods, the GET read restriction and its query parsing, and anonymous ordering cases (an anonymous GET mutation or batch is `invalid_request`, never 401; params validation runs after authorization). Each is sent by an app its method admits and pinned — status, code, echoed `id`, `data.reason` — by `assert_rpc_envelope_refusal`. The cases are described on `create_rpc_envelope_cases`.
+2. **RPC adversarial envelopes** — the fixed cases of `create_rpc_envelope_cases(endpoint, {skip_methods?})` (hono-free `rpc_envelope_cases.ts`, shared with the cross-process `describe_rpc_adversarial_cross_tests`): malformed and response-shaped envelopes, batches, unknown methods, the GET read restriction and its query parsing, and anonymous ordering cases (an anonymous GET mutation or batch is `invalid_request`, never 401; params validation runs after authorization). Each is pinned — status, code, echoed `id`, `data.reason` — by `assert_rpc_envelope_refusal`. The cases are described on `create_rpc_envelope_cases`.
 3. **RPC adversarial params** — `generate_rpc_params_test_cases(input, options?)` (`rpc_envelope_cases.ts`): `generate_input_test_cases` minus its structural cases (a non-object `params` is refused at the envelope, not at params validation), taking the same `{base?, label?}`; a void input gets the undeclared-key cases. Every case expects 400 `invalid_params` with `data.reason` the broken field's declared `invalid_reason` (`expected_invalid_reason`), absent for an undeclared field. Shared with the cross-process suite. `input_overrides` (method name → valid params) seeds a method's cases from that base, and is the params of its auth cases that send any; an override its schema refuses throws at collection, naming the method.
 
 With `surface.rpc_endpoints` empty, registers one skipped test naming the
@@ -1356,9 +1355,9 @@ registered suite of its own module:
 
 Two in-process suites are omitted by design: `rate_limiting` (needs a fresh
 per-test `TestApp` for tight rate-limiter overrides; the spawned binary has no
-restart-per-test budget) and `audit_completeness` (reads FK structure that only
-the in-process backend exposes; wire-level audit observability lives in the
-consumer's own audit `.cross.test.ts`).
+restart-per-test budget) and `audit_completeness` (reads the audit log
+without draining the backend's effects first; wire-level audit observability
+lives in the consumer's own audit `.cross.test.ts`).
 
 `base_url` (required — the middleware-gate probes write to the socket),
 `max_body_bytes` and `rpc_max_body_bytes` forward to the gate suite;
@@ -1419,25 +1418,26 @@ here never reaches it.
   `cell_grant_role` and `cell_rules`. Suites are registered without a wrapping `describe`, so
   test names match a standalone call.
 - **`ws_required_roles`** — the roles the backend's WS upgrade on `ws_path`
-  requires (an admin-gated `/api/ws`: `[ROLE_ADMIN]`). The suites that open
-  sockets for accounts they create (`credential_deadline`, `session_cap`,
-  `ws_round_trip`) create them holding these (`ws_account_roles`). With
-  `ROLE_ADMIN` among them, `role_grant_offer_notification_ws` expects its revoke
-  to close the socket (its `ws_required_roles`).
+  requires (an admin-gated `/api/ws`: `[ROLE_ADMIN]`). The suites the field
+  lists seed these roles on the accounts, or the keeper, they open sockets
+  with. With `ROLE_ADMIN` among them, `role_grant_offer_notification_ws`
+  expects its revoke to close the socket (its `ws_required_roles`).
 - **`rpc_max_body_bytes`** / **`ws_max_message_bytes`** — the backend's
   request-body cap on `rpc_path` and its inbound WS message cap, when they
   aren't the spine defaults (`SPINE_BODY_LIMIT_DEFAULT_BYTES`,
   `DEFAULT_WS_MAX_MESSAGE_BYTES`). The first reaches `body_size`,
   `body_size_smuggling`, `transport_composition`'s RPC over-cap row and the
   `standard` suite's middleware-gate probes of the RPC endpoint (each
-  takes it as `rpc_max_body_bytes`), the second `ws_round_trip`'s
-  `max_message_bytes` — one value per limit for every suite probing it.
+  takes it as `rpc_max_body_bytes`), the second `ws_inbound_dispatch`'s
+  and `ws_round_trip`'s `max_message_bytes` — one value per limit for every
+  suite probing it.
 - **`exclude`** — `{[suite]: reason}`; the reason is required and shows in the
   run as a skipped test. An empty reason, an unknown suite name, a suite
   both excluded and overridden, a suite in `UNEXCLUDABLE_SPINE_SUITES`
   (`testing_backdoor`, which checks the backdoor declaration the gating reads,
   and `capability_mounts`, which checks the mount flags), or a suite already
-  skipping itself for an undeclared backdoor throws before anything registers.
+  skipping itself, for an undeclared backdoor or a method the mounted surface
+  lacks, throws before anything registers.
 - **Backdoors.** `capabilities.testing_backdoors` must declare `SPINE_SUITES_REQUIRED_BACKDOORS` (`_testing_reset`, `_testing_drain_effects`), `_testing_db_invariants` unless `setup` turns the invariant check off (`exclude_db_invariants: {all: reason}`), plus `_testing_put_fact` with `fact_serving`, and on a reference spine `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) with `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`, `_testing_presence_withdraw`, `_testing_presence_publish`) with `presence`, and `TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`) with either, or the call throws. A suite whose every case drives another backdoor (`SuiteEntry.backdoors`) skips itself, with the reason, on a backend not declaring it — an exclude, override or `exclude_cases` entry for it throws as dead; `spine_suites.test.ts` holds each entry's `backdoors` to the names its module uses.
 - **`exclude_cases`** — `SuiteCaseExclusions`, `{[suite]: {[name path]: reason}}`: single tests of a running suite by full name path (describe titles and test name joined with `' > '`, below the calling suite), skipped at run time with the reason. An entry for an unknown, excluded, self-skipping or unexcludable suite throws at collection; one naming no collected test fails the closing test (`check_spine_case_exclusions`).
 - **`expected_capability_skips`** — `{[ConsumerGatingCapability]: reason}`:
@@ -1556,7 +1556,7 @@ here never reaches it.
   an input taking exactly one of its masked fields), asserting each differs from
   every nil of its arm no call at the level proved (`to_control_nils`: an
   unleveled field's, and a leveled one's whose call at the level answered as
-  it). The owner may hold no global `admin` or `keeper` (read over
+  it or was refused). The owner may hold no global `admin` or `keeper` (read over
   `admin_account_list`) unless `admin_owner` says why; `unseeded` names a masked
   field the params may leave out, with its reason (one they do name is tested
   all the same); an own seeder at an inherited key needs `replaces_inherited`. A
@@ -1620,7 +1620,7 @@ request-response, non-protocol `domain_action_specs` minus `exclude_methods`
 (methods the spec-derived suites can't drive; an entry naming no domain spec
 throws). `create_rust_spine_consumer_rpc_endpoints(options)` is that endpoint
 alone, for `describe_spine_cross_suites`'s `rpc_endpoints`. Handlers are
-no-ops — live dispatch happens in the spawned binary. A server mounting no
+never run — live dispatch happens in the spawned binary. A server mounting no
 signup router (a single-keeper daemon) is not this shape.
 
 ### `cross_backend/provided_context.ts` — `inject_backend_handle`
@@ -1737,10 +1737,9 @@ Each `SUITE_NAMES` module in `cross_backend/` exports one
 (`describe_peer_ping_ws_tests`) and `role_grant_offer_notification_ws`
 (`describe_role_grant_offer_notification_ws_tests`).
 
-A suite's contract is its module's TSDoc — the cases and why each is
-imperative or a table row on the module or the `describe_*` function, the
-options on its options interface. `describe_spine_cross_suites` derives each
-suite's options from the handle and the inputs §`cross_backend/spine_suites.ts`
+A suite's contract is its module's TSDoc, with the options on its options
+interface; its cases are its tests' names. `describe_spine_cross_suites` derives
+each suite's options from the handle and the inputs §`cross_backend/spine_suites.ts`
 lists; a suite called on its own starts from `to_cross_suite_options(handle)`.
 
 One row per suite. "Gate" is the capability flags the suite's cases read
@@ -1782,10 +1781,10 @@ without.
 | `role_grant_offer_enumeration` | `role_grant_offer_accept`'s deliberate split: a nonexistent offer → 404 `role_grant_offer_not_found`, a sibling actor's on the caller's own account → 403 `role_grant_offer_actor_mismatch` | — |
 | `role_grant_offer_lifecycle` | a decline or retract by a non-party → 404 identical to a missing offer; of a decided offer → 400 `role_grant_offer_terminal`; a re-offer while pending answering the same offer, its `to_actor_id` narrowed or widened to the request's, and a new offer once decided; an accept after a decline or a retract the same, granting nothing, and a replayed accept answering the first grant; a decline or retract writing one audit row, its refusal none; lost grantor authority supersedes pending offers; a recipient's delete supersedes every pending offer to it, and an offer to a deleted account or actor answers as one to a missing one | — |
 | `role_grant_offer_notification_ws` | each offer and role-grant notification strict-parsed against its params schema — a revoke's supersedes reaching every party's socket, and (with `account_lifecycle`) a delete's and a purge's reaching the live parties while the removed account's socket closes having heard nothing — the target socket hearing exactly the expected notifications once each, in order, and a bystander socket that must receive nothing, both behind a `heartbeat` barrier | `ws` |
-| `role_grant_participation` | the success paths of app-role conferral: assign + idempotency, a scoped assign, offer → accept, offer replay; a scope's teardown (`delete_scope`): its grants revoked and its offers superseded, `scope_destroyed`, with their audit rows, and the superseded offer's accept refused terminal | — |
+| `role_grant_participation` | app-role conferral: assign + idempotency, a scoped assign, offer → accept, an accept replayed, and one replayed after its grant was revoked refused terminal; an admin's offer to its own account refused; a scope's teardown (`delete_scope`): its grants revoked and its offers superseded, `scope_destroyed`, with their audit rows, and the superseded offer's accept refused terminal | — |
 | `role_grant_role_grammar` | an off-grammar `role` or scope kind on the grant verbs → `invalid_params` with no reason and no audit row | — |
 | `rooms_ws` | the room verbs and their notifications in `seq` order, the join's ICE servers and per-seat TURN credential, the refusals' codes and reasons, one seat per actor and the rejoin guard, eviction (the reason told only to the connection that lost the seat or watch, never to the room), disconnect, the per-connection limiter | `ws` + `rooms` |
-| `rpc_adversarial` | malformed envelopes and generated invalid params sent as a principal the method admits: status, code, echoed `id`, `data.reason`; `heartbeat` and `cancel` over HTTP → 404 `method_not_found`, `peer/ping` over HTTP → 400 | `peer_request` (the `peer/ping` cases) |
+| `rpc_adversarial` | malformed envelopes and generated invalid params: status, code, echoed `id`, `data.reason`; `heartbeat` and `cancel` over HTTP → 404 `method_not_found`, `peer/ping` over HTTP → 400 | `peer_request` (the `peer/ping` cases) |
 | `self_service_role` | a registered role outside the eligible list is 403 `role_not_self_service_eligible` and grants nothing; an admin's revoke sticks: the self-service enable after the keeper's revoke is 403 `role_self_service_revoked` with one `role_grant_create` failure row and no grant, and an admin's `role_grant_assign` or an accepted admin offer clears it; the `revoked_with` cascade — a global `participant` revoke revokes the actor's `participant_lead` grant, audited with `reason` `role_grant_revoked_with` and the anchor as `cause_id` | — |
 | `session_cap` | a login past the per-account session cap evicts the oldest session and only it, closing its socket with the revoked reason while a kept session's socket stays open; the session list marks the caller's own | `ws` (with a `ws` target); the socket session-list case `ws_account_actions` too |
 | `session_cookie_codec` | exactly one accepted spelling of a signed cookie: non-canonical signature or `expires_at` spellings refused | — |
@@ -1799,10 +1798,10 @@ without.
 | `transport_composition` | the front-door table over REST, RPC `POST` and `GET`, the WS upgrade, and the audit stream: foreign `Origin` → 403, over-cap length → 413, no credential → 401, a narrowed bearer → each surface's denial, each refusal `application/json` | `ws`, `sse`, `ws_refusal_body` (per row) |
 | `ws_connection_cap` | one socket past the per-account cap closes the oldest with `WS_CLOSE_CONNECTION_LIMIT` and nothing else; a closed connection frees its slot | `ws` |
 | `ws_envelope` | a parse error, a non-object frame, a batch, and each malformed envelope refused with the id the frame yields; `cancel` sent as a request → `method_not_found`; a notification (an unknown method's too), a stray response, `cancel` (malformed params too), and a binary frame answered with silence | `ws` (in-flight `cancel` also `peer_request`) |
-| `ws_inbound_dispatch` | a reused live id → `duplicate_request_id`; one past the per-socket in-flight ceiling → `queue_overflow`, socket left open | `peer_request` |
+| `ws_inbound_dispatch` | a reused live id → `duplicate_request_id`; one past the per-socket in-flight ceiling → `queue_overflow`, socket left open; past the in-flight byte budget → `queue_overflow`, credited back once answered | `peer_request` |
 | `ws_outbound_overflow` | a burst within the outbound budget arrives whole and in order; one past it closes with `WS_CLOSE_OUTBOUND_OVERFLOW` while the account's other connection keeps dispatching | `ws`; `_testing_flood_notifications` |
 | `ws_role_gated` | a revoked global grant of a gating role closes the gated socket with `WS_CLOSE_PERMISSION_REVOKED`, leaves the ungated one open, and refuses a re-upgrade; a scoped revoke closes nothing | `ws` + `ws_role_gated` |
-| `ws_round_trip` | the real upgrade: `heartbeat`, frames sent at open and with the handshake, the message-size close, an anonymous upgrade refused 401 and a foreign-origin one with a valid session refused 403, a close on each revocation, a self-revoking socket, a WS mutation's audit row | `ws` (cases also `ws_handshake_pipelining`, `ws_account_actions`, `account_lifecycle`, `ws_refusal_body`) |
+| `ws_round_trip` | the real upgrade: `heartbeat`, frames sent at open and with the handshake, the message-size close, an anonymous upgrade refused 401 and a foreign-origin one with a valid session refused 403, a close on each credential revocation it drives (session, token, logout, password, token-cap eviction, delete, purge), a self-revoking socket, a WS mutation's audit row | `ws` (cases also `ws_handshake_pipelining`, `ws_account_actions`, `account_lifecycle`, `ws_refusal_body`) |
 
 What the suites share:
 
@@ -2075,15 +2074,15 @@ Conventions that hold across them:
 - `testing/transports/fetch_transport.ts` —
   `create_fetch_transport({base_url, initial_cookies?, origin?})`, a
   cookie-threading HTTP transport satisfying `RpcTestTransport`. Carries a
-  name-keyed cookie jar that updates on every response's `Set-Cookie` and
-  re-sends on every request; `Origin` defaults to `base_url` (`origin: null`
-  disables for bearer-only paths). A cookie cleared with `Max-Age` of zero or
-  less leaves the jar, as it leaves a browser's. A request naming
-  `Authorization` or `X-Daemon-Token` and no `Cookie` throws while the jar is
-  non-empty, since the jar's cookie would authenticate beside a dead token; send
-  it over a cookie-free transport, or pass `Cookie` to send both on purpose.
-  Exposes `cookies()` so `ws_transport` can thread the session cookie onto the
-  WS upgrade.
+  name-keyed cookie jar that updates on every response's `Set-Cookie` (but not a
+  followed redirect's) and re-sends on every request; `Origin` defaults to
+  `base_url` (`origin: null` disables for bearer-only paths). A cookie cleared
+  with `Max-Age` of zero or less leaves the jar, as it leaves a browser's. A
+  request naming `Authorization` or `X-Daemon-Token` and no `Cookie` throws
+  while the jar is non-empty, since the jar's cookie would authenticate beside a
+  dead token; send it over a cookie-free transport, or pass `Cookie` to send
+  both on purpose. Exposes `cookies()` so `ws_transport` can thread the session
+  cookie onto the WS upgrade.
 - `testing/set_cookie.ts` — a `Set-Cookie` reader for test
   helpers that read a line's attributes or its `Max-Age` (the jar above,
   `session_cookie_effect.ts`, `cookie_attributes.ts`, the request-target
@@ -2143,13 +2142,13 @@ Conventions that hold across them:
   `create_ws_transport` otherwise. The cookie is the account's static one, so
   a session rotated through `fixture.transport` upgrades stale.
 - `testing/transports/ws_raw_client.ts` — `connect_raw_ws({port, hostname?, host?, path, headers?, header_lines?, pipelined?})` (`host: null` writes no `Host` line, so the caller's `header_lines` carry their own)
-  → `RawWsClient` (`{frames, send_text, wait_for, destroy}`), a WebSocket client
-  over a raw `node:net` socket for the two things a client library can't do:
-  **withhold the close frame** (it never answers one) and put frames in the
-  server's hands **with the handshake** (`pipelined` — written in the same TCP
-  write as the upgrade request, so before the connection can have been
+  → `RawWsClient` (`{handshake, frames, send_text, wait_for, destroy}`), a
+  WebSocket client over a raw `node:net` socket for the two things a client
+  library can't do: **withhold the close frame** (it never answers one) and put
+  frames in the server's hands **with the handshake** (`pipelined` — written in
+  the same TCP write as the upgrade request, so before the connection can have been
   admitted). Small unfragmented text frames only. Helpers `is_raw_ws_close`,
-  `raw_ws_close_code`, `RAW_WS_OPCODE_TEXT` / `_CLOSE`, and
+  `raw_ws_close_code`, `RAW_WS_OPCODE_TEXT`, and
   `RAW_WS_UPGRADE_HEADERS` — an upgrade request's headers with RFC 6455's
   sample key, for probing an upgrade refusal through `raw_http_send`
   (`fetch` refuses to send them).
@@ -2277,7 +2276,7 @@ account budget, still answers.
 Neither suite resets a limiter: each case isolates itself with its own
 forwarded IP or the fresh keeper `_testing_reset` seeds. The IP cases'
 addresses are fixed per process and their buckets outlive the reset, so a
-vitest retry of one fails. fuz_app's wiring: ../../test/CLAUDE.md
+vitest retry of one can fail. fuz_app's wiring: ../../test/CLAUDE.md
 §Cross-backend self-tests.
 
 ### Timing overrides — `timing_env`
@@ -2329,8 +2328,8 @@ knobs in production code, no shared cookie key with the backend.
 the **off-declared-surface** methods as drift-proof as the declared ones. The
 spec-derived suites auto-enumerate the declared surface, but a backend's live
 RPC endpoint also mounts methods kept off it (stateful cell verbs, opt-in
-resolvers, `_testing_*` backdoors) that rely on hand-wired imperative suites,
-and nothing else guarantees every live method is claimed by one.
+resolvers, `_testing_*` backdoors) that the round-trip and attack-surface suites
+don't reach, and nothing else guarantees every live method is claimed by one.
 
 The assertion diffs the live method set against a `MethodCoverageEntry`
 manifest both directions (a mounted-but-unclaimed method **and** a stale
@@ -2370,7 +2369,7 @@ fuz_app's own run: ../../test/CLAUDE.md §Cross-backend self-tests.
   is omitted on purpose (test binaries use a fast hasher, so it'd measure
   dispatch not real Argon2).
 - `bench/run_cross_impl_bench.ts` — `run_cross_impl_bench({handles, scenarios, config?})`
-  bootstraps each backend once (uses `handle.keeper_transport`; **no reset
+  takes backends already bootstrapped (uses `handle.keeper_transport`; **no reset
   in the hot loop**), runs each scenario as a one-task `Benchmark` named by
   the backend, returns `CrossImplBenchResult` (`{backends, scenarios, entries}`).
   Network-tuned defaults override fuz_util's micro defaults (its TSDoc).

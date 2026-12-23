@@ -698,7 +698,7 @@ by plain tests whose expectations are written out from `docs/security.md`
   grants-for-caller, `cell_access_sql`). Each reader takes its own columns:
   `names_caller` only the grants-for-caller check reads, `edit` only
   `cell_access_sql`.
-- `db/cell_queries.for_caller.db.test.ts` (the one read: a missing, deleted
+- `db/cell_queries.for_caller.db.test.ts` (`query_cell_for_caller`: a missing, deleted
   and hidden id; an unauthenticated and an account-grain caller read as
   anonymous; the level by visibility and caller; an `editor` grant on
   a system cell gives view, never edit; a scoped `admin` row is no admin),

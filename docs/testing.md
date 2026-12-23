@@ -586,7 +586,7 @@ describe_standard_admin_integration_tests({
 		rpc_endpoints: build_rpc_endpoint_specs
 	}),
 	roles: my_roles, // RoleRegistry from create_role_registry() — distinct from extra_keeper_roles
-	admin_prefix: '/api/admin' // default, scopes schema validation
+	admin_prefix: '/api/admin' // default, scopes the 401 probe
 });
 ```
 
@@ -709,14 +709,15 @@ test pins — an explicit limiter wins over the mode.
 Origin / Referer / bearer interplay: a request with an `Origin` is refused or
 has its bearer token discarded (browser context), an empty `Origin` is
 refused, a `Referer` alone also discards the bearer, a lowercase bearer scheme
-is still read, and a request with no auth headers passes. It runs over stub
-middleware that mirrors the production stack.
+is still read, and a request with no auth headers passes. It runs the
+real proxy, origin and bearer middleware over mocked queries.
 
 Importing `testing/adversarial_headers.ts` mocks `api_token_queries`,
 `account_queries`, and `role_grant_queries` (a hoisted module-level `vi.mock`)
-for the whole test file, so keep the suite in its own file — elsewhere in the
-same file the bearer-path queries return `undefined` and any other export of
-those modules throws on access.
+for every import after it in the test file; an earlier import keeps the real
+module. Keep the suite in its own file — after it in the same file the
+bearer-path queries return `undefined` and any other export of those modules
+throws on access.
 
 ```typescript
 // src/test/server/auth_adversarial_headers.test.ts
@@ -831,12 +832,11 @@ stream, and a `raw_body` route, skips itself — wire SSE routes through
 `describe_sse_route_tests` below.
 
 Skip lists (`skip_routes`, `skip_methods`, and the cross-backend
-`round_trip_skip_routes` / `data_exposure_skip_routes` / `rpc_skip_methods`
-they forward to) throw at collection on an entry naming nothing on the
-surface or, for the round trip, a `raw_body` route it skips itself, so a
-renamed route can't leave a stale entry behind. A test whose subject a consumer doesn't wire (signup, an
-RPC action, a route) reports a skip with the reason, never a pass that
-asserted nothing.
+`round_trip_skip_routes` / `data_exposure_skip_routes` they forward to) throw at
+collection on an entry naming nothing on the surface or, for the round trip, a
+`raw_body` route it skips itself, so a renamed route can't leave a stale entry
+behind. A test whose subject a consumer doesn't wire (signup, an RPC action, a
+route) reports a skip with the reason, never a pass that asserted nothing.
 `describe_rpc_round_trip_tests` (`testing/rpc_round_trip.ts`) is the same for
 RPC methods, over `POST` and `GET`, and takes the same helper output.
 
@@ -1073,8 +1073,8 @@ from passing unnoticed, call
 holds every gated skip under it to the declarations — a skip lacking flags to
 `expected_capability_skips`, flag → reason, each missing flag declared; any
 other to `expected_skips`, name path → reason — failing on an undeclared skip,
-on a path whose test runs, that names no test or that names a capability skip,
-and on a declared flag no skip lacks.
+on a path whose test runs, that names no test or that names a capability skip
+or one the suite declares itself, and on a declared flag no skip lacks.
 
 A family default (`rust_default_capabilities`, `ts_default_capabilities`)
 carries only what the family guarantees — the declared spine surface's
@@ -1111,10 +1111,11 @@ State each truthfully: the capability-mount suite
 (`describe_capability_mounts_cross_tests`, run by the one call and never
 excludable) probes each mount flag a request can observe and fails a `true`
 the backend doesn't mount and a `false` it does. An unmounted path under
-`/api` must answer `404`, the spine's JSON `route_not_found` or no body, and
-an unmounted readiness path a `404` or a `200` that isn't JSON — so a
-catch-all route under `/api`, or an RPC dispatcher answering unknown methods,
-fails the suite's unmounted controls, with no exclusion.
+`/api` must answer `404` with the spine's JSON `route_not_found` (a refused
+WebSocket upgrade may have no body), and an unmounted readiness path a `404` or
+a `200` that isn't JSON — so a catch-all route under `/api`, or an RPC
+dispatcher answering unknown methods, fails the suite's unmounted controls, with
+no exclusion.
 
 `testing_backdoors` lists the `_testing_*` backdoors your test binary mounts,
 from `CONSUMER_TESTING_BACKDOOR_METHODS` (`spine_surface_constants.ts`) — your
@@ -1287,7 +1288,7 @@ describe_spine_cross_suites(handle, {
 	rpc_endpoints: my_rpc_endpoints,
 	roles: my_roles,
 	// no `exclude` for a resolver suite whose method the surface doesn't
-	// mount (`actor_lookup`, `actor_search`, `self_service_role_set`): it
+	// mount (`actor_lookup`, `actor_search`, `self_service_role`): it
 	// skips itself, and an exclude of it throws as redundant
 	// required: each capability flag this backend lacks, with its reason
 	// (never a reference policy: those need no declaration)
@@ -1391,9 +1392,10 @@ options, each with its rules in its TSDoc there:
   `check_declared_skips` with `expected_capability_skips`, so a skip nobody
   declared (a capability flipped by mistake, a suite gating on a new flag)
   fails the run, as does an entry whose test now runs, and a path naming a
-  capability skip. Where one cause skips several tests,
-  `declare_skips(reason, paths)` (`testing/cross_backend/declared_skips.ts`)
-  writes the reason once: `...declare_skips('conferral is admin', [path_a, path_b])`.
+  capability skip or one the suite declares itself. Where one cause skips
+  several tests, `declare_skips(reason, paths)`
+  (`testing/cross_backend/declared_skips.ts`) writes the reason once:
+  `...declare_skips('conferral is admin', [path_a, path_b])`.
 
   To migrate from per-path capability declarations: delete each capability
   group from `expected_skips` and add one `expected_capability_skips` line per
@@ -1403,15 +1405,17 @@ options, each with its rules in its TSDoc there:
   suite (`SuiteOverrides`), or a function of the derived options returning
   the patch: a role list, an `xfail` for a tracked divergence, a path your
   backend mounts elsewhere. The unexcludable suites take only an allowlist.
-- `ws_required_roles` — the roles your WS upgrade requires; the suites give
-  their socket accounts those roles.
+- `ws_required_roles` — the roles your WS upgrade requires.
+  `SpineCrossSuitesOptions.ws_required_roles` lists the suites that seed them
+  on the accounts they open sockets with, and says which suite to exclude when
+  the roles don't include `admin`.
 - `suite_roles` — the roles the role-shaped suites use when your registry
   lacks the spine's own `cell_editor` / `participant`. With only the builtin
   roles, pass `{cell_grant: ROLE_KEEPER, conferral: ROLE_ADMIN}`.
 - `live_rpc_endpoints` — your whole live RPC mount, for the methods you keep
   off the declared surface (cell verbs, opt-in resolvers, `_testing_*`
   backdoors), which `rpc_adversarial` then covers too.
-- `rpc_success_fixtures` / `rpc_skip_methods` / `rpc_input_overrides` go to
+- `rpc_success_fixtures` / `rpc_input_overrides` go to
   the `standard` suite's RPC round trip; `rpc_input_overrides` (one valid body per method the
   generators can't satisfy) also seeds `rpc_adversarial`'s params cases.
 - `rpc_max_body_bytes` / `ws_max_message_bytes` — your caps, when they aren't
@@ -1612,9 +1616,9 @@ skip_methods?})` (`testing/cross_backend/conformance_rpc_auth.ts`) turns each
 declared RPC method's auth gates into rows — anonymous → 401, a refused
 credential channel → 403 `credential_type_required`, a missing role → 403
 `insufficient_permissions`, a malformed `acting` included — so the
-declared gates are checked live on every backend, not only the methods someone wrote a row
-for. One more row sends a foreign `acting` → 400 `actor_not_on_account`. Spread the result into
-the same case array on both legs:
+declared gates are checked live on every backend. One more row sends a foreign
+`acting` → 400 `actor_not_on_account`. Spread the result into the same case
+array on both legs:
 
 ```ts
 cases: [
@@ -1723,13 +1727,13 @@ The swap runs the two backends one at a time; `describe_backend_both_live_tests`
 (`testing/cross_backend/backend_both_live.ts`) runs them at once over one
 database, with the same `orders`, `database_url` and `empty_database` options
 and the same config checks. Per order the first bootstraps and the second
-boots after it — a daemon token resolves its keeper once, at boot, so the
-other order would leave the second's backdoors keeperless. Then each
-credential is minted on the first, proven on both, revoked on the second and
-refused on the first at once: a session logged out and one revoked by id, an
-API token, a password change, an account delete, and an offer the second
-accepts conferring on the first. Each revoke's changed tables are compared by
-content digest after both backends drain.
+boots after it — a backend doesn't see a keeper that another one bootstraps
+after its boot, so the other order would leave the second's backdoors
+keeperless. Then each credential is minted on the first, proven on both, revoked
+on the second and refused on the first at once: a session logged out and one
+revoked by id, an API token, a password change, an account delete, and an offer
+the second accepts conferring on the first. Each revoke's changed tables are
+compared by content digest after both backends drain.
 
 Three kinds of per-process limit (./security.md §Single-Process
 Architecture) are pinned by test name: the socket ones (password change,

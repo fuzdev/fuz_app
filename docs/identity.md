@@ -119,7 +119,7 @@ Sessions reference accounts, not actors. Authentication middleware sets only
 account-grain identity (one `ResolvedAuth`, `get_resolved_auth`, whose account
 is `AccountRow` — `{id, username}`, no hash or audit columns); the acting
 actor is resolved by the route-spec wrapper / RPC dispatcher's authorization
-phase against the validated `acting` value (or transparently when the account
+phase against the request's `acting` value (or transparently when the account
 has a single actor). Account-grain operations (logout, password change,
 account verify) skip resolution and run with `RequestContext.actor: null`.
 
@@ -241,17 +241,17 @@ subscribing to the offer-lifecycle WebSocket notifications
 
 ## Role grant history
 
-`AdminRoleGrantHistory.svelte` renders a timeline of role_grant grants and revokes for an
-actor. It's an admin-facing component — typically mounted on an admin page
-alongside `AdminAccounts.svelte`. The data comes from the
-`audit_log_role_grant_history` RPC action (admin-only — there is no
-REST equivalent). The
-component consumes `audit_log_rpc_context` to reach the adapter — see
-./usage.md §Admin UI for the provisioner shape.
+`AdminRoleGrantHistory.svelte` lists the newest `role_grant_create` and
+`role_grant_revoke` audit events, across all accounts. A refused attempt that
+wrote one is listed too, with nothing to mark it as refused. It's an
+admin-facing component — typically mounted on an admin page alongside
+`AdminAccounts.svelte`. The data comes from the `audit_log_role_grant_history`
+RPC action (admin-only — there is no REST equivalent). The component consumes
+`audit_log_rpc_context` to reach the adapter — see ./usage.md §Admin UI for the
+provisioner shape.
 
-Use it when the admin needs to answer "who granted this role and when?" or
-review the provenance chain for a role_grant. It shows `granted_by` attribution,
-timestamps, and expiry for each role_grant event.
+It shows the role and its scope, if any, who acted, the target, and the time of
+each event. For an accepted offer, who acted is the recipient.
 
 ## Consumer Patterns
 

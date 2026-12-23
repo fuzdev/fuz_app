@@ -509,9 +509,9 @@ which a consumer's own `reads_credential` route uses the same way):
   that reaches the dispatcher (HTTP RPC, WebSocket) inherits it.
 - **Declaratively on a route spec** — `auth.required_scope` names the
   capability the caller's scope must admit, and `fuz_auth_guard_resolver`
-  mounts the refusal as a pre-authorization guard. The WS upgrade calls the
-  same shared decision directly (`upgradeWebSocket`'s callback cannot produce a
-  denial).
+  mounts the refusal as a pre-authorization guard. The WS upgrade mounts
+  the same guard ahead of `upgradeWebSocket`, whose callback cannot produce a
+  denial.
 
 `required_scope` is the `<section>:<id>` capability string a denial reports
 back, and it has two arms:
@@ -537,10 +537,11 @@ back, and it has two arms:
 — `surface:file_store`, `surface:git_http` — with no upstream release and no
 registration: the RPC-only rule is all-or-nothing, so a surface name decides
 nothing and only labels which surface refused. Registration throws on a
-malformed capability (the grammar is `auth/token_scope.ts`'s), on the field
-appearing on an `ActionSpec` (the dispatcher derives it from the method
-there), and on an unrestricted route (the same holder reaches it by dropping
-the credential) — each would be a control that silently does nothing.
+capability that isn't `surface:` and a name on `auth/name_schema.ts`'s
+grammar, on the field appearing on an `ActionSpec` (the dispatcher derives it
+from the method there), and on an unrestricted route (the same holder reaches
+it by dropping the credential) — each would be a control that silently
+does nothing.
 
 Denials are `403` with a flat `{error: 'token_scope_required', required_scope}`
 body (`-32002` in the JSON-RPC envelope for the per-method gate), identical on
@@ -839,16 +840,12 @@ caller is bounded too:
   `service_unavailable` over HTTP.
   Assembly throws on a body or message cap whose one message couldn't fit.
 
-The twins differ in three places:
+The twins differ in two places:
 
 - **Credentials before the charge on TypeScript.** The TS auth middleware
   resolves the session or bearer credential before any route reads a body, so
-  the charge comes after the credential walk; the Rust RPC and REST handlers
-  charge before theirs. With the budget spent, a request carrying a bad
-  credential can be answered differently by the two.
-- **A REST body's actor read.** On TypeScript the authorization phase reads
-  `acting` off the body, so on an actor route the charge comes after the
-  pre-authorization gates (a 401 before a 503).
+  the charge comes after the credential walk; the Rust RPC handler charges
+  before its own.
 - **When a WebSocket request is credited.** TypeScript runs every accepted
   message to completion, so both charges are credited when the handler
   returns, a socket's close included. Rust credits the socket's count when the
@@ -909,7 +906,8 @@ What the WebSocket bound leaves:
   frames are budgeted while they wait for the pump, and no stall is detected.
 - **A closing socket.** A connection the server closed leaves the registry at
   once, so the per-account cap no longer counts it while its socket closes.
-  What the runtime holds for it is bounded (under `WS_WRITE_HIGH_WATER_BYTES`,
+  What the runtime holds for it, where the pump can read its buffer, is
+  bounded (under `WS_WRITE_HIGH_WATER_BYTES`,
   64 KiB, plus one frame and the close frame, as the runtime counts them) and cut at the close deadline on
   Node's `ws` and Bun; a socket with no way to be cut (no `terminate`) whose
   client isn't reading stays in the runtime until the runtime or the client
@@ -926,8 +924,8 @@ log itself is the record. One warning names the account; no audit row is
 written, since each one would itself be fanned to every stream.
 
 The Rust spine applies the same budgets, charge, rule, close code, reason, and
-deadlines, pinned on both by the outbound-overflow cross-backend suite. What
-each implementation decides for itself:
+deadlines. The outbound-overflow cross-backend suite checks the WebSocket
+overflow and its close on both. What each implementation decides for itself:
 
 - **What "waiting" measures.** On the TS spine a frame sent to an idle
   connection goes straight to the socket; the rest of a burst sent in one
@@ -1013,9 +1011,10 @@ after it commits, so every revocation is one or the other.
   authentication_required` and a lost role `403 insufficient_permissions`,
   the statuses the gates would have given a moment later; a failed re-read
   answers `500` or `503`, unless the server is shutting down. A registration
-  closed while pending answers `200` with a body that is the connect comment
-  and nothing else — to an `EventSource`, a stream closed the instant it opened
-  — and the client's reconnect is answered by the gates.
+  closed while pending, when the re-read gives none of these answers, gets
+  `200` with a body that is the connect comment and nothing else — to an
+  `EventSource`, a stream closed the instant it opened — and the client's
+  reconnect is answered by the gates.
 
 **Frames sent before admission.** Frames a client sends after the handshake
 are queued, dispatched in arrival order once the connection is admitted, and
@@ -1213,9 +1212,10 @@ names — per IP, per account, both, or the per-account mutation limiter
 
 **Every action spec declaring side effects, or callable without an account
 (`auth.account` `'none'` or `'optional'`), declares a class.** The room verbs
-are outside it: they are `side_effects: false` with a required account, and
+don't need one: they are `side_effects: false` with a required account.
+`room_join` and `room_watch` declare `'account'` all the same, and
 `room_join`, `room_send` and `room_state_set` charge the per-connection room
-limiter (`DEFAULT_ROOM_RATE_LIMIT`) instead. The `'mutation'`
+limiter (`DEFAULT_ROOM_RATE_LIMIT`). The `'mutation'`
 class charges a third, per-account limiter (`default_action_mutation_rate_limit`,
 2400 / 15 min) — the budget for content writes: `cell_update`, `cell_delete`,
 the grant, field and member verbs. It is separate from the account budget so an
@@ -1492,9 +1492,9 @@ refuses which malformed length, what each runtime does after the 413 — is
 `http/body_limit.ts`'s TSDoc.
 
 **What the spines decide for themselves.** A declared length over the cap
-answers 413 on every backend whatever the request's origin or credentials,
-and so does a chunked body run past the cap. Two cases differ, the outcome
-(nothing past the cap reaches a handler) the same:
+that the runtime's parser accepts answers 413 on every backend whatever the
+request's origin or credentials, and so does a chunked body run past the cap.
+Two cases differ, the outcome (nothing past the cap reaches a handler) the same:
 
 - **An over-cap body with no declared length, when another refusal also
   applies.** The TS spine reads the body up to the cap before later
@@ -1936,17 +1936,18 @@ and decides everything else (`cell_update`'s visibility check, the per-kind
 downgrade locks the row too, so one that answered is never followed by a
 write it should have refused (§Row Locks).
 
-**Phase ordering hides route shape from callers who lack the authority to
+**Phase ordering hides the input shape from callers who lack the authority to
 call.** Every dispatch surface (HTTP RPC, WS) runs **401 → authorization phase
 → 403 → 429 → 400 → handler** — the per-action rate limit is the dispatchers'
-only; REST routes run the same order without it. A caller the authority gates
-refuse never learns the input schema from a parse error, which would describe
-how to call the method: coarse authority facts before fine ones, the argument
-that also puts the credential gate ahead of the scope gate. Both spines
-implement the same order, pinned in-process and by a cross-backend conformance
-row (module detail: `src/lib/http/CLAUDE.md`
-§Validation pipeline). A mutation's handler is followed, inside its
-transaction, by the pre-commit reconfirm below.
+only. REST routes have no such limit, validate params and the query string
+first, and run their credential-type and token-scope 403s ahead of the
+authorization phase. A caller the authority gates refuse never learns the input
+schema from a parse error, which would describe how to call the method: coarse
+authority facts before fine ones, the argument that also puts the credential
+gate ahead of the scope gate. Both spines implement the same order,
+pinned in-process and by a cross-backend conformance row (module detail:
+`src/lib/http/CLAUDE.md` §Validation pipeline). A mutation's handler is
+followed, inside its transaction, by the pre-commit reconfirm below.
 
 **A mutation commits only on the authority it was admitted on.** The
 authorization phase reads the acting actor's role grants — the request's role
@@ -2770,8 +2771,8 @@ Client IP is resolved from `X-Forwarded-For` before auth and rate limiting:
   joins them the same way, and a non-ASCII byte makes one malformed entry
   rather than dropping the header)
 - Untrusted connection with an XFF header → header is ignored (spoofed XFF)
-- `normalize_ip` strips IPv4-mapped IPv6 (`::ffff:`) and lowercases for consistent
-  key comparisons
+- `normalize_ip` writes every spelling of an address one way (RFC 5952 for
+  IPv6, plain IPv4 for an IPv4-mapped one) for consistent key comparisons
 - CIDR prefixes validated at parse time (NaN, negative, over-range rejected),
   and a `/0` entry (`0.0.0.0/0`, `::/0`) is refused naming the entry: it would
   trust every client as a proxy, letting any caller's `X-Forwarded-For` pick
@@ -3122,4 +3123,4 @@ protection independent of the application.
 Unique constraint violations in signup use PostgreSQL error code `23505`
 (`unique_violation`) rather than string matching on error messages. This is
 robust across PostgreSQL versions and locales. The same pattern is used in
-`db_routes.ts` for foreign key violations (`23503`).
+`db_routes.ts` for foreign key violations (`23503` and `23001`).

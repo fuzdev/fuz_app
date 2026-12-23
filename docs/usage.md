@@ -204,7 +204,7 @@ const runtime = create_node_runtime();
 
 // 1. Load env, validate (caller handles errors)
 const env = load_env(app_env_schema, runtime.env_get);
-const env_config = validate_server_env(env);
+const env_config = validate_server_env(env, runtime.env_get('HOME'));
 if (!env_config.ok) {
 	/* log env_config.field + env_config.errors, exit */
 }
@@ -1704,14 +1704,14 @@ The database helpers connect where the app connects: to the server
 (`template1` when the database is `postgres` itself), so host, port, role,
 and query parameters come from the URL, and `--no-password` keeps it from
 prompting. `postgres://localhost/app` reaches `localhost` over TCP; write
-`postgres:///app` to leave the host to libpq (`PGHOST`, else the default Unix
-socket). A URL's password reaches the program as `PGPASSWORD` in its
-environment — the factory's `env`, which wins over a host `PGPASSWORD`
-forwarded to it. A URL with no password leaves the program to libpq's
-other sources: a `PGPASSWORD` passed through, or `~/.pgpass` (gro's spawn
-passes `HOME`). `find_postgres_programs` forwards the libpq variables (`PG*`)
-a shell would have given it; anything else the program needs is the root's to
-pass. A failure is reported as it happened, never retried another way.
+`postgres:///app` to leave the host to libpq, whose default is a Unix socket. A
+URL's password reaches the program as `PGPASSWORD` in its environment — the
+factory's `env`, which wins over a host `PGPASSWORD` forwarded to it. A URL with
+no password leaves the program to libpq's other sources: a `PGPASSWORD` passed
+through, or `~/.pgpass` (gro's spawn passes `HOME`). `find_postgres_programs`
+forwards the libpq variables (`PG*`) a shell would have given it; anything else
+the program needs is the root's to pass. A failure is reported as it happened,
+never retried another way.
 
 A URL that isn't Postgres runs neither program: `file://` (PGlite) resets by
 running the `remove_pglite_data_dir` the root writes over gro's guarded

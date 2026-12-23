@@ -100,7 +100,7 @@ dereference `.method`; no `*_METHOD` constants). See
 ## Kind → binding matrix
 
 - `request_response` — RPC `RouteSpec` via `create_rpc_endpoint`; WS dispatch yes; no SSE.
-- `remote_notification` — no RPC routes; WS server push; SSE `EventSpec` via `create_action_event_spec`.
+- `remote_notification` — no RPC routes; WS server push, or the client's `cancel`; SSE `EventSpec` via `create_action_event_spec`.
 - `local_call` — none (no RPC, no WS, no SSE).
 
 `create_action_event_spec` (`actions/action_bridge.ts`) throws on any
@@ -198,7 +198,8 @@ is refused here too), the GET vs POST split, method lookup
 built by `serialize_action_result`. GET's query-reading rules (first
 occurrence wins, an undecodable query is `invalid_request` with
 `RPC_GET_UNDECODABLE_QUERY_REASON`) are the cross-impl contract, on
-`query_first` and `read_query_pairs` and pinned by the `query_shape` cross suite.
+`query_first` and `read_query_pairs`, the first pinned by the `query_shape`
+cross suite, the second by `rpc_adversarial`.
 
 - **GET is for reads.** A `side_effects: true` action is refused over GET.
   Every answer of the GET route carries `Cache-Control: no-store`
@@ -706,7 +707,8 @@ one wire, held to it by the `presence_ws` cross suite.
   verdict's `max_present` lowers it only for a new actor. Holds and watches
   run in batches, reserve then admit around the consumer's one read, each
   all or none against its per-connection bound (`hold_limit`,
-  `watch_limit`); an entry refused in flight answers `null`. A repeat hold on
+  `watch_limit`); an entry an eviction, a withdrawal, or a release refused
+  in flight answers `null`. A repeat hold on
   the same connection answers held, its scope kept.
   A batch's refusals are a `PresenceResult`; a caller's bug (a reserved
   publish method, a verdict's bad `max_present`) throws.
@@ -729,12 +731,12 @@ one wire, held to it by the `presence_ws` cross suite.
   publish before the removal's eviction runs and reach the removed. A removal
   awaits `queue_presence_evict(ctx, registry, {fence, targets, reason})` last
   in its transaction, after every database lock it takes: it acquires the
-  named sets' fences (sorted, deduped) and queues, in the same step, the
-  revocation that evicts and then releases them in a `finally` (its discard
-  on a throw releases them unevicted); every publish waits out the fences
-  held when it was called. `fence(set_id)` hands out a bare `PresenceFence`
-  for test seams, not consumers. Always await it, never `void` it: an
-  unawaited call that outlives its request's handler (its queue sealed,
+  named sets' fences (sorted, deduped), then queues, in the step that
+  acquires the last, the revocation that evicts and then releases them in a
+  `finally` (its discard on a throw releases them unevicted); every publish
+  waits out the fences held when it was called. `fence(set_id)` hands out a bare
+  `PresenceFence` for test seams, not consumers. Always await it, never `void`
+  it: an unawaited call that outlives its request's handler (its queue sealed,
   `is_post_commit_effects_sealed`) evicts once it holds its fences, releases
   them, and logs on its context's `log`, never throwing. One fence per set per request (a repeat throws; a
   released fence leaves the record; neither lock is reentrant); publish only
@@ -782,7 +784,7 @@ one wire, held to it by the `presence_ws` cross suite.
   (`rate_limited`, waiting at least its `retry_after`, `internal_error`,
   `service_unavailable`, `timeout`, `queue_overflow`); and marks a set the
   server left out of an answer, or refused any other way, denied until the
-  next connection or the next call of that verb. A watch the server ended
+  connection ends or the next call of that verb. A watch the server ended
   (`presence_watch_ended`) is not taken again until the consumer calls
   `watch`; a hold it ended (`presence_hold_lost`) stays wanted and can be
   held again on the next connection or on the next `hold`. `hears(set_id)`
