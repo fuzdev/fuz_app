@@ -194,6 +194,16 @@ describe('diff_db_states', () => {
 			{ path: 'db.audit_seq_advance', a: 1, b: 2 }
 		]);
 	});
+
+	test('a `__proto__` key in a JSON value differs like any other', () => {
+		const a = normalize_db_state(
+			raw([audit_row({ metadata: JSON.parse('{"__proto__":{"extra":1}}') })])
+		);
+		const b = normalize_db_state(raw([audit_row({ metadata: {} })]));
+		assert.deepEqual(diff_db_states(a, b), [
+			{ path: 'db.audit_log[0].metadata.__proto__.extra', a: 1, b: undefined }
+		]);
+	});
 });
 
 describe('normalize_db_state over the auth tables', () => {

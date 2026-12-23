@@ -49,4 +49,11 @@ describe('cross_rpc_call', () => {
 		);
 		assert.include(error.message, 'status 500');
 	});
+
+	test('a JSON array reply throws too', async () => {
+		const error = await assert_rejects(() =>
+			cross_rpc_call(replying(200, '[]'), '/api/rpc', 'probe', {}, {})
+		);
+		assert.include(error.message, 'status 200');
+	});
 });

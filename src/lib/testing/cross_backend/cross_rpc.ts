@@ -64,7 +64,7 @@ export const cross_rpc_call = async (
 	} catch {
 		body = undefined;
 	}
-	if (body === null || typeof body !== 'object') {
+	if (body === null || typeof body !== 'object' || Array.isArray(body)) {
 		throw new Error(
 			`${method}: expected a JSON-RPC envelope, got status ${res.status} with body: ` +
 				JSON.stringify(text.slice(0, BODY_HEAD_LENGTH))

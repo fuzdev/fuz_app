@@ -104,6 +104,15 @@ describe('find_declared_skip_problems', () => {
 		);
 	});
 
+	test('an undeclared skip named like an inherited member fails', () => {
+		assert.deepEqual(
+			find_declared_skip_problems({ expected_skips: {}, expected_capability_skips: {} }, [
+				{ path: 'constructor', gated_skip: { missing: [] } }
+			]),
+			['undeclared skip: constructor']
+		);
+	});
+
 	test('a declared flag covers every skip lacking it', () => {
 		assert.deepEqual(
 			find_declared_skip_problems(

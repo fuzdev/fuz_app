@@ -2,6 +2,7 @@ import { assert, describe, test } from 'vitest';
 
 import {
 	diff_differential_responses,
+	diff_differential_values,
 	differential_path_covers,
 	normalize_differential_response
 } from '#lib/testing/cross_backend/differential_normalize.ts';
@@ -222,6 +223,27 @@ describe('diff_differential_responses', () => {
 			),
 			[{ path: 'body.error.data', a: {}, b: undefined }]
 		);
+	});
+
+	test('a `__proto__` key one side sent differs like any other', () => {
+		const normalize = (json: string) =>
+			normalize_differential_response(
+				{ status: 200, headers: {}, set_cookies: [], body: JSON.parse(json) },
+				COOKIE
+			);
+		assert.deepEqual(
+			diff_differential_responses(
+				normalize('{"ok":true,"__proto__":{"leaked":1}}'),
+				normalize('{"ok":true}')
+			),
+			[{ path: 'body.__proto__.leaked', a: 1, b: undefined }]
+		);
+	});
+
+	test('a key named like an inherited member reads as missing on the side without it', () => {
+		assert.deepEqual(diff_differential_values('body', { constructor: { name: 'x' } }, {}), [
+			{ path: 'body.constructor.name', a: 'x', b: undefined }
+		]);
 	});
 
 	test('status and a type change both show', () => {

@@ -191,7 +191,7 @@ export const find_declared_skip_problems = (
 		}
 		if (missing.length === 0) {
 			by_path.add(t.path);
-			if (!(t.path in expected_skips)) problems.push(`undeclared skip: ${t.path}`);
+			if (!Object.hasOwn(expected_skips, t.path)) problems.push(`undeclared skip: ${t.path}`);
 			continue;
 		}
 		by_capability.add(t.path);

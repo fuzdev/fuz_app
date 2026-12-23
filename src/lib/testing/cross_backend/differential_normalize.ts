@@ -173,11 +173,15 @@ export const normalize_differential_response = (
 		if (typeof value === 'string') return normalize_string(value);
 		if (Array.isArray(value)) return value.map(normalize_value);
 		if (value !== null && typeof value === 'object') {
-			const out: Record<string, unknown> = {};
-			for (const key of Object.keys(value).sort()) {
-				out[normalize_string(key)] = normalize_value((value as Record<string, unknown>)[key]);
-			}
-			return out;
+			// `fromEntries` keeps a `__proto__` key, which an assignment would drop
+			return Object.fromEntries(
+				Object.keys(value)
+					.sort()
+					.map((key) => [
+						normalize_string(key),
+						normalize_value((value as Record<string, unknown>)[key])
+					])
+			);
 		}
 		return value;
 	};
@@ -213,6 +217,10 @@ export interface DifferentialDiff {
 const is_record = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/** `undefined` for a key the record lacks, one it inherits (`constructor`) included. */
+const read_own = (record: Record<string, unknown>, key: string): unknown =>
+	Object.hasOwn(record, key) ? record[key] : undefined;
+
 const diff_values = (path: string, a: unknown, b: unknown, out: Array<DifferentialDiff>): void => {
 	if (Array.isArray(a) && Array.isArray(b)) {
 		const length = Math.max(a.length, b.length);
@@ -231,7 +239,8 @@ const diff_values = (path: string, a: unknown, b: unknown, out: Array<Differenti
 			}
 		}
 		const keys = [...new Set([...Object.keys(ra), ...Object.keys(rb)])].sort();
-		for (const key of keys) diff_values(`${path}.${key}`, ra[key], rb[key], out);
+		for (const key of keys)
+			diff_values(`${path}.${key}`, read_own(ra, key), read_own(rb, key), out);
 		return;
 	}
 	if (!Object.is(a, b)) out.push({ path, a, b });

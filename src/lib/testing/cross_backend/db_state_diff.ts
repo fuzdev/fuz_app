@@ -365,12 +365,15 @@ export const normalize_db_state = (raw: RawDbState): DbState => {
 		if (typeof value === 'string') return normalize_string(value, assign);
 		if (Array.isArray(value)) return value.map((v) => normalize_json(v, assign, created));
 		if (is_record(value)) {
-			const out: Record<string, unknown> = {};
-			for (const key of Object.keys(value).sort(compare_text)) {
-				const offset = expiry_offset(key, value[key], created);
-				out[normalize_string(key, assign)] = offset ?? normalize_json(value[key], assign, created);
-			}
-			return out;
+			// `fromEntries` keeps a `__proto__` key, which an assignment would drop
+			return Object.fromEntries(
+				Object.keys(value)
+					.sort(compare_text)
+					.map((key) => [
+						normalize_string(key, assign),
+						expiry_offset(key, value[key], created) ?? normalize_json(value[key], assign, created)
+					])
+			);
 		}
 		return value;
 	};
