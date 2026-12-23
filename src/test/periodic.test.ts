@@ -11,8 +11,8 @@
  *   bursting.
  * - A failed pass — rejected or thrown — is logged with the task's name and
  *   its error, and the loop continues.
- * - `stop` ends the schedule, waits for a pass in progress, starts no pass
- *   that was already due, and never rejects — not for a failed pass, and not
+ * - `stop` ends the schedule, waits for a pass in progress, one that calls it
+ *   included, starts no pass that was already due, and never rejects — not for a failed pass, and not
  *   when the logger itself throws, which raises no unhandled rejection either.
  * - An interval that is not a positive finite timer delay is refused at the
  *   call site, before any pass.
@@ -226,6 +226,31 @@ describe('start_periodic', () => {
 		await vi.advanceTimersByTimeAsync(INTERVAL_MS * 10);
 		assert.deepEqual(h.starts, [0], 'the due pass never started');
 		assert.strictEqual(vi.getTimerCount(), 0);
+	});
+
+	test('stop called as a pass begins waits for that pass', async () => {
+		const h = create_harness();
+		const release = Promise.withResolvers<void>();
+		let stopped = false;
+		let stopping: Promise<void> | undefined;
+		h.on_pass((index) => {
+			if (index === 0) return;
+			stopping = task.stop().then(() => {
+				stopped = true;
+			});
+			return release.promise;
+		});
+		const task = h.start();
+		await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+		assert.deepEqual(h.starts, [0, INTERVAL_MS]);
+		await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+		assert.strictEqual(stopped, false, 'stop is still waiting on the pass that called it');
+
+		release.resolve();
+		await stopping;
+		assert.strictEqual(stopped, true);
+		assert.strictEqual(vi.getTimerCount(), 0, 'no timer is left pending');
+		assert.deepEqual(h.starts, [0, INTERVAL_MS], 'no pass after stop');
 	});
 
 	test('stop resolves when the pass in progress fails', async () => {

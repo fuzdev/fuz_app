@@ -256,7 +256,11 @@ export interface RateLimitResult {
 	allowed: boolean;
 	/** Remaining attempts before blocking, counting attempts still in flight. */
 	remaining: number;
-	/** Seconds until the oldest active attempt expires (0 if allowed). */
+	/**
+	 * Seconds to wait before retrying, 0 if allowed: until the oldest recorded attempt
+	 * expires, `IN_FLIGHT_RETRY_AFTER_SECONDS` when the key is at its cap only because of
+	 * attempts in flight, or the whole window (at least 1) when `max_attempts` is 0.
+	 */
 	retry_after: number;
 }
 
@@ -289,7 +293,7 @@ export type RateLimitReserveResult =
 
 /** Options for `RateLimiter.reserve`. */
 export interface RateLimitReserveOptions {
-	/** How long to wait for a slot. Default `RESERVATION_WAIT_MAX_MS`. */
+	/** How long to wait for a slot, in milliseconds. Default `RESERVATION_WAIT_MAX_MS`. */
 	max_wait_ms?: number;
 	/** Stops the wait (a refusal, `retry_after: IN_FLIGHT_RETRY_AFTER_SECONDS`) — pass the request's signal. */
 	signal?: AbortSignal;
@@ -331,8 +335,7 @@ const entry_is_idle = (entry: RateLimitEntry): boolean =>
  *
  * Stores an array of timestamps per key, plus a count of attempts reserved
  * (`try_reserve`) and not yet settled. On `check`/`record`, timestamps
- * outside the window are pruned. `retry_after` reports seconds until the
- * oldest active timestamp expires.
+ * outside the window are pruned.
  *
  * The backing store is an `LruMap` when `options.max_keys` is a positive
  * number (default `DEFAULT_RATE_LIMITER_MAX_KEYS`) and a plain `Map` when
@@ -511,15 +514,11 @@ export class RateLimiter {
 		// recorded attempts, which refuses it at once.
 		this.#wake(key);
 
-		const timestamps = entry.timestamps;
-		const count = timestamps.length + entry.in_flight;
+		const count = entry.timestamps.length + entry.in_flight;
 		if (count <= max_attempts) {
 			return { allowed: true, remaining: max_attempts - count, retry_after: 0 };
 		}
-
-		const oldest = timestamps[0]!;
-		const retry_after = Math.ceil((oldest + window_ms - now) / 1000);
-		return { allowed: false, remaining: 0, retry_after };
+		return this.check(key, now);
 	}
 
 	/**
@@ -631,7 +630,8 @@ export class RateLimiter {
 			};
 			const waker = (): void => done(true);
 			const on_abort = (): void => done(false);
-			const timer = setTimeout(() => done(false), timeout_ms);
+			// past the largest delay a timer honors, `setTimeout` fires after a millisecond
+			const timer = setTimeout(() => done(false), Math.min(timeout_ms, PERIODIC_INTERVAL_MS_MAX));
 			wakers.add(waker);
 			signal?.addEventListener('abort', on_abort, { once: true });
 		});

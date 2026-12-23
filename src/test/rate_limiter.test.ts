@@ -18,6 +18,7 @@ import {
 	default_login_account_rate_limit,
 	DEFAULT_RATE_LIMITER_MAX_KEYS
 } from '#lib/rate_limiter.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '#lib/periodic.ts';
 import { get_client_ip } from '#lib/http/client_ip.ts';
 
 import {
@@ -841,6 +842,41 @@ describe('try_reserve', () => {
 		held.release();
 		limiter.dispose();
 	});
+
+	test('record past the cap by attempts in flight answers the in-flight retry_after', () => {
+		const limiter = create_test_limiter(); // max 3
+		const held = Array.from({ length: TEST_LIMITER_MAX_ATTEMPTS }, () => reserve(limiter, 'alice'));
+		const refused = { allowed: false, remaining: 0, retry_after: IN_FLIGHT_RETRY_AFTER_SECONDS };
+		assert.deepStrictEqual(limiter.record('alice', 1000), refused);
+		assert.deepStrictEqual(limiter.check('alice', 1000), refused);
+		limiter.record('alice', 1000);
+		// the third recorded attempt reaches the cap by itself: the oldest's expiry
+		assert.strictEqual(limiter.record('alice', 1000).retry_after, TEST_LIMITER_WINDOW_MS / 1000);
+		for (const reservation of held) reservation.release();
+		limiter.dispose();
+	});
+
+	test('record past the cap with a zero window answers as check does', () => {
+		const limiter = new RateLimiter({ max_attempts: 1, window_ms: 0, cleanup_interval_ms: 0 });
+		const held = reserve(limiter, 'alice');
+		const refused = { allowed: false, remaining: 0, retry_after: IN_FLIGHT_RETRY_AFTER_SECONDS };
+		assert.deepStrictEqual(limiter.record('alice', 1000), refused);
+		assert.deepStrictEqual(limiter.check('alice', 1000), refused);
+		held.release();
+		limiter.dispose();
+	});
+
+	test('record at a zero cap answers the whole window each time', () => {
+		const limiter = new RateLimiter({
+			max_attempts: 0,
+			window_ms: TEST_LIMITER_WINDOW_MS,
+			cleanup_interval_ms: 0
+		});
+		const refused = { allowed: false, remaining: 0, retry_after: TEST_LIMITER_WINDOW_MS / 1000 };
+		assert.deepStrictEqual(limiter.record('alice', 1000), refused);
+		assert.deepStrictEqual(limiter.record('alice', 1000 + TEST_LIMITER_WINDOW_MS / 2), refused);
+		limiter.dispose();
+	});
 });
 
 describe('reserve (waiting for an in-flight slot)', () => {
@@ -964,6 +1000,21 @@ describe('reserve (waiting for an in-flight slot)', () => {
 		assert.strictEqual(limiter.waiter_keys, 0, "the timed-out waiter took the key's slot with it");
 		for (const reservation of held) reservation.release();
 		assert.strictEqual(limiter.size, 0, 'nothing is left on the key');
+		limiter.dispose();
+	});
+
+	test.each([
+		['past the longest timer delay', PERIODIC_INTERVAL_MS_MAX + 1],
+		['of Infinity', Infinity]
+	])('a max_wait_ms %s waits', async (_label, max_wait_ms) => {
+		const limiter = create_test_limiter();
+		const held = hold(limiter, 'k', TEST_LIMITER_MAX_ATTEMPTS);
+		const waiting = limiter.reserve('k', { max_wait_ms });
+		assert.strictEqual(await settled_within(waiting, 20), 'pending', 'it waits');
+		for (const reservation of held) reservation.release();
+		const admitted = await waiting;
+		assert.ok(admitted.ok);
+		admitted.reservation.release();
 		limiter.dispose();
 	});
 

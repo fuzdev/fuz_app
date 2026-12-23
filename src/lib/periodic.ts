@@ -1,12 +1,6 @@
 /**
- * Periodic background task primitive.
- *
- * The loop every long-running process reaches for when it owns upkeep — an
- * expiry sweep, a cleanup pass: one pass at startup, then one per interval,
- * until stopped. `start_periodic` is that loop in one place, so a sweep is
- * its pass plus one call, and every sweep keeps the same rules for a slow
- * pass, a failed pass, and shutdown. `start_auth_cleanup` (`auth/cleanup.ts`)
- * is built on it; a consumer's own sweeps use it the same way:
+ * The loop for a long-running process's upkeep, such as an expiry sweep: one
+ * pass at startup, then one per interval, until stopped.
  *
  * ```ts
  * const temp_sweep = start_periodic('temp sweep', 60 * 60 * 1000, () => sweep_temps(root), log);
@@ -14,10 +8,6 @@
  * // on shutdown, before what the pass uses is torn down
  * await temp_sweep.stop();
  * ```
- *
- * Twin of the Rust spine's `fuz_sys::periodic::spawn_periodic`. The schedule
- * is the same; shutdown differs, because a promise cannot be dropped — see
- * `start_periodic`.
  *
  * @module
  */
@@ -32,14 +22,16 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
  */
 export const PERIODIC_INTERVAL_MS_MAX = 2 ** 31 - 1;
 
-/** A running periodic task — the result of `start_periodic`. */
 export interface PeriodicTask {
 	/**
 	 * End the schedule. No pass starts once this is called, and the returned
-	 * promise resolves when the pass in progress, if any, has finished — it
+	 * promise resolves when the pass in progress, if any, has finished. It
 	 * never rejects. Await it before tearing down what the pass uses (the
-	 * database, say). The wait has no bound of its own; a shutdown with a
+	 * database, say). The wait has no bound of its own, so a shutdown with a
 	 * deadline races it. Safe to call more than once.
+	 *
+	 * Never await it inside the pass: the two wait on each other forever, and so
+	 * does every other `stop` call.
 	 */
 	stop: () => Promise<void>;
 }
@@ -54,31 +46,19 @@ export interface PeriodicTask {
  *   the slow one ends, the one after a full `interval_ms` later — no burst of
  *   catch-up passes.
  * - **A failed pass is logged, never fatal.** A pass that throws or rejects
- *   is logged at `warn` with `name` and the error object itself — so the log
- *   carries its stack and its `cause` — and the loop goes on to the next
- *   interval, so an outage is retried rather than ending the upkeep for the
- *   life of the process.
- * - **`stop` finishes the pass in progress.** It ends the schedule at once and
- *   resolves when a pass in progress has finished; nothing is dropped
- *   mid-flight.
+ *   is logged at `warn` with `name` and the error, and the loop goes on to the
+ *   next interval.
  *
  * The timer is unref'd where the runtime hands back a timer object (Node,
  * Bun), so a task nobody stopped does not hold the process open.
  *
- * `pass` is called once per pass and returns that pass's promise. `name`
- * labels the task in the failure log.
+ * Twin of the Rust spine's `fuz_sys::periodic::spawn_periodic`, with the same
+ * schedule. Shutdown differs, because a promise can't be dropped: the Rust task
+ * drops a pass in progress when its token is cancelled.
  *
- * Twin of the Rust `spawn_periodic`. The schedule is that loop's
- * `MissedTickBehavior::Delay`. Shutdown differs: the Rust task drops a pass
- * in progress when its token is cancelled, so joining it is prompt and a pass
- * must be safe to drop; here the pass runs to its end and `stop` waits for it.
- *
- * @param name - labels the task in the failure log
  * @param interval_ms - milliseconds between the start of one pass and the start of the next
- * @param pass - one pass; called once per pass, its resolved value is ignored
- * @param log - where a failed pass is logged
- * @returns the task's `stop`
- * @throws Error if `interval_ms` is not a positive finite number or exceeds `PERIODIC_INTERVAL_MS_MAX` — at the call site, before any pass starts
+ * @param pass - one pass; its resolved value is ignored
+ * @throws Error if `interval_ms` is not a positive finite number or exceeds `PERIODIC_INTERVAL_MS_MAX`, before any pass starts
  */
 export const start_periodic = (
 	name: string,
@@ -123,13 +103,17 @@ export const start_periodic = (
 		if (typeof timer === 'object' && 'unref' in timer) {
 			timer.unref();
 		}
-		in_progress = run_pass()
+		// set before the pass runs, so a `stop` from its synchronous part waits for it
+		const { promise, resolve } = Promise.withResolvers<void>();
+		in_progress = promise;
+		void run_pass()
 			// `run_pass` rejects only if the logger itself throws; swallowed so
-			// `stop` never rejects and nothing surfaces as an unhandled rejection
+			// nothing surfaces as an unhandled rejection
 			.catch(() => {})
 			.finally(() => {
 				in_progress = null;
 				finished = true;
+				resolve();
 				if (due && !stopped) start_pass();
 			});
 	};
