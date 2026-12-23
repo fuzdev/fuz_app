@@ -28,6 +28,7 @@ import type {
 } from '../http/jsonrpc.ts';
 import { is_jsonrpc_error_response } from '../http/jsonrpc_helpers.ts';
 import { parse_inbound_jsonrpc_error } from '../http/jsonrpc_errors.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 
 /**
  * Default deadline (ms) for a server→client peer request before it resolves
@@ -68,9 +69,10 @@ export type PeerRequestOutcome =
 export interface PeerRequestOptions {
 	/**
 	 * Deadline (ms) before the request resolves `timeout`. Defaults to the
-	 * registry's `default_timeout_ms` (`DEFAULT_PEER_REQUEST_TIMEOUT`). Untrusted
-	 * remote-supplied values should be clamped **shorten-only** (never lengthen
-	 * the server's hold on a pooled connection) — see `actions/peer_ping.ts`.
+	 * registry's `default_timeout_ms` (`DEFAULT_PEER_REQUEST_TIMEOUT`). Capped at
+	 * `PERIODIC_INTERVAL_MS_MAX`. Untrusted remote-supplied values should be
+	 * clamped **shorten-only** (never lengthen the server's hold on a pooled
+	 * connection) — see `actions/peer_ping.ts`.
 	 */
 	timeout_ms?: number;
 }
@@ -151,7 +153,7 @@ export class PendingPeerRequests {
 		if (!existing) this.#pending.set(connection_id, conn_pending);
 
 		const id: JsonrpcRequestId = `s${++this.#next_id}`;
-		const ms = timeout_ms ?? this.#default_timeout_ms;
+		const ms = Math.min(timeout_ms ?? this.#default_timeout_ms, PERIODIC_INTERVAL_MS_MAX);
 		const outcome = new Promise<PeerRequestOutcome>((resolve) => {
 			const timer = setTimeout(
 				() => this.settle(connection_id, id, { ok: false, error: { kind: 'timeout' } }),

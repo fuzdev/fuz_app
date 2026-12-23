@@ -750,7 +750,8 @@ const perform_action_result_to_envelope = (
 	result: PerformActionResult
 ): JsonrpcResponse | JsonrpcErrorResponse =>
 	result.kind === 'ok'
-		? create_jsonrpc_response(id, result.result)
+		? // `undefined` has no JSON form, and would drop the `result` key a success needs
+			create_jsonrpc_response(id, result.result ?? null)
 		: create_jsonrpc_error_response(id, result.error);
 
 /** A `PerformActionResult` serialized for the wire: the JSON body and its HTTP status. */

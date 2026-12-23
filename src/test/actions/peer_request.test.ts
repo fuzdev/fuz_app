@@ -165,6 +165,23 @@ describe('PendingPeerRequests', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	// a `setTimeout` delay past 2 ** 31 - 1 fires after 1 ms
+	test('a timeout_ms past the longest timer delay does not time out at once', async () => {
+		vi.useFakeTimers();
+		try {
+			for (const timeout_ms of [2 ** 31, Infinity]) {
+				const pending = new PendingPeerRequests();
+				const conn = create_uuid();
+				assert.ok(pending.register(conn, timeout_ms));
+				await vi.advanceTimersByTimeAsync(60_000);
+				assert.strictEqual(pending.size(conn), 1, `${timeout_ms} is still pending`);
+				pending.drain(conn);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe('audit_unmatched_peer_response', () => {
