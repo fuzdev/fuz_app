@@ -1,19 +1,11 @@
 import './assert_dev_env.ts';
 
 /**
- * Standard integration test suite for fuz_app auth routes.
+ * The standard integration suite for the fuz_app auth routes and RPC methods, run through
+ * the backend's full middleware stack against a real database.
  *
- * `describe_standard_integration_tests` creates a composable test suite that
- * exercises the full middleware stack (origin, session, bearer_auth, request_context)
- * against a real database. Consumers call it with their route factory and
- * session cookie name — all auth route tests come for free.
- *
- * Tests use `stub_password_deps` (deterministic hashing, no Argon2 overhead).
- * Login handlers call `verify_password(submitted, stored_hash)` which works because
- * both hash and verify use the same stub logic.
- *
- * Rate limiters are disabled by default — tests make many login attempts and would
- * trigger limits otherwise.
+ * It runs in-process or against a spawned backend, as `setup_test` decides.
+ * `default_in_process_suite_options` builds the options for the first.
  *
  * @module
  */
@@ -65,107 +57,65 @@ import { DEFAULT_TEST_PASSWORD } from './test_credentials.ts';
 import { create_test_request_headers, TEST_ORIGIN } from './test_origin.ts';
 import { create_test_raw_api_token } from './entities.ts';
 
-/**
- * Configuration for `describe_standard_integration_tests`.
- */
 export interface StandardIntegrationTestOptions {
-	/**
-	 * Per-test fixture-producing function. The integration suite calls
-	 * this in every `test()` body — auth_integration_truncate_tables
-	 * clears `account`, so each test re-bootstraps the keeper.
-	 */
+	/** Builds a test's fixture, with a fresh keeper on each call. Each test calls it once. */
 	setup_test: SetupTest;
 	/**
-	 * App surface (with route specs + middleware specs) for route iteration
-	 * and error-coverage scoping. The same shape feeds both in-process and
-	 * cross-process tests — the test process always constructs the spec in
-	 * TS (via `create_test_app_surface_spec` or a consumer's equivalent);
-	 * cross-process-ness is a property of the transport + per-test fixture,
-	 * not the schema source. The on-disk `auth_attack_surface.json` is an
-	 * observability artifact for human inspection + gen-time drift gating,
-	 * not the source the test runtime reads from.
+	 * The app's surface, whose route specs the tests find their routes in and whose error
+	 * maps the responses are checked against. Built in TS whatever the backend is written in.
 	 */
 	surface_source: AppSurfaceSpec;
-	/** Backend capability declarations for capability-gated cases. */
+	/** The backend's capability flags. The suite reads `account_status`, whose test skips without it. */
 	capabilities: BackendCapabilities;
-	/**
-	 * The session cookie's name — needed to resolve factory-form `rpc_endpoints`
-	 * against a stub `AppServerContext` at setup time and to read
-	 * `cookie_name` for manual cookie composition in the session cases.
-	 */
 	session_cookie_name: string;
 	/**
-	 * RPC endpoint specs — required. This suite dispatches
-	 * `account_verify`, `account_session_*`, and `account_token_*` via
-	 * `rpc_call_for_spec`. Hard-fails via
-	 * `require_rpc_endpoint_path` on setup so consumer projects see a
-	 * clear setup error instead of confusing test failures.
+	 * RPC endpoint specs, exactly one endpoint, for the account, session and token methods the
+	 * suite calls.
 	 *
-	 * Accepts either an array (eager) or a factory — see `testing/rpc_helpers.ts`
-	 * for the union semantics. The factory must return the same endpoint
-	 * `path` regardless of ctx — invoked once at setup with a stub ctx
-	 * for path lookup; the running backend handles live dispatch.
+	 * Read at setup for the endpoint's path and methods. A factory is called there with stub
+	 * contexts and must give the same path and methods whatever the context
+	 * (`resolve_rpc_endpoints_for_setup`). The backend behind `setup_test` serves the calls.
 	 */
 	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
-	 * Minimum error-coverage ratio to enforce on the scoped REST surface
-	 * (login / logout / password / signup + the shared RPC endpoint).
-	 * Default `DEFAULT_INTEGRATION_ERROR_COVERAGE` (0.2). Set to `0` to
-	 * skip the assertion entirely — useful for consumers with minimal
-	 * route sets whose declared error codes outpace the suite's
-	 * denial-path drivers.
+	 * The least share of the declared error paths the suite must observe on the routes it
+	 * counts (`is_standard_integration_route`), less `MIDDLEWARE_GATE_ERROR_CODES`. `0` skips
+	 * the assertion, for a small route set whose errors the suite mostly can't provoke.
+	 *
+	 * @default DEFAULT_INTEGRATION_ERROR_COVERAGE
 	 */
 	error_coverage_min?: number;
 	/**
-	 * Called once the suite's tests have run, with the declared error paths of
-	 * the counted routes it never observed, before the coverage floor is
-	 * asserted — for a wiring that holds its coverage to an exact set, which
-	 * catches one covered code swapped for another where a ratio can't.
+	 * Called once the tests have run, before the minimum is asserted, with the error paths
+	 * `error_coverage_min` counts that they never observed. Asserting the exact set catches
+	 * one covered code swapped for another, which a share can't.
 	 */
 	check_uncovered_errors?: (uncovered: Array<UncoveredEntry>) => void;
 }
 
 /**
- * Standard integration test suite for fuz_app auth routes.
+ * Register the standard auth integration suite.
  *
- * Exercises login/logout, cookie attributes, session security, session
- * revocation, password change (incl. API token revocation), origin
- * verification, bearer auth (incl. browser context discard on mutations),
- * token revocation, cross-account isolation, expired credential rejection,
- * signup invite edge cases, and response body validation. The middleware
- * gates each counted route's error map declares are
- * `describe_middleware_gate_tests`' (`middleware_gate_probes.ts`), a suite of
- * their own since over a socket they write raw request heads.
+ * It covers login and logout, the cookie's attributes, the login and account status bodies,
+ * session and token revocation, password change, `Origin` and bearer handling, isolation
+ * between accounts, error bodies, and the 415 for an untyped `POST`. The middleware gates
+ * are a suite of their own, `describe_middleware_gate_tests`. Expired credentials aren't
+ * covered.
  *
- * Each test group asserts that required routes exist, failing with a descriptive
- * message if the consumer's route specs are misconfigured.
+ * The app has to have:
  *
- * The two signup-invite-edge-case tests call `invite_create_action_spec`
- * (admin-gated) over the fixture's session. In both modes the fixture's
- * `fixture.account` is the fresh keeper, holding `ROLE_KEEPER` and
- * `ROLE_ADMIN` as a production bootstrap grants them (cross-process via
- * `_testing_reset`'s seeding; in-process via `bootstrap_test_keeper` with
- * `DEFAULT_TEST_KEEPER_ROLES`), so the invite is admitted with no
- * per-role RPC cost or offer/accept round-trip. The tests run against
- * the production `open_signup: false` default — the cross-process
- * per-test secondary mint via `fixture.create_account()` is
- * invite-gated (keeper drives `invite_create` before signup) so the
- * harness doesn't need to flip the setting. Consumers that don't wire
- * signup or `invite_create` silently skip these two tests.
+ * - `POST` login, logout and password routes. A test that needs a missing one fails, naming it.
+ * - a keeper whose password is `DEFAULT_TEST_PASSWORD`, as the fixture producers give it
+ * - for the signup tests, a public signup route, the `invite_create` method, a keeper with
+ *   the admin role, and `open_signup` off. Without the route or the method they skip, with
+ *   the reason.
  *
- * @throws Error at setup time when `options.rpc_endpoints` is empty — the
- *   suite hard-fails via `require_rpc_endpoint_path` rather than running
- *   tests that would crash mid-suite trying to dispatch
- *   `account_verify` / `account_session_*` / `account_token_*`.
+ * @throws Error at collection when `options.rpc_endpoints` doesn't hold exactly one endpoint
  */
 export const describe_standard_integration_tests = (
 	options: StandardIntegrationTestOptions
 ): void => {
 	const route_specs = options.surface_source.route_specs;
-	// Hard-fail early so consumers see a clear setup error instead of a
-	// confusing test failure when `rpc_endpoints` is missing. Factory-form
-	// callers are resolved with a stub ctx purely to extract the endpoint
-	// path; the running backend handles live dispatch.
 	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
 		options.rpc_endpoints,
 		options.session_cookie_name
@@ -175,27 +125,15 @@ export const describe_standard_integration_tests = (
 	describe('standard_integration', () => {
 		const cookie_name = options.session_cookie_name;
 
-		// Error coverage tracking across test groups
 		const error_collector = new ErrorCoverageCollector(options.surface_source.route_error_maps);
 
-		// the auth routes this suite drives — admin-role routes belong to the
-		// admin suite
 		const is_suite_auth_route = (s: RouteSpec): boolean =>
 			is_standard_integration_route(s, rpc_path);
 
 		afterAll(() => {
-			// Scope coverage to auth routes this suite actually exercises:
-			// login / logout / password drivers + signup invite edge cases
-			// (when the consumer wires signup) + the shared RPC endpoint.
-			// Bootstrap (when the consumer wires it via the top-level `bootstrap`
-			// option in `mode: 'live'`) is intentionally excluded — this suite has
-			// no describe block that drives bootstrap; the cross-backend harness
-			// drives the real `POST /bootstrap`. Consumer-specific
-			// routes would dilute the ratio; admin-role routes are scoped to
-			// the admin suite instead.
+			// bootstrap isn't counted, since no test here drives it
 			const auth_routes = route_specs.filter(is_suite_auth_route);
 			const scoped_routes = auth_routes.length > 0 ? auth_routes : route_specs;
-			// the middleware gates' refusals are `describe_middleware_gate_tests`'
 			const filter = { ignore_codes: MIDDLEWARE_GATE_ERROR_CODES };
 			options.check_uncovered_errors?.(error_collector.uncovered(scoped_routes, filter));
 			assert_error_coverage(error_collector, scoped_routes, {
@@ -428,10 +366,7 @@ export const describe_standard_integration_tests = (
 				);
 			});
 
-			// Wire-shape gate: the successful `POST /login` body must strict-parse
-			// against `LoginOutput` (`{ok: true}`). A strict `object` rejects any
-			// extra field, so a backend leaking `username` / `account_id` (the
-			// Rust spine's old shape) fails here on either impl.
+			// strict, so a backend that adds a field such as `username` fails
 			test('successful login body strict-parses against LoginOutput', async () => {
 				const fixture = await options.setup_test();
 				const login_route = find_auth_route(route_specs, '/login', 'POST');
@@ -452,7 +387,6 @@ export const describe_standard_integration_tests = (
 				});
 				assert.strictEqual(res.status, 200);
 				const body = await res.json();
-				// Throws on any extra or missing field — drift on either backend fails.
 				parse_or_throw(LoginOutput, body);
 			});
 		});
@@ -460,24 +394,7 @@ export const describe_standard_integration_tests = (
 		// --- 1b. Account status body (strict schema) ---
 
 		describe('account status response body', () => {
-			// Wire-shape gate: the authenticated `GET /api/account/status` body
-			// must strict-parse against `AccountStatusOutput` — the full shape
-			// `{account: SessionAccountJson, actor: ActorSummaryJson | null,
-			// role_grants: RoleGrantSummaryJson[]}`. A strict `object` rejects any
-			// extra or missing field on `account` / `actor` / each role_grant, so
-			// a backend returning the old narrow shape (Rust's `{account:{id,
-			// username}, role_grants:[{role}]}`) fails here on either impl. The
-			// fixture keeper is single-actor, so `actor` must be non-null and
-			// `role_grants` populated (keeper holds keeper + admin globally).
-			//
-			// `/status` is bundled into `create_account_route_specs` (relative
-			// `/status`, prefixed to `/api/account/status`), so every account
-			// surface serves it — matching the Rust `account_router`. Gated on the
-			// declared `account_status` capability rather than a runtime 404-sniff:
-			// a backend that mounts account routes declares `account_status: true`
-			// and the gate **fails loud** if `/status` is missing (no more silent
-			// skip swallowing the coverage); a backend without it skips explicitly.
-			// `find_auth_route` can't be used: `/status` isn't a `RestAuthRouteSuffix`.
+			// strict, so a missing or extra field at any level fails
 			test_if(
 				requires(options.capabilities, ['account_status']),
 				'authenticated status body strict-parses against AccountStatusOutput',
@@ -488,7 +405,8 @@ export const describe_standard_integration_tests = (
 						login_route,
 						'Expected POST /login route — ensure create_route_specs includes account routes'
 					);
-					// `/status` is the sibling of `/login` under the same account prefix.
+					// `/status` is the sibling of `/login` under the same account prefix, and isn't a
+					// `RestAuthRouteSuffix`
 					const status_path = login_route.path.replace(/\/login$/, '/status');
 
 					const res = await fixture.transport(status_path, {
@@ -503,9 +421,7 @@ export const describe_standard_integration_tests = (
 							`capability but doesn't mount the route.`
 					);
 					const body = await res.json();
-					// Throws on any extra/missing field across account/actor/role_grants.
 					const parsed = parse_or_throw(AccountStatusOutput, body);
-					// Single-actor keeper: actor resolved, role_grants populated.
 					assert.ok(parsed.actor, 'single-actor keeper must resolve a non-null actor');
 					assert.ok(
 						parsed.role_grants.length > 0,
@@ -582,13 +498,6 @@ export const describe_standard_integration_tests = (
 				});
 				assert.strictEqual(res.status, 401);
 			});
-
-			// Expired-session rejection promoted to the cross-backend conformance
-			// table (the `expired_session` principal, `conformance_expiry_cases.ts`) —
-			// it exercises the authoritative server-side DB-row expiry gate over
-			// real auth resolution on every spine, not the cookie-payload gate a
-			// backdated-payload forge hit here. The payload gate stays covered by
-			// `parse_session_from_cookies`'s own unit tests.
 		});
 
 		// --- 4. Session revocation ---
@@ -774,11 +683,8 @@ export const describe_standard_integration_tests = (
 		// --- 5. Origin verification ---
 
 		describe('origin verification', () => {
-			// Disallowed-Origin → 403 and absent-Origin → pass promoted to the
-			// dedicated cross-backend origin parity suite (`cross_backend/origin.ts`,
-			// both legs) — it drives raw transport calls against each spine's real
-			// origin middleware. This positive control stays here as a basic
-			// happy-path check in the consumer integration bundle.
+			// a disallowed `Origin` is `cross_backend/transport_composition.ts`'s to test, an absent
+			// one `cross_backend/origin.ts`'s
 			test('valid origin is accepted', async () => {
 				const fixture = await options.setup_test();
 				const res = await rpc_call_for_spec({
@@ -812,9 +718,6 @@ export const describe_standard_integration_tests = (
 
 			test('invalid bearer token returns 401', async () => {
 				const fixture = await options.setup_test();
-				// `origin: null` — bearer auth requires no browser-context
-				// indicator; the default `Origin: <base_url>` would silently
-				// discard the bearer cross-process.
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.fresh_transport({ origin: null }) },
 					path: rpc_path,
@@ -831,9 +734,7 @@ export const describe_standard_integration_tests = (
 				const fixture = await options.setup_test();
 				const bearer_headers = fixture.create_bearer_headers();
 
-				// Without Origin — works. `origin: null` so the transport
-				// doesn't auto-add the default Origin (which would discard
-				// the bearer as browser-context cross-process).
+				// Without Origin — works
 				const ok_res = await rpc_call_for_spec({
 					app: { request: fixture.fresh_transport({ origin: null }) },
 					path: rpc_path,
@@ -881,11 +782,7 @@ export const describe_standard_integration_tests = (
 				assert.ok(create_res.ok, 'account_token_create should succeed');
 				const { token, id } = create_res.result;
 
-				// Verify token works — fresh transport so the per-test session
-				// cookie in `fixture.transport`'s jar can't give a false pass
-				// when the bearer is the credential under test. `origin: null`
-				// so the transport doesn't auto-add a default Origin (which
-				// would discard the bearer as browser-context cross-process).
+				// Verify token works
 				const use_res = await rpc_call_for_spec({
 					app: { request: fixture.fresh_transport({ origin: null }) },
 					path: rpc_path,
@@ -906,8 +803,7 @@ export const describe_standard_integration_tests = (
 				});
 				assert.ok(revoke_res.ok, 'account_token_revoke should succeed');
 
-				// Token should no longer work — fresh transport same reason as
-				// the `use_res` call above.
+				// Token should no longer work
 				const after_res = await rpc_call_for_spec({
 					app: { request: fixture.fresh_transport({ origin: null }) },
 					path: rpc_path,
@@ -923,18 +819,12 @@ export const describe_standard_integration_tests = (
 		// --- 8. Cross-account isolation ---
 
 		describe('cross-account isolation', () => {
-			// admin routes are optional in the base suite — admin-specific coverage
-			// lives in describe_standard_admin_integration_tests.
+			// admin-specific coverage lives in `describe_standard_admin_integration_tests`,
+			// and RPC denial in `describe_rpc_attack_surface_tests`
 			//
-			// Pick an admin REST route where a clean role-denial 403 is
-			// reachable: account-grain (`actor: 'none'`, so the authorization
-			// phase doesn't first demand an acting actor → `actor_required`)
-			// and input/param/query-free (params and query still validate ahead
-			// of the auth phase — only body validation moved behind the gates,
-			// per the 401 → authz → 403 → 429 → 400 order). Admin surfaces are
-			// RPC-first now; a consumer may expose no such REST route (fuz_app
-			// itself, zzz) — then this REST-era check isn't registered and RPC denial
-			// is covered by `describe_rpc_attack_surface_tests`.
+			// TODO: no route that registers matches, so the test below never runs. A role
+			// gate requires `actor: 'required'` (`assert_route_auth_invariants`), and
+			// `input` is always a schema, `literal(null)` for no body.
 			const admin_route = route_specs.find(
 				(s) =>
 					(s.auth.roles?.includes('admin') ?? false) &&
@@ -1074,8 +964,7 @@ export const describe_standard_integration_tests = (
 					'Should not revoke another account token'
 				);
 
-				// User B's bearer token should still work — cookie-free, or the
-				// keeper's session would answer for it
+				// User B's bearer token should still work
 				const verify_b = await rpc_call_for_spec({
 					app: { request: fixture.fresh_transport({ origin: null }) },
 					path: rpc_path,
@@ -1141,10 +1030,7 @@ export const describe_standard_integration_tests = (
 		// --- 9. Response body validation ---
 
 		describe('response body validation', () => {
-			// `assert_response_matches_spec` validates REST `RouteSpec` outputs.
-			// Session/token CRUD lives on the RPC surface; only /login, /logout,
-			// /password remain as REST routes whose responses we exercise here.
-			// RPC output validation is covered by `describe_rpc_round_trip_tests`.
+			// RPC outputs are checked by `describe_rpc_round_trip_tests`
 
 			test('POST /login 401 response matches declared error schema', async () => {
 				const fixture = await options.setup_test();
@@ -1211,11 +1097,7 @@ export const describe_standard_integration_tests = (
 			});
 		});
 
-		// Rate-limit behavior is covered end-to-end by
-		// `describe_rate_limiting_tests` against the full middleware stack.
-		// A per-suite smoke test isn't reintroduced here because the
-		// `setup_test` single-fixture model can't carry per-test rate-limiter
-		// overrides without each test re-constructing its own `TestApp`.
+		// rate limits are covered by `describe_rate_limiting_tests`
 
 		// --- 10c2. Error coverage: unauthenticated access to auth-required routes ---
 
@@ -1228,10 +1110,6 @@ export const describe_standard_integration_tests = (
 				// logout probe below is the REST one that counts. The dispatcher runs
 				// auth before params validation, so any well-formed param body works
 				// — we just need each call to be type-correct wrt its spec.
-				//
-				// Fresh transport so the per-test session cookie in
-				// `fixture.transport`'s jar doesn't leak into these unauthed
-				// probes and convert their expected 401s into 200s.
 				const unauthed = fixture.fresh_transport();
 				const session_list = await rpc_call_for_spec({
 					app: { request: unauthed },
@@ -1309,25 +1187,12 @@ export const describe_standard_integration_tests = (
 				});
 				assert.strictEqual(res.status, 401);
 				assert.ok(!res.ok);
-				// Check every field on the JSON-RPC `error` object — `data` carries the
-				// handler-authored shape, but `message` and any sibling fields should
-				// equally be free of stack traces, file paths, or other internals.
 				assert_no_error_info_leakage(
 					res.error,
 					`RPC ${account_verify_action_spec.method} 401 error envelope`
 				);
 			});
 		});
-
-		// --- 11. Expired credential rejection ---
-
-		// Expired-credential rejection (read + mutation paths) promoted to the
-		// cross-backend conformance table (`conformance_expiry_cases.ts`, the
-		// `expired_session` principal) — it asserts the authoritative
-		// server-side DB-row expiry gate over real auth resolution on every
-		// spine. The two near-identical in-process skips this replaced (both an
-		// `account_verify` read) collapse into the single read row there; the
-		// `/logout` mutation path is the second row.
 
 		// --- 12. Bearer token browser context on mutation routes ---
 
@@ -1477,10 +1342,6 @@ export const describe_standard_integration_tests = (
 			});
 		});
 
-		// Signup is optional, and `invite_create` lives on the RPC surface, so
-		// consumers that don't wire signup or the admin RPC actions can't
-		// exercise invites — sections 14 and 15 report a skip with the reason
-		// rather than pass without asserting.
 		const signup_route = route_specs.find(
 			(s) => s.method === 'POST' && s.path.endsWith('/signup') && is_public_auth(s.auth)
 		);
@@ -1499,18 +1360,6 @@ export const describe_standard_integration_tests = (
 					return;
 				}
 				const fixture = await options.setup_test();
-
-				// Drive the admin-gated `invite_create` over the fixture's
-				// session. In both modes the fixture is the fresh keeper,
-				// holding `[ROLE_KEEPER, ROLE_ADMIN, ...extra_keeper_roles]`
-				// from the bootstrap-equivalent seed step, so
-				// `fixture.create_session_headers()` resolves to a session with
-				// the admin role.
-
-				// `open_signup` stays at production default (`false`) across both
-				// in-process (per-test bootstrap default) and cross-process (the
-				// invite-gated `mint_account` flow doesn't need it flipped), so
-				// the assertion fires without any mid-test setting toggle.
 
 				// Create invite for alice@example.com via RPC
 				const invite_res = await rpc_call_for_spec({
@@ -1558,17 +1407,8 @@ export const describe_standard_integration_tests = (
 				}
 				const fixture = await options.setup_test();
 
-				// Drive admin-gated calls over the fixture's session — see the
-				// previous test's comment for the in-process / cross-process
-				// admin-resolution paths. This test creates a separate
-				// `existing_user` for the username-conflict assertion, so
-				// reusing the fixture's admin session for the invite-creating
-				// path has no cross-account-isolation impact on the test's intent.
 				const admin_headers = fixture.create_session_headers();
 
-				// Mint the conflict-test sibling account for the username-conflict
-				// assertion below. Both transports preserve hardcoded usernames
-				// now that fresh-keeper-per-test wipes the DB between tests.
 				const existing_user = await fixture.create_account({ username: 'existing_user' });
 
 				// Create an invite for a specific test email via RPC

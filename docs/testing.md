@@ -465,7 +465,8 @@ checks. A pattern is a substring or a `RegExp`. The test-mode banners
 are allowed everywhere; pass your own designed banners as
 `install_logged_error_gate({allow: [{pattern, reason}]})`. Warnings are not
 gated. An error logged outside any test (a `beforeAll`) or in a concurrent
-test fails the file, unless the file allowed it at collection. No buffer can
+test fails the file, unless `allow` covers it or an `allow_logged_error` made
+outside a test does. No buffer can
 attribute a concurrent test's errors, so `expect_logged_error` and
 `allow_logged_error` both throw in a concurrent test: allow its errors on its
 `describe`, at collection. A test that replaces `console.error` with a spy
@@ -626,7 +627,7 @@ describe_rate_limiting_tests({
 	...default_in_process_suite_options({
 		session_cookie_name: my_session_cookie_name,
 		create_route_specs: create_my_route_specs,
-		rpc_endpoints: build_rpc_endpoint_specs // optional — both groups drive REST auth routes
+		rpc_endpoints: build_rpc_endpoint_specs // optional — every group drives the REST login route
 	}),
 	db_factories // optional — defaults to the default factory alone (pglet-wasm)
 });
@@ -906,13 +907,10 @@ const collector = new ErrorCoverageCollector(surface_spec.route_error_maps);
 await collector.assert_and_record(route_specs, 'POST', '/api/account/login', response);
 
 // `record` is the lower-level primitive — its required 5th arg is the body's
-// `error` code:
+// `error` code, or `null` for a response carrying none, which covers every
+// code declared at the status:
 const body = await response.json();
 collector.record(route_specs, 'POST', '/api/account/login', 401, body.error);
-
-// `null`, for a response carrying no code, covers every code declared at the
-// status. RPC 401s hit the shared endpoint path:
-collector.record(route_specs, 'POST', '/api/rpc', 401, null);
 
 // After tests, check coverage:
 assert_error_coverage(collector, route_specs, {
@@ -928,13 +926,11 @@ lists the paths not hit, as `{method, path, status, code}`.
 
 ### Standard Suite Error Coverage
 
-`describe_standard_integration_tests` and
-`describe_standard_admin_integration_tests` track coverage themselves and
-assert a minimum in `afterAll`. The default is
-`DEFAULT_INTEGRATION_ERROR_COVERAGE` (0.2), conservative because many
-declared errors (middleware 400s and 401s) sit on routes the standard suites
-don't target. Raise it on the integration suite with `error_coverage_min` as
-your suites mature, or with `min_coverage` on your own
+`describe_standard_integration_tests` tracks coverage itself and asserts a
+minimum in `afterAll`. The default is
+`DEFAULT_INTEGRATION_ERROR_COVERAGE` (0.2), conservative because the
+suite can't provoke every error its routes declare. Raise it with
+`error_coverage_min` as your suites mature, or with `min_coverage` on your own
 `assert_error_coverage` call.
 
 Middleware errors count per route: the origin check's 403, the body limit's
@@ -942,7 +938,8 @@ Middleware errors count per route: the origin check's 403, the body limit's
 to. The integration suite leaves those out of its count
 (`MIDDLEWARE_GATE_ERROR_CODES`): a suite of their own,
 `describe_middleware_gate_tests` (`testing/middleware_gate_probes.ts`),
-probes each gate a counted route's error map declares. Call it beside the
+probes each gate a counted route's error map declares, all but the unreadable
+length over a socket. Call it beside the
 integration suite with the same options — it reads `base_url` (the backend's
 socket, `null` in-process, which `default_in_process_suite_options` gives) and
 the backend's body caps when they aren't the spine default

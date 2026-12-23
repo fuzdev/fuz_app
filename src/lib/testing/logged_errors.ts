@@ -1,17 +1,15 @@
 import './assert_dev_env.ts';
 
 /**
- * The per-test logged-error gate: every error a test logs — a
- * `Logger.prototype.error` call or a `console.error` — fails the test once it
- * ends, unless the test declared it. A test that provokes an error on purpose
- * says so with `expect_logged_error(pattern)`, which also asserts the error
- * appeared, so the noise becomes coverage; an error that is a side effect of
- * what a test or describe sets up, and not what it checks, is
- * `allow_logged_error(pattern, reason)`. The designed test-mode banners
- * (`LOGGED_ERROR_BANNERS`) are allowed everywhere.
+ * A gate that fails a test on an error it logs without declaring it, through
+ * `Logger.error` or `console.error`. Warnings are not gated.
  *
- * Wire it as a vitest `setupFiles` entry whose top level calls
- * `install_logged_error_gate()`:
+ * A test declares an error it provokes with `expect_logged_error`, which also asserts
+ * that it was logged. One that is a side effect of what a test or `describe` sets up is
+ * allowed with `allow_logged_error`. The designed test-mode banners
+ * (`LOGGED_ERROR_BANNERS`) and the install's `allow` are allowed everywhere.
+ *
+ * Wire it as a vitest `setupFiles` entry:
  *
  * ```ts
  * // src/test/logged_error_gate.ts
@@ -20,24 +18,22 @@ import './assert_dev_env.ts';
  * install_logged_error_gate();
  * ```
  *
- * A call counts whatever the logger's level: a `Logger` at `'off'` prints
- * nothing and is still a logged error, so a test's silent logger hides nothing
- * from the gate. A test that replaces `console.error` with a spy has claimed
- * the calls it swallows; a `Logger` call still reaches the gate first.
+ * A `Logger` call counts at any level, `'off'` included. A test that replaces
+ * `console.error` with a spy has claimed the calls the spy swallows, but a `Logger`
+ * call still reaches the gate.
  *
- * Errors only — warnings are not gated. An error logged outside any test (a
- * `beforeAll` or `afterAll`, the file's top level) fails the file in its last
- * `afterAll`, allowed by any `allow_logged_error` the file declared at
- * collection. The check runs in the last of the test's `onTestFinished` hooks,
- * after its `afterEach` hooks and after a `create_test_app` app's close, so
- * what a shutdown logs counts. A test that already failed is left as it
- * failed. An error a test's work logs after the test has finished — a
- * background timer, an effect nothing awaited — lands on the next test or the
- * file. A concurrent test runs beside its siblings, so no buffer can say whose
- * error a log is: what it logs goes to the file's, checked in its last
- * `afterAll` against the file's allowances, and both `expect_logged_error` and
- * `allow_logged_error` throw in one — allow its errors on its `describe`, at
- * collection.
+ * Which test or file an error counts against:
+ *
+ * - **The test**, until its last `onTestFinished` hook. That is after its `afterEach`
+ *   hooks and the close of an app `create_test_app` built in it. A test that already
+ *   failed isn't checked.
+ * - **The file**, for an error logged outside any test (a `beforeAll` or `afterAll`, the
+ *   top level) or in a concurrent test, since no buffer can tell a concurrent test's
+ *   errors from its siblings'. The file fails in its last `afterAll`, unless the error
+ *   is allowed everywhere, or by an `allow_logged_error` made outside a test, in any
+ *   `describe`.
+ * - **Whatever runs next**, the next test or the file, for an error logged by work a
+ *   finished test left running.
  *
  * @module
  */
@@ -52,7 +48,12 @@ import {
 	SIGNUP_FAIL_FLOOR_DISABLED_BANNER
 } from '../auth/fail_floor.ts';
 
-/** What a logged error is matched against: a substring, or a `RegExp` searched for. */
+/**
+ * What a logged error's text is matched against: a substring, or a `RegExp` searched for.
+ *
+ * The text is the logged arguments joined by spaces, after `[label] ` for a labeled
+ * `Logger`. An `Error` reads as `name: message` with its cause, without the stack.
+ */
 export type LoggedErrorPattern = string | RegExp;
 
 /** A logged error the gate lets pass, and why. */
@@ -63,10 +64,8 @@ export interface LoggedErrorAllowance {
 }
 
 /**
- * The designed test-mode banners, allowed in every test: each is printed with
- * `console.error`, once per module instance, when a test-only mode is on, so a
- * production log that shows one is the alarm. In a test run they are the
- * mode working.
+ * The designed test-mode banners, allowed everywhere. Each is printed with
+ * `console.error`, once per module instance, when a test-only mode is on.
  */
 export const LOGGED_ERROR_BANNERS: ReadonlyArray<LoggedErrorAllowance> = [
 	{
@@ -83,11 +82,10 @@ export const LOGGED_ERROR_BANNERS: ReadonlyArray<LoggedErrorAllowance> = [
 	}
 ];
 
-/** Options for `install_logged_error_gate`. */
 export interface InstallLoggedErrorGateOptions {
 	/**
-	 * Errors allowed in every test of every file, beside `LOGGED_ERROR_BANNERS`
-	 * — a consumer's own designed banners. Each needs its reason.
+	 * Errors allowed everywhere, beside `LOGGED_ERROR_BANNERS`: a consumer's own designed
+	 * banners.
 	 */
 	readonly allow?: ReadonlyArray<LoggedErrorAllowance>;
 }
@@ -98,7 +96,10 @@ interface LoggedError {
 	readonly text: string;
 }
 
-/** An allowance declared at collection, scoped to its describe (`null` for the file). */
+/**
+ * An allowance made outside a test, scoped to its `describe`. `null` is the whole file, as
+ * for one made in a `beforeAll`.
+ */
 interface ScopedAllowance extends LoggedErrorAllowance {
 	readonly suite: RunnerTask | null;
 }
@@ -122,10 +123,9 @@ interface TestGateState {
 }
 
 /**
- * The process-wide gate state. Held on `globalThis`, not in module scope: the
- * wrappers on `console.error` and `Logger.prototype` outlive a test file, and
- * under vitest's `isolate` each file evaluates this module anew, so the
- * wrappers reach the current file's state through this one object.
+ * The gate state the wrappers on `console.error` and `Logger.prototype` write to. Held
+ * on `globalThis`, not in module scope, so a second evaluation of this module (after
+ * `vi.resetModules`) shares it with the wrappers already installed.
  */
 interface GateState {
 	file: FileGateState | null;
@@ -135,7 +135,7 @@ interface GateState {
 }
 
 const GATE_STATE_KEY = Symbol.for('@fuzdev/fuz_app/testing/logged_errors');
-/** Marks a function as the gate's wrapper, so it is installed once per object. */
+/** Marks a function as the gate's wrapper, so it isn't wrapped again. */
 const WRAPPED_KEY = Symbol.for('@fuzdev/fuz_app/testing/logged_errors/wrapped');
 
 /** How much of an error's text a failure message shows. */
@@ -187,7 +187,7 @@ const wrap_error_method = (
 	target.error = wrapped;
 };
 
-/** The gate state, creating it and wrapping `Logger.prototype.error` and `console.error` once. */
+/** The gate state, created on first use, with `Logger.prototype.error` and `console.error` wrapped. */
 const get_gate_state = (): GateState => {
 	const globals = globalThis as unknown as Record<symbol, GateState | undefined>;
 	let state = globals[GATE_STATE_KEY];
@@ -195,7 +195,7 @@ const get_gate_state = (): GateState => {
 		state = { file: null, test: null, in_logger: false };
 		globals[GATE_STATE_KEY] = state;
 	}
-	// each its own check: under `isolate` a file may load a fresh `Logger`
+	// each its own check: a second evaluation of this module may bring a fresh `Logger`
 	wrap_error_method(Logger.prototype, state, 'logger', (self, args) => {
 		const label = (self as Logger).label;
 		const text = format_logged_args(args);
@@ -271,16 +271,13 @@ const check_test = (file: FileGateState, test: TestGateState): void => {
 };
 
 /**
- * Install the gate for the current test file — call at the top level of a
- * vitest `setupFiles` module, which vitest runs ahead of each test file. Wraps
- * `Logger.prototype.error` and `console.error` once per process (each wrapper
- * calls the original), resets the file's state, and registers the file's
- * hooks: a `beforeEach` that starts the test's buffer and checks it in an
- * `onTestFinished` hook, and an `afterAll` that checks what was logged outside
- * any test.
+ * Install the gate for the current test file. Call it at the top level of a vitest
+ * `setupFiles` module, which vitest runs ahead of each test file.
  *
- * @param options - errors allowed in every test beside `LOGGED_ERROR_BANNERS`
- * @throws Error on an allowance without its reason
+ * Wraps `Logger.prototype.error` and `console.error`, which still call the originals
+ * and stay wrapped, and registers a `beforeEach` and an `afterAll` for the file.
+ *
+ * @throws Error on an allowance with a blank reason or an empty string pattern
  */
 export const install_logged_error_gate = (options: InstallLoggedErrorGateOptions = {}): void => {
 	const global = [...LOGGED_ERROR_BANNERS, ...(options.allow ?? [])];
@@ -290,8 +287,7 @@ export const install_logged_error_gate = (options: InstallLoggedErrorGateOptions
 	state.file = file;
 	state.test = null;
 	beforeEach((ctx) => {
-		// a concurrent test runs beside its siblings, so no buffer can tell whose
-		// error a log is: what it logs goes to the file's, checked in `afterAll`
+		// a concurrent test's errors go to the file's, checked in `afterAll`
 		if (ctx.task.concurrent) {
 			state.test = null;
 			return;
@@ -323,12 +319,11 @@ export const install_logged_error_gate = (options: InstallLoggedErrorGateOptions
 };
 
 /**
- * Declare that the running test logs an error matching `pattern`, and fail
- * the test when it ends unless one was logged: the error the test provokes is
- * asserted, not just tolerated. Every error the pattern matches is allowed.
+ * Declare that the running test logs an error matching `pattern`. The test fails when
+ * it ends if none was logged. Every error the pattern matches is allowed.
  *
- * @param pattern - a substring of the error's text, or a `RegExp` searched for
- * @throws Error outside a test, in a concurrent test, or when no setup file installed the gate
+ * @throws Error outside a test, in a concurrent test, on an empty string pattern, or
+ *   when no setup file installed the gate
  */
 export const expect_logged_error = (pattern: LoggedErrorPattern): void => {
 	const state = read_gate_state();
@@ -351,17 +346,19 @@ export const expect_logged_error = (pattern: LoggedErrorPattern): void => {
 };
 
 /**
- * Allow logged errors matching `pattern`, with the reason they are expected:
- * inside a test, for that test; at collection, for every test of the
- * enclosing `describe` (the whole file at its top level) and for what the
- * file logs outside its tests or in its concurrent tests. It throws in a
- * concurrent test, whose errors share the file's bucket with its siblings',
- * so an allowance made there would hide theirs. Unlike `expect_logged_error`
- * it asserts nothing. A no-op when no setup file installed the gate.
+ * Allow logged errors matching `pattern`, without asserting that one is logged
+ * (`expect_logged_error` does). Where it is called sets its reach:
  *
- * @param pattern - a substring of the error's text, or a `RegExp` searched for
- * @param reason - why the error is expected; required
- * @throws Error on an empty reason or pattern, or in a concurrent test
+ * - inside a test or a `beforeEach`: that test
+ * - at collection: the tests of the enclosing `describe`, or of the file at its top
+ *   level, and in either case what the file logs outside its tests or in its concurrent
+ *   tests
+ * - in a `beforeAll`: every check from then on, in any `describe`
+ *
+ * Allows nothing when no setup file installed the gate, since nothing is checked.
+ *
+ * @param reason - why the error is expected
+ * @throws Error on a blank reason or an empty string pattern, or in a concurrent test
  */
 export const allow_logged_error = (pattern: LoggedErrorPattern, reason: string): void => {
 	validate_allowance({ pattern, reason }, 'allow_logged_error');

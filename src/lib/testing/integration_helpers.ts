@@ -1,7 +1,8 @@
 import './assert_dev_env.ts';
 
 /**
- * Integration test helpers — route lookup, response validation, and cookie utilities.
+ * Helpers the integration suites share: route lookup, response checks, skip lists, and
+ * the principal a generated request calls as.
  *
  * @module
  */
@@ -50,19 +51,20 @@ const mounted_routes_cache: WeakMap<
 const to_hono_path = (path: string): string => new URL(path, 'http://localhost').pathname;
 
 /**
- * Find the route spec a request reaches: the first in list (mount) order
- * whose method and path template match it, `HEAD` read as `GET` — the order
- * Hono dispatches by, which the DEV error check reads through Hono's own
- * router (`create_route_lookup`). This lookup is hono-free
- * (`find_mounted_route`), pinned against Hono by the route-lookup tests. The
- * path is read as the server routes it: its pathname, nothing percent-decoded.
+ * Find the route spec a request reaches: the first in list order whose method and path
+ * template match, as Hono dispatches. A `HEAD` matches the `GET` routes.
  *
- * A path template passed as the path (`/api/things/:id`, a segment that is
- * `*` or starts with `:`) finds its own spec first, outranking mount order.
+ * A template with a param or `*` segment passed as the path (`/api/things/:id`) finds its
+ * own route first, whatever the order.
+ *
+ * `specs` is compiled on its first lookup, so a route added to the same array later isn't
+ * matched by a concrete path.
+ *
+ * The hono-free counterpart of `create_route_lookup`, which the DEV error check uses.
  *
  * @param specs - the route specs, in mount order
- * @param method - the request method
- * @param path - request path, concrete or a route's own template
+ * @param path - the request path, read as its pathname with nothing percent-decoded, or a
+ *   route's template
  */
 export const find_route_spec = (
 	specs: Array<RouteSpec>,
@@ -85,10 +87,8 @@ export const find_route_spec = (
 };
 
 /**
- * REST auth route suffixes on the account/bootstrap surface — the only
- * routes still REST. `find_auth_route` rejects any other suffix at runtime;
- * session/token CRUD, admin operations, and role_grant flows live on the RPC
- * surface and should be reached via `rpc_call`.
+ * The path suffixes `find_auth_route` accepts. The account status route is REST too and
+ * isn't among them. Sessions, tokens, admin operations and role grants are RPC methods.
  */
 export const rest_auth_route_suffixes = [
 	'/login',
@@ -100,15 +100,10 @@ export const rest_auth_route_suffixes = [
 export type RestAuthRouteSuffix = (typeof rest_auth_route_suffixes)[number];
 
 /**
- * Find a REST auth route by suffix and method.
+ * Find a REST auth route by its path suffix and method, whatever prefix the consumer
+ * mounts it under (`/api/account/login`, `/api/auth/login`). The first in list order wins.
  *
- * Decouples tests from consumer route prefix (`/api/account/login`,
- * `/api/auth/login`, etc.). `suffix` must be one of
- * `rest_auth_route_suffixes` — throws otherwise so an RPC-only method
- * path (e.g. `/sessions/revoke-all`) fails loudly at the call site
- * instead of silently returning `undefined`.
- *
- * @throws Error if `suffix` is not in `rest_auth_route_suffixes`.
+ * @throws Error when `suffix` isn't one of `rest_auth_route_suffixes`
  */
 export const find_auth_route = (
 	specs: Array<RouteSpec>,
@@ -132,8 +127,6 @@ export const find_auth_route = (
  * nothing while reading as a skip.
  *
  * @param owner - the suite or helper the option belongs to, for the message
- * @param field - the option's name
- * @param entries - the skip list, `undefined` for none
  * @param known - every key an entry may name
  * @param noun - what a key names, e.g. `'a route on the surface'`
  * @throws Error on the first entry not in `known`
@@ -158,9 +151,7 @@ export const assert_skip_entries_known = (
  * test named with the reason — so a test whose subject is missing, known at
  * collection, reports a skip with its reason rather than passing empty.
  *
- * @param name - the test name
  * @param skip_reason - why the test can't run, or `null` to run it
- * @param fn - the test body
  */
 export const test_or_skip = (name: string, skip_reason: string | null, fn: TestFunction): void => {
 	if (skip_reason === null) test(name, fn);
@@ -168,9 +159,9 @@ export const test_or_skip = (name: string, skip_reason: string | null, fn: TestF
 };
 
 /**
- * The middleware gates' refusals: the origin check's, the host gate's and the
- * body limit's. `describe_middleware_gate_tests` probes each on every counted
- * route that declares it, so the integration suite's coverage leaves them out.
+ * The codes the middleware gates refuse with: the origin check's, the host gate's and the
+ * body limit's. The integration suite leaves them out of its error coverage, since
+ * `describe_middleware_gate_tests` probes them, all but the unreadable length over a socket.
  */
 export const MIDDLEWARE_GATE_ERROR_CODES: ReadonlyArray<string> = [
 	REST_FORBIDDEN_ORIGIN.code,
@@ -180,13 +171,9 @@ export const MIDDLEWARE_GATE_ERROR_CODES: ReadonlyArray<string> = [
 ];
 
 /**
- * Whether the standard integration suite counts a route: login, logout,
- * password and signup (when wired), and the shared RPC endpoint — the routes
- * its error coverage is scoped to and `describe_middleware_gate_tests` probes.
- * An admin-role route belongs to the admin suite.
- *
- * @param spec - the route
- * @param rpc_path - the RPC endpoint's path
+ * Whether the standard integration suite counts a route in its error coverage, and
+ * `describe_middleware_gate_tests` probes it: one whose path ends in `/login`, `/logout`,
+ * `/password` or `/signup`, or is the RPC endpoint's. An admin-role route never counts.
  */
 export const is_standard_integration_route = (spec: RouteSpec, rpc_path: string): boolean => {
 	if (spec.auth.roles?.includes('admin') ?? false) return false;
@@ -196,39 +183,22 @@ export const is_standard_integration_route = (spec: RouteSpec, rpc_path: string)
 };
 
 /**
- * Validate a response body against the route spec's declared schemas.
+ * Check a response against the route it answers, the one `find_route_spec` finds.
  *
- * For 2xx responses, validates against `spec.output`. For an error response
- * (400 and up), checks it against the route's error map
- * (`resolve_route_error_map`) — the one in `route_error_maps`, an
- * `AppSurfaceSpec`'s, built with the app's middleware, or without one the
- * route's own — through `assert_error_response_declared`, by the rule the DEV
- * error check runs (`check_route_error`): the status must be
- * declared and the body must parse against it. A 500 `internal_error` and a
- * 503 `service_unavailable` are always accepted, and on a `jsonrpc` route (the
- * RPC endpoint's) a JSON-RPC error envelope is not a REST error body; on any
- * other route it is checked like any error body.
+ * - A JSON body of a 2xx has to parse against `spec.output`.
+ * - A JSON body of an error status has to be one the route's error map declares
+ *   (`check_route_error`, which names what it accepts undeclared).
+ * - A body that isn't JSON passes only where no schema applies: a 2xx on a route with a
+ *   null output, or a status the map doesn't declare.
+ * - An answer the server gives for no route never passes, whatever the route declares: a
+ *   405, the `route_not_found` 404, or the plain `NOT_FOUND_TEXT` 404.
  *
- * The route is the one `find_route_spec` finds, the request's as Hono
- * dispatches it. A failure reads as the DEV check logs it
- * (`format_route_error_check`), then `: ` and the issues or the body as JSON.
+ * A body is JSON when its `Content-Type` says so (`is_json_response`) and it parses. It is
+ * read through a clone, so it has to be unread and stays so.
  *
- * Only a JSON response, by its `Content-Type` (`is_json_response`, the DEV
- * check's gate), has a body to check. A non-JSON response passes only where
- * no schema applies: a 2xx on a route with a null output, or an error status
- * the map doesn't declare.
- *
- * An answer no route gave never passes, whatever the route declares: a
- * `405`, the JSON `route_not_found` 404, or the plain `NOT_FOUND_TEXT` 404
- * (`server/unmatched_route.ts`) means the backend doesn't mount the route the
- * spec describes.
- *
- * @param route_error_maps - each route's error map, keyed `METHOD path` (`AppSurfaceSpec.route_error_maps`)
- * @throws Error if no route spec matches `method` + `path`, if the backend
- *   answered for no route (the route isn't mounted), if the body fails
- *   its output schema, if a JSON error is at a status the route's map lacks or
- *   off its schema, or if the response is non-JSON despite a declared schema
- *   for its status.
+ * @param route_error_maps - `AppSurfaceSpec.route_error_maps`. Without it an error that
+ *   only a middleware declares fails as undeclared.
+ * @throws Error when no route matches, or the response fails a check
  */
 export const assert_response_matches_spec = async (
 	route_specs: Array<RouteSpec>,
@@ -256,9 +226,6 @@ export const assert_response_matches_spec = async (
 		}
 	}
 	if (!parsed) {
-		// Non-JSON response — only acceptable when no schema applies.
-		// If the spec declares an output or error schema for this status,
-		// getting non-JSON is a real bug.
 		if (response.ok && !is_null_schema(spec.output)) {
 			throw new Error(
 				`${method} ${path} (${response.status}) returned non-JSON but has output schema`
@@ -295,11 +262,7 @@ export const assert_response_matches_spec = async (
 	}
 };
 
-/**
- * Throw when a response is what the server answers for no route — a `405`,
- * the `route_not_found` 404, or the plain `NOT_FOUND_TEXT` 404 — so a route
- * the backend doesn't mount can't pass for one that refused.
- */
+/** Throw on an answer for no route, the ones `assert_response_matches_spec` lists. */
 const assert_route_answered = async (
 	method: string,
 	path: string,
@@ -324,7 +287,7 @@ const assert_route_answered = async (
 	}
 };
 
-/** Fields in error responses that indicate information leakage. */
+/** Fragments no field name of an error body may contain, in any case. */
 const LEAKY_FIELD_PATTERNS = [
 	'stack',
 	'trace',
@@ -338,14 +301,17 @@ const LEAKY_FIELD_PATTERNS = [
 ];
 
 /**
- * Assert that an error response contains no leaky field values.
+ * Assert that an error body, or a field of one, shows no sign of leaked internals:
  *
- * Checks both field names and string values for patterns indicating
- * stack traces, SQL, or internal paths. Accepts `unknown` so callers
- * pass response bodies / nested envelope fields directly without
- * intermediate `as` casts; non-object bodies skip the field-name check.
+ * - no top-level field name contains one of a list of fragments, such as `stack`, `sql`
+ *   or `token`
+ * - its JSON text holds no `node_modules`, no `.ts:` before a line number, and no `at `,
+ *   the start of a stack frame
  *
- * @param context - description for error messages
+ * A nested object's field names aren't checked: pass that object on its own. The `at `
+ * check is a bare substring, so a message such as `must be at least 8` fails too.
+ *
+ * @param context - what leads each failure message
  */
 export const assert_no_error_info_leakage = (body: unknown, context: string): void => {
 	// an absent field has no JSON text: `JSON.stringify(undefined)` is `undefined`
@@ -361,7 +327,6 @@ export const assert_no_error_info_leakage = (body: unknown, context: string): vo
 			}
 		}
 	}
-	// check for stack traces and file paths in values
 	assert.ok(
 		!body_str.includes('node_modules'),
 		`${context}: error response contains node_modules path`
@@ -370,10 +335,7 @@ export const assert_no_error_info_leakage = (body: unknown, context: string): vo
 	assert.ok(!/\.ts:\d+/.test(body_str), `${context}: error response contains .ts file reference`);
 };
 
-/**
- * Assert that a 429 response includes a valid `Retry-After` header
- * matching the JSON body's `retry_after` field.
- */
+/** Assert that a 429's `Retry-After` header is the body's `retry_after` rounded up. */
 export const assert_rate_limit_retry_after_header = (
 	response: Response,
 	body: { retry_after: number }
@@ -396,14 +358,13 @@ export const assert_rate_limit_retry_after_header = (
 /** Field names that must never appear in any HTTP response body. */
 export const sensitive_field_blocklist: ReadonlyArray<string> = ['password_hash', 'token_hash'];
 
-/** Field names that must not appear in non-admin HTTP response bodies. */
+/**
+ * Field names the data exposure suite refuses by default in the output of a route a
+ * non-admin can reach. RPC and WebSocket outputs may carry them, as a cell's does.
+ */
 export const admin_only_field_blocklist: ReadonlyArray<string> = ['updated_by', 'created_by'];
 
-/**
- * Recursively collect all key names from a parsed JSON value.
- *
- * Walks objects and arrays to find every property name at any nesting depth.
- */
+/** Every property name in a parsed JSON value, at any depth. */
 export const collect_json_keys_recursive = (value: unknown): Set<string> => {
 	const keys = new Set<string>();
 	const walk = (v: unknown): void => {
@@ -421,11 +382,7 @@ export const collect_json_keys_recursive = (value: unknown): Set<string> => {
 	return keys;
 };
 
-/**
- * Assert that a parsed JSON body contains no fields from the given blocklist.
- *
- * @param context - description for error messages
- */
+/** Assert that no property of a parsed JSON body, at any depth, is named in `blocklist`. */
 export const assert_no_sensitive_fields_in_json = (
 	body: unknown,
 	blocklist: ReadonlyArray<string>,
@@ -437,11 +394,7 @@ export const assert_no_sensitive_fields_in_json = (
 	}
 };
 
-/**
- * Header-builder triple shared by `TestApp` (in-process) and `TestFixture`
- * (cross-backend fixture protocol). Both satisfy this shape structurally —
- * `pick_auth_headers` accepts either without a cast.
- */
+/** The keeper's header builders, which `TestApp` and `TestFixture` both have. */
 export interface KeeperHeaderProvider {
 	create_session_headers: (extra?: Record<string, string>) => Record<string, string>;
 	create_bearer_headers: (extra?: Record<string, string>) => Record<string, string>;
@@ -449,23 +402,23 @@ export interface KeeperHeaderProvider {
 }
 
 /**
- * Who a generated request calls as, picked from the declared auth: no
- * credential for a public route or method, else the keeper's daemon token
- * (`credential_types` names it), the admin account's session (an
- * admin-gated one), the keeper's session (another role), or the authed
- * account's session.
+ * Who a generated request calls as (`pick_auth_principal`), and the credential it sends:
+ * none for `'public'`, the keeper's daemon token for `'daemon_token'`, and a session of the
+ * admin account, the keeper or the authed account for the rest.
  */
 export type AuthPrincipal = 'public' | 'daemon_token' | 'admin' | 'keeper' | 'authed';
 
 /**
- * Pick the principal a generated request calls as, from its declared auth.
- * Shared by the REST and RPC round-trips (`pick_auth_headers`,
- * `pick_rpc_auth`), so both call each auth shape as the same principal.
+ * Pick the principal a generated request calls as, the first that fits its declared auth:
  *
- * Every principal but `'public'` carries a live credential of the kind the
- * auth names, so the backend must authenticate it; a role mismatch (a keeper
- * session on a role the keeper lacks) still refuses as 403, after
- * authentication.
+ * - `'public'` for a public route or method
+ * - `'daemon_token'` where `credential_types` lists it
+ * - `'admin'` where `roles` has the admin role
+ * - `'keeper'` for any other role
+ * - `'authed'` for the rest
+ *
+ * The last three send a session, so an auth that admits `'api_token'` alone refuses them
+ * with a 403. So does a role the keeper lacks.
  */
 export const pick_auth_principal = (auth: RouteAuth): AuthPrincipal => {
 	if (is_public_auth(auth)) return 'public';
@@ -474,14 +427,7 @@ export const pick_auth_principal = (auth: RouteAuth): AuthPrincipal => {
 	return 'authed';
 };
 
-/**
- * The request headers carrying a principal's credential.
- *
- * @param principal - the principal `pick_auth_principal` chose
- * @param keeper - the keeper's header builders
- * @param authed_account - the account the `'authed'` principal calls as
- * @param admin_account - the account the `'admin'` principal calls as
- */
+/** The request headers carrying a principal's credential, none for `'public'`. */
 export const to_principal_headers = (
 	principal: AuthPrincipal,
 	keeper: KeeperHeaderProvider,
@@ -509,25 +455,16 @@ export interface PrincipalTransports {
 }
 
 /**
- * The transport a principal's request goes through, so the request carries
- * the principal's credential and nothing else. Cross-process
- * `fixture.transport` adds the keeper's session cookie from its jar (unless
- * the request names a `Cookie`) and a default `Origin`:
+ * The fixture transport to send a principal's request through, so that it carries that
+ * principal's credential and no other. Cross-process, `fixture.transport` adds the keeper's
+ * session cookie to a request that names no credential, and throws on a bearer or daemon
+ * token without a `Cookie`.
  *
- * - `'daemon_token'` goes cookie-free and without an `Origin`. Behind an
- *   `Origin` the daemon token is discarded as browser context and the
- *   keeper's cookie answers in its place, so a daemon-gated call is refused
- *   for its credential type and its success path goes unexercised.
- * - `'public'` goes cookie-free with the default `Origin` kept, so a public
- *   route or method is called anonymously on both legs — over
- *   `fixture.transport` the keeper's cookie would ride along cross-process
- *   while in-process the call is anonymous.
- * - `'admin'`, `'keeper'` and `'authed'` keep the fixture's transport: each
- *   sends a session `Cookie` header (`to_principal_headers`), which replaces
- *   the jar's.
- *
- * @param principal - the principal `pick_auth_principal` chose
- * @param fixture - the fixture's transports
+ * - `'daemon_token'` goes cookie-free and without an `Origin`. The server discards a daemon
+ *   token sent with one.
+ * - `'public'` goes cookie-free, so the call is anonymous.
+ * - `'admin'`, `'keeper'` and `'authed'` go through `fixture.transport`, since the `Cookie`
+ *   their headers name (`to_principal_headers`) replaces the jar's.
  */
 export const to_principal_transport = (
 	principal: AuthPrincipal,
@@ -546,13 +483,8 @@ export const to_principal_transport = (
 };
 
 /**
- * Pick request headers matching a route spec's auth requirement
- * (`pick_auth_principal`, then `to_principal_headers`):
- * - `none` — origin headers only
- * - `authenticated` — the authed account's session cookie
- * - `role: admin` — the admin account's session cookie
- * - `role: <other>` — the keeper provider's session
- * - `keeper` — the keeper provider's daemon token
+ * The request headers for a route's declared auth: those of the principal
+ * `pick_auth_principal` picks. Send them through `to_principal_transport`.
  */
 export const pick_auth_headers = (
 	spec: RouteSpec,
@@ -563,23 +495,17 @@ export const pick_auth_headers = (
 	to_principal_headers(pick_auth_principal(spec.auth), keeper, authed_account, admin_account);
 
 /**
- * Whether a round-trip sends a request as a fresh account rather than the
- * shared authed one: a side-effecting request picked for the `'authed'`
- * principal. Generated input omits optional fields, and an omitted target on
- * a self-service action is the caller — `account_delete` deletes it,
- * `account_session_revoke_all`, a logout or a password change end its
- * session — so any side-effecting call may destroy the credential it was sent
- * with, and on a shared account every later call would refuse as
- * unauthenticated. Keyed on the request's own side-effect signal (an action's
- * `side_effects`, a route's non-`GET` method) rather than a list of known
- * destroyers, so a consumer's self-targeting action is covered without
- * registering it. The other principals stay shared: the keeper and its daemon
- * token are one per fixture, and an admin-gated request with generated nil ids
- * targets no existing account. A credential they lose still fails the
- * round-trip on its 401 check (`is_unauthenticated_refusal`).
+ * Whether a round trip sends a request as a fresh account rather than the shared authed
+ * one: a side-effecting request of the `'authed'` principal.
  *
- * @param principal - the principal `pick_auth_principal` chose
- * @param side_effects - whether the request can change state
+ * A self-service action acts on the caller (`account_delete` with no `account_id`,
+ * `account_session_revoke_all`). Such a call can destroy the credential it was sent with,
+ * and a later call that needs it would then be refused as unauthenticated.
+ *
+ * The other principals stay shared: the keeper is one per fixture, and an admin-gated
+ * request with generated nil ids targets no existing account.
+ *
+ * @param side_effects - an action's `side_effects`, or whether a route's method isn't `GET`
  */
 export const round_trip_uses_fresh_account = (
 	principal: AuthPrincipal,
@@ -592,7 +518,6 @@ export const round_trip_uses_fresh_account = (
  * naming another reason is a handler's own answer to an authenticated call —
  * `invalid_credentials` for a wrong current password — and is not this.
  *
- * @param status - the HTTP status
  * @param reason - the refusal's reason: a REST body's `error`, a JSON-RPC
  *   error's `data.reason`
  */
@@ -600,14 +525,13 @@ export const is_unauthenticated_refusal = (status: number, reason: unknown): boo
 	status === 401 && (reason === undefined || reason === ERROR_AUTHENTICATION_REQUIRED);
 
 /**
- * Whether a response refuses the request for the channel its credential came
- * on: a 403 reading `credential_type_required`. The round trips send each
- * principal a credential its auth admits, so this answer to one of them means
- * the credential was lost on the way or another answered in its place.
+ * Whether a response refuses the type of the credential it got: a 403 reading
+ * `credential_type_required`. In a round trip, either another credential answered in place
+ * of the principal's, or the auth admits `'api_token'` alone, which no principal sends
+ * (`pick_auth_principal`).
  *
- * @param status - the HTTP status
- * @param reason - the refusal's reason: a REST body's `error`, a JSON-RPC
- *   error's `data.reason`
+ * @param reason - the refusal's reason: a REST body's `error`, a JSON-RPC error's
+ *   `data.reason`
  */
 export const is_credential_type_refusal = (status: number, reason: unknown): boolean =>
 	status === 403 && reason === ERROR_CREDENTIAL_TYPE_REQUIRED;

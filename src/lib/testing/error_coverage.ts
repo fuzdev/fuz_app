@@ -1,16 +1,12 @@
 import './assert_dev_env.ts';
 
 /**
- * Error reachability coverage tracking.
+ * Error coverage: which of the error codes declared for a set of routes the tests
+ * observed.
  *
- * Tracks which declared error codes are actually exercised in tests.
- * `ErrorCoverageCollector` records the error responses observed during test
- * runs, each by its body's `error` code where it is known, then
- * `assert_error_coverage` compares against each route's error map
- * (`resolve_route_error_map`) to find uncovered error paths — one per declared
- * code at each status, read from the map's definitions. An observation with a
- * code covers that one path; one recorded with a `null` code covers every code
- * declared at its status.
+ * `ErrorCoverageCollector` records the error responses, and `assert_error_coverage`
+ * holds the share observed to a minimum. Each code declared at each status of a
+ * route's error map (`resolve_route_error_map`) is one path.
  *
  * @module
  */
@@ -22,29 +18,23 @@ import { format_route_key } from '../http/surface_query.ts';
 import { get_route_error_map, type RouteErrorMap } from '../http/route_errors.ts';
 import { find_route_spec, assert_response_matches_spec } from './integration_helpers.ts';
 
-/** Uncovered entry — a declared code at a status of a route, never observed. */
+/** A declared error path no test observed: one code at one status of a route. */
 export interface UncoveredEntry {
 	method: string;
 	path: string;
 	status: number;
-	/** The declared code missing. */
 	code: string;
 }
 
-/** Options controlling which routes/statuses are considered for coverage. */
 export interface CoverageFilterOptions {
-	/** Routes to skip, in `'METHOD /path'` format. */
+	/** Routes to skip, in `'METHOD /path'` format. An entry that names no route is ignored. */
 	ignore_routes?: Array<string>;
 	/** HTTP status codes to skip. */
 	ignore_statuses?: Array<number>;
-	/**
-	 * Error codes to skip at any status — the codes another suite owns. A code
-	 * names one status (`assert_error_code_status_consistency`).
-	 */
+	/** Error codes to skip, at any status. */
 	ignore_codes?: ReadonlyArray<string>;
 }
 
-/** Internal coverage entry yielded by the shared walk. */
 interface CoverageEntry {
 	method: string;
 	path: string;
@@ -54,15 +44,9 @@ interface CoverageEntry {
 }
 
 /**
- * Shared walk over declared error paths.
- *
- * Single source of truth for the route → status → code traversal used by
- * both `uncovered()` and `assert_error_coverage`. Yields one entry per
- * declared (status, code) of each route's error map, read from its
- * definitions, with a `covered` flag: covered when that code was observed
- * at that status, or when the status was observed with a `null` code (the
- * "any-code" rule, for a response that carries none). Every definition
- * carries a code, so a declared status always has at least one.
+ * One entry per code declared at each status of each route, less the filtered ones,
+ * in route order. It is `covered` when the code was observed at that status, or the
+ * status was observed with a `null` code.
  */
 const walk_coverage = (
 	collector: ErrorCoverageCollector,
@@ -92,56 +76,38 @@ const walk_coverage = (
 };
 
 /**
- * Tracks which route × status (and route × status × code) combinations have
- * been exercised in tests.
- *
- * Use `record()` to log an observed status with the body's `error` code (`null`
- * for none), or `assert_and_record()` to combine response validation with
- * tracking (reads `body.error` from the response).
- * After all tests, call `uncovered()` to find declared error paths never
- * exercised.
- *
- * An observation with a code covers exactly that (route, status, code): a
- * `forbidden_origin` 403 leaves a declared `credential_type_required` 403
- * uncovered. An observation recorded with a `null` code — a response that
- * carries none — satisfies the "any-code" rule for its status: every code
- * declared there counts as covered.
+ * Collects the error responses tests observe (`assert_and_record`, or `record` for a
+ * response already checked), and lists the declared error paths left (`uncovered`).
  */
 export class ErrorCoverageCollector {
 	/**
-	 * Each route's error map, keyed `METHOD path` (`AppSurfaceSpec.route_error_maps`),
-	 * which the declared paths and the response checks read; without one, a
-	 * route's own map without middleware.
+	 * Each route's error map, keyed `METHOD path`, or `null` when none was given. A route
+	 * with no entry throws when its errors are read.
 	 */
 	readonly route_error_maps: ReadonlyMap<string, RouteErrorMap> | null;
 
 	/**
-	 * @param route_error_maps - each route's error map, keyed `METHOD path` (`AppSurfaceSpec.route_error_maps`)
+	 * @param route_error_maps - `AppSurfaceSpec.route_error_maps`. Without it the errors
+	 *   middleware declares are left out, and one a response carries fails
+	 *   `assert_and_record`.
 	 */
 	constructor(route_error_maps?: ReadonlyMap<string, RouteErrorMap> | null) {
 		this.route_error_maps = route_error_maps ?? null;
 	}
 
 	/**
-	 * Observed keys: `"METHOD /spec-path:STATUS:CODE"` for an observation with a
-	 * code, `"METHOD /spec-path:STATUS"` for one without, which covers every
-	 * code declared at the status.
+	 * What was observed: `METHOD /template:STATUS:CODE` for a response with a code, and
+	 * `METHOD /template:STATUS` for one without.
 	 */
 	readonly observed: Set<string> = new Set();
 
 	/**
-	 * Record an observed error status and its body's `error` code for a route.
+	 * Record an observed error response, unchecked, under the template of the route
+	 * `find_route_spec` finds. A path that matches no route is recorded and covers nothing.
 	 *
-	 * Resolves the concrete request path back to the spec template path
-	 * (e.g., `/api/accounts/abc` → `/api/accounts/:id`). A `code` covers that
-	 * code alone; `null`, for a response that truly carries no code, covers
-	 * every code declared at the status — so any-code coverage is asked for,
-	 * never had by leaving the code out.
-	 *
-	 * @param path - request path (may be concrete)
-	 * @param code - the body's `error` code, or `null` when the response has none
-	 * @mutates `this.observed` - adds `"METHOD /spec-path:STATUS:CODE"` for a
-	 *   code, `"METHOD /spec-path:STATUS"` for `null`.
+	 * @param path - the request path, or the route's template
+	 * @param code - the body's `error` code, which covers that code alone. `null`, for a
+	 *   response that has none, covers every code declared at the status.
 	 */
 	record(
 		route_specs: Array<RouteSpec>,
@@ -153,26 +119,21 @@ export class ErrorCoverageCollector {
 		const spec = find_route_spec(route_specs, method, path);
 		const spec_path = spec ? spec.path : path;
 		const base_key = `${method} ${spec_path}:${status}`;
-		// a known code covers that code alone, so a refusal at a shared status
-		// is no evidence for the others there
 		this.observed.add(code === null ? base_key : `${base_key}:${code}`);
 	}
 
 	/**
-	 * Validate a response against its route spec and record the status.
+	 * Check a response with `assert_response_matches_spec`, then record its status and
+	 * its body's `error` code. The body is read through a clone, so it has to be unread
+	 * and stays so.
 	 *
-	 * Wraps `assert_response_matches_spec` and records the status with the
-	 * body's `error` code, read from a clone so the original stream stays
-	 * usable; a body with no string `error` records `null`. Pass `code` when
-	 * the body was already consumed.
+	 * A body with no string `error` records `null`, which covers every code declared at
+	 * the status. A JSON-RPC error envelope is one, so on an RPC endpoint assert the
+	 * status without recording it.
 	 *
-	 * @param code - the body's `error` code, or `null` when it has none; read
-	 *   from the body when omitted
-	 * @mutates `this.observed` - via `record` after `assert_response_matches_spec`
-	 *   succeeds.
-	 * @throws Error if the response body fails the route spec's declared
-	 *   schemas (propagated from `assert_response_matches_spec`), or if the
-	 *   body was consumed and no `code` was given.
+	 * @param code - recorded in place of the body's own code
+	 * @throws Error when the response fails the check, or its body was consumed. With a
+	 *   `code`, a consumed body can pass unchecked, as at a status the route doesn't declare
 	 */
 	async assert_and_record(
 		route_specs: Array<RouteSpec>,
@@ -203,15 +164,7 @@ export class ErrorCoverageCollector {
 		this.record(route_specs, method, path, response.status, resolved_code);
 	}
 
-	/**
-	 * Find declared error paths that were never observed.
-	 *
-	 * Computes the declared set from each route's error map
-	 * (`resolve_route_error_map`, `this.route_error_maps`): one row per declared code
-	 * at each status. An observation with a code covers that row alone; a
-	 * status-only observation (a `null` code) covers every row at its status — the
-	 * "any-code" rule.
-	 */
+	/** The declared error paths never observed, in route order. */
 	uncovered(route_specs: Array<RouteSpec>, options?: CoverageFilterOptions): Array<UncoveredEntry> {
 		return walk_coverage(this, route_specs, options)
 			.filter((entry) => !entry.covered)
@@ -220,43 +173,31 @@ export class ErrorCoverageCollector {
 }
 
 /**
- * Default minimum error coverage threshold for the standard integration
- * and admin test suites. Conservative — not all error paths are exercisable
- * in the composable suites. Consumers should increase as their test suites mature.
+ * The error coverage `describe_standard_integration_tests` requires by default. It is
+ * low because the suite can't provoke every error its routes declare.
  */
 export const DEFAULT_INTEGRATION_ERROR_COVERAGE = 0.2;
 
-/** Options for `assert_error_coverage`. */
 export interface ErrorCoverageOptions extends CoverageFilterOptions {
-	/** Minimum coverage ratio (0–1). Default `0` (informational only). */
+	/**
+	 * The least share of the declared error paths that must be observed, 0 to 1. At `0`
+	 * the coverage is only logged.
+	 *
+	 * @default 0
+	 */
 	min_coverage?: number;
 }
 
-/**
- * Format an uncovered entry for human-readable log output.
- *
- * Uses `status (code)` — spaces around the code make `:` unambiguous as
- * the route_key / status separator.
- */
 const format_uncovered = (
 	entry: Pick<CoverageEntry, 'method' | 'path' | 'status' | 'code'>
 ): string => `${entry.method} ${entry.path} → ${entry.status} (${entry.code})`;
 
 /**
- * Assert error coverage meets a minimum threshold.
+ * Log the share of declared error paths a collector observed, with the uncovered
+ * ones, and fail when it is below `options.min_coverage`. With no path left to count
+ * the share is 1.
  *
- * Computes the ratio of exercised error paths to total declared error paths,
- * each declared code at each status of a route's error map
- * (`collector.route_error_maps`) one path. An observation with a code covers
- * that path alone; a status-only observation (a `null` code) covers every declared code at
- * its status (the "any-code" rule).
- *
- * When `min_coverage` is 0 (default), logs coverage info without failing.
- * When > 0, fails if coverage is below the threshold.
- *
- * @throws AssertionError if `min_coverage > 0` and the covered/total ratio
- *   falls below the threshold — the failure message lists every uncovered
- *   route + status (+ code).
+ * @throws AssertionError listing the uncovered paths when the share is below the minimum
  */
 export const assert_error_coverage = (
 	collector: ErrorCoverageCollector,
