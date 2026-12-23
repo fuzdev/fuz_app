@@ -77,8 +77,8 @@ It fetches nothing. `AdminSurface` fetches the server's own.
 		expanded_route = expanded_route === key ? null : key;
 	};
 
-	const toggle_event = (method: string): void => {
-		expanded_event = expanded_event === method ? null : method;
+	const toggle_event = (key: string): void => {
+		expanded_event = expanded_event === key ? null : key;
 	};
 
 	const toggle_rpc_method = (key: string): void => {
@@ -345,14 +345,15 @@ It fetches nothing. `AdminSurface` fetches the server's own.
 					</tr>
 				</thead>
 				<tbody>
-					{#each surface.events as event (event.method)}
+					{#each surface.events as event, i (i)}
+						{@const key = `${i}|${event.method}`}
 						{@const param_names = surface_event_param_names(event)}
 						<tr>
 							<td>
 								{@render expander(
-									expanded_event === event.method,
+									expanded_event === key,
 									texts.admin_surface_event_params({ method: event.method }),
-									() => toggle_event(event.method)
+									() => toggle_event(key)
 								)}
 								<code>{event.method}</code>
 							</td>
@@ -366,7 +367,7 @@ It fetches nothing. `AdminSurface` fetches the server's own.
 								{/if}
 							</td>
 						</tr>
-						{#if expanded_event === event.method}
+						{#if expanded_event === key}
 							<tr transition:slide>
 								<td colspan="4">
 									<pre>{JSON.stringify(event.params_schema, null, 2)}</pre>
@@ -464,10 +465,10 @@ It fetches nothing. `AdminSurface` fetches the server's own.
 				<span class="chip">
 					{texts.admin_surface_method_count({ count: endpoint.methods.length })}
 				</span>
-				{#each endpoint.required_roles as role (role)}
+				{#each endpoint.required_roles as role, i (i)}
 					<span class="chip palette_d">role:{role}</span>
 				{/each}
-				{#each endpoint.allowed_origins as origin (origin)}
+				{#each endpoint.allowed_origins as origin, i (i)}
 					<span class="chip palette_b"><code>{origin}</code></span>
 				{/each}
 			</div>

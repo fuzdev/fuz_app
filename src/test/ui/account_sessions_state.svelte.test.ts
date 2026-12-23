@@ -141,6 +141,35 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 		assert.strictEqual(state.revoke_all.error, null);
 	});
 
+	test('a fetch in flight does not refill the list with revoked sessions', async () => {
+		const listed = Promise.withResolvers<SessionListOutput>();
+		const rpc = make_rpc({ list: () => listed.promise });
+		const state = new AccountSessionsState({ get_rpc: () => rpc });
+
+		const fetching = state.fetch();
+		await state.submit_revoke_all();
+		listed.resolve({ sessions: [make_session({ id: 'sess-1' })] });
+		await fetching;
+
+		assert.deepStrictEqual(state.sessions, []);
+	});
+
+	test('a revoke-all that fails leaves a fetch in flight running', async () => {
+		const listed = Promise.withResolvers<SessionListOutput>();
+		const rpc = make_rpc({
+			list: () => listed.promise,
+			revoke_all: vi.fn().mockRejectedValueOnce(rpc_error('server_error'))
+		});
+		const state = new AccountSessionsState({ get_rpc: () => rpc });
+
+		const fetching = state.fetch();
+		await state.submit_revoke_all();
+		listed.resolve({ sessions: [make_session({ id: 'sess-1' })] });
+		await fetching;
+
+		assert.strictEqual(state.sessions.length, 1);
+	});
+
 	test('sets error on failure and does not clear sessions', async () => {
 		const rpc = make_rpc({ revoke_all: vi.fn().mockRejectedValueOnce(rpc_error('server_error')) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });

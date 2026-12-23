@@ -28,20 +28,24 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 
 	let invite_email = $state.raw('');
 	let invite_username = $state.raw('');
+	// spans the list reload too, so a second Enter can't send the same invite again
+	let submitting = $state.raw(false);
 
 	// a list failure, else a create's: one line above the table
 	const invites_error = $derived(admin_invites.pages.list.error ?? admin_invites.create.error);
 
 	const has_input = $derived(!!(invite_email.trim() || invite_username.trim()));
 	// not the button's `disabled`, which would drop its focus while creating
-	const can_create = $derived(has_input && !admin_invites.create.loading);
+	const can_create = $derived(has_input && !submitting);
 
 	const handle_create = async (): Promise<void> => {
 		if (!can_create) return;
+		submitting = true;
 		const success = await admin_invites.submit_create(
 			invite_email.trim() || undefined,
 			invite_username.trim() || undefined
 		);
+		submitting = false;
 		if (success) {
 			invite_email = '';
 			invite_username = '';
@@ -82,6 +86,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 
 	<form
 		class="width_atmost_md mb_lg"
+		novalidate
 		onsubmit={(e) => {
 			e.preventDefault();
 			void handle_create();
@@ -95,7 +100,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 					type="email"
 					bind:value={invite_email}
 					placeholder={texts.admin_invite_email_placeholder()}
-					disabled={admin_invites.create.loading}
+					readonly={submitting}
 				/>
 			</label>
 			<label class="flex-grow:1">
@@ -104,15 +109,11 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 					type="text"
 					bind:value={invite_username}
 					placeholder={texts.admin_invite_username_placeholder()}
-					disabled={admin_invites.create.loading}
+					readonly={submitting}
 				/>
 			</label>
 		</fieldset>
-		<PendingButton
-			pending={admin_invites.create.loading}
-			disabled={!has_input}
-			onclick={handle_create}
-		>
+		<PendingButton type="submit" pending={submitting} disabled={!has_input}>
 			{texts.admin_create_invite()}
 		</PendingButton>
 	</form>

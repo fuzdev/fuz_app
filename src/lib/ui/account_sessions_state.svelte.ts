@@ -108,6 +108,8 @@ export class AccountSessionsState {
 			await this.#get_rpc().revoke_all();
 		});
 		if (this.revoke_all.succeeded) {
+			// a fetch in flight may have read the list before the revoke
+			this.list.abort();
 			this.sessions = [];
 		}
 	}

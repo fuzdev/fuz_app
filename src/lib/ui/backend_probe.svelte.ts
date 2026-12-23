@@ -16,6 +16,7 @@ import { is, loose_object } from '@fuzdev/fuz_schema/schema.ts';
 import type { Result } from '@fuzdev/fuz_util/result.ts';
 import type { OmitStrict } from '@fuzdev/fuz_util/types.ts';
 
+import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 import { HEALTH_PATH, HealthResponse } from '../http/health_schema.ts';
 
 /** `probe_backend`'s answer: live, or why not. */
@@ -43,8 +44,8 @@ export interface BackendProbeOptions {
 	 */
 	fetch_health?: () => Promise<Response>;
 	/**
-	 * How long the default fetch waits for the reply and its body. Unused when
-	 * `fetch_health` is injected.
+	 * How long the default fetch waits for the reply and its body, capped at
+	 * `PERIODIC_INTERVAL_MS_MAX`. Unused when `fetch_health` is injected.
 	 *
 	 * @default BACKEND_PROBE_TIMEOUT_MS
 	 */
@@ -70,7 +71,10 @@ const is_timeout_error = (err: unknown): boolean =>
  * otherwise the status, the timeout, or the fetch's own message.
  */
 export const probe_backend = async (options?: BackendProbeOptions): Promise<BackendProbeResult> => {
-	const timeout_ms = options?.timeout_ms ?? BACKEND_PROBE_TIMEOUT_MS;
+	const timeout_ms = Math.min(
+		options?.timeout_ms ?? BACKEND_PROBE_TIMEOUT_MS,
+		PERIODIC_INTERVAL_MS_MAX
+	);
 	// an injected fetch owns its own signal, so ours cancels and classifies only the default
 	const signal = options?.fetch_health ? undefined : options?.signal;
 	const fetch_health =

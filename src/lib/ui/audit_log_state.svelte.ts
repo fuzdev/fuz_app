@@ -163,6 +163,9 @@ export class AuditLogState {
 
 	#event_source: EventSource | null = null;
 
+	/** Counts `subscribe` calls, so a cleanup can tell whether its own is the latest. */
+	#subscribe_count = 0;
+
 	readonly #stream_url: string;
 
 	constructor(options: AuditLogStateOptions) {
@@ -249,11 +252,12 @@ export class AuditLogState {
 	 * live event is kept only when it matches both.
 	 *
 	 * @param filter - which events to keep; omit for all
-	 * @returns a function that calls `disconnect`, so it closes whatever stream is open by then, a later `subscribe`'s included
+	 * @returns a function that calls `disconnect`, or does nothing after a later `subscribe`
 	 */
 	subscribe(filter?: AuditLogFilter): () => void {
 		this.disconnect();
 
+		const subscription = ++this.#subscribe_count;
 		this.#stream_filter = filter;
 		const source = new EventSource(this.#stream_url);
 		this.#event_source = source;
@@ -309,7 +313,9 @@ export class AuditLogState {
 			}
 		};
 
-		return () => this.disconnect();
+		return () => {
+			if (subscription === this.#subscribe_count) this.disconnect();
+		};
 	}
 
 	/** Close the SSE connection and abort an in-flight gap fill. */

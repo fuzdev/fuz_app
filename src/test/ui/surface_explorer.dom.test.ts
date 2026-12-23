@@ -3,12 +3,12 @@
 /**
  * Client-mount tests for `SurfaceExplorer` — expandable rows open from a
  * disclosure button in their first cell, so they work from the keyboard, and
- * middleware layers may share a name.
+ * repeated middleware names, origins, roles, and event methods each render.
  *
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
+import { describe, test, assert, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 import SurfaceExplorer from '#lib/ui/SurfaceExplorer.svelte';
@@ -18,6 +18,26 @@ import type { AppSurface } from '#lib/http/surface.ts';
 vi.mock('svelte', async () =>
 	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
 );
+
+// jsdom has no Web Animations, and an expanded event row's transition calls
+// `animate`: a stub that finishes at once
+const original_animate = Element.prototype.animate as typeof Element.prototype.animate | undefined;
+beforeAll(() => {
+	Element.prototype.animate = function (): Animation {
+		const animation = {
+			cancel: () => {},
+			finish: () => {},
+			currentTime: 0,
+			onfinish: null as (() => void) | null
+		};
+		queueMicrotask(() => animation.onfinish?.());
+		return animation as unknown as Animation;
+	};
+});
+afterAll(() => {
+	if (original_animate) Element.prototype.animate = original_animate;
+	else delete (Element.prototype as { animate?: unknown }).animate;
+});
 
 const surface: AppSurface = {
 	middleware: [],
@@ -112,5 +132,54 @@ describe('SurfaceExplorer middleware', () => {
 			(code) => code.textContent === 'limit'
 		);
 		assert.strictEqual(names.length, 4, 'two in the route details, two in the middleware table');
+	});
+});
+
+describe('SurfaceExplorer repeats', () => {
+	const count_texts = (target: HTMLElement, selector: string, text: string): number =>
+		Array.from(target.querySelectorAll(selector)).filter((el) => el.textContent === text).length;
+
+	const endpoint: AppSurface['ws_endpoints'][number] = {
+		path: '/api/ws',
+		allowed_origins: ['/^https:/'],
+		required_roles: ['admin'],
+		methods: []
+	};
+
+	test("a WebSocket endpoint's repeated origins each render", () => {
+		const target = mount_explorer({
+			...surface,
+			ws_endpoints: [{ ...endpoint, allowed_origins: ['/^https:/', '/^https:/'] }]
+		});
+		assert.strictEqual(count_texts(target, '.chip', '/^https:/'), 2);
+	});
+
+	test("a WebSocket endpoint's repeated roles each render", () => {
+		const target = mount_explorer({
+			...surface,
+			ws_endpoints: [{ ...endpoint, required_roles: ['admin', 'admin'] }]
+		});
+		assert.strictEqual(count_texts(target, '.chip', 'role:admin'), 2);
+	});
+
+	test('events sharing a method each render, and expand on their own', () => {
+		const event = { method: 'thing_changed', description: '', channel: null, params_schema: {} };
+		const target = mount_explorer({
+			...surface,
+			events: [event, { ...event, channel: 'other' }]
+		});
+		assert.strictEqual(count_texts(target, 'code', 'thing_changed'), 2);
+		const buttons = Array.from(
+			target.querySelectorAll<HTMLButtonElement>('button[aria-label^="thing_changed"]')
+		);
+		assert.strictEqual(buttons.length, 2);
+
+		buttons[1]!.click();
+		flushSync();
+		assert.deepStrictEqual(
+			buttons.map((b) => b.getAttribute('aria-expanded')),
+			['false', 'true']
+		);
+		assert.strictEqual(target.querySelectorAll('pre').length, 1);
 	});
 });

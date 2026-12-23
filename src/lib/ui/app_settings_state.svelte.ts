@@ -58,9 +58,12 @@ export class AppSettingsState {
 
 	async fetch(): Promise<void> {
 		await this.list.run(async (signal) => {
+			const update_applied = this.#update_applied;
 			const { settings } = await this.#get_rpc().get();
 			// a superseded fetch must not overwrite a newer one's settings
 			if (signal.aborted) return;
+			// an update answered meanwhile, and this read may predate its write
+			if (update_applied !== this.#update_applied) return;
 			this.settings = settings;
 		});
 	}

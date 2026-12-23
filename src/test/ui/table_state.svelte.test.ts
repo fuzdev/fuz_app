@@ -365,6 +365,27 @@ describe('TableState.delete_row', () => {
 		assert.strictEqual(state.total, 1);
 	});
 
+	test('a refetch that answers during the delete counts the row out once', async () => {
+		const page = (rows: Array<Record<string, unknown>>): Response =>
+			json_response({ columns: [], rows, total: rows.length, primary_key: 'id', deletable: true });
+		fetch_mock.mockResolvedValueOnce(page([{ id: '1' }, { id: '2' }]));
+		const state = new TableState();
+		await state.fetch('accounts');
+
+		const deleted = Promise.withResolvers<Response>();
+		fetch_mock.mockReturnValueOnce(deleted.promise);
+		const deleting = state.delete_row(state.rows[0]!);
+		// the server has deleted the row, but its answer is still on the way
+		fetch_mock.mockResolvedValueOnce(page([{ id: '2' }]));
+		await state.fetch('accounts');
+		deleted.resolve(json_response({ ok: true }));
+
+		assert.isTrue(await deleting);
+		assert.deepStrictEqual(state.rows, [{ id: '2' }]);
+		assert.strictEqual(state.total, 1);
+		assert.strictEqual(state.showing_end, 1);
+	});
+
 	test('sets delete_error with the code, keeping the message for a log', async () => {
 		fetch_mock.mockResolvedValueOnce(
 			json_response({ error: 'foreign_key_violation', message: 'referenced by sessions' }, 409)

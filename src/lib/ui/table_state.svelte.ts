@@ -129,8 +129,8 @@ export class TableState {
 
 	/**
 	 * Delete a row by its primary key via `DELETE /api/db/tables/{table_name}/rows/{pk}`.
-	 * Once the server confirms, it is dropped from `rows` and `total` goes down
-	 * by one.
+	 * Once the server confirms, a row still in `rows` is dropped from it and `total`
+	 * goes down by one.
 	 *
 	 * @returns `true` when the row was deleted. `false` with `delete_error` set when the
 	 *   request failed, and `false` with no request made when `can_delete` is false or the
@@ -158,8 +158,12 @@ export class TableState {
 			}
 			// a switch to another table since then already dropped the row
 			if (this.table_name === table_name) {
-				this.rows = this.rows.filter((r) => r[primary_key] !== pk_value);
-				this.total -= 1;
+				const rows = this.rows.filter((r) => r[primary_key] !== pk_value);
+				// a refetch since then left the row out, and its `total` was most likely read after the delete
+				if (rows.length < this.rows.length) {
+					this.rows = rows;
+					this.total -= 1;
+				}
 			}
 			return true;
 		} catch (e) {

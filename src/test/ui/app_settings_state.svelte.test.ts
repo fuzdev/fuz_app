@@ -100,6 +100,44 @@ describe('superseded answers', () => {
 	});
 });
 
+describe('a fetch and an update in flight together', () => {
+	test('a fetch sent before an update does not put the old settings back', async () => {
+		const got = Promise.withResolvers<{ settings: AppSettingsWithUsernameJson }>();
+		const rpc = make_rpc({ get: vi.fn().mockReturnValueOnce(got.promise) });
+		const state = new AppSettingsState({ get_rpc: () => rpc });
+		const fetching = state.fetch();
+		await state.update_open_signup(true);
+		got.resolve({ settings: settings(false) });
+		await fetching;
+
+		assert.isTrue(state.settings?.open_signup);
+		assert.isTrue(state.list.succeeded);
+	});
+
+	test('a fetch still counts when the update sent after it is refused', async () => {
+		const got = Promise.withResolvers<{ settings: AppSettingsWithUsernameJson }>();
+		const rpc = make_rpc({
+			get: vi.fn().mockReturnValueOnce(got.promise),
+			update: vi.fn().mockRejectedValueOnce(rpc_error('refused'))
+		});
+		const state = new AppSettingsState({ get_rpc: () => rpc });
+		const fetching = state.fetch();
+		await state.update_open_signup(true);
+		got.resolve({ settings: settings(false) });
+		await fetching;
+
+		assert.isFalse(state.settings?.open_signup);
+	});
+
+	test('a fetch sent after an update answered counts', async () => {
+		const state = new AppSettingsState({ get_rpc: () => make_rpc() });
+		await state.update_open_signup(true);
+		await state.fetch();
+
+		assert.isFalse(state.settings?.open_signup);
+	});
+});
+
 describe('AppSettingsState.update_open_signup', () => {
 	test('sends the value and takes the server answer', async () => {
 		const rpc = make_rpc();

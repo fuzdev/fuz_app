@@ -371,6 +371,26 @@ describe('AuditLogState.subscribe', () => {
 			assert.isTrue(source.closed);
 		});
 
+		test("a replaced subscription's cleanup leaves the newer stream open", () => {
+			const { rpc } = make_list_rpc();
+			const state = new AuditLogState({ get_rpc: () => rpc });
+			const cleanup_first = state.subscribe();
+			const cleanup_second = state.subscribe();
+			const second = latest_source();
+			second.open();
+
+			cleanup_first();
+			assert.isFalse(second.closed);
+			assert.strictEqual(state.stream_status, 'open');
+
+			second.fail(true);
+			cleanup_first();
+			assert.strictEqual(state.stream_status, 'closed');
+
+			cleanup_second();
+			assert.strictEqual(state.stream_status, 'off');
+		});
+
 		test('a replaced stream no longer drives the status', () => {
 			const { rpc } = make_list_rpc();
 			const state = new AuditLogState({ get_rpc: () => rpc });

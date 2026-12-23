@@ -144,6 +144,23 @@ describe('probe_backend timeout', () => {
 		);
 	});
 
+	test.each([2 ** 31, 2 ** 32, Infinity])(
+		'a timeout_ms of %d, past the longest timer delay, still waits for a live backend',
+		async (timeout_ms) => {
+			const result = await with_fetch(
+				(_input, init) =>
+					new Promise((resolve, reject) => {
+						init?.signal?.addEventListener('abort', () =>
+							reject(new DOMException('timed out', 'TimeoutError'))
+						);
+						setTimeout(() => resolve(json({ status: 'ok' })()), 50);
+					}),
+				() => probe_backend({ timeout_ms })
+			);
+			assert.deepEqual(result, { ok: true });
+		}
+	);
+
 	test('a timeout while the default fetch reads the body reports the timeout', async () => {
 		// headers arrive, then the body stalls until the signal aborts
 		const result = await with_fetch(
