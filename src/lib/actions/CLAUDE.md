@@ -705,7 +705,7 @@ one wire, held to it by the `presence_ws` cross suite.
   verdict's `max_present` lowers it only for a new actor. Holds and watches
   run in batches, reserve then admit around the consumer's one read, each
   all or none against its per-connection bound (`hold_limit`,
-  `watch_limit`); an entry an eviction reached in flight answers `null`. A
+  `watch_limit`); an entry an eviction or a withdrawal reached in flight answers `null`. A
   repeat hold on the same connection answers held, its scope kept.
   A batch's refusals are a `PresenceResult`; a caller's bug (a reserved
   publish method, a verdict's bad `max_present`) throws.
@@ -734,8 +734,8 @@ one wire, held to it by the `presence_ws` cross suite.
   held when it was called. `fence(set_id)` hands out a bare `PresenceFence`
   for test seams, not consumers. Always await it, never `void` it: an
   unawaited call that outlives its request's handler (its queue sealed,
-  `is_post_commit_effects_sealed`) evicts at once, releases its fences, and
-  logs on its context's `log`, never throwing. One fence per set per request (a repeat throws; a
+  `is_post_commit_effects_sealed`) evicts once it holds its fences, releases
+  them, and logs on its context's `log`, never throwing. One fence per set per request (a repeat throws; a
   released fence leaves the record; neither lock is reentrant); publish only
   after commit, never inside a transaction; two removals whose fence lists
   overlap share a database lock taken before fencing.
@@ -783,10 +783,10 @@ one wire, held to it by the `presence_ws` cross suite.
   server left out of an answer, or refused any other way, denied until the
   next connection or the next call of that verb. A watch the server ended
   (`presence_watch_ended`) is not taken again until the consumer calls
-  `watch`; a hold it ended (`presence_hold_lost`) stays wanted and is held
-  again on the next connection, where the server decides, or on the next
-  `hold`. `hears(set_id)` reads a set without making one, and `forget`
-  drops a set nothing is wanted of, live, in flight, or owed. Listeners hear
+  `watch`; a hold it ended (`presence_hold_lost`) stays wanted and can be
+  held again on the next connection or on the next `hold`. `hears(set_id)`
+  reads a set without making one, and `forget` drops a set nothing is wanted
+  of, live, in flight, or owed. Listeners hear
   `watched`, `watch_ended`, and `hold_lost`. The `presence_ws` cross suite
   drives it over a `SocketTab`.
 

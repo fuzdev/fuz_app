@@ -1,78 +1,21 @@
 /**
  * The presence verbs over `PresenceRegistry` (`actions/presence_registry.ts`):
  * watch, unwatch, hold, and release, as actions a consumer mounts on a
- * WebSocket endpoint with its own authorizer — the TS twin of the Rust spine's
+ * WebSocket endpoint with its own authorizer. The TS twin of the Rust spine's
  * `fuz_actions::presence`.
  *
- * A presence set's watchers hear the set's publishes and who is present. The
- * spine owns the verbs and the consumer supplies the authorizer, as with the
- * room verbs: `create_presence_actions` returns the handlers over the specs of
- * `actions/presence_action_specs.ts`, each WebSocket-only (mount them on a
- * `ws_endpoints` entry, never an RPC endpoint; a handler reached without a
- * connection answers `method_not_found`), actor-required, and without side
- * effects. Every verb takes a batch, `{set_ids}`, since a tab follows every
- * group it belongs to at once:
+ * `create_presence_actions` returns the handlers over the specs of
+ * `actions/presence_action_specs.ts`. Mount them on a `ws_endpoints` entry, never
+ * an RPC endpoint: a handler reached without a connection answers
+ * `method_not_found`.
  *
- * - **`presence_watch`** watches each set the authorizer allows and answers
- *   each one's snapshot (`{snapshots}`, in the order named);
- * - **`presence_hold`** holds each set the authorizer allows, answering the sets
- *   held (`{set_ids}`): a set the connection holds already as the acting actor
- *   is answered held with no read, and the rest are reserved, read once, and
- *   admitted;
- * - **`presence_unwatch`** and **`presence_release`** end the connection's own
- *   watches and holds of the sets named, answering the sets they ended.
+ * A set the authorizer denied is absent from the answer, never an error. So is
+ * one an eviction, a withdrawal, or a release reached in flight, and one whose
+ * cap refused a new actor. The answer doesn't say which (the IDOR mask).
  *
- * A set the caller may not watch or hold, one an eviction reached in flight,
- * and one whose cap refused a new actor, are simply absent from the answer (the
- * IDOR mask), never an error. A batch names at most `PRESENCE_SET_IDS_MAX` ids,
- * repeats included, its input schema's `max_length` (`invalid_params` past it,
- * with no reason), and each set once in its answer.
- *
- * ## The consumer's seams
- *
- * - **`PresenceAuthorize`** decides a batch with one read, for a watch or a
- *   hold (`PresenceAccess`): `{allow: true, scope, max_present}` carries the
- *   `RealtimeScope` the watch or hold is admitted under, for eviction, and for
- *   a hold an optional cap on actors present below the registry's. It gets the
- *   caller's ids and the database, never the request's role grants, and reads
- *   inside the reserve window, as `room_join`'s authorizer does.
- * - **Credentials** — `admit_credential_types` names the credential types of
- *   the two that admit, watch and hold: a cookie session only when omitted, so
- *   a leaked API token can't hear a set or show itself in one
- *   (`actions/admit_action_spec.ts`), `null` for any credential. Unwatch and
- *   release take any credential: they act only on what the connection's own
- *   watch or hold granted.
- * - **Rate limits.** Watch and hold carry the per-account class
- *   (`rate_limit: 'account'`), charged once per request however many sets it
- *   names: each runs the authorizer's one read.
- * - **Bounds** are the registry's: a batch that would pass the connection's
- *   watches or holds refuses whole (`presence_watch_limit`,
- *   `presence_hold_limit`), admitting none.
- * - **Server-side operations are no verbs.** The consumer calls
- *   `PresenceRegistry.evict` after its own authority change commits, queued
- *   with `queue_presence_evict`, and `PresenceRegistry.withdraw` when the actor
- *   takes back a hold it chose, queued with `queue_presence_withdraw` — each a
- *   revocation (`emit_revocation`), which runs on a commit and when the commit
- *   step fails. It publishes after its own write commits, queued with
- *   `queue_presence_publish` (`PresenceRegistry.publish`, `publish_to_actors`).
- * - **The publish fence.** A removal awaits `queue_presence_evict` last in its
- *   transaction, naming the sets to fence: it acquires their fences and hands
- *   them to the revocation that evicts and then releases them, so no publish
- *   of a write committed after it reaches the removed. One fence per set per
- *   request (a repeat throws); neither lock is reentrant. The rule and the
- *   lock-order argument are `actions/presence_registry.ts`' "The publish
- *   fence".
- *
- * ## A batch, step by step
- *
- * The dispatcher's account charge and input parse (the bound included);
- * dedupe; for a hold, the sets already held set aside; the registry's reserve
- * (the batch is now reachable by evictions); the authorizer's one read; then
- * the request's own signal — a client `cancel`, or its socket closing, answers
- * `request_cancelled` — and the registry's admit. A batch whose socket closes
- * mid-authorizer keeps running here, unlike the Rust one, whose request future
- * is dropped; its admit refuses (`connection_closed`, answered
- * `request_cancelled`), so it admits nothing either way.
+ * The consumer queues its own evictions, withdrawals, and publishes from the
+ * action that changes its data, to run after that change commits:
+ * `queue_presence_evict`, `queue_presence_withdraw`, `queue_presence_publish`.
  *
  * @module
  */
@@ -114,9 +57,10 @@ import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_acti
 export type PresenceAccess = 'watch' | 'hold';
 
 /**
- * What `PresenceAuthorize` decides on: who asks, for which sets and access —
- * the caller's identity, never its authority (`RoomAuthorizeInput` says why).
- * The sets are in the batch's order, each once.
+ * What `PresenceAuthorize` decides on: who asks, for which sets and access. It
+ * is the caller's identity, never its authority (`PresenceAuthorize` says why).
+ * The sets are in the batch's order, each once, and for a hold leave out those
+ * the connection already holds as the actor.
  */
 export interface PresenceAuthorizeInput {
 	readonly actor_id: Uuid;
@@ -126,12 +70,15 @@ export interface PresenceAuthorizeInput {
 }
 
 /**
- * An authorizer's answer for one set, the twin of the Rust `PresenceVerdict`:
- * `{allow: false}` leaves the set absent from the answer, as a missing set is;
- * `{allow: true}` admits under `scope` (eviction's handle on it), and
- * `max_present`, a non-negative integer, lowers the registry's cap for a hold
- * that would make its actor present — a watch ignores it, and any other value
- * is a bug the hold throws on (`PresenceRegistry.admit_holds`).
+ * An authorizer's answer for one set.
+ *
+ * - `{allow: false}` leaves the set absent from the answer, as a missing set is.
+ * - `{allow: true}` admits the watch or hold under `scope`. Without one, no
+ *   eviction by scope ends it.
+ * - `max_present` lowers the registry's cap for a hold that would make its actor
+ *   present. A watch ignores it. `null` or omitted, the registry's cap holds. On
+ *   a hold, any other value than a non-negative integer throws, even for an actor
+ *   already present, and the batch admits none (`PresenceRegistry.admit_holds`).
  */
 export type PresenceVerdict =
 	| { readonly allow: false }
@@ -144,14 +91,19 @@ export type PresenceVerdict =
 /**
  * The consumer's decision on a batch of watches or holds, with one read.
  *
- * Runs between the registry's reserve and admit, so an eviction landing while
- * it reads still reaches the batch. It reads through `db`, the request's
- * pool-level client, under READ COMMITTED, and must only read. **Authority is
- * read through `db`, inside the reserve window, never from the request**: the
- * dispatcher's role grants predate the reserve. It answers one verdict per
- * set, in `input.set_ids`' order; a list of another length is a bug, answered
- * `internal_error` and admitting none. A set it doesn't know is
- * `{allow: false}`. A throw is a hard failure, answered as it is.
+ * **Read authority through `db`, never from the request.** The call runs between
+ * the registry's reserve and admit, so an eviction landing while it reads still
+ * reaches the batch. The dispatcher's role grants predate the reserve. `db` is
+ * the pool-level client, outside any transaction, and the authorizer must only
+ * read.
+ *
+ * It answers one verdict per set, in `input.set_ids`' order, `{allow: false}` for
+ * a set it doesn't know. A list of another length is answered `internal_error`.
+ * A throw fails the batch too: a `ThrownJsonrpcError` is answered with its own
+ * code. Either way no set is admitted.
+ *
+ * A client's `cancel`, or its socket closing, doesn't interrupt the call. The
+ * batch then admits nothing.
  */
 export interface PresenceAuthorize {
 	readonly authorize: (
@@ -160,7 +112,6 @@ export interface PresenceAuthorize {
 	) => Array<PresenceVerdict> | Promise<Array<PresenceVerdict>>;
 }
 
-/** The capabilities the presence verbs run on. */
 export interface PresenceActionsDeps {
 	/** The registry, over the connection registry of the WebSocket endpoint the verbs are mounted on. */
 	readonly registry: PresenceRegistry;
@@ -174,11 +125,7 @@ export interface PresenceActionsDeps {
  */
 export type PresenceActionsOptions = AdmitActionSpecsOptions;
 
-/**
- * What `queue_presence_evict` does: the sets whose publish fences it holds from
- * now until its eviction has run, and what it evicts. Twin of the Rust
- * `fuz_actions::presence::PresenceEviction`.
- */
+/** What `queue_presence_evict` fences and evicts. */
 export interface PresenceEviction {
 	/**
 	 * The sets to fence, in any order, repeats allowed: acquired sorted and
@@ -195,7 +142,7 @@ export interface PresenceEviction {
 /**
  * The sets each request's queue holds fences of, keyed by its
  * `post_commit_effects` array, so a second fence of a set in one request
- * throws instead of waiting on itself; a fence leaves it when released.
+ * throws instead of waiting on itself.
  */
 const fenced_by_request: WeakMap<
 	Array<() => void | Promise<void>>,
@@ -212,36 +159,30 @@ export interface QueuePresenceEvictContext extends EmitAfterCommitContext {
 }
 
 /**
- * Fence each set of `eviction.fence`, then queue the eviction of each of its
- * targets from `registry` (`PresenceRegistry.evict`), then the release of the
- * fences, as one revocation on `ctx`'s post-commit queue: it runs once the
- * request's transaction commits, and also when its commit step fails, since
- * that commit may have landed; a handler throw discards it and releases the
- * fences unevicted. How a consumer's action that takes authority away — a
- * member removed, a group deleted — ends the holds and watches admitted on it.
- * Twin of the Rust `fuz_actions::presence::queue_presence_evict`.
+ * Fence the publishes of each set of `eviction.fence`, then queue the eviction of
+ * each target from `registry` (`PresenceRegistry.evict`) on `ctx`'s post-commit
+ * queue, which releases the fences after it. This is how a consumer's action that
+ * takes authority away (a member removed, a group deleted) ends the holds and
+ * watches admitted on it. With no targets and no fences it queues nothing.
  *
  * Call it **last in the transaction**, after every database lock the action
- * takes, and **always await it, never `void` it**: it waits for each set's fence in set-id order, and
- * from then until the eviction has run every publish to those sets waits, so
- * a write that commits after the removal never reaches the removed
- * (`actions/presence_registry.ts`, "The publish fence", holds the lock-order
- * argument). The last fence and the revocation's queueing are one step, so
- * nothing the handler does after can strand a fence. With no targets and no
- * fences it queues nothing.
+ * takes, and **always await it, never `void` it**. It waits for each set's fence.
+ * From then until the eviction has run, every publish to those sets waits, so a
+ * write that commits after the removal never reaches the removed
+ * (`actions/presence_registry.ts`, "The publish fence", has the lock-order
+ * argument).
  *
- * @param ctx - the request's context, carrying its `post_commit_effects` and `log`
- * @param registry - the registry to fence and evict from
- * @param eviction - the sets to fence, what to evict, and why
- * An unawaited call whose request's handler ended before its fences were held
- * (`is_post_commit_effects_sealed`) can queue nothing that would run: it
- * evicts at once, releases the fences, and logs the misuse on `ctx.log`,
- * without throwing, since nothing awaits it to catch a rejection.
+ * The eviction runs once the request's transaction commits, and also when its
+ * commit step fails, since that commit may have landed (`emit_revocation`). Any
+ * other failure discards it and releases the fences.
  *
- * @throws Error when this request already holds a fence of one of the sets:
- *   one fence per set per request, since neither lock is reentrant (a fence
- *   released, by its revocation or a rolled-back transaction's discard,
- *   leaves the record)
+ * Unawaited, it can evict for a request that rolled back, and then only logs the
+ * misuse on `ctx.log`.
+ *
+ * @throws Error when this request already holds a fence of one of the sets,
+ *   before it fences or queues anything, since waiting on it would never end. A
+ *   released fence doesn't count, so an inner transaction that rolled back can
+ *   be retried
  * @mutates `ctx.post_commit_effects` - appends the eviction
  */
 export const queue_presence_evict = async (
@@ -311,19 +252,15 @@ export const queue_presence_evict = async (
 };
 
 /**
- * Queue a withdrawal of `actor_id`'s holds of each of `set_ids` from
- * `registry` (`PresenceRegistry.withdraw`), as one revocation on `ctx`'s
- * post-commit queue: it runs once the request's transaction commits, and also
- * when its commit step fails, as `queue_presence_evict` does; a handler throw
- * drops it. How a consumer's action that takes back a hold the actor chose — a
- * member hiding from a roster — ends those holds while the actor's watches
- * stay. With no sets it queues nothing. Twin of the Rust
- * `fuz_actions::presence::queue_presence_withdraw`.
+ * Queue a withdrawal of `actor_id`'s holds of each of `set_ids` from `registry`
+ * (`PresenceRegistry.withdraw`) on `ctx`'s post-commit queue. This is how a
+ * consumer's action that takes back a hold the actor chose (a member hiding from
+ * a roster) ends those holds while the actor's watches stay. With no sets it
+ * queues nothing.
  *
- * @param ctx - the request's context, carrying its `post_commit_effects`
- * @param registry - the registry to withdraw from
- * @param actor_id - the actor whose holds end
- * @param set_ids - the sets they end in
+ * It runs once the request's transaction commits, and also when its commit step
+ * fails (`emit_revocation`). Any other failure drops it.
+ *
  * @mutates `ctx.post_commit_effects` - appends the withdrawal
  */
 export const queue_presence_withdraw = (
@@ -341,21 +278,16 @@ export const queue_presence_withdraw = (
 
 /**
  * Queue a publish of `method` with `params` to the set `set_id` on `ctx`'s
- * post-commit queue: `PresenceRegistry.publish`, or `publish_to_actors`
- * narrowed to `audience` when given. It runs once the request's transaction
- * commits, behind the set's publish fence, so it waits out a removal in
- * flight; a handler throw, or a commit step that fails, drops it, since it
- * announces a write. A refused publish (a reserved method, params that don't
- * serialize: a build defect) is logged by the flush, since the write it
- * announces has committed. Twin of the Rust
- * `fuz_actions::presence::queue_presence_publish`.
+ * post-commit queue (`PresenceRegistry.publish`, or `publish_to_actors` with an
+ * `audience`).
  *
- * @param ctx - the request's context, carrying its `post_commit_effects`
- * @param registry - the registry to publish through
- * @param set_id - the set to publish to
+ * It runs once the request's transaction commits, after any removal that holds
+ * the set's fence. A handler throw or a failed commit step drops it, since it
+ * announces a write. A refused publish (a reserved method, params that don't
+ * serialize) is only logged, since the write has committed.
+ *
  * @param audience - the actors whose watches it reaches, or `null` for every watch
  * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
- * @param params - the notification's params
  * @mutates `ctx.post_commit_effects` - appends the publish
  */
 export const queue_presence_publish = (
@@ -374,11 +306,9 @@ export const queue_presence_publish = (
 };
 
 /**
- * The answer for a registry refusal — the codes and reasons of the Rust
- * `presence_error`.
- *
- * @param error - the registry's refusal
- * @returns the error to throw
+ * The error to throw for a registry refusal: a `conflict` with its
+ * `ERROR_PRESENCE_*` reason, or `request_cancelled` when the connection closed.
+ * Twin of the Rust `presence_error`.
  */
 export const to_presence_jsonrpc_error = (error: PresenceError): ThrownJsonrpcError => {
 	switch (error) {
@@ -392,26 +322,18 @@ export const to_presence_jsonrpc_error = (error: PresenceError): ThrownJsonrpcEr
 	}
 };
 
-/**
- * `set_ids`, each once in the order first named — the input schema bounds them
- * first (`PRESENCE_SET_IDS_MAX`).
- *
- * @returns the sets
- */
+/** `set_ids`, each once, in the order first named. */
 const to_unique_presence_set_ids = (
 	set_ids: ReadonlyArray<PresenceSetId>
 ): Array<PresenceSetId> => [...new Set(set_ids)];
 
 /**
- * Build the presence verbs (module doc), ready for a WebSocket endpoint's
- * action list — beside `presence_notification_actions`
- * (`actions/presence_action_specs.ts`) for the surface to list what the
- * registry pushes.
+ * Build the presence verbs, in `all_presence_action_specs` order, for a WebSocket
+ * endpoint's action list. Mount them beside `presence_notification_actions`
+ * (`actions/presence_action_specs.ts`), so the surface lists what the registry
+ * pushes.
  *
- * @param deps - the registry and the authorizer
- * @param options - the credential types watch and hold take, a session only
- *   when omitted
- * @returns the actions, in `all_presence_action_specs` order
+ * @throws Error when `options.admit_credential_types` is empty
  */
 export const create_presence_actions = (
 	deps: PresenceActionsDeps,
@@ -497,7 +419,7 @@ export const create_presence_actions = (
 				);
 				const actor_id = ctx.auth.actor.id;
 				// a set this connection holds already as the actor is answered held,
-				// with no read, so a repeat tells the set nothing
+				// with no read
 				const held: Set<PresenceSetId> = new Set();
 				const rest: Array<PresenceSetId> = [];
 				for (const set_id of set_ids) {
@@ -532,7 +454,7 @@ export const create_presence_actions = (
 						});
 						for (const answer of admitted) if (answer) held.add(answer.set_id);
 						// a set held before the read may have lost its hold during it (an
-						// eviction or a withdrawal, told by `presence_hold_lost`): answered
+						// eviction, a withdrawal, or the connection's own release): answered
 						// only while still held, so the answer never names a set already lost
 						for (const set_id of held) {
 							if (!registry.holds(connection_id, actor_id, set_id)) held.delete(set_id);

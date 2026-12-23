@@ -1,113 +1,10 @@
 /**
  * The frontend side of presence sets: `PresenceClient` keeps, for each set a
- * page watches or holds, a reactive `PresenceSetState` — who is present, as
- * of the set's `seq`, and where the connection's watch and hold stand — over
- * the WS-only `presence_*` verbs and the `presence_*` notifications the
- * server pushes (`actions/presence_action_specs.ts`). The presence twin of
- * `RoomClient` (`actions/room_client.svelte.ts`).
- *
- * ## Desired state, converged one request at a time
- *
- * `PresenceSetState.watch`, `unwatch`, `hold`, and `release` record what the
- * page wants; one runner per client then sends whatever requests close the
- * gap, one at a time, in batches of at most `PRESENCE_SET_IDS_MAX` sets. The
- * server dispatches a socket's requests concurrently, so an unwatch sent
- * right after a watch of the same set could otherwise reach the registry
- * first and leave the set watched. Each step sends, in order: what's owed the
- * server (an unwatch, then a release, of a set the page let go of while the
- * connection watched or held it, or whose answer came after it was let go
- * of), then the holds wanted, then the watches wanted. A burst converges: a
- * set unwatched and watched again while its watch is in flight sends that one
- * watch. While the socket is down nothing is sent and the wants wait for it.
- *
- * Every verb runs untracked, so a page may call `watch` or `hold` from an
- * `$effect` (with `unwatch` or `release` in its teardown) without the effect
- * depending on the set state the verb reads and writes. Each verb is also a
- * retry: it clears its own kind's refusal, denial, and end, so a page calls
- * it on intent (a set gained, a push saying the actor is shown again), never
- * on every run of an effect that would undo a denial.
- *
- * Listeners are isolated: one that throws is logged and the others still hear
- * the event, and the answer or notification that called it carries on.
- *
- * ## What an answer says
- *
- * A watch answers a snapshot for each set it admitted; a set left out is one
- * the caller may not watch (the server's mask), and a hold's answer names the
- * sets it holds, so a set left out is one the caller may not hold, or whose
- * cap refused a new actor. A set left out stays wanted, marked denied
- * (`watch_denied`, `hold_denied`), and isn't asked again on this connection.
- * A batch refused whole is kept in each set's `watch_error` or `hold_error`
- * (the server admits none of a refused batch). A transient refusal
- * (`rate_limited`, `internal_error`, `service_unavailable`, `timeout`,
- * `queue_overflow`) is retried on a backoff that doubles from
- * `retry_delay_ms` to `retry_delay_max_ms`, waits at least a `rate_limited`
- * refusal's `retry_after`, and starts again at the first after any answer
- * that isn't a refusal; owed unwatches and releases still go out while it
- * waits. Any other refusal — past the connection's bound
- * (`presence_watch_limit`, `presence_hold_limit`), a credential the verb
- * doesn't take, invalid params — would only be refused again on this
- * connection, so its sets are denied as a set left out is. An unwatch or
- * release refused is forgotten: the worst it leaves is a set heard and not
- * shown, or a slot of the connection's bound held until the next connection.
- *
- * ## The connection's bounds
- *
- * The server bounds what one connection watches and holds, and refuses whole
- * a batch that would pass the bound. The client is told the bound
- * (`PresenceClientOptions.max_watches_per_connection` and
- * `max_holds_per_connection`, by default the server's defaults; a consumer
- * whose server sets others passes them, since a bound told too high meets
- * the server's refusal of the whole batch) and sizes each batch to the room
- * the connection has left: what it watches (or holds) live is counted
- * against the bound, and the batch takes the wanted sets in the order the client made them, up to that
- * room. A set the answer leaves out takes no room, so the next batch takes
- * the next set made. Once no room is left, every set still wanted is denied
- * without a request, with the refusal the server would answer
- * (`presence_watch_limit`, `presence_hold_limit`) in its `watch_error` or
- * `hold_error`, as a refusal at the limit is. Room freed later (an unwatch,
- * a release, an end) is not taken on its own: a page that wants a denied set
- * calls `watch` or `hold` again, and the next connection asks afresh.
- *
- * ## `seq`
- *
- * Every `presence_joined` and `presence_left` carries its set's `seq`, and a
- * watch answers the set as of a `seq`. Events can arrive before that answer
- * (the watch is admitted before its answer is sent), so while a set's watch
- * is in flight they are buffered; the snapshot is applied, then the buffer
- * replays, dropping every event at or below its `seq`. Once a set is live, an
- * event at or below the last applied `seq` is dropped. An event for a set the
- * client isn't watching, nor has a watch of in flight, is dropped, so a late
- * one never waits for a snapshot of a set since gone, whose `seq` starts
- * again at zero.
- *
- * ## Ends, and reconnects
- *
- * `presence_watch_ended` ends a watch the server took (an eviction): the set
- * stops wanting it, and a page that wants it back calls `watch` again. A
- * hold the server ended (`presence_hold_lost`, an eviction or a withdrawal)
- * stays wanted but isn't held again on this connection, as a denial isn't
- * asked again there: `hold_lost` gates it until the next connection or the
- * next `hold`. The next connection holds again and the server decides,
- * reading its authority afresh — a hold it still refuses is left out and
- * denied — so a tab whose socket was down when the actor was shown again
- * (and missed the consumer's push saying so) still comes back. An end or loss
- * heard while that set's watch or hold is in flight is held until the
- * answer, and ends it as it lands; a loss heard on a connection gone before
- * its answer went with that connection. A socket that closes loses every
- * watch and hold with it; each wanted one is taken again on the next
- * connection, with fresh denials. `watching_since` is a token, a number that
- * only grows, given by each watch answer that admits the set, or `null` while
- * it isn't watched: a view that reads the set's group through another channel
- * catches up once it changes, since only then is everything published there
- * certain to reach it.
- *
- * The client learns of a new connection through `PresenceRpc.connection`,
- * as `RoomClient` does: its constructor makes an `$effect.root` whose effect
- * reads it and calls `sync_connection`, and `dispose` ends it. On the server
- * the compiler makes `$effect.root` a no-op; `sync_connection` stays public
- * for that case and for tests, and runs on its own before each request and
- * notification.
+ * page watches or holds, a reactive `PresenceSetState`: who is present, as of
+ * the set's `seq`, and where the connection's watch and hold stand. It sends the
+ * WS-only `presence_*` verbs and takes the `presence_*` notifications the server
+ * pushes (`actions/presence_action_specs.ts`). The presence twin of `RoomClient`
+ * (`actions/room_client.svelte.ts`).
  *
  * ```ts
  * const presence = new PresenceClient(create_presence_rpc(socket));
@@ -115,10 +12,96 @@
  * ...to_presence_notification_handlers((method, params) => presence.receive(method, params))
  * ```
  *
- * One client serves one actor (`PresenceClientOptions.acting`), and one
- * socket: the server keeps one watch per connection and set whatever the
- * actor, so a second client on the socket would end this one's watches.
- * `dispose` unwatches and releases every set, for a clean teardown.
+ * One client serves one actor (`PresenceClientOptions.acting`) and one socket.
+ * The server keeps one watch per connection and set, whatever the actor, so a
+ * second client on the socket that unwatches a set, or is disposed, ends this
+ * one's watch of it without a word.
+ *
+ * ## Desired state, converged one request at a time
+ *
+ * `PresenceSetState.watch`, `unwatch`, `hold`, and `release` record what the
+ * page wants. One runner per client then sends whatever requests close the gap,
+ * one at a time, in batches of at most `PRESENCE_SET_IDS_MAX` sets. The server
+ * dispatches a socket's requests concurrently, so an unwatch sent right after a
+ * watch of the same set could otherwise reach the registry first and leave the
+ * set watched. A burst converges: a set unwatched and watched again while its
+ * watch is in flight sends that one watch. While the socket is down nothing is
+ * sent and the wants wait for it.
+ *
+ * What is owed goes first: unwatches, then releases, of sets the page let go of
+ * after the server admitted them, or before its answer came. Then the holds
+ * wanted, then the watches.
+ *
+ * Every verb runs untracked, so a page may call `watch` or `hold` from an
+ * `$effect` (with `unwatch` or `release` in its teardown) without the effect
+ * depending on the set state the verb reads and writes. `watch` and `hold` are
+ * also retries: each clears its own kind's refusal, denial, and end, so a denied
+ * set can be asked for again. Call them when the page comes to want the set, or has a
+ * reason to try again, not from an effect that reruns for other reasons.
+ *
+ * ## What an answer says
+ *
+ * A watch's or hold's answer leaves out each set the server didn't admit, and
+ * doesn't say why (`actions/presence_actions.ts` lists the causes). A set left out
+ * stays wanted, marked denied (`watch_denied`, `hold_denied`), and isn't asked for
+ * again on this connection until the page calls `watch` or `hold`.
+ *
+ * A batch refused whole keeps the refusal in each set's `watch_error` or
+ * `hold_error`. What follows depends on the refusal:
+ *
+ * - A transient one (`rate_limited`, `internal_error`, `service_unavailable`,
+ *   `timeout`, `queue_overflow`) is retried on a backoff that doubles from
+ *   `retry_delay_ms` to `retry_delay_max_ms`, and waits at least a `rate_limited`
+ *   refusal's `retry_after`. The client has one backoff: while it waits, no watch
+ *   or hold of any set is sent, though owed unwatches and releases are. It starts
+ *   again at the first delay once a watch or hold is answered without a refusal,
+ *   or the connection changes.
+ * - Any other, such as a credential the verb doesn't take, denies its sets, as
+ *   being left out of an answer does.
+ *
+ * A refused unwatch or release is logged and not retried, so the server can keep
+ * the watch or hold. It then goes on sending events the client drops, or keeps the
+ * actor present, and counts the set against the connection's bound. The client
+ * doesn't count it, so a later batch can be refused as past the bound. Taking the
+ * set again puts the two back in step, as a new connection does.
+ *
+ * ## The connection's bounds
+ *
+ * The server bounds what one connection watches and holds, and refuses whole a
+ * batch that would pass the bound. So the client sizes each batch to the room left
+ * under the bound it was told (`PresenceClientOptions.max_watches_per_connection`,
+ * `max_holds_per_connection`), taking the wanted sets in the order the client made
+ * them.
+ *
+ * Once no room is left, every set still wanted is denied without a request, with
+ * the refusal the server would answer (`presence_watch_limit`,
+ * `presence_hold_limit`). Room freed later isn't taken on its own: a page that
+ * wants a denied set calls `watch` or `hold` again, and the next connection asks
+ * afresh.
+ *
+ * ## `seq`
+ *
+ * Every `presence_joined` and `presence_left` carries its set's `seq`, and a
+ * watch answers the set as of a `seq`. Events can arrive before that answer
+ * (the watch is admitted before its answer is sent), so while a set's watch
+ * is in flight they are buffered. The snapshot is applied, then the buffer
+ * replays. An event at or below the last applied `seq` is dropped. An event for a
+ * set the client isn't watching, nor has a watch of in flight, is dropped, so a
+ * late one never waits for a snapshot of a set since gone, whose `seq` starts
+ * again at zero.
+ *
+ * ## Ends, and reconnects
+ *
+ * - `presence_watch_ended`: the server ended a watch (an eviction). The set stops
+ *   wanting it, and a page that wants it back calls `watch` again.
+ * - `presence_hold_lost`: the server ended a hold (an eviction or a withdrawal).
+ *   It stays wanted, but `hold_lost` keeps it from being held again until the next
+ *   `hold` or the next connection.
+ * - Either one heard while that set's watch or hold is in flight is kept until the
+ *   answer, and ends it as it lands.
+ * - A socket that closes ends every watch and hold, and clears every denial and
+ *   `hold_lost`. The next connection asks for the wanted ones again, as far as its
+ *   bounds allow.
  *
  * @module
  */
@@ -152,13 +135,12 @@ import {
 	type PresenceWatchOutput
 } from './presence_action_specs.ts';
 
-/** The first wait before a refused watch or hold is sent again, in milliseconds. */
+/** Default `PresenceClientOptions.retry_delay_ms`. */
 export const DEFAULT_PRESENCE_RETRY_DELAY_MS = 2_000;
 
-/** The longest wait between tries of a watch or hold that keeps being refused, in milliseconds. */
+/** Default `PresenceClientOptions.retry_delay_max_ms`. */
 export const DEFAULT_PRESENCE_RETRY_DELAY_MAX_MS = 60_000;
 
-/** Options for `PresenceClient`. */
 export interface PresenceClientOptions {
 	/**
 	 * The actor every verb acts as, on a multi-actor account (the `acting`
@@ -174,34 +156,47 @@ export interface PresenceClientOptions {
 	set_timeout?: (callback: () => void, ms: number) => unknown;
 	/** `clearTimeout`, given what `set_timeout` returned; omitted, the global. */
 	clear_timeout?: (handle: unknown) => void;
-	/** The first backoff after a refusal. Default `DEFAULT_PRESENCE_RETRY_DELAY_MS`. */
+	/**
+	 * The first backoff after a refusal, in milliseconds.
+	 *
+	 * @default DEFAULT_PRESENCE_RETRY_DELAY_MS
+	 */
 	retry_delay_ms?: number;
-	/** The longest backoff. Default `DEFAULT_PRESENCE_RETRY_DELAY_MAX_MS`. */
+	/**
+	 * The most the backoff doubles to, in milliseconds. A `rate_limited` refusal's
+	 * longer `retry_after` is still waited out.
+	 *
+	 * @default DEFAULT_PRESENCE_RETRY_DELAY_MAX_MS
+	 */
 	retry_delay_max_ms?: number;
 	/**
-	 * The server's bound on one connection's watches, a non-negative integer:
-	 * its `PresenceRegistryOptions.max_watches_per_connection`. Default
-	 * `DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION`.
+	 * The server's bound on one connection's watches, a non-negative integer: its
+	 * `PresenceRegistryOptions.max_watches_per_connection`. Told too high, a batch
+	 * meets the server's refusal and every set in it is denied.
+	 *
+	 * @default DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION
 	 */
 	max_watches_per_connection?: number;
 	/**
-	 * The server's bound on one connection's holds, a non-negative integer:
-	 * its `PresenceRegistryOptions.max_holds_per_connection`. Default
-	 * `DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION`.
+	 * The server's bound on one connection's holds, a non-negative integer: its
+	 * `PresenceRegistryOptions.max_holds_per_connection`. Told too high, a batch
+	 * meets the server's refusal and every set in it is denied.
+	 *
+	 * @default DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION
 	 */
 	max_holds_per_connection?: number;
 }
 
 /**
- * A subscriber to the client's sets' changes a consumer routes rather than
- * reads: each gets the set's state, already updated.
+ * What `PresenceClient.add_listener` takes: a handler per change, each given the
+ * set's state, already updated.
  */
 export interface PresenceClientListener {
-	/** A watch answer admitted the set: its members hold the snapshot, and `watching_since` is new. */
+	/** A watch answer admitted the set: its `members` are in, and `watching_since` is new. */
 	watched?: (set: PresenceSetState) => void;
 	/** The server ended the set's watch; it is no longer wanted. */
 	watch_ended?: (set: PresenceSetState, reason: PresenceWatchEndedReason) => void;
-	/** The server ended the set's hold; it stays wanted, and is held again on the next connection. */
+	/** The server ended the set's hold; it stays wanted (`PresenceSetState.hold_lost`). */
 	hold_lost?: (set: PresenceSetState, reason: PresenceHoldLostReason) => void;
 }
 
@@ -241,10 +236,7 @@ const wants_hold = ({ state }: PresenceSetRecord): boolean =>
 const wants_watch = ({ state }: PresenceSetRecord): boolean =>
 	state.want_watch && !state.watching && !state.watch_denied;
 
-/**
- * The refusals worth asking again on the same connection: the rest would be
- * refused again there, so their sets are denied until the next one.
- */
+/** The refusals of a watch or hold the client retries on its own (`#refused`). */
 const TRANSIENT_REFUSAL_CODES: ReadonlySet<number> = new Set([
 	JSONRPC_ERROR_CODES.rate_limited,
 	JSONRPC_ERROR_CODES.internal_error,
@@ -274,8 +266,13 @@ const resolve_bound = (name: string, value: number | undefined, fallback: number
 /**
  * One presence set as the client sees it: who is present (through a watch),
  * and where the connection's watch and hold stand. Built by
- * `PresenceClient.set`; every verb records a want and lets the client's runner
- * converge on it (see the module doc). The fields are written by the client.
+ * `PresenceClient.set`. The fields are written by the client.
+ *
+ * Each verb records a want, and the client sends the requests for it. The promise
+ * never rejects, and resolves once the client has nothing it can send now: every
+ * request is answered, the socket is down, or a refused batch is waiting out its
+ * backoff. So it can wait on other sets' requests, and doesn't say whether this
+ * set was admitted. Read `watching` or `held`, then the denials and errors.
  */
 export class PresenceSetState {
 	readonly set_id: PresenceSetId;
@@ -284,43 +281,44 @@ export class PresenceSetState {
 	members: ReadonlyArray<PresenceMember> = $state.raw([]);
 	/** The last applied `seq`, `null` while not watched. */
 	seq: number | null = $state.raw(null);
-	/** Whether a watch is live — the server admitted it on this connection and hasn't ended it. */
+	/** Whether a watch is live: admitted on this connection, and ended by neither side since. */
 	watching: boolean = $state.raw(false);
 	/**
-	 * The token of the answer that admitted the watch on this connection, which
-	 * grows with each new one, or `null` while not watched.
+	 * A token for the watch answer that admitted the set, greater with each new
+	 * answer, or `null` while not watched. A view that loads the group's data some
+	 * other way should reload it when this changes, since it may have missed what was
+	 * published before the watch was admitted.
 	 */
 	watching_since: number | null = $state.raw(null);
-	/** Whether a hold is live — the server admitted it on this connection and hasn't ended it. */
+	/** Whether a hold is live: admitted on this connection, and ended by neither side since. */
 	held: boolean = $state.raw(false);
-	/** Whether a watch is wanted. */
 	want_watch: boolean = $state.raw(false);
-	/** Whether a hold is wanted. */
 	want_hold: boolean = $state.raw(false);
 	/**
-	 * Whether this connection gave up on the watch: an answer left the set out,
-	 * refused its batch other than transiently, or the connection had no room
-	 * left under its bound. Cleared by the next connection and the next
-	 * `watch`.
+	 * Whether this connection gave up on the watch: an answer left the set out, its
+	 * batch was refused other than transiently, or the connection had no room left
+	 * under its bound. Cleared when the connection ends and by the next `watch`.
 	 */
 	watch_denied: boolean = $state.raw(false);
 	/** Whether this connection gave up on the hold, as `watch_denied` is for the watch. */
 	hold_denied: boolean = $state.raw(false);
-	/** The last refusal of a watch; `null` once one is admitted, and cleared by the next `watch`. */
+	/**
+	 * The last refusal of a watch. `null` once one is admitted, and cleared by the
+	 * next `watch`. An answer that leaves the set out denies it without touching this.
+	 */
 	watch_error: JsonrpcErrorObject | null = $state.raw(null);
-	/** The last refusal of a hold; `null` once one is admitted, and cleared by the next `hold`. */
+	/** The last refusal of a hold, as `watch_error` is for the watch. */
 	hold_error: JsonrpcErrorObject | null = $state.raw(null);
 	/** Why the server last ended the watch; cleared by the next `watch`. */
 	watch_ended: PresenceWatchEndedReason | null = $state.raw(null);
 	/**
-	 * Why the server ended the hold on this connection, which then holds it no
-	 * more; cleared by the next connection and the next `hold`.
+	 * Why the server ended the hold on this connection, which then isn't held again
+	 * there. Cleared when the connection ends and by the next `hold`.
 	 */
 	hold_lost: PresenceHoldLostReason | null = $state.raw(null);
 
 	readonly #host: PresenceSetHost;
 
-	/** Built by `PresenceClient.set`. */
 	constructor(host: PresenceSetHost, set_id: PresenceSetId) {
 		this.#host = host;
 		this.set_id = set_id;
@@ -335,26 +333,28 @@ export class PresenceSetState {
 		return this.watching || (this.want_watch && !this.watch_denied);
 	}
 
-	/** Whether `actor_id` is present, as the watch last told it. */
+	/** Whether `actor_id` is present, as the watch last told it. `false` while not watched. */
 	is_present(actor_id: Uuid): boolean {
 		return this.members.some((m) => m.actor_id === actor_id);
 	}
 
 	/**
 	 * Want a watch: the set's snapshot, then who joins and leaves. Clears the
-	 * watch's denial, refusal, and end, so it asks again.
+	 * watch's denial, refusal, and end, so it can be asked for again, once the socket
+	 * is up and any backoff has passed.
 	 *
-	 * @returns resolves once the client's requests have settled
+	 * @returns resolves once the client has nothing it can send now, whether or not
+	 *   the set was admitted (`PresenceSetState`)
 	 */
 	watch(): Promise<void> {
 		return untrack(() => this.#host.watch(this.set_id));
 	}
 
 	/**
-	 * Stop wanting the watch: the members are dropped at once, and the server
-	 * hears a `presence_unwatch` once the socket allows.
+	 * Stop wanting the watch. The members are dropped at once, and the server hears
+	 * a `presence_unwatch` if it admitted the watch, or once it does.
 	 *
-	 * @returns resolves once the client's requests have settled
+	 * @returns resolves once the client has nothing it can send now (`PresenceSetState`)
 	 */
 	unwatch(): Promise<void> {
 		return untrack(() => this.#host.unwatch(this.set_id));
@@ -362,19 +362,24 @@ export class PresenceSetState {
 
 	/**
 	 * Want a hold: the acting actor present in the set while this connection
-	 * holds it. Clears the hold's denial, refusal, and loss, so it asks again.
+	 * holds it. Clears the hold's denial, refusal, and loss, so it can be asked
+	 * for again, once the socket is up and any backoff has passed.
 	 *
-	 * @returns resolves once the client's requests have settled
+	 * @returns resolves once the client has nothing it can send now, whether or not
+	 *   the set was admitted (`PresenceSetState`)
 	 */
 	hold(): Promise<void> {
 		return untrack(() => this.#host.hold(this.set_id));
 	}
 
 	/**
-	 * Stop wanting the hold; the server hears a `presence_release` once the
-	 * socket allows.
+	 * Stop wanting the hold. `held` is `false` at once, and the server hears a
+	 * `presence_release` if it admitted the hold, or once it does. If the server
+	 * refuses the release, that is only logged: the actor can stay present to the set's
+	 * watchers until the server ends the hold, the connection closes, or a later
+	 * `hold` and `release`.
 	 *
-	 * @returns resolves once the client's requests have settled
+	 * @returns resolves once the client has nothing it can send now (`PresenceSetState`)
 	 */
 	release(): Promise<void> {
 		return untrack(() => this.#host.release(this.set_id));
@@ -391,7 +396,7 @@ export class PresenceClient {
 	readonly acting: Uuid | undefined;
 	readonly log: Logger | null;
 
-	/** Every set this client has touched, by id. */
+	/** Every set `set` made and `forget` hasn't dropped, by id. */
 	readonly sets: SvelteMap<PresenceSetId, PresenceSetState> = new SvelteMap();
 
 	/** Whether `dispose` was called; the verbs then do nothing. */
@@ -419,6 +424,11 @@ export class PresenceClient {
 	#dirty = false;
 	#idle_waiters: Array<() => void> = [];
 
+	/**
+	 * Follows `rpc.connection` until `dispose`.
+	 *
+	 * @throws Error when a `max_*_per_connection` option isn't a non-negative integer
+	 */
 	constructor(rpc: PresenceRpc, options?: PresenceClientOptions) {
 		this.rpc = rpc;
 		this.acting = options?.acting;
@@ -456,8 +466,6 @@ export class PresenceClient {
 	 * The set by id, created on first use. As with `RoomClient.room`, a
 	 * `$derived` that makes the set and reads its state in one expression never
 	 * updates: ask in one and read in another, or make the set beforehand.
-	 *
-	 * @returns the set's state
 	 */
 	set(set_id: PresenceSetId): PresenceSetState {
 		const existing = this.sets.get(set_id);
@@ -490,9 +498,12 @@ export class PresenceClient {
 	}
 
 	/**
-	 * Drop a set the client no longer needs: only when nothing is wanted of it,
-	 * nothing is live, and no request of it is in flight or owed; otherwise a
-	 * no-op. A later `set` makes it afresh.
+	 * Drop a set the client no longer needs. A no-op while anything is wanted of it
+	 * or live, a watch or hold of it is in flight, or an unwatch or release is still
+	 * to be sent. A later `set` makes it afresh.
+	 *
+	 * Don't keep the dropped `PresenceSetState`: it never updates again, and once the
+	 * set is made again its verbs act on the new one.
 	 *
 	 * @returns whether the set was dropped
 	 */
@@ -520,7 +531,8 @@ export class PresenceClient {
 	}
 
 	/**
-	 * Subscribe to the sets' changes a consumer routes.
+	 * Call `listener`'s handlers on the sets' changes. One that throws is logged, and
+	 * the others still hear.
 	 *
 	 * @returns the remover
 	 */
@@ -533,10 +545,13 @@ export class PresenceClient {
 
 	/**
 	 * Read `PresenceRpc.connection`, and when it changed since the last read,
-	 * drop every watch and hold the old connection held (each wanted one is
-	 * taken again), then converge over the new one. The client's own effect
-	 * calls it whenever the connection changes, and it runs on its own before
-	 * each request and notification; only `rpc.connection` is read tracked.
+	 * drop every watch and hold the old connection held, then converge over the
+	 * new one. The client's own effect calls it whenever the connection changes,
+	 * and it runs on its own before each request and notification; only
+	 * `rpc.connection` is read tracked.
+	 *
+	 * Public for tests, and for the server, where the compiler makes that effect a
+	 * no-op.
 	 *
 	 * @mutates this - every set, when the connection changed
 	 */
@@ -546,12 +561,9 @@ export class PresenceClient {
 	}
 
 	/**
-	 * Take a pushed notification. A presence notification is parsed with its
-	 * params schema and routed to its set; one for a set this client doesn't
-	 * hold is dropped, as is any other method.
-	 *
-	 * @param method - the notification's method
-	 * @param params - its params, unparsed
+	 * Take a pushed notification, its `params` unparsed. One for a set not in
+	 * `sets` is dropped, as is any other method. A presence notification whose
+	 * params don't parse is dropped and logged.
 	 */
 	receive(method: string, params: unknown): void {
 		if (!is_presence_notification_method(method)) return;
@@ -589,11 +601,12 @@ export class PresenceClient {
 	}
 
 	/**
-	 * Unwatch and release every set, stop following the connection, then
-	 * refuse further use. The requests still go out: each syncs the connection
-	 * on its own.
+	 * Unwatch and release every set, and stop following the connection. The verbs do
+	 * nothing after. Call it when the page is done with the client, since nothing
+	 * else ends the effect its constructor makes.
 	 *
-	 * @returns resolves once the requests have been answered (or the socket is down)
+	 * @returns resolves once the requests have been answered, or the socket is down.
+	 *   A second call resolves at once
 	 * @mutates this - sets `disposed`
 	 */
 	dispose(): Promise<void> {
@@ -717,7 +730,7 @@ export class PresenceClient {
 		this.#emit('watch_ended', state, reason);
 	}
 
-	/** The server ended the hold: still wanted, but not held again on this connection. */
+	/** The server ended the hold: still wanted. */
 	#lose_hold(record: PresenceSetRecord, reason: PresenceHoldLostReason): void {
 		const { state } = record;
 		state.held = false;
@@ -790,7 +803,6 @@ export class PresenceClient {
 		state.held = false;
 		state.watch_denied = false;
 		state.hold_denied = false;
-		// a loss lasts its connection: the next one asks, and the server decides
 		state.hold_lost = null;
 		this.#stop_watching(record);
 	}
@@ -898,10 +910,7 @@ export class PresenceClient {
 		return (kind === 'watch' ? this.#max_watches : this.#max_holds) - live;
 	}
 
-	/**
-	 * Deny every set matching `pick`: the connection has no room left for
-	 * `kind`, so each is refused as the server would refuse a batch past it.
-	 */
+	/** Deny every set matching `pick`, with `past_limit_error`. */
 	#deny_past_limit(pick: (record: PresenceSetRecord) => boolean, kind: 'watch' | 'hold'): void {
 		let denied = 0;
 		for (const record of this.#records.values()) {
@@ -928,7 +937,8 @@ export class PresenceClient {
 	 * Send the one request that most closes the gap, if any: what's owed the
 	 * server, then the holds, then the watches.
 	 *
-	 * @returns whether one was sent, or `false` at once when there is none to send
+	 * @returns whether to step again now, once the request is answered, or `false` at
+	 *   once when there is none to send
 	 */
 	#step(connection: object): Promise<boolean> | false {
 		const unwatch = this.#batch((r) => r.unwatch_owed);
@@ -966,7 +976,7 @@ export class PresenceClient {
 			set_ids: batch.map((r) => r.state.set_id),
 			acting: this.acting
 		});
-		// refused or not, it's forgotten: the worst left is a set heard and not shown
+		// refused or not, it's forgotten
 		if (!result.ok && !this.#lost(connection)) {
 			this.log?.warn(`[presence_client] ${method} refused:`, result.error);
 		}
@@ -995,7 +1005,7 @@ export class PresenceClient {
 			record.hold_lost_in_flight = null;
 			return lost;
 		});
-		// a loss heard on a connection since gone went with it: the next one holds again
+		// a loss heard on a connection since gone went with it
 		if (this.#lost(connection)) {
 			for (const record of batch) record.hold_in_flight = false;
 			return true;
@@ -1055,7 +1065,7 @@ export class PresenceClient {
 				if (record.state.seq === null) record.buffer = [];
 			}
 			if (!result.ok) return true;
-			// the server ended a watch before the connection closed: never watched again
+			// the server ended a watch before the connection closed
 			const admitted = new Set(result.value.snapshots.map((s) => s.set_id));
 			batch.forEach((record, i) => {
 				const ended = ended_in_flight[i]!;
@@ -1109,7 +1119,7 @@ export class PresenceClient {
 
 	/**
 	 * A batch refused whole: a transient refusal waits out the backoff; any
-	 * other denies its sets until the next connection.
+	 * other denies its sets.
 	 *
 	 * @returns whether to keep stepping now
 	 */

@@ -1,26 +1,25 @@
 /**
  * The presence verbs' wire: the `presence_*` request specs, the `presence_*`
  * notifications the registry fans out, their schemas, refusal reasons, and
- * bounds — the TS twin of the Rust spine's `fuz_actions::presence` specs and
+ * bounds. The TS twin of the Rust spine's `fuz_actions::presence` specs and
  * `fuz_realtime::presence_registry` notification shapes.
  *
- * A presence set's watchers hear the set's publishes and who is present. A
- * set is a key (`PresenceSetId`) the consumer chooses and parses, holding
- * holds — an actor's place in the set on one connection, so an actor is
- * present while any of its tabs holds the set — and watches, the set's
- * audience. `actions/presence_registry.ts` holds the state and the fan-out;
- * `actions/presence_actions.ts` builds the handlers over it. Every verb takes
- * a batch (`{set_ids}`), is WebSocket-only, actor-required (`acting` selects
- * the actor on a multi-actor account), and without side effects (the registry
- * is memory). The two that admit, watch and hold, take a cookie session only
- * as declared (`actions/admit_action_spec.ts`; `to_presence_action_specs`
- * widens or changes it); the rest take any credential. A batch names at most
- * `PRESENCE_SET_IDS_MAX` sets, its schema's `max_length`.
+ * A presence set's watchers hear the set's publishes and who is present. A set
+ * is a key (`PresenceSetId`) the consumer chooses and parses. It has holds and
+ * watches. A hold is an actor's place in the set on one connection, so an actor
+ * is present while any of its tabs holds the set. The watches are the set's
+ * audience. `actions/presence_registry.ts` holds the state and the fan-out, and
+ * `actions/presence_actions.ts` builds the handlers over it.
  *
- * Refusals carry `data.reason`, the `ERROR_PRESENCE_*` constants. A set the
- * caller may not watch or hold is absent from the answer, never refused.
- * Every `presence_joined` and `presence_left` carries the set's `seq`
- * (`actions/presence_registry.ts` says what it promises).
+ * Every verb takes a batch (`{set_ids}`), is WebSocket-only, needs an actor
+ * (`acting` selects it on a multi-actor account), and has no side effects, since
+ * the registry is memory. The two that admit, watch and hold, take only a cookie
+ * session unless `AdmitActionSpecsOptions` says otherwise. The rest take any
+ * credential.
+ *
+ * A set the caller may not watch or hold is absent from the answer, never
+ * refused. A batch that would pass the connection's bound on watches or holds is
+ * refused whole, with an `ERROR_PRESENCE_*` constant as its `data.reason`.
  *
  * @module
  */
@@ -55,7 +54,7 @@ import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_acti
 
 /**
  * The longest `PresenceSetId`, in characters (and bytes: the id is ASCII), the
- * same bound as a room id's. Twin of the Rust `PRESENCE_SET_ID_MAX_LENGTH`.
+ * same bound as a room id's.
  */
 export const PRESENCE_SET_ID_MAX_LENGTH = ROOM_ID_MAX_LENGTH;
 
@@ -73,8 +72,7 @@ export const DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION = 256;
 
 /**
  * The most set ids one request names, repeats included: the `max_length` of
- * every presence verb's `set_ids`, refused as `invalid_params` past it. Twin
- * of the Rust `PRESENCE_SET_IDS_MAX`.
+ * every presence verb's `set_ids`, refused as `invalid_params` past it.
  */
 export const PRESENCE_SET_IDS_MAX = 256;
 
@@ -125,10 +123,9 @@ export type PresenceSnapshot = Infer<typeof PresenceSnapshot>;
 
 /**
  * Why the server ended a hold, as `presence_hold_lost` tells the hold's own
- * connection and no one else: an eviction's `removed`, `access_ended`, or
- * `closed` (its `EvictReason`, by name), or
- * `withdrawn` (the consumer took back a hold the actor chose,
- * `PresenceRegistry.withdraw`; nothing to hold again).
+ * connection and no one else: an eviction's reason (`EvictReason`), by name, or
+ * `withdrawn` when the consumer took back a hold the actor chose
+ * (`PresenceRegistry.withdraw`).
  */
 export const PresenceHoldLostReason = literals(['removed', 'access_ended', 'closed', 'withdrawn']);
 export type PresenceHoldLostReason = Infer<typeof PresenceHoldLostReason>;
@@ -166,24 +163,23 @@ export const PresenceEndInput = object({
 });
 export type PresenceEndInput = Infer<typeof PresenceEndInput>;
 
-/** Output of `presence_watch`: each admitted set's snapshot, in the order named. */
+/** Output of `presence_watch`: each admitted set's snapshot, once, in the order named. */
 export const PresenceWatchOutput = object({ snapshots: array(PresenceSnapshot) });
 export type PresenceWatchOutput = Infer<typeof PresenceWatchOutput>;
 
 /**
- * Output of `presence_unwatch`, `presence_hold`, and `presence_release`: the
- * sets the call watched no more, holds, or released, in the order named.
+ * Output of `presence_unwatch`, `presence_hold`, and `presence_release`, each
+ * set once, in the order named: the sets the connection was watching, the sets
+ * it holds as the actor, or the sets whose hold ended or was refused in flight.
  */
 export const PresenceSetIdsOutput = object({ set_ids: array(PresenceSetId) });
 export type PresenceSetIdsOutput = Infer<typeof PresenceSetIdsOutput>;
 
 /**
- * `presence_watch` — watch sets: answers each admitted set's snapshot, then
- * its events and what the consumer publishes there. Two phases on the server
- * around the consumer's one read for the batch, and on the per-account
- * rate-limit class, charged once however many sets it names. A set the caller
- * may not watch is absent from the answer. Takes a cookie session only
- * (`actions/admit_action_spec.ts`).
+ * `presence_watch`: each admitted set's snapshot, and from its admission on, its
+ * events and what the consumer publishes there. Those can arrive before the
+ * answer. A set the caller may not watch is absent from the answer. A request is
+ * charged once to the per-account rate limit, however many sets it names.
  */
 export const presence_watch_action_spec = {
 	method: 'presence_watch',
@@ -199,7 +195,11 @@ export const presence_watch_action_spec = {
 	description: "Watch presence sets; answers each admitted set's snapshot."
 } as const satisfies RequestResponseActionSpec;
 
-/** `presence_unwatch` — stop watching sets. Idempotent. */
+/**
+ * `presence_unwatch`: stop watching sets, whichever actor watched them.
+ * Idempotent. A `presence_watch` still in flight is untouched, and can admit the
+ * set afterward.
+ */
 export const presence_unwatch_action_spec = {
 	method: 'presence_unwatch',
 	kind: 'request_response',
@@ -213,12 +213,11 @@ export const presence_unwatch_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `presence_hold` — hold sets as the acting actor, so its watchers see the
- * actor present. A set the connection holds already as the actor is answered
- * held with no read; the rest run two phases around the consumer's one read,
- * on the per-account rate-limit class. A set the caller may not hold, or one
- * whose cap refused a new actor, is absent from the answer. Takes a cookie
- * session only (`actions/admit_action_spec.ts`).
+ * `presence_hold`: hold sets as the acting actor, so their watchers see it
+ * present. A set the caller may not hold, or one whose cap refused a new actor,
+ * is absent from the answer. A set the connection already holds as the actor is
+ * answered held, without asking the authorizer. A request is charged once to the
+ * per-account rate limit, even when every set it names is already held.
  */
 export const presence_hold_action_spec = {
 	method: 'presence_hold',
@@ -235,8 +234,9 @@ export const presence_hold_action_spec = {
 } as const satisfies RequestResponseActionSpec;
 
 /**
- * `presence_release` — end the acting actor's holds of sets on this
- * connection, and refuse its holds of them in flight. Idempotent.
+ * `presence_release`: end the acting actor's holds of sets on this connection,
+ * and refuse its holds of them in flight. Idempotent. The actor stays present
+ * while another of its connections holds the set.
  */
 export const presence_release_action_spec = {
 	method: 'presence_release',
@@ -259,13 +259,12 @@ export const all_presence_action_specs = [
 ] as const;
 
 /**
- * The presence verbs as a consumer mounts them: `all_presence_action_specs`,
- * with watch and hold taking `options.admit_credential_types`
- * (`to_admit_action_spec`; a session only when omitted) — for a consumer's
- * declared surface.
+ * The presence verbs as a consumer mounts them, for its declared surface:
+ * `all_presence_action_specs`, with watch and hold taking
+ * `options.admit_credential_types`, a session only when omitted. Give it the
+ * options `create_presence_actions` gets.
  *
- * @param options - the credential types watch and hold take
- * @returns the specs, in `all_presence_action_specs` order
+ * @throws Error when `options.admit_credential_types` is empty
  */
 export const to_presence_action_specs = (
 	options: AdmitActionSpecsOptions = {}
@@ -279,7 +278,6 @@ export const to_presence_action_specs = (
 
 // -- Notifications ----------------------------------------------------------------
 
-/** Params of `presence_joined`: an actor became present in the set. */
 export const PresenceJoinedParams = object({
 	set_id: PresenceSetId,
 	seq: PresenceSeq,
@@ -298,7 +296,6 @@ export const PresenceLeftParams = object({
 });
 export type PresenceLeftParams = Infer<typeof PresenceLeftParams>;
 
-/** Params of `presence_watch_ended`. */
 export const PresenceWatchEndedParams = object({
 	set_id: PresenceSetId,
 	reason: PresenceWatchEndedReason
@@ -316,7 +313,6 @@ export const PresenceHoldLostParams = object({
 });
 export type PresenceHoldLostParams = Infer<typeof PresenceHoldLostParams>;
 
-/** An actor became present in the set — to its watchers. */
 export const presence_joined_action_spec = {
 	method: 'presence_joined',
 	kind: 'remote_notification',
@@ -329,7 +325,6 @@ export const presence_joined_action_spec = {
 	description: 'An actor became present in the set — to its watchers.'
 } satisfies RemoteNotificationActionSpec;
 
-/** An actor is no longer present in the set — to its watchers. */
 export const presence_left_action_spec = {
 	method: 'presence_left',
 	kind: 'remote_notification',
@@ -342,7 +337,6 @@ export const presence_left_action_spec = {
 	description: 'An actor is no longer present in the set — to its watchers.'
 } satisfies RemoteNotificationActionSpec;
 
-/** The server ended a watch — to the watcher. */
 export const presence_watch_ended_action_spec = {
 	method: 'presence_watch_ended',
 	kind: 'remote_notification',
@@ -356,8 +350,8 @@ export const presence_watch_ended_action_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /**
- * The server ended a hold — to the hold's own connection, once per actor that
- * lost it, whether or not that actor stays present through another hold.
+ * Sent once per connection and actor that lost a hold, whether or not that actor
+ * stays present through another hold.
  */
 export const presence_hold_lost_action_spec = {
 	method: 'presence_hold_lost',
@@ -373,10 +367,8 @@ export const presence_hold_lost_action_spec = {
 
 /**
  * The presence notifications' methods, as a tuple, so
- * `PresenceNotificationMethod` is their union: what
- * `to_presence_notification_handlers` (`actions/presence_rpc.ts`) keys its map
- * by. In `presence_notification_action_specs`' order, which a test holds it
- * to.
+ * `PresenceNotificationMethod` is their union. A method added here needs its
+ * spec in `presence_notification_action_specs`, in the same place.
  */
 export const PRESENCE_NOTIFICATION_METHODS = [
 	'presence_joined',
@@ -385,10 +377,8 @@ export const PRESENCE_NOTIFICATION_METHODS = [
 	'presence_hold_lost'
 ] as const;
 
-/** One of `PRESENCE_NOTIFICATION_METHODS`. */
 export type PresenceNotificationMethod = (typeof PRESENCE_NOTIFICATION_METHODS)[number];
 
-/** The presence notifications. */
 export const presence_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> = [
 	presence_joined_action_spec,
 	presence_left_action_spec,
