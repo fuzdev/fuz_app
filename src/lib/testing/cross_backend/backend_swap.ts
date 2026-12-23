@@ -1,55 +1,21 @@
 import '../assert_dev_env.ts';
 
 /**
- * The backend swap: two spines, one database, one at a time. The first
- * mints credentials and writes rows through its real routes, stops, and the
- * second boots over the database as the first left it and honors every one;
- * then the first boots again and honors what the second wrote. It is what
- * makes the TS and Rust spines twins in deployment, not only on the wire: a
- * consumer swaps one for the other without re-bootstrapping, and every
- * session, token, password, invite and offer carries over.
+ * The backend swap: two spines take turns over one database. The first mints
+ * credentials and writes rows through its real routes, then stops. The second
+ * boots over the database as the first left it and honors every one, then the
+ * first boots again and honors what the second wrote. This is what lets a
+ * deployment swap a TS spine for its Rust twin without re-bootstrapping.
  *
- * Nothing is seeded behind the spines' backs — no `_testing_reset`, no
- * minted session. Per order, mint on the first, use on the second, check on
- * the first again:
+ * Nothing is seeded behind the spines' backs: no `_testing_reset`, no minted
+ * session. Per-process state (rate limiters, socket registries, the daemon
+ * token) is not carried over, by design. The steps are in `docs/testing.md`
+ * §Backend swap.
  *
- * - **First** — the keeper bootstrap, a second keeper session and a keeper
- *   API token, an invite, the member's signup and login, a member API token,
- *   two pending offers to the member — `admin`, and `declined_role` to its
- *   actor (one role each: a second offer of a role still pending answers the
- *   first); the schema-version rows and a digest of every table's content
- *   read over Postgres.
- * - **Second** — before any request, the migrations and every table's
- *   content as the first left them (its boot applied no migration and
- *   rewrote no row); bootstrap closed on `/status` and refused on
- *   `POST /bootstrap`; every cookie and both tokens authenticate; the
- *   member's password logs in and a wrong one is refused (an Argon2id hash
- *   verified by the other spine's verifier); both offers listed pending, one
- *   declined, one accepted, after which the member passes the admin gate;
- *   no database invariant broken; then the revocations — the second keeper
- *   session logged out and the keeper token revoked, each refused there, and
- *   the member's password changed.
- * - **First again** — the migrations unchanged; the logged-out keeper
- *   session and the revoked keeper token refused while the first keeper
- *   cookie still authenticates (the revocations the second wrote, which
- *   nothing else ended); the member's sessions on both spines and its token
- *   refused (the password change ends them all); only the new password logs
- *   in, and its session passes the admin gate; the accepted offer bound to
- *   the grant the second made and the declined offer declined; no invariant
- *   broken.
- *
- * Every phase drains the backend's detached writes before its teardown,
- * which holds the backend to exit `0` with no unexpected error in its log
- * (`spawn_backend`).
- *
- * **What the configs must share.** One database (a `TestDatabase`, on a
- * `pglet_server` or PostgreSQL) — each config's `DATABASE_URL` env names
- * `database_url`, compared as exact strings, so two spellings of one database
- * are refused — the session cookie name and a `SECRET_FUZ_COOKIE_KEYS` both
- * set: a cookie one spine signs, the other must verify. Both mount `_testing_drain_effects`
- * and `_testing_db_invariants`, and `declined_role` is not `admin`. The
- * suite checks all of it first. Per-process state — rate limiters, socket
- * registries, the daemon token — is not carried over, by design.
+ * **What the configs must share** (`to_shared_database_problems`): the database,
+ * the session cookie name and `SECRET_FUZ_COOKIE_KEYS`, since a cookie one spine
+ * signs, the other must verify. Each must also declare `_testing_drain_effects`
+ * and `_testing_db_invariants`. The suite checks all of it before it spawns.
  *
  * @module
  */
@@ -99,7 +65,6 @@ import {
 	SPINE_PARTICIPANT_ROLE
 } from './spine_surface_constants.ts';
 
-/** Options for `describe_backend_swap_tests`. */
 export interface BackendSwapTestOptions {
 	/**
 	 * The orders to run (`SharedDatabaseOrder`), one after another over the one
@@ -115,8 +80,10 @@ export interface BackendSwapTestOptions {
 	/**
 	 * The role of the offer the second backend declines — one the keeper may
 	 * offer, other than `admin` (the offer the second backend accepts; the
-	 * suite refuses `admin`). Default `SPINE_PARTICIPANT_ROLE`, which the
-	 * reference spines register.
+	 * suite refuses `admin`). The default is a role the reference spines
+	 * register.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly declined_role?: string;
 	/**
@@ -488,8 +455,6 @@ const assert_swappable = (
  * Describe the backend swap over each order (§module doc): three tests per
  * order, run in turn, each phase spawning and stopping its own backend. A
  * phase whose predecessor failed fails naming it.
- *
- * @param options - the orders, the shared database, and how to empty it
  */
 export const describe_backend_swap_tests = (options: BackendSwapTestOptions): void => {
 	const { orders, database_url, empty_database, declined_role = SPINE_PARTICIPANT_ROLE } = options;

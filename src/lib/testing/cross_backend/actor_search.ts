@@ -1,36 +1,22 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for `actor_search`'s reach.
+ * Cross-backend parity suite for `actor_search`'s reach: a non-admin reaches
+ * only the scopes its account holds an active role grant on.
  *
- * A non-admin reaches only the scopes its account holds an active role_grant
- * on. A conformance row can't pin that: it needs a *populated* scope
- * the caller doesn't hold, since an empty one answers `[]` with or without the
- * check. Every grant here goes through `role_grant_assign` and
- * `role_grant_revoke`. The suite asserts every spine agrees on:
+ * A conformance row can't pin that. It needs a *populated* scope the caller
+ * doesn't hold, since an empty one answers `[]` with or without the check.
  *
- * - **a foreign scope answers `[]`** — alone, beside its own members' control
- *   (a member searching it finds them), and for an admin its members.
- * - **no list is every held scope** (everyone, for an admin) — and an empty one
+ * - **A foreign scope answers `[]`**, while its own member and an admin find
+ *   its members.
+ * - **No list is every held scope** (everyone, for an admin), and an empty one
  *   is none, for an admin too.
- * - **a mixed list answers its held part** — the foreign scope dropped, never
- *   refusing the call.
- * - **a revoked grant lends no reach** — the same call answering before the
- *   revoke and `[]` after.
+ * - **A mixed list answers its held part**: the foreign scope is dropped, and
+ *   the call isn't refused.
+ * - **A revoked grant lends no reach.**
  *
- * The single-request reach rows and the input bounds are table rows
- * (`conformance_actor_cases.ts`). In-process leg:
- * `auth/actor_search_parity.db.test.ts`.
- *
- * The cases need a role grantable in a scope (`role`, `scope_kind`); a backend
- * with only the builtin roles, which are global-only, passes a builtin `role`,
- * and they skip, the suite declaring the skips itself; `scope_kind: null`
- * skips them as the backend's own choice, owed a declaration. The held and foreign scopes are made by
- * `create_scope` (a `space` cell each, by default); given `scope_world` (`describe_spine_cross_suites` passes the
- * world of a backend's own `actor_search` id seeder, one replacing the
- * spine's), each test seeds two worlds and uses their `rows.scope_id`, so a
- * backend whose authorizer admits a grant only in a real scope (a classroom)
- * runs the cases.
+ * The cases need a role grantable in a scope (`ActorSearchCrossTestOptions.role`),
+ * and skip without one.
  *
  * @module
  */
@@ -57,28 +43,34 @@ import {
 	type CreateTestScope
 } from './test_scope.ts';
 
-/** Options for the actor-search reach suite. */
 export interface ActorSearchCrossTestOptions extends RpcPathCrossSuiteOptions {
 	/**
 	 * The role granted in a scope — one the backend's registry holds with the
-	 * `admin` grant path. Default `SPINE_PARTICIPANT_ROLE`.
+	 * `admin` grant path.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly role?: string;
 	/**
-	 * A scope kind `role` applies to; `null` skips the suite's cases. Default
-	 * `'space'` (the spine participant's), or `null` for a role that applies at
-	 * the global scope only — a builtin, or one `roles` holds with no
-	 * applicable scope kind — whose skips the suite declares itself
-	 * (`to_global_only_role_reason`).
+	 * A scope kind `role` applies to. `null` skips the suite's cases, and the
+	 * backend has to declare those skips (`check_declared_skips`).
+	 *
+	 * Omitted, it is `'space'`, the spine participant's. For a role that applies
+	 * at the global scope only (`to_global_only_role_reason`), the cases skip
+	 * instead, and the suite declares the skips itself.
 	 */
 	readonly scope_kind?: string | null;
-	/** The backend's role registry, which says whether `role` applies at the global scope only. */
+	/**
+	 * The backend's role registry, read when `scope_kind` is omitted to tell
+	 * whether `role` applies at the global scope only. Without it, only a builtin
+	 * role is known to.
+	 */
 	readonly roles?: RoleRegistry;
 	/**
-	 * Seeds a world whose `rows.scope_id` is a real scope of `scope_kind`;
-	 * given, each test takes its held and foreign scopes from two worlds
-	 * instead of the fixed ids. Its accounts' usernames must not start with
-	 * `reach_`, the prefix the cases search by.
+	 * Seeds a world whose `rows.scope_id` is a real scope of `scope_kind`.
+	 * Given, each test takes its held and foreign scopes from two worlds
+	 * instead of from `create_scope`. Its accounts' usernames must not start
+	 * with `reach_`, the prefix the cases search by.
 	 */
 	readonly scope_world?: (fixture: TestFixture) => Promise<IdSeededWorld>;
 	/**

@@ -1,41 +1,21 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-impl RPC **action-manifest** introspection — a normalized,
- * JSON-serializable dump of a backend's live RPC method set, one entry per
- * method carrying its input shape, auth shape, side-effect flag, rate-limit
- * class, and the id access its input fields declare.
+ * The RPC **action manifest**: a normalized, JSON-serializable dump of a
+ * backend's live RPC method set, an entry per method with its input shape,
+ * auth, side-effect flag, rate-limit class and declared id access.
  *
- * The sibling of `schema_introspect.ts`'s `SchemaSnapshot`: where that
- * captures the live *database* shape for the schema-parity gate, this
- * captures the live *RPC registry* shape for the action-manifest parity gate.
- * Both are dumped over a daemon-token `_testing_*` introspection action
- * (`_testing_action_manifest` here, `_testing_schema_snapshot` there) and
- * diffed across the TS spine and the Rust `testing_spine_stub` so a
- * method-set or per-method auth-shape divergence fails loud. This complements
- * the in-repo `spine_method_coverage` gate: that proves *mounted ⟹ covered*;
- * this proves *TS-mount-set ≡ Rust-mount-set* (method set + auth shape).
+ * Each spine serves its own over the daemon-token `_testing_action_manifest`
+ * action, and `action_manifest_parity.ts` diffs two, so a method or a
+ * declaration only one of them has fails. It is to the RPC registry what
+ * `SchemaSnapshot` (`schema_introspect.ts`) is to the database.
  *
- * **Scope — domain + testing surface, not wire protocol.** Protocol actions
- * (`heartbeat` / `cancel` / `peer/ping`) are excluded: on the TS spine
- * `create_testing_action_manifest_action` filters them via the
- * `protocol_action_specs` method set; the Rust stub drops `PROTOCOL_ACTION_SPECS`. The
- * two impls organize protocol actions differently (`peer/ping` is on the TS
- * spine's WS **and** HTTP-RPC endpoints — it must answer `peer_no_transport`
- * over HTTP — while heartbeat/cancel stay WS-only; the Rust stub compiles one
- * shared registry serving both transports), so including them would be a
- * spurious cross-impl diff. This matches the scope of the in-repo
- * `spine_method_coverage` gate (also over `build_full_spine_rpc_actions`).
+ * **Scope: domain and testing methods, not the wire protocol.** Each spine
+ * leaves the protocol actions (`heartbeat`, `cancel`, `peer/ping`) out of its
+ * dump.
  *
- * **WebSocket-only domain methods are listed, with `transport: 'ws'`.** A
- * domain method a backend serves on its WebSocket endpoint alone (the room
- * verbs — the Rust stub's `ws_only` specs) is part of the surface both twins
- * must mount alike, so it stays in the manifest, and its entry says where it
- * is served. A method served on both transports carries no `transport` key,
- * so a mount with no WebSocket-only domain method dumps the same entries it
- * always has.
- *
- * Paired with `action_manifest_parity.ts` for the diff + assertion helpers.
+ * **WebSocket-only domain methods are listed** (the room and presence verbs),
+ * marked `transport: 'ws'`.
  *
  * @module
  */
@@ -64,16 +44,10 @@ import { all_room_action_specs } from '../../actions/room_action_specs.ts';
 import { all_presence_action_specs } from '../../actions/presence_action_specs.ts';
 
 /**
- * One method's normalized RPC metadata — the cross-impl-comparable unit.
- * `roles` / `credential_types` are always present + sorted (an absent gate
- * and an empty list both serialize to `[]`) so the diff never trips on a
- * `undefined`-vs-`[]` or declaration-order difference between impls; the
- * auth axes reuse the canonical `AuthAxisState` enum. `rate_limit` is
- * nullable rather than optional for the same reason — an unthrottled action
- * serializes an explicit `null`, so a missing key is drift, not a default.
+ * One method's RPC metadata, normalized so that two backends' entries compare.
+ * Every key but `transport` is always present.
  */
 export const ActionManifestEntry = object({
-	/** RPC method name (`spec.method`). */
 	method: string,
 	/**
 	 * `'void'` when the input is a void schema (`is_void_schema`: `s.void`, a
@@ -84,9 +58,7 @@ export const ActionManifestEntry = object({
 	input: literals(['void', 'object']),
 	/** `true` when the action declares `side_effects` (mutation; POST-only on the RPC transport). */
 	side_effects: boolean,
-	/** The `account` auth axis. */
 	account: AuthAxisState,
-	/** The `actor` auth axis. */
 	actor: AuthAxisState,
 	/** Required roles (any-of), sorted; `[]` when the action declares no role gate. */
 	roles: array(string),
@@ -95,17 +67,15 @@ export const ActionManifestEntry = object({
 	/** Per-action rate-limit class, or `null` when the action declares none. */
 	rate_limit: nullable(RateLimitKey),
 	/**
-	 * `'ws'` for a method served on the WebSocket transport only (the room
-	 * verbs); absent for one served on both. Absent rather than `'both'` so a
-	 * mount with no WebSocket-only method dumps exactly the keys it always has,
-	 * on both spines (the Rust stub marks its `ws_only` specs the same way).
+	 * `'ws'` for a method served on the WebSocket transport only, absent for
+	 * any other. `diff_action_manifests` doesn't compare it.
 	 */
 	transport: optional(literal('ws')),
 	/**
 	 * The id access the input's fields declare, field path → token
 	 * (`id_access_token`), keys in byte order; `{}` when it declares none.
-	 * Always present. On the TS spine it is derived from the input schema
-	 * (`id_access_column`), on the Rust spine from the spec's declarations.
+	 * On the TS spine it is derived from the input schema (`id_access_column`),
+	 * on the Rust spine from the spec's declarations.
 	 * An override a mounting passes to the id-access census never enters it.
 	 */
 	id_access: record(IdAccessToken)
@@ -129,15 +99,9 @@ export type ActionManifestSpec = Pick<
 >;
 
 /**
- * Normalize one spec's input shape + auth + side-effects into a manifest
- * entry. Reads the input shape off `is_void_schema(spec.input)`, pulls the
- * four auth axes off `RouteAuth` (the same shape the Rust `AuthSpec` mirrors),
- * flattens optional `roles` / `credential_types` to sorted arrays, and reads
- * the id-access column off the input schema (`id_access_column`).
+ * Normalize one spec into a manifest entry.
  *
- * @param spec - the method's spec
- * @param ws_only - whether the method is served on the WebSocket transport
- *   only, which the entry says as `transport: 'ws'`
+ * @param ws_only - marks the entry `transport: 'ws'`
  */
 export const action_manifest_entry = (
 	spec: {
@@ -166,15 +130,13 @@ const compare_method = (a: ActionManifestEntry, b: ActionManifestEntry): number 
 	a.method < b.method ? -1 : a.method > b.method ? 1 : 0;
 
 /**
- * Build the normalized `ActionManifest` from a list of request-response
- * specs. Entries are sorted by `method` so two impls producing the same set
- * serialize identically regardless of mount order. The caller owns the scope
- * it passes (the TS spine passes its full mount; the Rust stub filters
- * `PROTOCOL_ACTION_SPECS` first) — see the module doc.
+ * Build the normalized `ActionManifest` from request-response specs, sorted
+ * by `method`, so mount order doesn't show. It lists every spec given: the
+ * caller leaves out the protocol actions (module doc, "Scope").
  *
- * @param specs - the methods served on every transport the backend mounts
- * @param ws_only_specs - the methods served on its WebSocket endpoint only
- *   (`transport: 'ws'`), e.g. the room verbs
+ * @param specs - the methods the backend's RPC endpoint serves
+ * @param ws_only_specs - the methods only its WebSocket endpoint serves,
+ *   marked `transport: 'ws'`
  */
 export const build_action_manifest = (
 	specs: ReadonlyArray<ActionManifestSpec>,
@@ -186,10 +148,7 @@ export const build_action_manifest = (
 	].sort(compare_method)
 });
 
-/**
- * The spine's WebSocket-only requests: the room verbs and the presence verbs.
- * What `build_frontend_action_manifest` marks `transport: 'ws'` by default.
- */
+/** The spine's WebSocket-only requests: the room verbs and the presence verbs. */
 export const SPINE_WS_ONLY_METHODS: ReadonlyArray<string> = Object.freeze(
 	[...all_room_action_specs, ...all_presence_action_specs].map((spec) => spec.method)
 );
@@ -201,8 +160,6 @@ export const SPINE_WS_ONLY_METHODS: ReadonlyArray<string> = Object.freeze(
  * `assert_frontend_specs_registered`.
  *
  * @param specs - the specs a frontend registers, notifications and all
- * @param ws_only_methods - the methods the server serves on its WebSocket
- *   only; the spine's room and presence verbs by default
  */
 export const build_frontend_action_manifest = (
 	specs: ReadonlyArray<ActionSpecUnion>,

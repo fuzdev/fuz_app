@@ -4,15 +4,10 @@ import '../assert_dev_env.ts';
  * Audit-row reads for the cross-backend suites, behind the
  * `_testing_drain_effects` barrier.
  *
- * Both spines write audit rows off the request path — a WS mutation is
- * answered before its effects flush, and the Rust spine's emits are
- * fire-and-forget — so a suite that reads `audit_log_list` right after the
- * call it audits can miss the row, and an assertion that a row is absent then
- * passes vacuously. `list_audit_events` drains before it lists, so no reader
- * can skip the barrier, and holds every row it lists to its event type's
- * metadata schema (`assert_audit_event_metadata`), so every reader checks the
- * metadata of the rows it reads, on every spine — closed to undeclared keys
- * when the fixture's setup asked for it.
+ * A failure row is written on the pool, outside the request, so it can land
+ * after the answer to the call it records. A read straight after that call can
+ * miss the row, and an assertion that a row is absent then passes vacuously.
+ * Read through `list_audit_events`, which drains first.
  *
  * @module
  */
@@ -37,19 +32,14 @@ export interface AuditReadFixture {
 }
 
 /**
- * Await the backend's in-flight detached writes (audit rows; on the Rust
- * spine also the token touch and the bootstrap write) via
- * `_testing_drain_effects`, so a following `audit_log_list` sees every row
- * emitted before the call. The backend must mount the action — every spine
- * test binary does; in-process suites mount
+ * Await the backend's in-flight detached writes, audit rows among them, through
+ * `_testing_drain_effects`, so a following read sees what they wrote. The
+ * backend must mount the action; an in-process suite mounts
  * `create_testing_drain_effects_action`.
  *
- * Refuses any answer but exactly `{ok: true}` — what both spines answer once
- * their drains have awaited the backend's in-flight detached writes. A backend
- * answering anything else (an unknown key included) is not the drain this
- * contract names, and its audit reads could race the writes — an absent row
- * then reading as a pass. Every audit read runs through here, so each one
- * checks the barrier is live.
+ * Fails on any answer but exactly `{ok: true}`, an unknown key included. A
+ * backend answering otherwise may not have drained, and a late row would then
+ * read as absent.
  *
  * @param fixture - the per-test fixture, whose daemon token authorizes the drain
  * @param rpc_path - the RPC endpoint the drain action is mounted on
@@ -80,8 +70,6 @@ export const cross_drain_effects = async (
  * the whole object must equal `expected`, so an undeclared key fails too.
  *
  * @param fixture - the per-test fixture, whose flag picks the comparison
- * @param metadata - the row's `metadata`
- * @param expected - the declared fields and their values
  * @param absent - keys the row must not carry, e.g. an optional field left unset
  */
 export const assert_audit_metadata_fields = (
@@ -101,17 +89,18 @@ export const assert_audit_metadata_fields = (
 };
 
 /**
- * Drain the backend's audit writes (`cross_drain_effects`), then list audit rows as
- * the keeper, parse them against `AuditLogListOutput`, and parse each row's
- * `metadata` against its event type's schema (`assert_audit_event_metadata`),
- * with unknown keys refused when `fixture.reject_unknown_audit_metadata_keys`
- * is set. The wire schema leaves `metadata` a loose record, so without this a
- * spine's metadata drift reaches no assertion.
+ * Drain the backend's audit writes (`cross_drain_effects`), then list audit rows
+ * as the keeper, holding the `metadata` of each builtin event to its schema
+ * (`assert_audit_event_metadata`), with unknown keys refused when
+ * `fixture.reject_unknown_audit_metadata_keys` is set. The wire schema leaves
+ * `metadata` a loose record, so parsing the output doesn't check it.
  *
- * @param fixture - the per-test fixture; the list runs on the keeper's session
+ * Returns one page, newest first: `AUDIT_LOG_LIST_LIMIT_DEFAULT` rows unless
+ * `params.limit` says otherwise. To assert that a row is absent, filter so that
+ * the page can't cut it off.
+ *
  * @param params - `audit_log_list` params, e.g. `{event_type: 'login', outcome: 'failure'}`
  * @param rpc_path - the RPC endpoint both actions are mounted on
- * @returns the listed events
  */
 export const list_audit_events = async (
 	fixture: AuditReadFixture,

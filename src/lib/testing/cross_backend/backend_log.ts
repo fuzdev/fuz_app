@@ -11,8 +11,8 @@ import '../assert_dev_env.ts';
  *
  * An error-level line is a fuz_util `Logger` error (`🞩error🞩`, how a TS
  * backend's errors print) or a `tracing` `ERROR` event (`<timestamp> ERROR`,
- * the Rust spine's default format), or a Rust panic's first line
- * (`thread '…' (id) panicked at`), read with ANSI colors stripped. A bare
+ * the Rust spine's default format), or a Rust panic's
+ * `thread '…' (id) panicked at` line, read with ANSI colors stripped. A bare
  * `console.error` carries no level marker and is not seen.
  *
  * @module
@@ -20,11 +20,7 @@ import '../assert_dev_env.ts';
 
 import { StringDecoder } from 'node:string_decoder';
 
-/**
- * An error line a backend may log, and why. The pattern is a substring, not
- * a `RegExp`: a config crosses to the test workers through vitest's
- * `provide`, which keeps plain data only.
- */
+/** An error line a backend may log, and why. `pattern` is a substring of the line. */
 export interface BackendLogAllowance {
 	readonly pattern: string;
 	readonly reason: string;
@@ -45,7 +41,7 @@ export interface BackendLogConfig {
  */
 export const SPINE_CROSS_SUITE_BACKEND_ERRORS: ReadonlyArray<BackendLogAllowance> = [
 	{
-		// TS spine (`serve_fact.ts`)
+		// TS spine (`server/serve_fact_route.ts`)
 		pattern: "addresses another fact's file; answering 404",
 		reason:
 			"`fact_serving`: a fact whose `external_url` names another fact's file answers the masked 404"
@@ -62,9 +58,6 @@ export const SPINE_CROSS_SUITE_BACKEND_ERRORS: ReadonlyArray<BackendLogAllowance
  * `config` with `allow` added to its log's allowances — for errors a
  * consumer's own suites or setup provoke. A config with no
  * `log` is returned as it is.
- *
- * @param config - the backend config
- * @param allow - the further error lines it may log
  */
 export const with_backend_log_allowances = <T extends { readonly log?: BackendLogConfig }>(
 	config: T,
@@ -81,9 +74,9 @@ const LOGGER_ERROR_MARKER = '🞩error🞩';
 const TRACING_ERROR_LINE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+ERROR\s/;
 
 /**
- * The Rust default panic hook's first line — a panic in a spawned task (a WS
- * session's) prints it to stderr with no `tracing` event; the router's own
- * panics are caught and logged at `ERROR`.
+ * The line of the Rust default panic hook that names the thread and the
+ * location. A panic in a spawned task (a WS session's) may reach the log no
+ * other way.
  */
 const RUST_PANIC_LINE = /^thread '[^']*'(?: \(\d+\))? panicked at /;
 
@@ -103,10 +96,6 @@ export const is_backend_error_line = (line: string): boolean =>
 /**
  * The error-level lines of a backend's output that no allowance matches, in
  * order, ANSI escapes stripped.
- *
- * @param text - the backend's output
- * @param allow - the error lines it may log
- * @returns each unexpected error line
  */
 export const find_unexpected_backend_errors = (
 	text: string,
@@ -164,13 +153,7 @@ const REPORTED_LINES_MAX = 20;
 /** How much of a line a teardown failure shows. */
 const REPORTED_LINE_MAX_LENGTH = 400;
 
-/**
- * The teardown failure naming a backend's unexpected error lines.
- *
- * @param name - the backend's name
- * @param path - its log file
- * @param lines - the unexpected lines (`find_unexpected_backend_errors`)
- */
+/** The message of the teardown failure over `lines` (`find_unexpected_backend_errors`). */
 export const format_unexpected_backend_errors = (
 	name: string,
 	path: string,

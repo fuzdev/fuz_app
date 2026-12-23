@@ -1,31 +1,13 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend effect suite for the `open_signup` app setting.
+ * Cross-backend suite for the effect of the `open_signup` app setting
+ * (`docs/security.md` §Signup). An anonymous signup without an invite succeeds
+ * once an admin turns the setting on (`app_settings_update`), and is refused
+ * 403 `no_matching_invite` once it is turned off again.
  *
- * The declarative conformance table pins the admin gate on
- * `app_settings_get` / `app_settings_update` (401 / 403 / 200). This suite
- * pins the **behavioral effect** of the toggle end to end: an admin flips
- * `open_signup` via `app_settings_update`, and a subsequent anonymous
- * `POST /signup` observes the new value.
- *
- * - **toggle on → anonymous signup without an invite succeeds (200)** — with
- *   `open_signup: true`, the invite gate is skipped.
- * - **toggle off → anonymous signup is refused (403 `no_matching_invite`)** —
- *   flipping it back restores the invite requirement, proving the gate keys
- *   on the live value rather than a one-time read.
- *
- * The signup handler reads the toggle fresh from the database on every
- * request, so the admin's write is visible to the next signup. This suite
- * runs in a single process, so it validates the read-through *mechanism* —
- * not multi-process consistency (which the fresh-read shape provides by
- * construction but no single-binary test can observe).
- *
- * Cites `security.md` §Signup. Runs both legs via the shared `{setup_test}`
- * protocol: in-process (`auth/app_settings_parity.db.test.ts`) +
- * cross-process (`cross_backend/spine_suites.cross.test.ts`, TS spine
- * binaries + Rust `testing_spine_stub`). Mounted on every spine, so the
- * suite is ungated.
+ * It signs up at `SPINE_ACCOUNT_SIGNUP_PATH`. It runs against one process, so
+ * it doesn't show that another process sees the change.
  *
  * @module
  */
@@ -37,13 +19,11 @@ import { ERROR_NO_MATCHING_INVITE } from '../../http/error_schemas.ts';
 import type { RpcPathCrossSuiteOptions } from './setup.ts';
 import { SPINE_ACCOUNT_SIGNUP_PATH, SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** Options for the app-settings effect suite (the standard RPC-dispatched shape). */
 export type AppSettingsCrossTestOptions = RpcPathCrossSuiteOptions;
 
 /** A password that satisfies the creation-strength schema (min 12). */
 const SIGNUP_PASSWORD = 'securepassword123';
 
-/** Build the JSON-RPC envelope for an `app_settings_update` call. */
 const update_envelope = (open_signup: boolean, id: string): string =>
 	JSON.stringify({
 		jsonrpc: '2.0',

@@ -1,16 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-impl action-manifest parity — structural diff + assertion over two
- * `ActionManifest`s captured via the `_testing_action_manifest` RPC action.
- *
- * The action-surface twin of `schema_parity.ts`: two live impls (the TS
- * fuz_app spine and the Rust `testing_spine_stub`) are each other's parity
- * reference. After both bootstrap, dump each one's live RPC method set, diff,
- * fail loudly on drift. The diff entries name the specific divergence (a
- * method only one impl mounts, a per-method input-shape, auth-axis,
- * side-effect, rate-limit-class, or id-access mismatch) so the error message
- * points at the source.
+ * Cross-impl action-manifest parity: the diff and the assertion over two
+ * `ActionManifest`s, captured from live backends (`capture_action_manifest`)
+ * or, for one side, built from a frontend's specs
+ * (`assert_frontend_specs_registered`). The TS spine and the Rust
+ * `testing_spine_stub` are each other's reference, as in `schema_parity.ts`.
  *
  * ```ts
  * const manifest_a = await capture_action_manifest(ts_handle);
@@ -18,13 +13,9 @@ import '../assert_dev_env.ts';
  * assert_action_manifests_equal(manifest_a, manifest_b, {a: 'ts', b: 'rust'});
  * ```
  *
- * Non-coverage: the manifest captures `{method, input, side_effects, account,
- * actor, roles, credential_types, rate_limit, id_access}` — the wire-relevant
- * auth shape, whether the method takes params at all, and the id access each
- * input field declares (a declaration, not the handler's behavior). It does
- * **not** capture the input/output schemas themselves (the declared-surface wire shape is gated by
- * `rpc_round_trip`) nor the protocol actions (excluded by construction — see
- * `action_manifest.ts`).
+ * A manifest holds no input or output schema and no protocol action
+ * (`action_manifest.ts`), so parity here says nothing of them. Its id access is
+ * what each method declares, not what its handler does.
  *
  * @module
  */
@@ -111,6 +102,9 @@ const id_access_json = (column: Readonly<Record<string, string>>): string =>
  * Order is deterministic: methods in sorted order, with each method's
  * input-shape, side-effect, rate-limit, id-access, and auth-field sub-diffs
  * grouped together.
+ *
+ * `transport` is not compared: a method one manifest marks `'ws'` and the
+ * other doesn't yields no diff.
  */
 export const diff_action_manifests = (
 	a: ActionManifest,
@@ -252,29 +246,32 @@ export const assert_action_manifests_equal = (
 export interface FrontendSpecsRegisteredOptions {
 	/**
 	 * The methods the server serves on its WebSocket only, which the declared
-	 * side marks `transport: 'ws'`; the spine's room and presence verbs
-	 * (`SPINE_WS_ONLY_METHODS`) by default.
+	 * side marks `transport: 'ws'`. The mark isn't compared
+	 * (`diff_action_manifests`), so today the list changes no result.
+	 *
+	 * @default SPINE_WS_ONLY_METHODS
 	 */
 	readonly ws_only_methods?: ReadonlyArray<string>;
-	/** The declared side's name in a failure; `'the frontend specs'` by default. */
+	/**
+	 * The declared side's name in a failure.
+	 *
+	 * @default 'the frontend specs'
+	 */
 	readonly label?: string;
 }
 
 /**
  * Assert the requests in `specs` are exactly what the backend registers: each
  * method's input shape, auth axes, role and credential gates, `side_effects`,
- * rate-limit class, id access, and transport. The protocol actions
- * (`build_frontend_action_manifest`) and the `_testing_*` actions are out of
- * both sides: test seams, not a frontend's surface.
+ * rate-limit class, and id access. A method served on the wrong transport
+ * passes (`diff_action_manifests`). The protocol and `_testing_*` actions are
+ * left out of both sides.
  *
- * A consumer's cross suite calls it with the specs its frontend registers, so
- * a spec added, dropped, or changed on one side alone fails; the backend's
- * side is its `_testing_action_manifest`, mounted last over the assembled
- * list.
+ * The backend must mount `_testing_action_manifest`, built over its whole
+ * mount.
  *
- * @param handle - the backend under test
- * @param specs - the specs a frontend registers
- * @param options - the WebSocket-only methods and the declared side's label
+ * @param specs - the specs a frontend registers. Notifications, local calls and
+ *   backend-initiated requests are ignored (`build_frontend_action_manifest`)
  */
 export const assert_frontend_specs_registered = async (
 	handle: ReconstructedBootstrappedBackendHandle,

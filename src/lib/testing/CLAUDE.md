@@ -465,14 +465,11 @@ per-method auth shape.
   default; `id_access` is the input's declared column, field path → token,
   `{}` when none, `id_access_column`), plus `transport: 'ws'` on a method served on the WebSocket
   endpoint alone (`build_action_manifest(specs, ws_only_specs)` — the room
-  verbs; the Rust stub's `ws_only` specs) and no `transport` key on every other,
-  so a mount with no WebSocket-only domain method dumps the entries it always
-  has. Twin of `schema_introspect.ts`. Excludes the protocol actions
+  and presence verbs; the Rust stub's `ws_only` specs) and no `transport` key on
+  every other. `diff_action_manifests` doesn't compare `transport`. Twin of `schema_introspect.ts`. Excludes the protocol actions
   (`heartbeat` / `cancel` / `peer/ping`) — `create_testing_action_manifest_action`
   filters them via the `protocol_action_specs` method set (Rust drops
-  `PROTOCOL_ACTION_SPECS`); the two impls organize them differently (`peer/ping`
-  on TS WS + HTTP-RPC, heartbeat/cancel WS-only; Rust one shared registry), so
-  including them would be a spurious cross-impl diff.
+  `PROTOCOL_ACTION_SPECS`).
 - `cross_backend/action_manifest_parity.ts` — `diff_action_manifests` /
   `format_action_manifest_diffs` / `assert_action_manifests_equal` (twin of
   `schema_parity.ts`) — asserts exact method-set + per-method input-shape and
@@ -572,9 +569,10 @@ offer_role?, gated_ws_path?})`: two backends over one database at
 once, over an emptied database per order (never `_testing_reset`, which would
 drop what the other spine holds). A credential minted on the first is revoked
 on the second and refused on the first at once, each revoke bracketed by
-drained per-table digests (`to_changed_tables`); the per-process limits
-(../../../docs/security.md §Single-Process Architecture) are pinned by test
-name. Phases and capability gates: ../../../docs/testing.md §Both spines live.
+drained per-table digests (`to_changed_tables`); the per-process
+socket, notification and boot-time limits (../../../docs/security.md
+§Single-Process Architecture) are pinned by test name. Phases and capability
+gates: ../../../docs/testing.md §Both spines live.
 Config requirements are the swap's. A standalone suite
 (`STANDALONE_CROSS_SUITES`); fuz_app's wiring is the `cross_backend_both_live`
 project (../../test/CLAUDE.md §Cross-backend self-tests).
@@ -1571,7 +1569,7 @@ here never reaches it.
   its `actor_search` world grants the spine's participant role, so a backend
   mounting `actor_search` without it replaces or skips that seeder, and a
   replacement's world names its scope at `rows.scope_id`, where the reach suite
-  then takes its scopes from (the fixed ids otherwise). A filter-style input
+  then takes its scopes from (scopes `create_scope` makes otherwise). A filter-style input
   whose masked fields jointly narrow a result puts each in its own arm
   (`cell_list`), or a foreign id answers empty whatever the mask does; its level
   is a grant on the row the filter finds. The spine's seeders list no
@@ -1757,7 +1755,7 @@ without.
 | --- | --- | --- |
 | `account_lifecycle` | soft delete → undelete, keeper-confirmed purge, the `cannot_delete_keeper` guard, session-only self-delete, a deleted account's credentials refused — and still refused after the undelete, a fresh login working; role grants kept through the delete and conferring again after the undelete, offers made to the account staying superseded (and, on a purge, superseded and audited before the cascade), its unclaimed invites void (a claimed one untouched) — each audit row, the `include_deleted` listing; and, ungated, a password change ending every session and API token of the account while another account's stay live | `account_lifecycle` (all but the password case) |
 | `actor_lookup` | the keeper resolves its own actor in the leak-safe wire shape (the refusals are table rows) | — |
-| `actor_search` | a non-admin reaches only scopes its account holds a grant on: a populated foreign scope answers `[]`, a mixed list its held part, no list every held scope and an empty one none, a revoked grant lends nothing, an admin is exempt; its held and foreign scopes are fixed ids, or two worlds of a backend's own `actor_search` id seeder when it replaces the spine's; skips with a builtin-only conferral role | — |
+| `actor_search` | a non-admin reaches only scopes its account holds a grant on: a populated foreign scope answers `[]`, a mixed list its held part, no list every held scope and an empty one none, a revoked grant lends nothing, an admin is exempt; its held and foreign scopes come from `create_scope`, or from two worlds of a backend's own `actor_search` id seeder when it replaces the spine's; skips with a builtin-only conferral role | — |
 | `app_settings` | an anonymous signup reads `open_signup` fresh after `app_settings_update` | — |
 | `body_size` | the 1 MiB body cap: cap+1 → 413 `payload_too_large`, exactly the cap not size-rejected, an over-cap chunked body → 413, no upload racing the close | — |
 | `body_size_smuggling` | raw socket: an oversized `POST` + a pipelined `GET` → at most one response; `Content-Length` beside `Transfer-Encoding` → close (Bun 1.5.0 is the tested floor) | — |
@@ -1825,7 +1823,8 @@ What the suites share:
 - **`cross_backend/audit_cross_helpers.ts`** — `list_audit_events(fixture,
   params, rpc_path?)` drains first (`cross_drain_effects`, which refuses any
   answer but exactly `{ok: true}`), then lists and parses every row's metadata
-  (`assert_audit_event_metadata`), so no reader skips the barrier.
+  (`assert_audit_event_metadata`). One page, `AUDIT_LOG_LIST_LIMIT_DEFAULT` rows
+  unless `params.limit` says otherwise.
   `assert_audit_metadata_fields(fixture, metadata, expected, absent?)` compares
   field by field, so a consumer's added key passes unless the fixture closed
   the world.
@@ -2040,7 +2039,7 @@ Conventions that hold across them:
   Refuses a port that already accepts connections, writes the bootstrap
   token, deletes a stale daemon-token file, spawns `detached: true` in its
   own process group (so SIGTERM to the negative pid tears down descendants),
-  polls health (each probe request timed out), reads the deterministic daemon
+  polls health (each probe request timed out), reads the daemon
   token from the binary-written file. Keeps a bounded stderr tail
   (`create_output_tail`) for an early exit's error — with its exit code or
   signal — and for the log line an unexpected exit after startup writes.
@@ -2061,10 +2060,10 @@ Conventions that hold across them:
   and installs no signal handler of its own: a handler that re-raises the
   signal ends the process before the next one runs.
 - `testing/cross_backend/backend_log.ts` — `BackendLogConfig` (`{path,
-  allow_errors}`), `BackendLogAllowance` (`{pattern, reason}`, a substring:
-  configs cross to the workers through `provide`), `is_backend_error_line`
+  allow_errors}`), `BackendLogAllowance` (`{pattern, reason}`, a substring),
+  `is_backend_error_line`
   (a `Logger` `🞩error🞩` line, a `tracing` `ERROR` event, or a Rust panic's
-  first line, ANSI stripped; a
+  `panicked at` line, ANSI stripped; a
   bare `console.error` has no marker and is not seen),
   `find_unexpected_backend_errors`, `format_unexpected_backend_errors`,
   `with_backend_log_allowances(config, allow)`, and

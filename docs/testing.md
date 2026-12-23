@@ -1730,7 +1730,7 @@ API token, a password change, an account delete, and an offer the second
 accepts conferring on the first. Each revoke's changed tables are compared by
 content digest after both backends drain.
 
-The limits each process keeps to itself (./security.md §Single-Process
+Three kinds of per-process limit (./security.md §Single-Process
 Architecture) are pinned by test name: the socket ones (password change,
 logout, token revoke, role revoke), the notification one, and the boot-time
 bootstrap state, which a boot-state test reaches by spawning the second
@@ -1739,8 +1739,8 @@ that lands within the watch window fails its test. The socket cases need `ws`
 and `ws_account_actions` on the first backend (the gated case also
 `ws_role_gated`; the notification case `ws` and `ws_account_actions` on
 both); `offer_role` (default `participant`, never `admin`) is the role the
-notification case offers on the first, and its reverse direction offers
-`admin` on the second, so the two offers never collide.
+gated and notification cases offer on the first, and the notification case's
+reverse direction offers `admin` on the second, so the two offers never collide.
 
 ### Malformed envelopes and invalid params
 

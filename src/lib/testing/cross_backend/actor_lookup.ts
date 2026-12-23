@@ -1,32 +1,18 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for `actor_lookup`.
+ * Cross-backend parity suite for `actor_lookup`, the opt-in batched id → label
+ * resolver.
  *
- * `actor_lookup` is an opt-in batched id → label resolver
- * (`{ids} → {actors: [{id, username, display_name?}]}`), not folded into the
- * standard bundle. It's live-mounted on the spine RPC path but kept off the
- * declared surface (`create_spine_surface_spec`) — like cells / ws / sse — so
- * the standard cross suite's generic round-trip never drives it.
+ * Its single-request refusals (the anonymous 401, the empty-`ids` 400) are
+ * conformance-table rows. The cases here name the fixture's own actors, which
+ * a row can't:
  *
- * Its single-request refusals are conformance-table rows on a table given the
- * live mount (`live_rpc_endpoints`): the anonymous 401 a generated auth row,
- * the empty-`ids` 400 a hand-written one. This suite holds what a row can't
- * say, because it names the fixture's own actor:
+ * - a resolved row carries the actor's `id` and `username`, and no account id,
+ *   email, timestamp or role
+ * - a soft-deleted account's actor doesn't resolve, beside a live one that does
  *
- * - **keeper resolves own actor → 200** — the populated round trip: the
- *   returned row carries the keeper's `id` + `username`, and **no**
- *   `account_id` / `email` / timestamp / role field (the wire shape's
- *   deliberate info-leak posture). This is the assertion that exercises the
- *   Rust row→JSON mapping against the TS canonical shape.
- * - **a soft-deleted account's actor doesn't resolve** — beside a live one,
- *   after the keeper's `account_delete`.
- *
- * Runs both legs via the shared `{setup_test}` protocol: the in-process leg
- * (`auth/actor_lookup_parity.db.test.ts`, plain `gro test`) and the
- * cross-process leg (`cross_backend/spine_suites.cross.test.ts`, the TS spine
- * binaries + Rust `testing_spine_stub` over real HTTP). `actor_lookup` is
- * mounted on every spine, so the suite is ungated.
+ * No case is capability-gated, though the second needs `account_delete`.
  *
  * @module
  */
@@ -37,18 +23,11 @@ import { actor_lookup_action_spec } from '../../auth/actor_lookup_action_specs.t
 import type { RpcPathCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/**
- * Options for the actor-lookup parity suite. The standard RPC-dispatched
- * cross-suite shape (`setup_test` / `rpc_path`); aliases the shared
- * `RpcPathCrossSuiteOptions` rather than minting a duplicate. No case here
- * is capability-gated, so the flag bundle is not on the shape.
- */
 export type ActorLookupCrossTestOptions = RpcPathCrossSuiteOptions;
 
 /** Keys that must never appear on an `actor_lookup` result row. */
 const forbidden_row_keys = ['account_id', 'email', 'created_at', 'updated_at', 'role'] as const;
 
-/** Build the JSON-RPC envelope body for an `actor_lookup` call. */
 const lookup_envelope = (ids: ReadonlyArray<string>, id: string): string =>
 	JSON.stringify({ jsonrpc: '2.0', method: actor_lookup_action_spec.method, params: { ids }, id });
 

@@ -1,52 +1,31 @@
 import '../assert_dev_env.ts';
 
 /**
- * Both spines live: two backends serving one Postgres database at once. The
- * backend swap (`backend_swap.ts`) runs them one at a time; here a credential
- * minted on one is used, revoked and refused across the other while both
- * run, and the per-process state each keeps is pinned as the declared limit
- * it is.
+ * Both spines live: two backends serving one database at once, where
+ * the backend swap (`backend_swap.ts`) runs them one at a time.
  *
- * Per order, over a database emptied first, never reset in between
- * (`_testing_reset` would drop what the other spine holds):
+ * Per order, a credential minted on the first backend is revoked on the second
+ * and refused on the first at once, and the tables each revoke changed are
+ * compared by content digest. The per-process socket, notification and
+ * boot-time limits are pinned as declared limits (`docs/security.md`
+ * §Single-Process Architecture).
  *
- * - **Boot state** — the second spawned before the first's bootstrap. Its
- *   `/status` still advertises bootstrap and its daemon token resolves no
- *   keeper, both read once at its boot. A `POST /bootstrap` on it is refused
- *   by the database's lock, which also closes its window; its daemon token
- *   still resolves no keeper until it restarts. Both stop before the next
- *   phase.
- * - **Boot** — the first spawned, its keeper bootstrapped, then the second
- *   spawned over that database, so its daemon leg resolves the keeper at
- *   assembly (the spawn order the per-process keeper cache forces).
- * - **Live cross-spine credential honor** — mint on the first, prove it on
- *   both, revoke on the second, refused on the first at once: a session
- *   logged out and one revoked by id, an API token revoked, a password
- *   changed, an account deleted; and an offer the first made accepted on the
- *   second, after which the first's admin gate passes. Each revoke is
- *   bracketed by per-table content digests read after both backends drain,
- *   so the tables it changed are exactly the ones it should, and every test
- *   ends with both backends' invariant check.
- * - **Declared limits** — what each process keeps to itself, pinned by name
- *   (`docs/security.md` § Single-Process Architecture): a socket open on the
- *   first outlives the second's password change, logout and token revoke,
- *   and keeps answering per-message calls; a role-gated socket on the first
- *   outlives the second's role revoke and keeps receiving the account's
- *   pushes; an offer made on either notifies no socket on the other. Each
- *   assertion holds the current behavior, so a cross-process close or
- *   notification that lands within `STAYS_OPEN_MS` fails it loudly — then
- *   the limit is lifted and the test flipped.
- * - **Close** — both drained, invariants checked on both, then each torn down
- *   (exit `0`, no unexpected error in its log, `spawn_backend`).
+ * The first backend bootstraps before the second is spawned, since a daemon
+ * token resolves its keeper once, at boot. One test spawns the second earlier,
+ * to pin the bootstrap state it read at boot. No case calls `_testing_reset`,
+ * which would drop what the other spine holds.
  *
- * **What the configs must share** is the swap's
- * (`to_shared_database_problems`): the database (`DATABASE_URL`, exact
- * strings), the cookie name and `SECRET_FUZ_COOKIE_KEYS`, and the drain and
- * invariant backdoors. Their daemon-token, bootstrap
- * token and fact directories stay their own (each config's paths). The
- * socket cases run when the first backend declares `ws` and
- * `ws_account_actions` (and `ws_role_gated` for the gated case; `ws` and
- * `ws_account_actions` on both for the notification case).
+ * **A declared limit** is asserted as it holds today. A cross-process close or
+ * notification that lands within `STAYS_OPEN_MS` fails its test: lift the limit
+ * then, and flip the test.
+ *
+ * **What the configs must share** is the swap's: `to_shared_database_problems`
+ * says what, and the suite checks it before it spawns. Their daemon-token,
+ * bootstrap-token and fact directories stay their own.
+ *
+ * The socket cases run when the first backend declares `ws` and
+ * `ws_account_actions`. The role-gated case also needs `ws_role_gated`, and the
+ * notification case needs `ws` and `ws_account_actions` on both.
  *
  * @module
  */
@@ -117,7 +96,6 @@ import {
 	SPINE_ROLE_GATED_WS_PATH
 } from './spine_surface_constants.ts';
 
-/** Options for `describe_backend_both_live_tests`. */
 export interface BackendBothLiveTestOptions {
 	/**
 	 * The orders to run (`SharedDatabaseOrder`), one after another over the one
@@ -138,15 +116,19 @@ export interface BackendBothLiveTestOptions {
 	 */
 	readonly empty_database: () => Promise<void>;
 	/**
-	 * The role of the offer the notification case makes on the first — one the
-	 * keeper may offer, other than `admin`, which the gated socket's grant, the
-	 * accepted offer and the reverse notification offer use. Default
-	 * `SPINE_PARTICIPANT_ROLE`, which the reference spines register.
+	 * The role of the offers the role-gated socket case and the notification
+	 * case make on the first backend — one the keeper may offer. Never `admin`,
+	 * which the suite refuses, since its other grants and offers use it. The
+	 * default is a role the reference spines register.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly offer_role?: string;
 	/**
 	 * The first backend's role-gated WebSocket endpoint, which must admit a
-	 * global `admin` grant. Default `SPINE_ROLE_GATED_WS_PATH`.
+	 * global `admin` grant.
+	 *
+	 * @default SPINE_ROLE_GATED_WS_PATH
 	 */
 	readonly gated_ws_path?: string;
 }
@@ -154,16 +136,13 @@ export interface BackendBothLiveTestOptions {
 const MEMBER_PASSWORD = 'both-live-password-before';
 const MEMBER_PASSWORD_CHANGED = 'both-live-password-after';
 
-/**
- * How long a socket that must stay open, or must hear nothing, is watched —
- * long past the same-process close the other suites see in milliseconds.
- */
+/** How long a socket that must stay open, or must hear nothing, is watched (ms). */
 const STAYS_OPEN_MS = 1500;
 
 /** What a spawning test may take past its backends' startup windows (ms). */
 const BOTH_LIVE_PHASE_WORK_MS = 30_000;
 
-/** The tables a step writes, by the spine-owned table names. */
+// the tables a step may write, by the spine-owned table names
 const TABLE_AUDIT_LOG = 'public.audit_log';
 const TABLE_AUTH_SESSION = 'public.auth_session';
 const TABLE_API_TOKEN = 'public.api_token';
@@ -339,8 +318,8 @@ const open_bearer_socket = (config: BackendConfig, token: string): Promise<WsTra
 
 /**
  * Assert `socket` stays open past `STAYS_OPEN_MS` and still answers a
- * per-message `account_verify` as `account_id` — dispatch re-reads the actor
- * and its grants, never the session or token the socket opened on.
+ * per-message `account_verify` as `account_id`: dispatch never re-reads the
+ * session or token the socket opened on.
  */
 const assert_socket_still_serves = async (
 	socket: WsTransportClient,
@@ -396,12 +375,9 @@ const assert_both_live = (
 };
 
 /**
- * Describe both spines live over each order (§module doc): per order, the
- * boot-state limits, the boot, the live cross-spine credential cases, the
- * declared per-process limits, and the close, run in turn. Each test after the
- * boot fails naming it when the boot did not complete.
- *
- * @param options - the orders, the shared database, and how to empty it
+ * Describe both spines live over each order (§module doc). An order's tests
+ * depend on its boot test: when that leaves no running pair and keeper, each
+ * later one fails saying so.
  */
 export const describe_backend_both_live_tests = (options: BackendBothLiveTestOptions): void => {
 	const {
@@ -442,8 +418,8 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 				return { a, b, keeper_id: state.keeper.id, keeper_cookies: state.keeper.cookies };
 			};
 			const ws_first = requires(first.capabilities, ['ws', 'ws_account_actions']);
-			// no closing check reads these tags, so a flag here may be either backend's
-			// a case reaching sockets on both backends lacks whatever either lacks
+			// lacks whatever either backend lacks: with no `check_declared_skips` in
+			// this suite, a missing flag needn't be one backend's
 			const ws_both: CapabilityGate = ((second_gate) => ({
 				ok: ws_first.ok && second_gate.ok,
 				missing: [...new Set([...ws_first.missing, ...second_gate.missing])]
@@ -457,8 +433,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 
 				// Declared limit (docs/security.md § Single-Process Architecture):
 				// `/status`'s `bootstrap_available` and the daemon leg's keeper are
-				// read once per process, at boot — the reason the boot below spawns
-				// the second backend only after the first's bootstrap.
+				// read once per process, at boot.
 				test(
 					`declared limit: ${second.name} booted before ${first.name}'s bootstrap keeps its boot-time bootstrap state`,
 					async () => {

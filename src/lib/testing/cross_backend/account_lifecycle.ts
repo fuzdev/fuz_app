@@ -1,50 +1,16 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for the account-lifecycle admin verbs:
- * `account_delete` (soft), `account_undelete` (reactivation), and
- * `account_purge` (keeper hard-delete), plus the keeper guard and the
- * session-only self-delete (an API token can't end its own account; an admin
- * token still deletes another).
+ * Cross-backend parity suite for the account-lifecycle admin verbs
+ * `account_delete` (soft), `account_undelete`, and `account_purge` (the
+ * keeper's hard delete), and for what a password change ends.
  *
- * Like the cell suites, these verbs can't ride the generic
- * `describe_rpc_round_trip_tests`: they're stateful and destructive (a
- * generic round-trip would tombstone the bootstrapped keeper). They are on
- * the declared surface, so shape and auth are auto-enumerated; this suite is
- * the behavioral parity the generic round-trip can't drive. Every success
- * `result` is parsed against the verb's declared **output** schema, so
- * a TS↔Rust envelope drift fails the assertion.
+ * It drives them in sequences the generated round trip can't: what each verb
+ * refuses and audits, which credentials, offers and invites a delete ends for
+ * good, and that the account's role grants confer again after an undelete.
  *
- * Also pinned: a soft-deleted account's session and bearer stop
- * authenticating; a bearer self-delete is 403 `credential_type_required` with
- * the session left live; the delete, undelete and purge success rows snapshot
- * the victim's `username`; the keeper guard and a second undelete each write
- * an `outcome: 'failure'` row; `admin_account_list` with `include_deleted`
- * lists tombstoned rows with `deleted_at` set.
- *
- * A purge ends the pending offers made to the account before its cascade
- * deletes them, as a delete does — one `role_grant_offer_supersede` row each,
- * `account_deleted` with the account as cause — and the grantor's history no
- * longer lists them: the audit row is what remains.
- *
- * Two credential end states, each proven live before it is killed: a session
- * and an API token minted before a soft delete stay dead after the undelete
- * (the delete removed their rows, and the undelete clears only the
- * tombstones), each answering as an anonymous request does, while a fresh
- * login authenticates; and a password change made over one session ends the
- * account's other session and its API token as well as its own, leaves
- * another account's session live, and only the new password logs in. The
- * password case needs no lifecycle verb, so it runs on every backend.
- *
- * What an undelete brings back, and what it doesn't. The account's role
- * grants are kept through the delete — listed, conferring nothing while no
- * credential of the account authenticates — and confer again once a fresh
- * login has a session. Nothing the delete ended comes back: the offers made to
- * the account, account- and actor-addressed, stay superseded (gone from its
- * inbox, an accept answers `role_grant_offer_terminal` and grants nothing),
- * and the unclaimed invites it issued stay deleted, a signup with one
- * answering what a signup with no invite answers, while the invite it issued
- * that was already claimed is untouched.
+ * The password case runs on every backend. The others are gated on
+ * `capabilities.account_lifecycle`.
  *
  * @module
  */
@@ -86,18 +52,24 @@ import {
 	SPINE_RPC_PATH
 } from './spine_surface_constants.ts';
 
-/**
- * Options for the account-lifecycle parity suite: the standard
- * capability-gating RPC-dispatched cross-suite shape (`setup_test` /
- * `capabilities` / `rpc_path`) plus the two REST account routes the
- * credential cases call.
- */
 export interface AccountLifecycleCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
-	/** REST login route path. Default `/api/account/login`. */
+	/**
+	 * REST login route path.
+	 *
+	 * @default '/api/account/login'
+	 */
 	readonly login_path?: string;
-	/** REST password-change route path. Default `/api/account/password`. */
+	/**
+	 * REST password-change route path.
+	 *
+	 * @default '/api/account/password'
+	 */
 	readonly password_path?: string;
-	/** REST signup route path. Default `/api/account/signup`. */
+	/**
+	 * REST signup route path.
+	 *
+	 * @default '/api/account/signup'
+	 */
 	readonly signup_path?: string;
 }
 
@@ -516,9 +488,7 @@ export const describe_account_lifecycle_cross_tests = (
 				const victim = await fixture.create_account({ username: 'lifecycle_failclosed' });
 				const admin_headers = fixture.create_session_headers();
 
-				// Sanity: the victim's session authenticates while active, so the
-				// post-deletion 401 is a real fail-closed transition, not a
-				// never-valid credential passing vacuously.
+				// live before the delete, so the 401 after it is a transition
 				const before = await cross_rpc_call(
 					fixture.fresh_transport(),
 					rpc_path,
@@ -540,9 +510,6 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(deleted.deleted, true);
 
-				// The tombstone blocks auth resolution (and the soft-delete
-				// revoked sessions/tokens) — the stale session credential must
-				// fail closed with a generic 401, not partially authenticate.
 				const session_probe = await cross_rpc_call(
 					fixture.fresh_transport(),
 					rpc_path,
@@ -557,7 +524,6 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(error_reason(session_probe), ERROR_AUTHENTICATION_REQUIRED);
 
-				// The victim's bearer token must fail closed too.
 				const bearer_probe = await cross_rpc_call(
 					fixture.fresh_transport({ origin: null }),
 					rpc_path,
@@ -581,8 +547,6 @@ export const describe_account_lifecycle_cross_tests = (
 				const fixture = await setup_test();
 				const t = fixture.fresh_transport();
 
-				// Refused keeper self-delete — the guard fires before any mutation
-				// and emits a forensic `outcome: failure` audit row.
 				const del = await cross_rpc_call(
 					t,
 					rpc_path,
@@ -592,9 +556,6 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(error_reason(del), ERROR_CANNOT_DELETE_KEEPER);
 
-				// Read behind the drain barrier, so the failure row is authoritative
-				// on both spines. `_testing_reset` wiped audit_log at setup, so the
-				// refused delete is the only account_delete event.
 				const events = await list_audit_events(fixture, { event_type: 'account_delete' }, rpc_path);
 				const failure = events.find(
 					(e) =>
@@ -632,7 +593,6 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(deleted.deleted, true);
 
-				// First undelete clears the tombstone.
 				const undeleted = expect_output(
 					await cross_rpc_call(
 						t,
@@ -645,9 +605,7 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(undeleted.undeleted, true);
 
-				// Second undelete on the now-active account is a deterministic
-				// not_found — the query only matches soft-deleted rows, so the
-				// outcome is the same on both spines (no silent idempotent ok).
+				// the query matches only soft-deleted rows
 				const again = await cross_rpc_call(
 					t,
 					rpc_path,
@@ -672,13 +630,9 @@ export const describe_account_lifecycle_cross_tests = (
 			}
 		);
 
-		// The last-admin guard (`ERROR_CANNOT_DELETE_LAST_ADMIN`) is **not**
-		// cross-process-testable against this fixture: the per-test keeper
-		// permanently holds `ROLE_ADMIN` (bootstrap seeds `[ROLE_KEEPER,
-		// ROLE_ADMIN]` and there is no remove-admin-from-keeper path), so a
-		// non-keeper admin is never the *sole* active admin and the guard
-		// never fires here. Its logic is covered in-process by
-		// `src/test/auth/account_keeper_guard.db.test.ts`.
+		// The last-admin guard (`ERROR_CANNOT_DELETE_LAST_ADMIN`) can't fire here: the
+		// keeper always holds `admin`, a grant that can't be revoked
+		// (`ERROR_CANNOT_REVOKE_KEEPER_ADMIN`), so no other admin is ever the last.
 
 		test_if(
 			requires(capabilities, ['account_lifecycle']),
@@ -701,7 +655,6 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(deleted.deleted, true);
 
-				// Default listing excludes the tombstone.
 				const active_only = expect_output(
 					await cross_rpc_call(t, rpc_path, 'admin_account_list', {}, admin_headers),
 					AdminAccountListOutput
@@ -711,7 +664,6 @@ export const describe_account_lifecycle_cross_tests = (
 					'default listing excludes the soft-deleted account'
 				);
 
-				// `include_deleted` surfaces it with `deleted_at` populated.
 				const with_deleted = expect_output(
 					await cross_rpc_call(
 						t,
