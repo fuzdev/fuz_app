@@ -3,198 +3,145 @@
  * publishes and who is present. The TS twin of the Rust spine's
  * `fuz_realtime::presence_registry`.
  *
- * A set is a key (`PresenceSetId`) the consumer chooses — a group keyed by its
- * id, say — holding **holds** and **watches**. A hold is one actor's place in
- * the set on one connection, keyed by connection and actor (a connection whose
- * requests act as different actors of one account, the dispatcher's `acting`
- * selector, holds once per actor). An actor is **present** while it has any
- * hold, so a person with three tabs open is present once: a second connection
- * of the same actor adds a hold, and the actor stays present until its last
- * hold ends. That is where presence differs from a room, whose newer join
- * takes over the seat, since a seat is one addressable endpoint in a call; a
- * presence set has no endpoints, only who is there. A watch is one per
- * connection and set, whichever actor last asked for it, and it is the set's
- * audience: watchers hear who becomes present and who stops being present,
- * and what the consumer publishes to the set. A hold alone hears nothing of
- * the set.
+ * A set is a key (`PresenceSetId`) the consumer chooses, such as a group's id.
+ * It has **holds** and **watches**:
  *
- * The verbs over it are `actions/presence_actions.ts`; this module holds the
- * state and the fan-out, composed of the building blocks a registry over the
- * connection registry shares with the room registry (`actions/hub_*.ts`).
- * Sets live in memory and die with the process.
+ * - A hold is one actor's place in the set on one connection. A connection whose
+ *   requests act as different actors of one account (the dispatcher's `acting`
+ *   selector) holds once per actor. An actor is **present** while it has any
+ *   hold, so a person with three tabs open is present once. A room differs: its
+ *   newer join takes over the seat, since a seat is one addressable endpoint.
+ * - A watch is one per connection and set, whichever actor last asked for it. The
+ *   watches are the set's audience: they hear who becomes present, who stops
+ *   being present, and what the consumer publishes. A hold alone hears nothing of
+ *   the set.
+ *
+ * The verbs over it are `actions/presence_actions.ts`. This module holds the
+ * state and the fan-out, composed of the building blocks it shares with the room
+ * registry (`actions/hub_*.ts`). Sets live in memory and die with the process.
  *
  * ## One step, one order
  *
- * Every method runs without an `await`, so no check is separated from its
- * mutation (the Rust registry's one lock), and every notification is queued
- * in that step, so each set's events carry a `seq` that orders them: one
- * counter per set, bumped by `presence_joined` and `presence_left` alone — a
- * further hold, a hold's end that leaves its actor present, a watch, and a
- * publish move nothing. A watch answers the set's current `seq`, and a client
- * drops the events at or below it. A set with no one present and no watches
- * is deleted; a new one starts its `seq` again at zero. Order across sets is
- * unspecified.
+ * Each check runs in one step with the mutation it guards, with no `await`
+ * between them (the Rust registry's one lock). Only `fence`, `publish`, and
+ * `publish_to_actors` wait, on fences. Every notification is queued in the step
+ * that causes it, so each set's events carry a `seq` that orders them: one
+ * counter per set, bumped by `presence_joined` and `presence_left` alone. A watch
+ * answers the set's current `seq`, and a client drops the events at or below it.
+ * A set with no one present and no watches is deleted, and a new one starts its
+ * `seq` again at zero. Order across sets is unspecified.
  *
  * ## Two phases
  *
- * Holds and watches run in batches, each as a reserve (`reserve_holds`,
- * `reserve_watches`), the consumer's authorizer reading once for the batch,
- * then an admit (`admit_holds`, `admit_watches`), as a room's watches run
- * (`actions/room_registry.ts`, "Two-phase join", holds the argument): an
- * eviction committing while the authorizer reads still reaches the batch's
- * entries in flight. Each bound — `max_watches_per_connection` and
- * `max_holds_per_connection` — holds for a batch as a whole, refusing it whole
- * (`watch_limit`, `hold_limit`); an entry an eviction or the connection's own
- * release reached in flight is answered `null` and the rest admitted. A closed
- * socket refuses the batch.
- *
- * A hold of a set the connection already holds as that actor answers held and
- * changes nothing, its scope kept. The cap, `max_present_per_set`, counts
- * actors present: a further hold of an actor already present is never refused
- * as full, and a verdict's `max_present` lowers the cap only for a new actor
- * (a `0` admits no one new). A hold refused as full is answered `null`.
+ * Holds and watches run in batches: a reserve (`reserve_holds`,
+ * `reserve_watches`), the consumer's authorizer reading once for the batch, then
+ * an admit (`admit_holds`, `admit_watches`). An eviction committing while the
+ * authorizer reads still reaches the batch's entries in flight
+ * (`actions/room_registry.ts`, "Two-phase join", holds the argument).
  *
  * ## Departures
  *
- * An actor's first hold in a set tells the watchers `presence_joined`; later
- * holds are silent. A hold ending tells them `presence_left` only when it was
- * the actor's last, and a call ending several of an actor's holds in a set (a
- * withdrawal, an eviction) tells them once. So the set learns who is present
- * and never how many holds anyone has.
+ * An actor's first hold in a set tells the watchers `presence_joined`, and later
+ * holds are silent. A hold ending tells them `presence_left` only when it was the
+ * actor's last, and a call ending several of an actor's holds in a set tells them
+ * once. So the set learns who is present and never how many holds anyone has.
  *
- * - `release` ends the connection's own hold as an actor, and refuses that hold
- *   in flight.
- * - `withdraw` ends an actor's holds in a set on every connection and its holds
- *   in flight there, keeping its watches: for a hold the actor chose
- *   (appearing online), taken back when it does.
- * - `evict` is the consumer's call when its own authority changes, made after
- *   the change commits: by actor, actor within a scope, actor within a set,
- *   set, or scope (`PresenceEvictTarget`), over holds, watches, and work in
- *   flight alike. A scope matches each hold by the scope it was admitted under,
- *   so an eviction reaching only some of an actor's holds is silent to the set
- *   while the actor stays present.
- * - A disconnect releases the connection's holds, watches, and work in flight:
- *   the first thing a connection reserves adds one listener on its socket
- *   signal for the connection's life.
+ * A disconnect releases the connection's holds, watches, and work in flight.
  *
  * ## Who hears why
  *
- * The set hears only `presence_joined` and `presence_left`, never a reason.
- * Why goes only to the connection that lost something: `presence_hold_lost`
- * (`{set_id, actor_id, reason}`, `PresenceHoldLostReason`) once per connection
- * and actor whose hold the server ended, by an eviction or a withdrawal,
- * whether or not the actor stays present through another hold — otherwise a
- * tab whose hold ended while another tab keeps its person present would never
- * learn it; the `actor_id` says which of a connection's actors lost it, since a
- * connection holds a set once per actor — and
- * `presence_watch_ended` (`PresenceWatchEndedReason`) to each watch an
- * eviction ended. A connection's own release, unwatch, and disconnect tell it
- * nothing. In each set a step reaches, every hold and watch it ends there is
- * removed before anyone is told; then the set hears each departure, then each
- * connection that lost a hold hears why, then each removed watch its end.
+ * The set hears only `presence_joined` and `presence_left`, never a reason. Why
+ * goes only to the connection that lost something:
+ *
+ * - `presence_hold_lost` (`PresenceHoldLostReason`), once for each hold an eviction
+ *   or a withdrawal ended. It goes out even when the actor stays present through
+ *   another hold, since a tab would otherwise never learn that its own hold ended.
+ * - `presence_watch_ended` (`PresenceWatchEndedReason`), to each watch an eviction
+ *   ended.
+ *
+ * A connection's own release, unwatch, and disconnect send it neither. It hears the
+ * `presence_left` of its own release only as a watcher of the set.
+ *
+ * In each set a step reaches, every hold and watch it ends there is removed before
+ * anyone is told. Then the set hears each departure, then each connection that lost
+ * a hold hears why, then each removed watch its end.
  *
  * ## Publish
  *
- * `publish` is the consumer's own notification to a set's watchers, once per
- * connection, with no `seq`; `publish_to_actors` narrows it to the watches
- * admitted as one of the named actors. Both fan out in one step with `evict`,
- * so a publish made after the evict call never reaches the evicted watch; one
- * made before it may. Both wait out the set's publish fence first (below), so
- * a write that commits after a removal never reaches the removed, however the
- * two requests' effects interleave.
+ * A publish carries no `seq`. It waits out the set's publish fence (below), then
+ * reads the watches and fans out in one step, so one made after an `evict` call never
+ * reaches the evicted watch, and one made before it may.
  *
- * A connection may also hear a publish before its own watch's answer arrives;
- * a published notification that needs ordering carries its own. Likewise a
- * `presence_hold_lost` or `presence_watch_ended` may arrive before the answer
- * that admitted the hold or watch it ends: a client applies each when it
+ * A published notification that needs ordering carries its own:
+ *
+ * - One that waited on a fence can go out after one called later, once the fence
+ *   was released.
+ * - A connection may hear a publish before its own watch's answer arrives.
+ *
+ * Likewise a `presence_hold_lost` or `presence_watch_ended` may arrive before the
+ * answer that admitted the hold or watch it ends: a client applies each when it
  * arrives and never takes a set back from a later answer.
- *
- * A consumer's method must not start with any of
- * `PRESENCE_RESERVED_METHOD_PREFIXES` — the presence registry's own
- * notifications' and the room registry's — so nothing published on a socket
- * passes for a presence or room event.
  *
  * ## The publish fence
  *
  * The step orders a publish against an evict *call*, not against the database
- * commits behind them: a write that commits after a removal, but publishes
- * before the removal's post-commit eviction has run, would still reach the
- * removed member. Single-threaded as the process is, that interleaving is
- * real: two requests' commits answer on two database connections in either
- * order, and each request flushes its effects when its own answer arrives. So
- * each set has a **fence** (`fence`, `PresenceFence`):
+ * commits behind them: a write that commits after a removal, but publishes before
+ * the removal's post-commit eviction has run, would still reach the removed
+ * member. One thread doesn't prevent it: two requests' commits answer on two
+ * database connections in either order, and each request flushes its effects when
+ * its own answer arrives. So each set has a **fence** (`fence`, `PresenceFence`):
  *
- * - A verb that takes someone out of a set (a member removed, a group
- *   deleted) acquires the set's fence inside its transaction, last, after
- *   every database lock it takes, and hands it to the post-commit revocation
- *   that evicts and only then releases it, both in one call:
- *   `queue_presence_evict` (`actions/presence_actions.ts`) with the sets to
- *   fence. `fence` hands out a bare fence for test seams; a consumer holding
- *   one could strand it.
- * - Every publish waits, after its own commit, until no fence held or awaited
- *   when it was called is held, then fans out in one step. A write whose
- *   commit follows the removal's therefore publishes after the eviction: the
- *   removal held the fence before it committed. A write that committed before
- *   the removal and publishes after the eviction reaches everyone still in the
- *   set.
- * - A handler throw discards the revocation and releases the fence with it,
- *   evicting nothing, and the publishes waiting on it go out as they would
- *   have; a failed commit step runs the revocation, since that commit may have
- *   landed the removal, so the eviction runs and the fence is released either
- *   way. A publish is delayed behind a removal in flight, never dropped.
- *
- * A set with no fence held or awaited has no entry, so a publish to it fans
- * out in the call's own step, waiting on nothing; an entry lives while anyone
- * holds or awaits its fence.
- *
- * A fence has no destructor: it is released by the revocation it was handed
- * to, by that revocation's discard, or by its own `release()`, and by nothing
- * else. `queue_presence_evict` acquires its fences and queues the revocation
- * in one step, so no handler holds a bare fence it could strand; the
- * revocation releases them in a `finally`, so a throwing evict can't skip it.
+ * - A verb that takes someone out of a set (a member removed, a group deleted)
+ *   acquires the set's fence inside its transaction, last, and hands it to the
+ *   post-commit revocation that evicts and only then releases it. One call does
+ *   both: `queue_presence_evict` (`actions/presence_actions.ts`), with the sets to
+ *   fence.
+ * - Every publish, called after its own commit, waits for the fences held or
+ *   awaited when it was called. A write whose commit follows the removal's
+ *   therefore publishes after the eviction, since the removal held the fence before
+ *   it committed. A write that committed before the removal and publishes after the
+ *   eviction reaches everyone still in the set.
+ * - A handler throw discards the revocation and releases the fence, evicting
+ *   nothing. A failed commit step runs the revocation, since that commit may have
+ *   landed the removal. Either way the publishes waiting on the fence then go out:
+ *   a publish is delayed behind a removal in flight, never dropped by one.
  *
  * **Lock order.** No holder waits on anyone waiting for the same fence, so the
- * fence adds no deadlock, given the consumer's rule: **acquire the fence last**
- * in the transaction, after every database lock the verb takes, and **release
- * it only in the revocation**. Then the only database work left to the holder
- * is the dispatcher's (its role reconfirm, a share lock on the caller's own
- * grants, and the commit), and none of it can wait on another fence's waiter:
+ * fence adds no deadlock, given the consumer's rule: **acquire the fence last** in
+ * the transaction, after every database lock the verb takes, and **release it only
+ * in the revocation**. Then the only database work left to the holder is the
+ * dispatcher's (its role reconfirm, a share lock on the caller's own grants, and
+ * the commit), and none of it can wait on another fence's waiter:
  *
- * - another removal fencing any of the same sets waits for a fence only once
- *   it holds every database lock its own work takes, so it can hold nothing
- *   the holder's remaining work needs, provided **two removals whose fence
- *   lists overlap share a database lock taken before fencing** (a row of the
- *   group both remove from, say) and so queue on it, not on a fence. Two such
- *   removals sharing no lock would hold their own locks while one waits on the
- *   other's fence; the consumer orders them by a lock first.
+ * - another removal fencing any of the same sets waits for a fence only once it
+ *   holds every database lock its own work takes, so it can hold nothing the
+ *   holder's remaining work needs, provided **two removals whose fence lists
+ *   overlap share a database lock taken before fencing** (a row of the group both
+ *   remove from, say) and so queue on it, not on a fence. Two such removals sharing
+ *   no lock would hold their own locks while one waits on the other's fence.
  * - a publish waits for the fence only after its own commit, in a post-commit
  *   effect, whose request has already released its transaction, and it waits
  *   holding no database client.
  *
- * A verb fencing several sets acquires them in one order every verb shares, as
- * it would any two locks: `queue_presence_evict` sorts and dedupes the sets it
- * fences, so its callers share set-id order. **One fence per set per
- * request**: neither the fence nor a publish's wait on it is reentrant, so a
- * second fence of a set the request holds would wait on itself;
- * `queue_presence_evict` throws on one, before acquiring anything (the Rust
- * twin refuses it as an internal error), and `fence` used bare would hang. **Never publish inside a
- * transaction**: a publish waiting on a fence while its transaction holds
- * locks can wait on a removal that waits on those locks.
+ * A verb fencing several sets acquires them in one order every verb shares, as it
+ * would any two locks: `queue_presence_evict` sorts and dedupes them.
  *
- * **What it covers.** The fence orders the consumer's own removals against its
- * own publishes, and nothing else. An eviction no fence guards (a socket
- * closed by a credential revocation, after its own commit) leaves the window
- * above open for it. The registry's own events, `presence_joined` and
- * `presence_left`, take no fence: they announce the set's state as the
- * registry holds it, which a watch sees until the evict call ends it, not a
- * committed write; fencing them would make every hold, release, and
- * disconnect wait.
+ * **Never publish inside a transaction**: a publish waiting on a fence while its
+ * transaction holds locks can wait on a removal that waits on those locks.
+ *
+ * **What it covers.** The fence orders the consumer's own removals against its own
+ * publishes, and nothing else. An eviction no fence guards (a socket closed by a
+ * credential revocation, after its own commit) leaves the window above open for it.
+ * The registry's own `presence_joined` and `presence_left` take no fence: they
+ * announce the set's state as the registry holds it, not a committed write, and
+ * fencing them would make every hold, release, and disconnect wait.
  *
  * ## Bounds
  *
- * Actors present per set, watches and holds per connection, work in flight by
- * the connection's in-flight request cap, listeners at one per connection,
- * and fences at one per set a fence is held or awaited on.
+ * A batch is checked at its reserve, and again at its admit, against what the
+ * connection holds then. The connection's other batches in flight aren't counted: the
+ * socket's cap on requests in flight (`MAX_INBOUND_DISPATCHES_PER_CONNECTION`) bounds
+ * those.
  *
  * @module
  */
@@ -248,15 +195,11 @@ export const PRESENCE_RESERVED_METHOD_PREFIXES: ReadonlyArray<string> = Object.f
 ]);
 
 /**
- * A set's publish fence, held: every publish to the set waits until it is
- * released (module doc, "The publish fence"). The twin of the Rust
- * `PresenceFence`, which releases on drop; here `release` does, once, and
- * further calls do nothing.
+ * A set's publish fence, held: every publish to the set called since the fence was
+ * asked for waits until it is released (module doc, "The publish fence"). A removal
+ * takes one through `queue_presence_evict`, which also sees to its release.
  *
- * `queue_presence_evict` acquires it, last in a removal's transaction, and
- * hands it in the same step to the revocation that evicts and only then
- * releases it, and whose discard on a handler throw releases it unevicted;
- * `PresenceRegistry.fence` hands one out bare, for test seams.
+ * The twin of the Rust `PresenceFence`, which releases on drop.
  */
 export interface PresenceFence {
 	/** The set this fence holds. */
@@ -278,8 +221,9 @@ interface FenceQueue {
 
 /**
  * A presence batch's refusal, the whole batch's — the twin of the Rust
- * `PresenceError`: `connection_closed` (the connection is gone or closing),
- * `watch_limit` and `hold_limit` (the batch would pass the connection's bound).
+ * `PresenceError`: `connection_closed` (the connection is gone, closing, not yet
+ * admitted, or registered without an abort controller), `watch_limit` and
+ * `hold_limit` (the batch would pass the connection's bound).
  */
 export type PresenceError = 'connection_closed' | 'watch_limit' | 'hold_limit';
 
@@ -290,18 +234,22 @@ export type PresenceResult<T> = Result<{ value: T }, { error: PresenceError }>;
 export interface PresenceRegistryOptions {
 	/**
 	 * The most actors present in a set at once, a positive integer; a verdict
-	 * may lower it for a new actor's hold, never raise it. Default
-	 * `DEFAULT_PRESENCE_MAX_PRESENT_PER_SET`.
+	 * may lower it for a new actor's hold, never raise it.
+	 *
+	 * @default DEFAULT_PRESENCE_MAX_PRESENT_PER_SET
 	 */
 	readonly max_present_per_set?: number;
 	/**
-	 * The most sets one connection watches at once. Default
-	 * `DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION`.
+	 * The most sets one connection watches at once, an integer of at least 0.
+	 *
+	 * @default DEFAULT_PRESENCE_MAX_WATCHES_PER_CONNECTION
 	 */
 	readonly max_watches_per_connection?: number;
 	/**
-	 * The most holds one connection has at once, each set and actor one.
-	 * Default `DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION`.
+	 * The most holds one connection has at once, each set and actor one, an
+	 * integer of at least 0.
+	 *
+	 * @default DEFAULT_PRESENCE_MAX_HOLDS_PER_CONNECTION
 	 */
 	readonly max_holds_per_connection?: number;
 }
@@ -319,9 +267,9 @@ export interface PresenceHoldAdmit {
 	/** The authority the hold is admitted under, for eviction. */
 	readonly scope?: RealtimeScope | null;
 	/**
-	 * The cap on actors present for this hold, a non-negative integer below the
-	 * registry's, applied only when the hold would make its actor present;
-	 * omitted keeps the registry's.
+	 * The cap on actors present for this hold, a non-negative integer, applied
+	 * only when the hold would make its actor present. Omitted, or above the
+	 * registry's, the registry's applies.
 	 */
 	readonly max_present?: number | null;
 }
@@ -335,8 +283,7 @@ export interface PresenceWatchAdmit {
 
 /**
  * What an admitted hold answers: the set, and whether this hold made its actor
- * present (`false` when another hold already did). The answer goes only to
- * the holder's own connection.
+ * present (`false` when it was present already).
  */
 export interface PresenceHeld {
 	readonly set_id: PresenceSetId;
@@ -363,9 +310,8 @@ export interface PresenceEvicted {
 	/** Watches removed. */
 	watches: number;
 	/**
-	 * Holds and watches in flight it reached: refused outright by an actor,
-	 * actor-in-set, or set target; marked by a scope or actor-in-scope target
-	 * (refused at admission only if their verdict names the scope).
+	 * Holds and watches in flight it refused or, for a scope or actor-in-scope
+	 * target, marked. A marked one may still be admitted (`PresenceRegistry.evict`).
 	 */
 	pending: number;
 }
@@ -537,7 +483,8 @@ const resolve_count = (name: string, value: number | undefined, fallback: number
 };
 
 /**
- * The presence registry: see the module doc.
+ * The presence sets over one connection registry: who is present in each, and who
+ * watches it (module doc).
  *
  * Build one over the connection registry its WebSocket endpoint uses
  * (`new PresenceRegistry(connections, options)`); a connection id from any
@@ -554,7 +501,10 @@ export class PresenceRegistry {
 	readonly #by_connection: Map<Uuid, ConnectionPresence> = new Map();
 	/** Holds and watches in flight. */
 	readonly #flight: Flight<PresenceSetId, PendingKind> = new Flight(MAX_POISONED_SCOPES);
-	/** Each set's publish fences held or awaited (module doc, "The publish fence"). */
+	/**
+	 * Each set's publish fences held or awaited (module doc, "The publish fence").
+	 * A set with none has no entry, so a publish to it waits on nothing.
+	 */
 	readonly #fences: Map<PresenceSetId, FenceQueue> = new Map();
 
 	/**
@@ -621,19 +571,22 @@ export class PresenceRegistry {
 	}
 
 	/**
-	 * Phase two of a batch of holds, each with its verdict: all admitted or none
-	 * against the bound (module doc, "Two phases"). Consumes every hold,
-	 * whatever it answers.
+	 * Phase two of a batch of holds, each with its verdict (module doc, "Two
+	 * phases"). Consumes every hold, whatever it answers.
 	 *
-	 * @returns each hold in the order given, `null` for one an eviction or the
-	 *   connection's own release reached in flight (or another registry's), or
-	 *   one refused as full; a hold the connection already has as that actor
-	 *   answers held, unchanged. Or `connection_closed` when a hold's socket
-	 *   closed, or `hold_limit` when a connection's holds and the batch's
-	 *   admitted holds would pass the bound — nothing is admitted then
-	 * @throws Error when a verdict's `max_present` is not a non-negative integer
-	 *   (a consumer's authorizer bug), checked before any hold is admitted;
-	 *   every hold is consumed all the same
+	 * A hold is answered `null` when its actor isn't present and the set is full,
+	 * when an eviction, a withdrawal, or the connection's own release refused it in
+	 * flight, and when it was already consumed, cancelled, or another registry's.
+	 * Any other hold the connection already has as that actor answers held, its
+	 * scope kept.
+	 *
+	 * @returns each hold in the order given; or, with nothing admitted,
+	 *   `connection_closed` when the socket of a hold nothing else had refused
+	 *   closed, or `hold_limit` when a connection's holds and those the batch may
+	 *   still admit, ones the set's cap would refuse included, would pass the bound
+	 * @throws Error when the `max_present` of a hold the batch may still admit is
+	 *   not a non-negative integer (a consumer's authorizer bug). Nothing is
+	 *   admitted then
 	 * @mutates this - records the holds
 	 */
 	admit_holds(holds: ReadonlyArray<PresenceHoldAdmit>): PresenceResult<Array<PresenceHeld | null>> {
@@ -680,9 +633,9 @@ export class PresenceRegistry {
 	/**
 	 * End `actor_id`'s hold of the set on the connection, and refuse that
 	 * actor's holds of the set still in flight on it. The set hears
-	 * `presence_left` only when that was the actor's last hold; the connection
-	 * hears nothing. Another actor's hold on the same connection is untouched.
-	 * Idempotent.
+	 * `presence_left` only when that was the actor's last hold, and the connection
+	 * hears it only as a watcher of the set. Another actor's hold on the same
+	 * connection is untouched. Idempotent.
 	 *
 	 * @returns `true` when it ended or refused anything
 	 * @mutates this - removes the hold, marks the holds in flight
@@ -744,16 +697,18 @@ export class PresenceRegistry {
 	}
 
 	/**
-	 * Phase two of a batch of watches, each with its verdict's scope: all
-	 * admitted or none. From now on each admitted watch's connection hears its
-	 * set's events and publishes. Consumes every watch, whatever it answers.
+	 * Phase two of a batch of watches, each with its verdict's scope (module doc,
+	 * "Two phases"). From now on each admitted watch's connection hears its set's
+	 * events and publishes. Consumes every watch, whatever it answers.
 	 *
-	 * @returns each watch's snapshot in the order given, `null` for one an
-	 *   eviction reached in flight (or another registry's) — watching a set
-	 *   already watched answers its snapshot again and takes the new actor and
-	 *   scope; or `connection_closed` when a watch's socket closed; or
-	 *   `watch_limit` when a connection's watches and the batch's admitted
-	 *   watches would pass the bound — nothing is admitted then
+	 * A watch is answered `null` when an eviction refused it in flight, and when it
+	 * was already consumed, cancelled, or another registry's. Watching a set already
+	 * watched answers its snapshot again and takes the new actor and scope.
+	 *
+	 * @returns each watch's snapshot in the order given; or, with nothing admitted,
+	 *   `connection_closed` when the socket of a watch nothing else had refused
+	 *   closed, or `watch_limit` when a connection's watches and the batch's would
+	 *   pass the bound
 	 * @mutates this - records the watches
 	 */
 	admit_watches(
@@ -791,13 +746,14 @@ export class PresenceRegistry {
 	/**
 	 * End `actor_id`'s holds of `set_id` on every connection, whatever their
 	 * scope, and refuse its holds of the set in flight, keeping its watches there
-	 * and its watches in flight (module doc, "Departures"). Each connection that
-	 * lost a hold hears `presence_hold_lost` naming the actor, with reason
-	 * `withdrawn`; the set hears one `presence_left`.
+	 * and its watches in flight. Each connection that lost a hold hears
+	 * `presence_hold_lost` naming the actor, with reason `withdrawn`. If the actor
+	 * was present, the set hears one `presence_left`.
 	 *
-	 * For a hold the actor holds by its own choice, which the consumer takes back
-	 * when the actor does (a member hiding from a roster), made after that change
-	 * commits, as an eviction is.
+	 * For a hold the actor chose, such as appearing online, and takes back.
+	 *
+	 * Call it after the change it follows commits, as `queue_presence_withdraw`
+	 * does.
 	 *
 	 * @returns what it removed and refused
 	 */
@@ -811,13 +767,17 @@ export class PresenceRegistry {
 
 	/**
 	 * Remove the holds and watches `target` names, and refuse its holds and
-	 * watches in flight (module doc, "Departures"). Each connection and actor
-	 * that lost a hold hears `presence_hold_lost`, and each removed watch
-	 * `presence_watch_ended`, with `reason`; the set hears `presence_left` for
-	 * each actor left with no hold, with no reason.
+	 * watches in flight. The connection of each removed hold hears
+	 * `presence_hold_lost`, and that of each removed watch `presence_watch_ended`,
+	 * with `reason`. The set hears `presence_left` for each actor left with no
+	 * hold, with no reason.
 	 *
-	 * Work in flight has no scope until its verdict, so a scope target marks it
-	 * instead, and its admit leaves it out when its verdict's scope is that one.
+	 * Work in flight has no scope until its verdict, so a scope or actor-in-scope
+	 * target marks it instead, and its admit leaves it out when its verdict's scope
+	 * is that one. Work marked with more than `MAX_POISONED_SCOPES` scopes is refused
+	 * whatever its verdict.
+	 *
+	 * Call it after the change it follows commits, as `queue_presence_evict` does.
 	 *
 	 * @returns what it removed and reached
 	 */
@@ -853,16 +813,14 @@ export class PresenceRegistry {
 
 	/**
 	 * Acquire the set's publish fence, waiting out the fences held or awaited
-	 * ahead of it (module doc, "The publish fence"): until it is released, every
-	 * publish to the set waits.
+	 * ahead of it (module doc, "The publish fence"). From this call until it is
+	 * released, every new publish to the set waits.
 	 *
-	 * Not the consumer's recipe: a removal fences through `queue_presence_evict`,
-	 * which acquires the fences and hands them to its revocation in one step, so
-	 * none can be stranded. This is for test seams. Not reentrant: a second
-	 * fence of a set the caller already holds waits forever.
+	 * For test seams. A removal fences through `queue_presence_evict`, which also
+	 * releases what it acquires, where a bare fence never released blocks the set's
+	 * publishes for good. Not reentrant: a second fence of a set the caller already
+	 * holds waits forever.
 	 *
-	 * @param set_id - the set to fence
-	 * @returns the fence, once held
 	 * @mutates this - queues the fence on the set
 	 */
 	async fence(set_id: PresenceSetId): Promise<PresenceFence> {
@@ -895,30 +853,29 @@ export class PresenceRegistry {
 
 	/**
 	 * Send the server's own notification, `method` with `params` as given, to
-	 * every watcher of the set, once per connection (module doc, "Publish"),
-	 * once no fence of the set is held (module doc, "The publish fence"): in
-	 * the call's own step when none is held or awaited, else after every fence
-	 * held or awaited when it was called. Call it after the write it announces
-	 * has committed, outside any transaction: it may wait for a removal's
-	 * eviction. Always await it or queue it (`queue_presence_publish`), never
-	 * `void` it: a refusal is the caller's bug, and it rejects (the Rust twin
-	 * returns a `PresencePublishError`), so an unawaited one is an unhandled
-	 * rejection; either way nothing is sent.
+	 * every watcher of the set, once per connection (module doc, "Publish"). It goes
+	 * out in the call's own step when no fence of the set is held or awaited, else
+	 * once every fence held or awaited at the call is released (module doc, "The
+	 * publish fence").
 	 *
-	 * @param set_id - the set to publish to
-	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
-	 * @param params - the notification's params, serialized as given
+	 * Call it after the write it announces has committed, outside any transaction:
+	 * it may wait for a removal's eviction. Always await it or queue it
+	 * (`queue_presence_publish`), never `void` it: a refusal rejects (the Rust twin
+	 * returns a `PresencePublishError`), so an unawaited one is an unhandled
+	 * rejection.
+	 *
 	 * @returns how many connections took the frame; `0` for a missing set
 	 * @throws Error when `method` starts with one of
 	 *   `PRESENCE_RESERVED_METHOD_PREFIXES`, or when `params` fail to serialize
-	 *   (`JSON.stringify`'s own error), as a rejection
+	 *   (`JSON.stringify`'s own error). Nothing is sent, and it throws for a missing
+	 *   set too
 	 */
 	async publish(
 		set_id: PresenceSetId,
 		method: string,
 		params: Record<string, unknown>
 	): Promise<number> {
-		// serialized before the fence, so bad params refuse even for a missing set
+		// serialized first, so a refusal waits on no fence
 		const frame = presence_publish_frame(method, params);
 		// awaited only when fenced, so an unfenced publish fans out in this step
 		const fenced = this.#fences.get(set_id)?.tail;
@@ -929,16 +886,11 @@ export class PresenceRegistry {
 
 	/**
 	 * `publish` to the set's watches admitted as one of `actor_ids`, once per
-	 * connection, behind the set's fence alike (module doc, "Publish").
+	 * connection, behind the set's fence alike. Await or queue it as `publish`.
 	 *
-	 * @param set_id - the set to publish to
-	 * @param actor_ids - the actors whose watches it reaches
-	 * @param method - the notification's method, outside `PRESENCE_RESERVED_METHOD_PREFIXES`
-	 * @param params - the notification's params, serialized as given
 	 * @returns how many connections took the frame; `0` for a missing set or an
 	 *   empty `actor_ids`
-	 * @throws Error as `publish` does, checked before the set is read, so an
-	 *   empty set of actors still refuses a reserved method
+	 * @throws Error as `publish` does, for an empty `actor_ids` too
 	 */
 	async publish_to_actors(
 		set_id: PresenceSetId,
@@ -992,9 +944,9 @@ export class PresenceRegistry {
 	}
 
 	/**
-	 * Connections the registry tracks — each that reserved a hold or watch and
-	 * has not closed — each holding the one disconnect listener. For tests and
-	 * telemetry.
+	 * How many connections the registry tracks. One counts from its first reserve
+	 * not refused as `connection_closed` until it closes, and holds one disconnect
+	 * listener. For tests and telemetry.
 	 */
 	connection_count(): number {
 		return this.#by_connection.size;
@@ -1002,7 +954,8 @@ export class PresenceRegistry {
 
 	/**
 	 * The connection's entry, created — with its disconnect listener — on its
-	 * first reserve; `null` when the connection is gone or closing.
+	 * first reserve; `null` when the connection is gone, closing, still pending
+	 * admission, or registered without a controller.
 	 */
 	#connection_entry(connection_id: Uuid): ConnectionPresence | null {
 		const existing = this.#by_connection.get(connection_id);

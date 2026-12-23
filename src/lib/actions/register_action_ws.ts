@@ -8,26 +8,23 @@
  *
  * ## The upgrade route
  *
- * One `GET path` route, its guards in coarse-to-fine order — the route-spec
- * pipeline's, from `fuz_auth_guard_resolver`:
+ * One `GET path` route, its guards in the route-spec pipeline's order:
  *
  * 1. `verify_request_source(allowed_origins)` — a disallowed origin is
  *    refused before the upgrade handshake runs (403).
  * 2. `require_auth` — an unauthenticated upgrade is refused (401).
- * 3. `require_token_scope('surface:ws_upgrade')` — rule 3: a narrowed token
- *    cannot hold a socket (403 `token_scope_required`). Server-initiated
- *    pushes (broadcasts, role-grant-offer notifications, peer requests)
- *    reach whatever the account's connection reaches, with no per-recipient
- *    filter to narrow them by, so a scoped token that could upgrade would
- *    observe far more than it was granted.
- * 4. **Authorization phase** (`run_authorization_phase`) — the acting actor
- *    from the `?acting=<uuid>` query string (`parse_acting`; malformed reads
- *    as omitted, but a query holding an escape that doesn't decode, in any
- *    key, is a 400 `invalid_query_params` — `read_request_query_pairs`),
- *    against the authenticated account, building the
- *    `RequestContext` per-message dispatch reads (400s on actor selection).
- *    Multi-actor accounts must supply `?acting`; single-actor accounts work
- *    without it.
+ * 3. `require_token_scope('surface:ws_upgrade')` — a narrowed token cannot hold
+ *    a socket (403 `token_scope_required`). Server-initiated pushes (broadcasts,
+ *    role-grant-offer notifications, peer requests) are not filtered by token
+ *    scope, so a scoped token that could upgrade would observe far more than it
+ *    was granted.
+ * 4. **Authorization phase** (`run_authorization_phase`) — resolves the acting
+ *    actor from the `?acting=<uuid>` query string against the authenticated
+ *    account. Multi-actor accounts must supply `?acting`, and single-actor
+ *    accounts work without it. A malformed `acting` reads as omitted, but a query
+ *    holding an escape that doesn't decode, in any key, is a 400
+ *    `invalid_query_params`. The phase's own refusals, such as the 400
+ *    `actor_required`, are `AuthorizationResult`'s.
  * 5. `require_role(required_roles)`, for a gated endpoint (403).
  *
  * Only `GET` is mounted (Hono serves `HEAD` through it), so any other method
@@ -37,25 +34,15 @@
  * `upgradeWebSocket`, whose callback must return `WSEvents` and so cannot
  * produce a refusal.
  *
- * Symmetric to `create_rpc_endpoint` (from `actions/action_rpc.ts`):
- * both transports parse their wire envelope, then call the shared
- * `perform_action` core (`actions/perform_action.ts`) for the post-parse
- * pipeline. WS-specific concerns — connection lifecycle, heartbeat,
- * cancel-notification interception, socket-scoped notify — live in
- * `actions/ws_socket_session.ts`; everything else (auth gates, input
- * validation, authorization phase, rate limiting, transactional dispatch, DEV
- * output validation, thrown-error normalization) is shared.
+ * ## What is shared with HTTP RPC
  *
- * ## Per-message auth
- *
- * Per-action auth runs inside `perform_action` on every message via the same
- * gates HTTP RPC uses.
- *
- * ## Per-socket lifecycle
- *
- * Admission (the revocation race), the credential deadline, and the rule that a
- * server-closed socket dispatches nothing are the per-socket half, in
- * `actions/ws_socket_session.ts`.
+ * As `create_rpc_endpoint` (`actions/action_rpc.ts`) does, this transport parses
+ * its wire envelope, then calls the shared `perform_action` core
+ * (`actions/perform_action.ts`), whose auth gates run on every message. What is a
+ * socket's alone lives in `actions/ws_socket_session.ts`: admission (the revocation
+ * race), the receive timeout, the credential deadline, cancel interception,
+ * socket-scoped notify, and the rule that a server-closed socket dispatches
+ * nothing.
  *
  * @module
  */
@@ -111,7 +98,7 @@ export const DEFAULT_WS_RECEIVE_TIMEOUT = 60_000;
 
 /**
  * The longest `receive_timeout` `register_action_ws` accepts — 2³¹ − 1 ms,
- * about 24.8 days, the longest delay a timer honors (the same bound as the
+ * just under 25 days, the longest delay a timer honors (the same bound as the
  * SSE keep-alive). It keeps the receive check's half-timeout tick well inside
  * that delay; `Infinity`, or a timeout of about 2³² ms and up, would make the
  * tick fire every millisecond on every socket. TS-only: the Rust spine's
@@ -139,19 +126,13 @@ export interface RegisterActionWsOptions {
 	 * method lookup, per-action auth, input/output validation) and an
 	 * optional handler (omit for client-only specs like inbound
 	 * notifications). Spread `protocol_actions` from `actions/protocol.ts`
-	 * here to complete the disconnect-detection + per-request cancel
-	 * pairing with the frontend client.
+	 * here, or the frontend client's heartbeats are answered
+	 * `method_not_found`.
 	 */
 	actions: ReadonlyArray<Action>;
 	/**
-	 * Pool-level DB. The dispatcher wraps in `db.transaction` for
-	 * `side_effects: true` actions, the same way HTTP RPC does. Per-message
-	 * authorization phase reads through this pool.
-	 *
-	 * Audit writes run through `AppDeps.audit.emit` from the action factory's
-	 * closure (a success row in the dispatch transaction, a failure row on the
-	 * pool) — the dispatcher never holds an audit-side pool reference; the bound
-	 * emitter owns the pool.
+	 * Pool-level DB. The dispatcher runs a `side_effects: true` action in its
+	 * `db.transaction`, as HTTP RPC does.
 	 */
 	db: Db;
 	/**
@@ -161,12 +142,12 @@ export interface RegisterActionWsOptions {
 	 * applies at dispatch time — this is a coarse upgrade-time gate on who may
 	 * hold a socket, and so on who receives the endpoint's server pushes.
 	 *
-	 * It holds for the socket's life: recorded on every registration
-	 * (`ConnectionIdentity.required_roles`), so a revoked global grant of a
-	 * listed role closes the socket (a `role` close target, any listed role
-	 * — see its over-close), and re-read at admission against the acting
-	 * actor's grants, so a revocation that landed between the gate and the
-	 * registration refuses the upgrade with `WS_CLOSE_PERMISSION_REVOKED`.
+	 * It holds for the socket's life. The roles are recorded on every registration
+	 * (`ConnectionIdentity.required_roles`), so a revoked global grant of a listed
+	 * role closes the socket with `WS_CLOSE_PERMISSION_REVOKED`, even when the
+	 * account still holds another (`ConnectionCloseTarget`). Admission re-reads the
+	 * acting actor's grants, and closes the socket with the same code when they no
+	 * longer hold any of the roles.
 	 */
 	required_roles?: ReadonlyArray<RoleName>;
 	/**
@@ -215,25 +196,26 @@ export interface RegisterActionWsOptions {
 	outbound_queue_bytes?: number;
 	/**
 	 * Receive silence (ms) past which the server closes a socket with
-	 * `WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT`. Any incoming message resets the
-	 * count — chatty clients never trip it — and the first window after
-	 * admission is exempt (cold-start grace). `null` keeps silent sockets open:
-	 * only do this if the upstream stack (TCP keepalive, a proxy's idle
-	 * timeout) already owns disconnect detection. Must be positive and at most
-	 * `WS_RECEIVE_TIMEOUT_MAX` — registration throws otherwise. Twin of the
-	 * Rust spine's `ActionWsOptions.receive_timeout`.
+	 * `WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT`. The count starts at admission, and
+	 * any incoming message resets it. It is checked every half timeout, at least
+	 * 100 ms apart, so a socket can stay open up to one check past the timeout.
+	 * `null` keeps silent sockets open: only do this if the upstream stack (TCP
+	 * keepalive, a proxy's idle timeout) already owns disconnect detection. Must
+	 * be positive and at most `WS_RECEIVE_TIMEOUT_MAX` — registration throws
+	 * otherwise. Twin of the Rust spine's `ActionWsOptions.receive_timeout`.
 	 *
 	 * @default DEFAULT_WS_RECEIVE_TIMEOUT
 	 */
 	receive_timeout?: number | null;
 	/**
-	 * Cap on one inbound message, in bytes (UTF-8 for text frames). A larger
+	 * Cap on one inbound message, in bytes (UTF-8 for text frames), a safe
+	 * integer `0` or more — registration throws otherwise. A larger
 	 * message closes the socket with `WS_CLOSE_MESSAGE_TOO_BIG` before it's
 	 * parsed — there's no per-message error reply, matching the Rust spine.
 	 * The cap is checked after the runtime adapter has buffered the message,
 	 * so it bounds dispatch work, not memory; bound the adapter's own frame
 	 * limit too (e.g. `ws`'s `maxPayload`) where memory matters, set above this
-	 * cap — twice it, as the cross-backend test adapters do. A message past the
+	 * cap (twice it, say). A message past the
 	 * frame limit is refused by the adapter without
 	 * `WS_CLOSE_MESSAGE_TOO_BIG_REASON` (`ws` closes with the code and an empty
 	 * reason, Bun drops the socket), so a frame limit equal to this cap loses
@@ -285,9 +267,10 @@ export interface RegisterActionWsOptions {
 	 * `rate_limit: 'ip'` or `'both'`, keyed on the client IP read at upgrade
 	 * time. Required, with no default: pass `null` to turn the IP check off,
 	 * so an unthrottled socket is a choice the call site states rather than
-	 * an option it forgot. Share one instance with the HTTP RPC dispatcher so
-	 * one budget covers both transports per action — `create_app_server`
-	 * does, for the endpoints it mounts from `ws_endpoints`.
+	 * an option it forgot. Every action the limiter charges shares one budget
+	 * per key. Share one instance with the HTTP RPC dispatcher so that budget
+	 * covers both transports — `create_app_server` does, for the endpoints it
+	 * mounts from `ws_endpoints`.
 	 */
 	action_ip_rate_limiter: RateLimiter | null;
 	/**
@@ -339,23 +322,20 @@ export interface RegisterActionWsOptions {
 	 */
 	on_effect_error?: (error: unknown, context: EffectErrorContext) => void;
 	/**
-	 * Where each socket's open and each message accepted for dispatch are
-	 * held. The open — admission's credential re-read, `on_socket_open`, and
-	 * the start of the queued frames' dispatch — is held from before the
-	 * pending registration until it ends, on every path; a message from
-	 * acceptance until its handler has returned and its effect flush — run
-	 * after the reply is sent, so nothing else holds it — has settled.
+	 * What the server's shutdown waits on, up to its drain bound, before it closes the
+	 * database. Each socket's open and each request accepted for dispatch are held
+	 * here.
+	 *
+	 * An open is admission's credential re-read, `on_socket_open`, and the start of
+	 * the queued frames' dispatch. A request is held until its handler has returned
+	 * and its effect flush, which runs after the reply, has settled. A request the
+	 * closed tracker refuses is answered `service_unavailable`
+	 * (`WS_SHUTTING_DOWN_MESSAGE`) and never dispatched.
+	 *
 	 * `create_app_server` passes its view of `deps.request_tracker`
-	 * (`create_request_tracker_view`), which its HTTP requests share, so
-	 * `AppServer.close` waits for an upgrade's re-read and a message as it
-	 * does a request, and the database never closes under either within the
-	 * drain bound. An open the closed tracker refuses holds nothing (under
-	 * `AppServer.close` the registry closed first, so it is born closed); a message it refuses is
-	 * answered `service_unavailable` (`WS_SHUTTING_DOWN_MESSAGE`) and never
-	 * dispatched.
-	 * Required, so it can't be forgotten: a hand mount passes
-	 * `deps.request_tracker` (or one it drains before closing the database), or
-	 * `null` when it owns its shutdown otherwise (a test harness).
+	 * (`create_request_tracker_view`). Required, so it can't be forgotten: a hand
+	 * mount passes `deps.request_tracker`, or one it drains before closing the
+	 * database, or `null` when it owns its shutdown otherwise (a test harness).
 	 */
 	request_tracker: RequestTracker | null;
 }
@@ -372,34 +352,26 @@ export interface RegisterActionWsResult {
  * route") — that dispatches via the shared `perform_action` core.
  *
  * Wire behavior:
- * - Batch JSON-RPC is rejected (single-message only).
- * - Notifications (method + no id) are silently dropped per JSON-RPC spec.
- *   Exception: `cancel` notifications abort the matching pending request's
- *   `ctx.signal` before bubbling out.
+ * - A JSON-RPC batch is answered `invalid_request`.
+ * - A notification (a method with no id) is dropped unanswered. The one acted on is
+ *   `cancel`, which aborts the `ctx.signal` of the pending request it names.
+ * - A binary frame is dropped unanswered too.
  * - A request whose id names a request still running on the socket is
  *   answered `invalid_request` with `data.reason` `ERROR_DUPLICATE_REQUEST_ID`
  *   and not dispatched.
  * - At most `MAX_INBOUND_DISPATCHES_PER_CONNECTION` requests run at once per
- *   socket; one more is answered `queue_overflow` and not dispatched, and the
- *   socket stays open.
- * - Per-message dispatch goes through `perform_action`: pre-authorization
- *   auth (401) → authorization phase → post-authorization auth (403) →
- *   rate limit (429) → input validation (400) → handler (with transaction
- *   wrap iff `spec.side_effects: true`) → DEV output validation.
- * - Authorization phase runs **per message** — role_grant changes during a
- *   connection lifetime are picked up on the next message without any
- *   in-place refresh. Authentication invalidation closes the socket: the
+ *   socket. One more is answered `queue_overflow` and not dispatched, and the
+ *   socket stays open. So is one whose charge the socket's or the server's
+ *   in-flight byte budget can't hold (`http/inbound_budget.ts`).
+ * - The authorization phase runs **per message**, so a role_grant change is
+ *   picked up on the next one. Authentication invalidation closes the socket: the
  *   revocation handlers through `connection_closer`, and the revocation guard
  *   (`create_revocation_guard`) on the audit row.
  * - Admission re-reads the credential once, after the handshake: a socket
- *   whose session or token was revoked while it was upgrading closes with
- *   `WS_CLOSE_SESSION_REVOKED`, one that lost a role `required_roles` lists
- *   with `WS_CLOSE_PERMISSION_REVOKED`, and one whose re-check failed with
- *   `WS_CLOSE_INTERNAL_ERROR`. Frames sent before admission wait for it.
- * - A revoked global grant of a role `required_roles` lists closes the
- *   account's sockets on this endpoint with `WS_CLOSE_PERMISSION_REVOKED` —
- *   the revoking handler through `connection_closer`, the revocation guard
- *   again on the audit row; nothing more is sent on them.
+ *   whose session or token was revoked, or whose acting actor was deleted, while
+ *   it was upgrading closes with `WS_CLOSE_SESSION_REVOKED`, one left with none of
+ *   the `required_roles` with `WS_CLOSE_PERMISSION_REVOKED`, and one whose re-check
+ *   failed with `WS_CLOSE_INTERNAL_ERROR`. Frames sent before admission wait for it.
  * - A socket the server has closed dispatches nothing more, whether or not
  *   its client answers the close.
  * - Every frame sent — responses, error frames, notifications — goes through
@@ -414,11 +386,9 @@ export interface RegisterActionWsResult {
  *   connection via `register_pending` / `admit` / `remove_connection`
  * @mutates options.connection_closer - adds the endpoint's registry, once the
  *   mount has succeeded
- * @throws Error when `max_connections_per_account` or `outbound_queue_bytes`
- *   is passed alongside `registry`, when the cap is neither `null` nor a
- *   positive integer, when the budget is not a positive integer, when
- *   `max_message_bytes` is not a safe integer `0` or more, when one message at
- *   that cap can be charged past `INBOUND_BYTES_BUDGET_PER_PROCESS`
+ * @throws Error when `max_connections_per_account` or `outbound_queue_bytes` is
+ *   passed alongside `registry`, when a limit is out of range, when one message at
+ *   `max_message_bytes` can be charged past `INBOUND_BYTES_BUDGET_PER_PROCESS`
  *   (`assert_inbound_cap_fits_process_budget`), or when `actions` fails to
  *   compile (`compile_action_registry`)
  */
@@ -473,8 +443,7 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 	// specs with a handler reach `action_map` — perform_action is the
 	// only site that calls handlers, and it requires an `RpcAction`.
 	// Other kinds (`remote_notification` like `cancel`, `local_call`)
-	// are registry-only on WS; the cancel handler reads
-	// `cancel_action_spec.method` directly.
+	// never reach a handler on WS; the socket intercepts `cancel` itself.
 	const { action_map } = compile_action_registry(actions, 'WS action');
 
 	const pre_admission_queue_max_bytes = PRE_ADMISSION_QUEUE_BYTES_FACTOR * max_message_bytes;
@@ -496,21 +465,21 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		receive_timeout !== null &&
 		!(receive_timeout > 0 && receive_timeout <= WS_RECEIVE_TIMEOUT_MAX)
 	) {
-		// a zero (or NaN) timeout would close every socket at its first tick, and
-		// `Infinity` would make the half-timeout tick fire every millisecond
+		// a zero timeout would close every socket at its first tick, and `NaN` or
+		// `Infinity` would make the half-timeout tick fire every millisecond and
+		// never close one
 		throw new Error(
 			`register_action_ws: receive_timeout must be a positive number of ms up to ${WS_RECEIVE_TIMEOUT_MAX} for ${options.path}, got ${receive_timeout} — pass null to keep silent sockets open`
 		);
 	}
-	// Run the checker on timeout/2 so event-loop blockage pauses the timer
-	// itself — a dead-because-blocked socket is close enough to
-	// dead-because-unresponsive that closing is arguably correct.
+	// Half the timeout bounds how late the close comes, and the floor how often
+	// a short timeout wakes every socket.
 	const receive_tick_interval =
 		receive_timeout === null ? null : Math.max(100, Math.floor(receive_timeout / 2));
 
 	// The upgrade's auth shape: account and actor required, the endpoint's roles,
-	// and rule 3's surface — the guards the route-spec pipeline would mount for it
-	// (module doc, "The upgrade route").
+	// and the token scope an upgrade needs — the guards the route-spec pipeline
+	// would mount for it (module doc, "The upgrade route").
 	const upgrade_auth: RouteAuth = {
 		account: 'required',
 		actor: 'required',
@@ -567,23 +536,18 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 			// Upgrade-time identity capture. The route's `require_auth` has
 			// already rejected unauthenticated upgrades, and its authorization
 			// phase set the request context, so it is non-null here. Per-message
-			// dispatch reads the captured resolved credential; the live
-			// request_context is only used by the test-preset escape hatch
-			// (perform_action runs the authorization phase fresh on every message
-			// in production).
+			// dispatch reads the captured resolved credential and runs the
+			// authorization phase fresh, so the captured request context serves
+			// the connection's identity, the admission re-read, and the test
+			// preset.
 			//
 			// Session / token validity is read here, by the auth middleware,
 			// and re-read once at admission (`onOpen` in
 			// `actions/ws_socket_session.ts`) — never per
-			// message: per-message dispatch reloads role_grants via the
-			// authorization phase and nothing else. From admission on,
-			// revocation enforcement lives outside this dispatcher: the
-			// revocation handlers close through `deps.connection_closer`
-			// (which holds this endpoint's registry — see the
-			// `connection_closer` option), and the revocation guard on that
-			// closer repeats the close on the audit row. With the registry out
-			// of the closer, `session_revoke` / `token_revoke` are no-ops for
-			// connections that are already open.
+			// message: per-message dispatch reloads the acting actor and its
+			// role_grants via the authorization phase, never the credential.
+			// From admission on, revocations close the socket through the closer
+			// (the `connection_closer` option).
 			const upgrade_context = require_request_context(c);
 			const client_ip = get_client_ip(c);
 			// The credential the auth middleware resolved — the one derivation
@@ -621,8 +585,8 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 				has_test_context_preset(c) ? { request_context: get_request_context(c) } : undefined;
 
 			// Captured at upgrade and passed per message, its scope consulted
-			// there. Rule 3 rejects a narrowed token at the upgrade's guards
-			// above, so in practice the scope is always `full` on a live socket —
+			// there. The token-scope guard above rejects a narrowed token, so
+			// in practice the scope is always `full` on a live socket —
 			// but the per-message gate runs regardless, so the invariant is
 			// enforced rather than assumed.
 			return create_ws_socket_events(endpoint, {

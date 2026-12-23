@@ -1,20 +1,9 @@
 /**
- * Canonical bundles of fuz_app's protocol actions — `heartbeat`, `cancel`,
- * and `peer/ping`. Spread these into consumer registrations on both sides of
- * the wire so the registries stay symmetric without per-consumer plumbing.
+ * Canonical bundles of fuz_app's protocol actions (`heartbeat`, `cancel`, and
+ * `peer/ping`): wire-protocol concerns fuz_app ships, not consumer domain logic.
  *
- * Protocol actions are wire-protocol concerns (liveness, abort) shipped by
- * fuz_app, not consumer domain logic. The split is intentional: the server
- * needs `{spec, handler}` tuples to drive dispatch; the frontend
- * `ActionRegistry` only stores specs. The codegen
- * `include_protocol_actions: false` default (in `actions/action_codegen.ts`) is the
- * third leg of this contract — protocol actions are excluded from
- * generated typed surfaces because consumers spread them in at
- * registration time.
- *
- * Adding a future protocol action (e.g. clock-skew probe, reconnect-resume
- * token) means appending to these arrays in one place; no consumer
- * migration required.
+ * A new protocol action goes in `protocol_actions`, and its method in the codegen's
+ * `PROTOCOL_ACTION_METHODS`.
  *
  * @module
  */
@@ -28,9 +17,9 @@ import { role_grant_offer_create_action_spec } from '../auth/role_grant_offer_ac
 import { role_grant_offer_notification_actions } from '../auth/role_grant_offer_notifications.ts';
 
 /**
- * Canonical protocol `{spec, handler}` tuples for the server's
- * `register_action_ws` `actions` array. Spread before consumer-owned actions
- * so disconnect detection and per-request cancel work uniformly:
+ * The protocol actions for a WebSocket endpoint's `actions`. An endpoint without
+ * them answers `heartbeat` and `peer/ping` with `method_not_found`. The dispatcher
+ * honors `cancel` either way (`cancel_action`).
  *
  * ```ts
  * register_action_ws({actions: [...protocol_actions, ...consumer_actions], ...})
@@ -43,17 +32,13 @@ export const protocol_actions: ReadonlyArray<Action> = [
 ];
 
 /**
- * Canonical protocol specs for `ActionRegistry` construction on the
- * frontend. Spread before consumer-owned specs so dispatcher-owned methods
- * are present in the lookup map even though codegen excludes them from the
- * generated `action_specs` array:
+ * The specs of `protocol_actions`, for `ActionRegistry` construction on the
+ * frontend. Spread them beside the generated `action_specs`, which leaves them out
+ * unless `include_protocol_actions` is set (`actions/action_codegen.ts`):
  *
  * ```ts
  * new ActionRegistry([...protocol_action_specs, ...action_specs])
  * ```
- *
- * Derived from `protocol_actions` so a future protocol action lands in one
- * place — the two arrays cannot drift.
  */
 export const protocol_action_specs: ReadonlyArray<ActionSpecUnion> = protocol_actions.map(
 	(a) => a.spec
@@ -71,15 +56,11 @@ const PROTOCOL_METHODS: ReadonlySet<string> = new Set(protocol_actions.map((a) =
  * When `rpc_actions` carries the role_grant_offer actions (it holds
  * `role_grant_offer_create`), the role_grant_offer notifications follow, as
  * the handler-less `role_grant_offer_notification_actions`, so the WS
- * endpoint's surface lists what those actions push. With no handler a
- * notification never reaches dispatch, and an inbound frame for one is
+ * endpoint's surface lists what those actions push. A request naming one is
  * answered `method_not_found`.
  *
  * What a `WsEndpointSpec` that omits `actions` serves, from the server's sole
  * RPC endpoint (`actions/ws_endpoint_spec.ts`).
- *
- * @param rpc_actions - the RPC endpoint's actions
- * @returns the WS endpoint's actions
  */
 export const to_ws_actions = (rpc_actions: ReadonlyArray<Action>): Array<Action> => {
 	const actions = [

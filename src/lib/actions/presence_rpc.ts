@@ -30,7 +30,8 @@ import {
 /**
  * The presence verbs over one socket, and the socket's identity. Each verb
  * takes its `set_ids` (and an `acting` actor, optionally) and answers its
- * parsed output, or the refusal; none throws.
+ * parsed output, or the JSON-RPC error that refused it, a down socket's included.
+ * None throws.
  */
 export interface PresenceRpc {
 	presence_watch: (input: PresenceAdmitInput) => Promise<WsRpcResult<PresenceWatchOutput>>;
@@ -49,9 +50,6 @@ export interface PresenceRpc {
  * The presence verbs straight over the socket's `request`
  * (`create_ws_rpc_call`: never queued, never over HTTP, each answer parsed
  * forward-compatibly), as `create_room_rpc` builds the room verbs.
- *
- * @param socket - the socket the presence verbs go over
- * @returns the verbs, and `connection` — the open connection, else `null`
  */
 export const create_presence_rpc = (socket: WsRequestSocket): PresenceRpc => ({
 	presence_watch: create_ws_rpc_call(
@@ -91,9 +89,6 @@ export const is_presence_notification_method = (
  * params to `receive`. Keyed by `PresenceNotificationMethod`, so a consumer's
  * generated `FrontendActionHandlers` takes it as a spread, and a notification
  * the spine adds reaches the client with no list to keep.
- *
- * @param receive - the client's `receive`
- * @returns a handler per presence notification
  */
 export const to_presence_notification_handlers = (
 	receive: (method: PresenceNotificationMethod, params: unknown) => void

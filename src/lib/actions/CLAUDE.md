@@ -705,8 +705,8 @@ one wire, held to it by the `presence_ws` cross suite.
   verdict's `max_present` lowers it only for a new actor. Holds and watches
   run in batches, reserve then admit around the consumer's one read, each
   all or none against its per-connection bound (`hold_limit`,
-  `watch_limit`); an entry an eviction or a withdrawal reached in flight answers `null`. A
-  repeat hold on the same connection answers held, its scope kept.
+  `watch_limit`); an entry refused in flight answers `null`. A repeat hold on
+  the same connection answers held, its scope kept.
   A batch's refusals are a `PresenceResult`; a caller's bug (a reserved
   publish method, a verdict's bad `max_present`) throws.
 - **Departures** — `release` (the connection's own hold), `withdraw(actor_id,
@@ -714,8 +714,8 @@ one wire, held to it by the `presence_ws` cross suite.
   actor, actor in scope, actor in set, set, or scope (a scope matches each
   hold by its own scope), and a disconnect, which releases everything. The
   set hears only who left; `presence_hold_lost` (`{set_id, actor_id,
-  reason}`) goes once per connection and actor whose hold the server ended,
-  even while its person stays present, and
+  reason}`) goes once for each hold the server ended, to that hold's
+  connection, even while its person stays present, and
   `presence_watch_ended` to each watch an eviction ended.
 - **Publish** — `publish(set_id, method, params)` and `publish_to_actors`
   reach watches alone, once per connection, and reject a method under
@@ -808,9 +808,10 @@ frontend `ActionRegistry`), and the codegen filter, all keyed by
 `PROTOCOL_ACTION_METHODS` (`actions/action_codegen.ts`), which the action
 manifest excludes too. `create_frontend_rpc_client` and `register_action_ws`
 don't spread them — every registration site stays grep-traceable and can
-override one; a `ws_endpoints` entry that omits `actions` does, via
-`to_ws_actions`. None of them imports the dispatch core, so
-`protocol_action_specs` doesn't drag it into frontend bundles.
+override one (`cancel` aside, which the socket handles itself); a
+`ws_endpoints` entry that omits `actions` does, via `to_ws_actions`. None of
+them imports the dispatch core, so `protocol_action_specs` doesn't drag it into
+frontend bundles.
 
 ## Event state machine
 

@@ -910,10 +910,11 @@ the primitive it mounts through (`src/lib/actions/CLAUDE.md`
 `create_ws_test_harness` (`testing/ws_round_trip.ts`).
 
 Spread `protocol_actions` from `actions/protocol.ts` into an endpoint's
-`actions` (an endpoint that omits `actions` gets them first): `heartbeat`,
-`cancel` and `peer/ping` complete disconnect detection, per-request cancel,
-and the server→client round trip. Nothing spreads them for you, so a custom
-heartbeat, cancel or ping replaces the default by leaving it out.
+`actions` (an endpoint that omits `actions` gets them first): `heartbeat` and
+`peer/ping` complete disconnect detection and the server→client round trip.
+Nothing adds them to a list you pass, so a custom heartbeat or ping replaces the
+default by leaving it out. `cancel` works registered or not (`cancel_action`);
+registering it lists it on the surface.
 
 A socket is admitted only after its credential is re-read once the handshake
 completes, and a revocation closes it after its commit
