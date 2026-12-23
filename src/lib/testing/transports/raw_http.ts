@@ -24,10 +24,8 @@ import '../assert_dev_env.ts';
 import { connect } from 'node:net';
 
 /**
- * The read window a raw exchange gets by default in the cross suites. The
- * server holds every byte it will get when the wait starts, so a backend that
- * answers on what it has answers at once, and one that waits for more runs the
- * whole window.
+ * How long `raw_http_send` and `raw_http_send_head` wait by default. A server left waiting
+ * for more bytes can use all of it.
  */
 export const RAW_HTTP_READ_TIMEOUT_MS = 2000;
 
@@ -43,9 +41,11 @@ export interface RawHttpExchange {
 	readonly closed_by_server: boolean;
 }
 
-/** Options for `raw_http_exchange`. */
 export interface RawHttpExchangeOptions {
-	/** How long to read before giving up on the server. */
+	/**
+	 * How long to wait for the close, from the call: connecting counts, and data
+	 * arriving doesn't extend it.
+	 */
 	readonly read_timeout_ms: number;
 }
 
@@ -54,7 +54,10 @@ export interface RawHttpResponse {
 	readonly status: number;
 	/** Response headers, names lowercased; a repeated name keeps its last value. */
 	readonly headers: Readonly<Record<string, string>>;
-	/** The response body, with any chunked framing removed. */
+	/**
+	 * The response body, with any chunked framing removed. `latin1`-decoded, so a non-ASCII
+	 * character is one character per UTF-8 byte.
+	 */
 	readonly body: string;
 }
 
@@ -127,7 +130,6 @@ const exchange_bytes = (
 		socket.on('close', () => finish(true));
 	});
 
-/** Options for `raw_http_send`. */
 export interface RawHttpSendOptions {
 	/**
 	 * How long to wait for the whole response.
@@ -154,13 +156,12 @@ export interface RawHttpAnswer extends RawHttpResponse {
  * at all (the answer to a `HEAD`, a `1xx`, `204` or `304`). One with none of
  * those is read to the close.
  *
- * It stops at the first whole response, a `1xx` included, so a second one, or
- * bytes past the first, go unseen, and a request the server may rightly leave
- * unanswered fails here: check those with `raw_http_exchange`.
+ * It stops at the first whole response, a `1xx` included. A second one, or
+ * bytes past the first, may be missing from `received`. A request the server
+ * may rightly leave unanswered fails here. Check those with `raw_http_exchange`.
  *
  * @param base_url - the server's base URL; only its host and port are used
  * @param request_bytes - the bytes to send, `latin1`-encoded (`raw_http_request` frames one request)
- * @param options - how long to wait
  * @returns the response, and the bytes it was read from
  * @throws Error naming the request line and quoting what arrived, when no whole
  *   response did: the connection was refused, closed or reset first, or the
@@ -199,7 +200,6 @@ export const raw_http_send = async (
 
 /** One request for `raw_http_request`: its request line, header lines, and body. */
 export interface RawHttpRequest {
-	/** The request method. */
 	readonly method: string;
 	/** Request target, e.g. `/api/rpc`. */
 	readonly path: string;
@@ -223,14 +223,13 @@ export interface RawHttpRequest {
 }
 
 /**
- * Frame an HTTP/1.1 request from its header lines: the request line, `Host`
- * (unless `host` is `null`), each line of `header_lines`, `Content-Length` when there is a body, the
- * blank line, the body.
+ * Frame an HTTP/1.1 request: the request line, `Host` (unless `host` is
+ * `null`), each line of `header_lines`, `Content-Length` when there is a body,
+ * the blank line, the body.
  *
  * The lines go out as written. A CR or LF inside one ends it early, so a
  * caller that puts one there means to split the line.
  *
- * @param request - the method, target, host, header lines and body
  * @returns the request's bytes, for `raw_http_send` or `raw_http_exchange`
  */
 export const raw_http_request = (request: RawHttpRequest): string => {
@@ -273,20 +272,15 @@ const SEND_HEAD_WRITTEN_HEADERS: ReadonlyArray<string> = ['host', 'content-lengt
 
 /** One head-only request for `raw_http_send_head`: where it goes and what it declares. */
 export interface RawHttpHeadRequest {
-	/**
-	 * The request method.
-	 *
-	 * @default 'POST'
-	 */
+	/** @default 'POST' */
 	readonly method?: string;
 	/** Request path, e.g. `/api/rpc`. */
 	readonly path: string;
 	/**
 	 * Request headers beyond `Host` and `Content-Length`, which the helper
 	 * writes from `host` and `content_length` — naming either here, in any
-	 * casing, throws. Nothing else is
-	 * defaulted — no `Origin`, no credential — so a request carries exactly
-	 * what the caller names.
+	 * casing, throws. Nothing else is defaulted — no `Origin`, no credential —
+	 * so a request carries exactly what the caller names.
 	 */
 	readonly headers: Readonly<Record<string, string>>;
 	/** The `Content-Length` to declare; no body byte is sent. */
@@ -307,30 +301,19 @@ export interface RawHttpHeadRequest {
 
 /**
  * Send a request head declaring `content_length` body bytes and none of them,
- * then read the one response the server must answer with — the probe for a
+ * then read the one response the server must answer with: the probe for a
  * request the server refuses on its declared length (an over-cap body's `413`).
+ * Sending the body too can lose that response to a failed write
+ * (`raw_http_exchange`).
  *
- * Sending the body instead races the refusal: a server that answers from the
- * head and closes with the upload unread can fail the client's write
- * (`EPIPE`) and lose the response it did send, while one that keeps the
- * connection until the declared body arrives never closes at all. So nothing
- * the server will leave unread is sent, and the read stops at the first whole
- * response rather than at the close.
- *
- * Withholding the body also pins *where* the refusal is made. A server that
- * reads the body before refusing waits for bytes that never arrive and fails
- * the probe on its read timeout; one that carries no cap on the route does the
- * same, or answers whatever the head alone decides. That makes this the wrong
- * tool for a request whose verdict needs body bytes — an under-cap body, an
- * empty one, a chunked upload.
+ * This can't judge a request whose verdict needs body bytes, such as an
+ * under-cap body.
  *
  * @param base_url - the server's base URL; only its host and port are used
- * @param request - the method, path, headers and declared length to send
  * @returns the response, and the bytes it was read from
  * @throws Error when `request.headers` names `Host` or `Content-Length`, when
- * a header name or value or the host holds a CR or LF, or
- * when no whole response arrives (`raw_http_send`) — on the read timeout, a
- * server waiting for the body it should have refused without
+ *   a header name or value or the host holds a CR or LF, or when no whole
+ *   response arrives (`raw_http_send`)
  */
 export const raw_http_send_head = async (
 	base_url: string,
@@ -385,10 +368,8 @@ export const raw_http_header_lines = (headers: Record<string, string>): string =
 		.join('');
 
 /**
- * Parse a response body as JSON.
- *
- * @param body - the body text
- * @returns the parsed value, or `undefined` when the body is not JSON
+ * Parse a response body as JSON, `undefined` when it isn't. Non-ASCII text in a `latin1`
+ * body (`RawHttpResponse.body`) comes back garbled.
  */
 export const raw_http_parse_json = (body: string): unknown => {
 	try {
@@ -401,8 +382,6 @@ export const raw_http_parse_json = (body: string): unknown => {
 /**
  * The REST error code of a response body — its `error` member — or `null`
  * for a body that names none (not JSON, no `error` string).
- *
- * @param response - the parsed response
  */
 export const raw_http_error_code = (response: RawHttpResponse): string | null => {
 	const body = raw_http_parse_json(response.body) as { error?: unknown } | undefined;
@@ -410,12 +389,9 @@ export const raw_http_error_code = (response: RawHttpResponse): string | null =>
 };
 
 /**
- * Count HTTP response status lines in a raw byte stream. Deliberately
- * **unanchored** (no `^`/`m`): a second pipelined response is concatenated
- * straight after the first response's body, which carries no trailing newline,
- * so a line-anchored match would miss it — and missing a smuggled second
- * response is a silent false negative. It counts exactly the status lines as
- * long as no response header or body contains the literal `HTTP/1.x NNN`.
+ * Count the HTTP/1.x status lines in a raw byte stream, wherever they fall: a
+ * second response follows the first one's body with no newline between. The
+ * same text inside a header or a body is counted too.
  */
 export const raw_http_count_responses = (raw: string): number =>
 	(raw.match(/HTTP\/1\.[01] \d{3}/g) ?? []).length;
@@ -429,7 +405,8 @@ export const raw_http_first_status = (raw: string): number | null => {
 /**
  * Remove chunked framing from a body.
  *
- * @returns the decoded body, or `null` when the terminating chunk hasn't arrived or a size is malformed
+ * @returns the decoded body, or `null` when the terminating chunk hasn't arrived or a size
+ *   doesn't start with a hex digit
  */
 const decode_chunked = (raw: string): string | null => {
 	let body = '';
@@ -457,13 +434,15 @@ const decode_chunked = (raw: string): string | null => {
  * A response carrying neither is delimited by the connection closing, which
  * the bytes alone don't show, so its body is whatever followed the head.
  *
- * The answer to a `HEAD`, and a `1xx`, `204` or `304`, has no body whatever its
- * framing headers say (RFC 9112 §6.3): its body is whatever followed the head,
- * which a conforming server leaves empty.
+ * The answer to a `HEAD`, and a `1xx`, `204` or `304`, ends with its head
+ * whatever its framing headers say (RFC 9112 §6.3). Its `body` is then any
+ * bytes that followed, such as the next response.
  *
  * @param raw - the bytes read so far, `latin1`-decoded
  * @param options - `head_request`: the request was a `HEAD`
- * @returns the response, or `null` when the head or the framed body is incomplete
+ * @returns the response, or `null` when the head or the framed body is incomplete or can't be
+ *   read, such as with no HTTP/1.x status line first. A malformed length or chunk size may be
+ *   misread instead, such as `Content-Length: 0x1` as 1
  */
 export const raw_http_parse_response = (
 	raw: string,

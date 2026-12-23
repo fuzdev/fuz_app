@@ -1,21 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * Shared WebSocket client surface for cross-backend tests.
+ * The WebSocket client that tests drive, `WsClient`, and what its two implementations share:
  *
- * `WsClient` is the interface every in-process or cross-process WS test
- * driver implements — `send` / `request` / `close` / `messages` /
- * `wait_for`. Two impls today:
- *
- * - **In-process** — `create_ws_test_harness` in `testing/ws_round_trip.ts`.
- *   Drives `register_action_ws` against a fake Hono upgrade so the
- *   dispatcher's full path runs without the wire upgrade.
- * - **Cross-process** — `create_ws_transport` in `testing/transports/ws_transport.ts`.
- *   Wraps the native `WebSocket` upgrade against a real running binary,
- *   threading the session cookie captured by `FetchTransport`.
- *
- * Wire-frame types + predicates also live here so both impls (and every
- * shared assertion helper) reference one source.
+ * - `create_ws_test_harness` in `testing/ws_round_trip.ts`, in-process, with no wire
+ * - `create_ws_transport` in `testing/transports/ws_transport.ts`, over a socket to a
+ *   spawned backend
  *
  * @module
  */
@@ -38,14 +28,10 @@ import {
 import { ThrownJsonrpcError } from '../../http/jsonrpc_errors.ts';
 
 // ---------------------------------------------------------------------
-// Wire-frame types — describe a parsed wire message as observed on the
-// client side in a test, with a type parameter for the `params` /
-// `result` payload so assertions narrow without a cast. Distinct from
-// the `JsonrpcNotification` / `JsonrpcResponse` / `JsonrpcErrorResponse`
-// types inferred from the schemas in `http/jsonrpc.ts` — the runtime
-// validation schemas intentionally keep `params` / `result` widened to
-// `unknown`, since a generic parameter there would cost the inferred types
-// for a benefit test code owns exclusively.
+// Wire-frame types — a parsed message as the client sees it, generic over
+// its payload so assertions narrow without a cast. Nothing validates the
+// payload. The types in `http/jsonrpc.ts`, inferred from its schemas, leave
+// it untyped.
 // ---------------------------------------------------------------------
 
 export interface JsonrpcNotificationFrame<P = unknown> {
@@ -67,9 +53,7 @@ export interface JsonrpcErrorResponseFrame<D = unknown> {
 }
 
 // ---------------------------------------------------------------------
-// Predicates — compose with `WsClient.wait_for` and
-// `messages.filter(...)`. Both in-process and cross-process tests use
-// the same names against the same shapes.
+// Predicates — for `WsClient.wait_for` and `messages.filter(...)`
 // ---------------------------------------------------------------------
 
 /** Predicate matching a JSON-RPC notification with the given method name. */
@@ -79,9 +63,8 @@ export const is_notification =
 		is_jsonrpc_notification(msg) && msg.method === method;
 
 /**
- * Type-guard combinator: match a notification whose typed `params` satisfies
- * `match`. Collapses the common test pattern of casting `msg` to
- * `JsonrpcNotificationFrame<P>` in every predicate body.
+ * Type guard matching a notification of `method` whose `params` satisfy `match`. The
+ * `params` are cast to `P`, not validated.
  *
  * ```ts
  * const match_roster_for = (id: Uuid) =>
@@ -106,12 +89,10 @@ export const is_response_for =
 		(is_jsonrpc_response(msg) || is_jsonrpc_error_response(msg)) && msg.id === id;
 
 // ---------------------------------------------------------------------
-// Inbound dispatch — the shared receive-and-classify core both the
-// in-process harness and the cross-process transport call, so the
-// `on_request` responder branch is written once, not twice.
+// Inbound dispatch
 // ---------------------------------------------------------------------
 
-/** A pending `wait_for` entry — predicate + its resolver. */
+/** A pending `wait_for`. */
 export interface WsWaiter {
 	predicate: (msg: unknown) => boolean;
 	resolve: (msg: unknown) => void;
@@ -122,34 +103,29 @@ export interface WsWaiter {
  * request:
  * - `{result}` → reply with a JSON-RPC success
  * - `{error}` → reply with a JSON-RPC error envelope
- * - `undefined` → send nothing (models a never-replying peer — exercises
- *   the server-side `Timeout`)
+ * - `undefined` → send nothing, as a peer that never replies, which runs the
+ *   server into its timeout
  */
 export type WsResponderOutcome =
 	{ result: unknown } | { error: JsonrpcErrorResponseFrame['error'] } | undefined;
 
 /**
- * Answers a **server-initiated** request (the server→client direction
- * ActionPeer adds). Passed at client construction so it's attached
- * before the upgrade completes — otherwise it races a connect-time ping.
- * Receives the parsed request frame and returns the reply outcome (or a
- * promise of it).
+ * Answers a **server-initiated** request, such as `peer/ping`. A throw or a
+ * rejection is swallowed and sends nothing, as `undefined` does. Passed at
+ * client construction, so that it is attached before a connect-time ping can
+ * arrive.
  */
 export type WsRequestResponder = (
 	request: JsonrpcRequest
 ) => WsResponderOutcome | Promise<WsResponderOutcome>;
 
 /**
- * Deliver one parsed inbound frame to a client's receive sink — the
- * shared parse→(respond|push)→resolve core.
+ * Deliver one parsed inbound frame to a client.
  *
- * A server-initiated **request** (`{method, id}`) is answered by
- * `on_request` when supplied (replying via `reply`) and is **not**
- * surfaced as a normal message; everything else — notifications, replies
- * to the client's own requests, and non-JSON frames — is pushed onto
- * `received` and resolves any matching `waiters`, exactly as before. With
- * no `on_request`, every frame (including a server-initiated request)
- * flows to the sink unchanged, so the seam is purely additive.
+ * With an `on_request`, a server-initiated request (a `method` and an `id`) goes
+ * to it alone, and what it returns is sent through `reply`. Every other frame,
+ * and without an `on_request` a request too, is pushed onto `received`, and
+ * resolves and removes the `waiters` it matches.
  */
 export const deliver_inbound = (
 	parsed: unknown,
@@ -181,12 +157,9 @@ const answer_request = async (
 	try {
 		outcome = await on_request(request);
 	} catch {
-		// A throwing responder models a peer that fails to answer — swallow so
-		// the test client surfaces no unhandled rejection; the server then sees
-		// a never-reply (→ `Timeout`).
-		return;
+		return; // no reply (`WsRequestResponder`)
 	}
-	if (outcome === undefined) return; // swallow — never-replying peer
+	if (outcome === undefined) return;
 	reply(
 		'error' in outcome
 			? // Test wire-frames keep `code` a plain `number` (not the branded
@@ -197,13 +170,12 @@ const answer_request = async (
 };
 
 // ---------------------------------------------------------------------
-// WsClient — the test-driver surface every impl implements.
+// WsClient
 // ---------------------------------------------------------------------
 
 /**
- * Default wait-for timeout shared across in-process + cross-process
- * impls. Tunable per-call via the `timeout_ms` parameter. Sized for an
- * in-process harness; a wait on a spawned backend passes
+ * How long a `WsClient` waits when neither the call nor the client's options
+ * say. Sized for the in-process harness; a wait on a spawned backend passes
  * `WS_CROSS_PROCESS_TIMEOUT_MS`.
  */
 export const WS_CLIENT_DEFAULT_TIMEOUT_MS = 1000;
@@ -212,18 +184,14 @@ export const WS_CLIENT_DEFAULT_TIMEOUT_MS = 1000;
  * The bound on a cross-process suite's wait for a frame, a close, or a reply
  * from a spawned backend — a bound on a hang only, so a loaded machine
  * doesn't fail a correct backend. Under the cross projects' per-test timeout,
- * so a wait that never ends fails naming what it waited on. A wait that must
- * outlast a server deadline (a peer request's) sets its own.
+ * so a hung wait ends before the test does. A wait that must outlast a server
+ * deadline (a peer request's) sets its own.
  */
 export const WS_CROSS_PROCESS_TIMEOUT_MS = 5000;
 
-/**
- * The receive-side state both `WsClient` impls share: the inbound log and
- * pending `wait_for`s (`deliver_inbound`'s `received` and `waiters`), and the
- * close waiters the impl's close handler resolves.
- */
+/** The receive-side state both `WsClient` impls share. */
 export interface WsWaiters {
-	/** Every inbound message, in order — what `WsClient.messages` returns. */
+	/** What `WsClient.messages` returns. */
 	readonly received: Array<unknown>;
 	/** The pending `wait_for`s, which `deliver_inbound` resolves. */
 	readonly waiters: Array<WsWaiter>;
@@ -238,9 +206,7 @@ export interface WsWaiters {
 }
 
 /**
- * Create the shared receive-side state for a `WsClient` impl. A timed-out
- * waiter is dropped, so a later message doesn't iterate it and the lists
- * don't grow across timed-out waits.
+ * Create the shared receive-side state for a `WsClient` impl.
  *
  * @param is_closed - whether the socket is closed already, read by `wait_for_close`
  * @param default_timeout_ms - the timeout when a call passes none
@@ -305,35 +271,29 @@ export const create_ws_waiters = (
 	};
 };
 
-/** Options for `WsClient.request`. */
 export interface WsClientRequestOptions {
-	/** The request's id; omitted, one is generated, unique in the process. */
+	/**
+	 * The request's id; omitted, one is generated. An id already answered on
+	 * this client resolves with that earlier answer.
+	 */
 	readonly id?: JsonrpcRequestId;
-	/** How long to wait for the answer; defaults to the client's own default. */
+	/** How long to wait for the answer once the request is sent; defaults to the client's own default. */
 	readonly timeout_ms?: number;
 }
 
 /**
- * The params `WsClient.request` sends: what JSON-RPC allows — an object (an
- * array included), or none. A string or number is refused at compile time,
- * so an old `request(id, method, params)` call, whose second argument is a
- * method name, fails to typecheck rather than sending the id as the method.
+ * The params `WsClient.request` sends: an object, or `undefined` for none. An
+ * array typechecks too, and a fuz server refuses it (`JsonrpcRequest`).
  */
 export type WsClientRequestParams = object | undefined;
 
 let next_ws_client_request_id = 0;
 
 /**
- * Send a JSON-RPC request over `client` and await its answer — the one
- * `WsClient.request` both drivers run.
+ * Send a JSON-RPC request over `client` and await its answer's `result`: the
+ * body of `WsClient.request` in both implementations.
  *
- * @param client - the driver's `send` and `wait_for`
- * @param method - the method
- * @param params - the params, sent as given
- * @param options - the id and the timeout
- * @returns the answer's `result`
- * @throws Error if `params` is a string or number — an old `request(id, method,
- *   params)` call an untyped caller made — before anything is sent
+ * @throws Error if `params` is a string or number, before anything is sent
  * @throws ThrownJsonrpcError if the answer is an error frame, carrying its `code` and `data`
  * @throws Error if the send fails, or no answer arrives in time
  */
@@ -367,29 +327,24 @@ export const request_over_ws_client = async <R = unknown>(
 	return msg.result;
 };
 
-/** A test WS client: send requests, inspect / await incoming messages. */
+/** A test WebSocket client: send messages, and inspect or await what the server sends. */
 export interface WsClient {
 	/**
 	 * Send a JSON-RPC message (request or notification) to the server.
 	 *
-	 * @throws Error if called after `close()` resolves — every impl
-	 *   rejects sends on a closed socket so post-close test bugs surface
-	 *   immediately rather than silently dropping.
+	 * @throws Error if either side has closed the socket
 	 */
 	send: (message: unknown) => Promise<void>;
 	/**
-	 * Send a JSON-RPC request and await its response. Resolves with the
-	 * `result`; throws a `ThrownJsonrpcError` on an error frame, carrying the
-	 * frame's `code` and `data`, its message naming the request, the code, the
-	 * text, and any `data` — without this, asserting on `result.foo` for a
-	 * failed request throws `Cannot read property 'foo' of undefined`, hiding
-	 * the real cause. Use `send` + `wait_for(is_response_for(id))` directly
-	 * when the test needs to assert on the error frame itself.
+	 * Send a JSON-RPC request and await its answer's `result`. To assert on an
+	 * error frame itself, use `send` and `wait_for(is_response_for(id))`.
 	 *
-	 * @throws ThrownJsonrpcError if the server returns a JSON-RPC error frame
-	 *   for the request
-	 * @throws Error if called after the socket closed, or if `wait_for` times
-	 *   out before a matching response arrives
+	 * A socket that closes first doesn't reject the request, which waits out its
+	 * timeout.
+	 *
+	 * @throws ThrownJsonrpcError if the server answers with an error frame,
+	 *   carrying its `code` and `data`, with both and the request's id in the message
+	 * @throws Error if the socket is already closed, or no answer arrives in time
 	 */
 	request: <R = unknown>(
 		method: string,
@@ -397,28 +352,24 @@ export interface WsClient {
 		options?: WsClientRequestOptions
 	) => Promise<R>;
 	/**
-	 * Close the connection. Returns a promise that resolves once the
-	 * transport's own cleanup (and any `on_socket_close` for the
-	 * in-process driver) has completed — tests that assert on post-close
-	 * state should await.
+	 * Close the connection, resolving once it has closed, and in-process once
+	 * `on_socket_close` has run. On a closed connection it does nothing more.
+	 *
+	 * @throws Error over a real socket, if the server sent an invalid frame. A
+	 *   dropped connection doesn't throw (`close_code` tells)
 	 */
 	close: (code?: number, reason?: string) => Promise<void>;
 	/**
-	 * Wait for the server to close the connection. Resolves `true` if the
-	 * socket closed within `timeout_ms`, `false` on timeout. The signal for
-	 * server-initiated close — used by close-on-revoke tests that fire a
-	 * revocation over a side channel and assert the live socket drops.
-	 *
-	 * Resolves `true` immediately when the socket is already closed.
-	 * Distinct from `close()` (client-initiated): this awaits a close the
-	 * test did not request. Mirrors `wait_for_close` on the SSE frame reader
-	 * in `testing/sse_round_trip.ts`.
+	 * Wait for a close the test didn't request, such as a revocation's: `true`
+	 * once the socket has closed, at once if it already has, and `false` on a
+	 * timeout. A dropped connection is a close too (`close_code` tells).
 	 */
 	wait_for_close: (timeout_ms?: number) => Promise<boolean>;
 	/**
 	 * The close code of the connection once it has closed — the server's
 	 * (e.g. `WS_CLOSE_MESSAGE_TOO_BIG`), the test's own, or `1006` when the
-	 * connection dropped without a close frame. `null` while open.
+	 * connection dropped without a close frame. `null` while open. A close that
+	 * gives no code reads `1005` over a real socket and `1000` in-process.
 	 */
 	readonly close_code: number | null;
 	/**
@@ -428,20 +379,18 @@ export interface WsClient {
 	 * while open.
 	 */
 	readonly close_reason: string | null;
-	/** Every message the server has sent, in arrival order. */
+	/**
+	 * Every message the server has sent, in arrival order, but for the requests an
+	 * `on_request` took.
+	 */
 	readonly messages: ReadonlyArray<unknown>;
 	/**
-	 * Wait until a message satisfies `predicate`. Matches are checked
-	 * against already-received messages first, then new arrivals until
-	 * the timeout (defaults to `WS_CLIENT_DEFAULT_TIMEOUT_MS`).
+	 * Wait for a message satisfying `predicate`: the first already received that
+	 * does, else the next to arrive. A type guard (e.g. `is_notification_with<P>`)
+	 * narrows the result.
 	 *
-	 * When `predicate` is a type guard (e.g. `is_notification_with<P>`),
-	 * the result is narrowed automatically and callers don't need to
-	 * spell `<JsonrpcNotificationFrame<P>>` on the call site.
-	 *
-	 * @throws Error if `timeout_ms` elapses before a matching message
-	 *   arrives — the pending waiter is dropped from the internal list so
-	 *   later messages don't keep iterating it.
+	 * @throws Error if none arrives within `timeout_ms`, which defaults to the
+	 *   client's own default (`WS_CLIENT_DEFAULT_TIMEOUT_MS` unless set)
 	 */
 	wait_for: {
 		<T>(predicate: (msg: unknown) => msg is T, timeout_ms?: number): Promise<T>;

@@ -1,78 +1,61 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process Server-Sent Events transport.
- *
- * Opens a real streaming `fetch` against a spawned test binary's SSE
- * endpoint, threading the session cookie captured by the sibling
- * `FetchTransport` so the stream authenticates as the same account, then
- * delegates frame parsing to the shared `create_sse_frame_reader`. Uses only
- * built-in streaming `fetch` + `TextDecoder` — no extra dep.
- *
- * Mirrors how `testing/transports/ws_transport.ts` is the cross-process counterpart to the
- * in-process WS harness; the in-process SSE route suite
- * (`testing/sse_round_trip.ts`) shares the same `create_sse_frame_reader` over a
- * Hono `Response.body`.
+ * Server-Sent Events from a spawned test backend, over a streaming `fetch`.
+ * `testing/sse_round_trip.ts` is the in-process suite, over the same frame reader.
  *
  * @module
  */
 
 import { create_sse_frame_reader } from './sse_frame_reader.ts';
 
-/** Construction options for `create_sse_transport`. */
 export interface SseTransportOptions {
-	/** Base URL the binary is reachable at — e.g. `http://localhost:1178`. */
+	/** Base URL the backend is reachable at — e.g. `http://localhost:1178`. */
 	readonly base_url: string;
-	/** SSE endpoint path on the binary (e.g. `/api/admin/audit/stream`). */
+	/** SSE endpoint path on the backend (e.g. `/api/admin/audit/stream`). */
 	readonly sse_path: string;
 	/**
-	 * Session cookie values (full `Set-Cookie` strings as
-	 * `FetchTransport.cookies()` returns them) threaded onto the request
-	 * `Cookie` header. Without these the stream is anonymous and the
-	 * connect is refused (the audit stream requires an admin session).
+	 * The `Cookie` header's `name=value` pairs, as `FetchTransport.cookies` returns them. When
+	 * empty, no `Cookie` is sent, and a stream that needs a session refuses the connect.
 	 */
 	readonly cookies: ReadonlyArray<string>;
 	/**
-	 * `Origin` header for the request. Backends running with
-	 * `ALLOWED_ORIGINS=http://localhost:*` accept `http://localhost:<port>`.
-	 * Defaults to `base_url` — acceptable because cross-process tests always
-	 * run against `localhost`.
+	 * The request's `Origin`.
+	 *
+	 * @default base_url
 	 */
 	readonly origin?: string;
-	/** Default per-read / wait-for-close timeout. Falls back to 2000ms. */
+	/**
+	 * The timeout of a `read_frame` or `wait_for_close` that passes none.
+	 *
+	 * @default 2000
+	 */
 	readonly default_timeout_ms?: number;
 }
 
-/** A cross-process SSE client: read frames, await server close, cancel. */
+/** An open SSE stream. */
 export interface SseTransport {
-	/** The response headers the stream was answered with. */
+	/** The headers of the response that opened the stream. */
 	readonly headers: Headers;
 	/**
-	 * Read one complete SSE frame (up to the next `\n\n`), without the
-	 * trailing terminator. Throws if the per-read timeout elapses or the
-	 * stream ends before a frame arrives.
+	 * Read the next frame (`SseFrameReader.read_frame`). Throws on a timeout, or when the stream
+	 * ends or fails first.
 	 */
 	read_frame: (timeout_ms?: number) => Promise<string>;
 	/**
-	 * Drain until the server closes the stream. Resolves `true` if the
-	 * stream closes within `timeout_ms`, `false` on timeout. The signal for
-	 * a revocation dropping a live stream — mirrors
-	 * `WsClient.wait_for_close`.
+	 * Wait for the server to close the stream, as a revocation does. `false` on a timeout, and
+	 * also when the connection is reset (`SseFrameReader.wait_for_close`).
 	 */
 	wait_for_close: (timeout_ms?: number) => Promise<boolean>;
-	/** Cancel the reader (client-initiated close). Safe to call when already closed. */
+	/** Close the stream from the client's side. Safe to call when already closed. */
 	close: () => Promise<void>;
 }
 
 /**
- * Open a real-HTTP SSE stream pinned to `options.base_url` + `sse_path`.
+ * Open an SSE stream at `base_url` + `sse_path`, resolving once the response headers arrive.
+ * That wait has no timeout of its own.
  *
- * Resolves once the response headers arrive and the body is a
- * `text/event-stream`; rejects if the connect is refused (non-2xx status,
- * wrong content type, missing body) so the test surfaces the real cause
- * rather than hanging.
- *
- * @throws Error if the connect fails (status, content type, or no body).
+ * @throws Error if the request fails, or the response isn't a 2xx `text/event-stream` with a body
  */
 export const create_sse_transport = async (options: SseTransportOptions): Promise<SseTransport> => {
 	const { base_url, sse_path, cookies, origin, default_timeout_ms } = options;

@@ -10,10 +10,11 @@ import '../assert_dev_env.ts';
  * it does with frames that arrive **with the handshake**, before the
  * connection can have been admitted. This speaks just enough RFC 6455 over
  * `node:net` to do both — the upgrade request, masked client text frames, and
- * unmasked server frames — and deliberately never replies to a close.
+ * unmasked server frames — and deliberately never replies to a close, nor to
+ * a ping.
  *
- * Small frames only (payloads under 64 KiB, unfragmented), which is all the
- * JSON-RPC traffic the suites send.
+ * Small unfragmented frames only: a server frame of 64 KiB or more throws from
+ * the socket's handler, where no caller can catch it.
  *
  * @module
  */
@@ -27,11 +28,10 @@ export const RAW_WS_OPCODE_TEXT = 0x1;
 const RAW_WS_OPCODE_CLOSE = 0x8;
 
 /**
- * The headers that make a request a WebSocket upgrade, for a probe of what a
- * server answers an upgrade request with — a refusal at its origin, auth or
- * role gate — sent through any HTTP client. The key is RFC 6455's sample
- * nonce: any 16-byte base64 value has the shape the handshake requires, and a
- * refused upgrade never reaches the key's check.
+ * The headers that make a request a WebSocket upgrade, for a probe of how a
+ * server answers one, such as a refusal at its origin, auth or role gate.
+ * `fetch` refuses to send them: use `raw_http_send`. The key is RFC 6455's
+ * sample nonce.
  */
 export const RAW_WS_UPGRADE_HEADERS: Readonly<Record<string, string>> = {
 	connection: 'Upgrade',
@@ -56,15 +56,20 @@ export interface RawWsClient {
 	handshake: string;
 	/** Every frame the server sent, in order. */
 	frames: Array<RawWsFrame>;
-	/** Send one masked text frame. */
+	/**
+	 * Send one masked text frame. Throws when `text` is 64 KiB or more in UTF-8.
+	 * On a closed connection it sends nothing and doesn't throw.
+	 */
 	send_text: (text: string) => void;
-	/** Resolves with the first frame, already received or not, matching `predicate`. */
+	/**
+	 * Resolves with the first frame, already received or not, matching
+	 * `predicate`. Rejects after `timeout_ms`, 2000 by default.
+	 */
 	wait_for: (predicate: (frame: RawWsFrame) => boolean, timeout_ms?: number) => Promise<RawWsFrame>;
 	/** Drop the TCP connection, with no close handshake. */
 	destroy: () => void;
 }
 
-/** Options for `connect_raw_ws`. */
 export interface RawWsConnectOptions {
 	port: number;
 	/** @default '127.0.0.1' */
@@ -141,12 +146,12 @@ const take_frames = (buffer: Buffer): { frames: Array<RawWsFrame>; rest: Buffer 
 };
 
 /**
- * Upgrade a raw TCP socket to a WebSocket.
+ * Upgrade a raw TCP socket to a WebSocket, resolving once the server answers
+ * `101`. There is no timeout: a server that holds the connection and never
+ * answers leaves this pending.
  *
- * Resolves once the server answers `101`; rejects on any other status or a
- * connection error.
- *
- * @throws Error when the upgrade is refused or the connection fails
+ * @throws Error when the server answers with another status, or the connection
+ *   fails or closes first
  */
 export const connect_raw_ws = (options: RawWsConnectOptions): Promise<RawWsClient> =>
 	new Promise((resolve, reject) => {

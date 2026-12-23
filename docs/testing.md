@@ -595,8 +595,8 @@ describe_standard_admin_integration_tests({
 shape `create_app_server` takes. Prefer the factory form: action handlers
 that close over the per-test `ctx.deps` (e.g.
 `create_standard_rpc_actions(ctx.deps, …)`) need it. The factory must return the
-same endpoint `path` whatever the ctx — it is called once at setup with a stub
-ctx for path lookup, and again per test for live dispatch.
+same endpoint `path` whatever the ctx — it is called twice at setup with stub
+ctxs for path lookup, and again per test for live dispatch.
 
 The standard suites hard-fail at setup (`require_rpc_endpoint_path`) when
 `rpc_endpoints` is missing, since the account, session, token, admin,
@@ -883,8 +883,8 @@ revocation handlers close its streams, or a guard is wired into
 `{scope: session_hash, groups: [account_id]}` so `close_by_identity` can
 match. Pass `assert_closes_on_revoke: false` per route to skip that assertion
 while the gap stays visible — and for a route opened by the keeper's daemon
-token or with no credential, which no session revoke closes; the suite throws
-naming the option when such a route leaves it on.
+token or with no credential; the suite throws naming the option when such a
+route leaves it on.
 
 ## Error Coverage Tracking
 
@@ -1052,8 +1052,7 @@ suite fork. The transports (`create_fetch_transport`, `create_ws_transport`,
 `create_sse_transport`, raw socket and raw HTTP clients) are in
 `testing/transports/` (../src/lib/testing/CLAUDE.md §Cross-process plumbing).
 Cross-process WebSocket needs the optional `ws` peer dependency
-(`npm install --save-dev ws`): Node's native `WebSocket` can't send the
-upgrade's `Cookie` header.
+(`npm install --save-dev ws`).
 
 ### Capability vocabulary
 

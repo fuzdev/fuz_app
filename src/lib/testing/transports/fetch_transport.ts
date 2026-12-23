@@ -1,35 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cookie-threading HTTP transport for cross-process tests.
+ * An HTTP transport with a cookie jar, for cross-process tests. It is an `RpcTestTransport`,
+ * so a suite that takes one can run against a spawned backend.
  *
- * Wraps the global `fetch` against a base URL, carries cookies across
- * requests in a `Map`-backed jar so the session cookie set on bootstrap
- * is re-sent on every subsequent call. Satisfies the `RpcTestTransport`
- * shape `Hono.request` already does — so every suite body that takes
- * `transport: RpcTestTransport` works against a cross-process binary
- * unchanged.
- *
- * The `Origin` header is threaded onto every request because the
- * backend's allowlist (`{ZZZ,ZAP,FUZ}_ALLOWED_ORIGINS`) rejects mutations
- * without an `Origin`. Cross-process tests run with
- * `ALLOWED_ORIGINS=http://localhost:*`, so defaulting `origin` to the
- * configured `base_url` is safe.
- *
- * The cookie jar is intentionally simple — it does not honour `Domain`,
- * `Path`, `Expires`, or `SameSite` attributes. Cross-process tests
- * always hit a single host:port, so name-keyed last-write-wins matches
- * the behaviour real browsers exhibit against the same surface. It does
- * honour a `Max-Age` of zero or less, dropping the cookie as a browser does:
- * a cleared session cookie kept as `name=` would be re-sent as an invalid
- * cookie, which both spines answer by clearing it again.
- *
- * A request naming a credential of its own (`Authorization`, `X-Daemon-Token`)
- * while the jar holds a cookie throws unless it names its `Cookie` too: the
- * jar would ride along, so a dead token beside it would authenticate as the
- * jar's principal and a refusal the test expects would never be reached. A
- * test sends such a request over a cookie-free transport, or both credentials
- * on purpose by passing `Cookie` itself.
+ * The jar is keyed by cookie name alone, and the last write wins. It deletes a cookie whose
+ * `Max-Age` is zero or less, and ignores `Domain`, `Path`, `Expires` and `SameSite`.
  *
  * @module
  */
@@ -40,52 +16,38 @@ import { parse_set_cookie_line, set_cookie_max_age } from '../set_cookie.ts';
 /** The request headers that carry a credential of their own, besides `Cookie`. */
 const CREDENTIAL_HEADERS = ['Authorization', 'X-Daemon-Token'] as const;
 
-/** Construction options for `create_fetch_transport`. */
 export interface FetchTransportOptions {
-	/** Base URL the binary is reachable at — e.g. `http://localhost:8788`. */
+	/** Base URL the backend is reachable at, with no trailing slash — e.g. `http://localhost:8788`. */
 	readonly base_url: string;
 	/**
-	 * Initial cookie values to seed the jar. Pass the `Set-Cookie` values
-	 * captured from a prior `bootstrap()` call to keep the keeper session
-	 * across a transport-recreation boundary. Each entry is a full
-	 * `Set-Cookie` value (the same string `Headers.getSetCookie()` returns).
+	 * Cookies to seed the jar with, each a `name=value` pair as `FetchTransport.cookies` returns
+	 * it, or a whole `Set-Cookie` line.
 	 */
 	readonly initial_cookies?: ReadonlyArray<string>;
 	/**
-	 * Origin header threaded onto every request when the caller hasn't set
-	 * one. Defaults to `base_url`; backends running with
-	 * `ALLOWED_ORIGINS=http://localhost:*` accept `http://localhost:<port>`
-	 * matching the spawned binary.
+	 * The `Origin` of every request that doesn't set its own.
 	 *
-	 * Pass `null` to disable the default — useful for bearer-only probes
-	 * that must not look like browser-context requests (the auth middleware
-	 * silently discards bearer credentials when `Origin`/`Referer` is
-	 * present). Callers can still set `Origin` per-call via `init.headers`.
+	 * `null` sends none, which a bearer or daemon-token request needs: a backend ignores either
+	 * token beside an `Origin` or a `Referer`, and treats the request as if it had none.
+	 *
+	 * @default base_url
 	 */
 	readonly origin?: string | null;
 }
 
-/**
- * The transport shape: callable as `RpcTestTransport` plus a `cookies()`
- * accessor that returns the current jar state. The accessor exists so
- * `ws_transport` can thread the session cookie onto the WS upgrade
- * without an HTTP round trip.
- */
+/** An `RpcTestTransport` with a cookie jar that can be read. */
 export interface FetchTransport extends RpcTestTransport {
 	/**
-	 * Snapshot of every cookie currently in the jar, formatted as full
-	 * `Set-Cookie` values (`name=value`). Used by `ws_transport` to
-	 * compose the `Cookie` header on the upgrade request.
+	 * Every cookie in the jar now, as `name=value` pairs without attributes: what
+	 * `create_ws_transport` and `create_sse_transport` take as `cookies`.
 	 */
 	readonly cookies: () => ReadonlyArray<string>;
 }
 
 /**
- * Apply one `Set-Cookie` line to a jar, as a browser does: set the cookie's
- * `name=value`, or delete it on a `Max-Age` of zero or less, which is how both
- * spines clear the session cookie. A line a browser ignores changes nothing.
- * The jar is name-keyed, and `Expires`, `Path`, `Domain` and `SameSite` don't
- * affect cross-process test plumbing.
+ * Apply one `Set-Cookie` line to a jar: set the cookie's `name=value`, or delete it on a
+ * `Max-Age` of zero or less, which is how both spines clear the session cookie. A line
+ * `parse_set_cookie_line` refuses changes nothing.
  */
 const apply_set_cookie = (jar: Map<string, string>, line: string): void => {
 	const cookie = parse_set_cookie_line(line);
@@ -96,23 +58,17 @@ const apply_set_cookie = (jar: Map<string, string>, line: string): void => {
 };
 
 /**
- * Build a cookie-threading transport pinned to `options.base_url`. The
- * returned function carries a private `Map<name, cookie-head>` jar that
- * updates on every response's `Set-Cookie` (a `Max-Age<=0` one deletes its
- * cookie) and re-sends on every subsequent request.
+ * Create a transport that sends to `options.base_url` and keeps cookies between requests.
  *
- * Request rewriting:
+ * - A URL starting with `http://` or `https://` is sent to as given, and any other is
+ *   appended to `base_url`. The jar's cookies and the default `Origin` go to another host too,
+ *   and the cookies it sets enter the same jar.
+ * - `Cookie` is the whole jar, unless the request sets its own.
+ * - Each response's `Set-Cookie` lines update the jar. Those of a redirect that `fetch`
+ *   follows are lost: pass `redirect: 'manual'` to keep them.
  *
- * - Absolute URLs (`http://other.example/...`) pass through verbatim —
- *   handy for cross-origin negative tests that target a deliberately
- *   different host.
- * - Relative URLs are resolved against `base_url`.
- * - `Origin` is set to `options.origin ?? base_url` unless the caller
- *   already provided one.
- * - `Cookie` is set from the jar unless the caller already provided one.
- *
- * @throws Error when a request names `Authorization` or `X-Daemon-Token`,
- *   no `Cookie`, and the jar is non-empty
+ * @throws Error on a request that names `Authorization` or `X-Daemon-Token` and
+ *   no `Cookie`, while the jar is non-empty
  */
 export const create_fetch_transport = (options: FetchTransportOptions): FetchTransport => {
 	const { base_url, initial_cookies, origin } = options;
@@ -144,18 +100,12 @@ export const create_fetch_transport = (options: FetchTransportOptions): FetchTra
 			headers.set('Cookie', Array.from(jar.values()).join('; '));
 		}
 		const response = await fetch(target, { ...init, headers });
-		// `Headers.getSetCookie()` returns each `Set-Cookie` value as a
-		// separate string — the only way to read multiple cookies set in
-		// one response (Headers.get() collapses to a single comma-joined
-		// string). Node 19.7+ ships it; vitest's runtime supports it.
+		// `get('Set-Cookie')` would join several cookies into one string
 		const set_cookies = response.headers.getSetCookie();
 		for (const raw of set_cookies) apply_set_cookie(jar, raw);
 		return response;
 	}) as FetchTransport;
 
-	// Attach the cookies() accessor onto the callable. Using a property
-	// definition keeps it non-enumerable-ish and avoids polluting `.bind`
-	// / `.call` reflection on the function.
 	Object.defineProperty(transport, 'cookies', { value: cookies, enumerable: false });
 
 	return transport;

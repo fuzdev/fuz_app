@@ -27,7 +27,7 @@ time (never runtime), where a throwing guard would break `vite build`.
 ### `stubs.ts` — `AppDeps` + `AppServerContext` stubs
 
 - `create_throwing_stub<T>(label)` — Proxy whose every property access throws `Throwing stub 'label' — unexpected access to 'prop'`. JS-internal probes return `undefined`; `toJSON` returns `"[throwing_stub:label]"` so accidental serialization is visible rather than `{}`.
-- `create_noop_stub<T>(label, overrides?)` — Proxy whose every property not in `overrides` reads as `async () => undefined` (a proxy can't tell a method from a plain property, so pass plain ones in `overrides`); `toJSON` answers `"[noop_stub:label]"`.
+- `create_noop_stub<T>(label, overrides?)` — Proxy whose every property not in `overrides` reads as `async () => undefined` (symbols and `then` read `undefined`; a proxy can't tell a method from a plain property, so pass plain ones in `overrides`); `toJSON` answers `"[noop_stub:label]"`.
 - `stub` — pre-built throwing stub labelled `'stub'`.
 - `create_stub_db()` — a no-op stub, not a throwing one: real `Db` whose `client.query` yields `{rows: []}` and `transaction(fn)` synchronously calls `fn(inner_stub_db)`. Safe for `apply_route_specs`'s declarative transaction wrapper.
 - `stub_handler()` — a `route_raw` text answer (`stub`), a handler that fits any route (`attach_route_handler(shape, stub_handler)`).
@@ -39,7 +39,7 @@ time (never runtime), where a throwing guard would break `vite build`.
 - `create_stub_api_middleware({include_daemon_token?, origin_carve_outs?})` — stub `MiddlewareSpec[]` with `create_auth_middleware_specs`'s names, paths, order and declared `errors` (pinned against it by `auth/middleware.mounted.test.ts`), each layer its own pass-through handler so `assert_middleware_stack_mounted` tells them apart. A stub declaring more errors than the real layer would widen every route's error map under its path. The real stack: `auth/CLAUDE.md` §Middleware.
 - `create_stub_app_backend(options?)` — stub `AppBackend` with no database: `create_stub_app_deps()` (or `options.deps`), no migration results, a `close` that does nothing (or `options.close`). For assembling a server in tests that never reach the database.
 - `create_stub_app_server_context(session_cookie_name, audit_sse?)` — stub `AppServerContext` over `create_stub_app_backend()`; rate limiters null, `bootstrap_status.available: false`, `audit_sse` as passed (default `null`).
-- `create_test_app_surface_spec(options)` — the `AppSurfaceSpec` `create_app_server` builds, assembled by the same function (`server/app_surface_assembly.ts`'s `assemble_app_surface`: route order, middleware list, event specs, and the assembly refusals of `auth/CLAUDE.md` §Middleware), so the two can't drift; only the handlers are stubs (the host gate, `trusted_proxy`, the stub auth stack, the body limit, the bootstrap route). Each option is its `AppServerOptions` namesake — pass both entry points the same values, `surface_route`, `audit_log_sse` (a stub audit stream on the context, and the audit event specs in the surface), `post_route_middleware`, `transform_middleware`, `origin_carve_outs`, `max_body_size`, `host_gate` among them. The server's config diagnostics and its WS mount checks aren't reproduced. `testing/app_server.db.test.ts` holds the two surfaces equal across the options against `create_test_app`. Options: `CreateTestAppSurfaceSpecOptions` TSDoc.
+- `create_test_app_surface_spec(options)` — the `AppSurfaceSpec` `create_app_server` builds, assembled by the same function (`server/app_surface_assembly.ts`'s `assemble_app_surface`: route order, middleware list, event specs, and the assembly refusals of `auth/CLAUDE.md` §Middleware), so the two can't drift; only the handlers are stubs (the host gate, `trusted_proxy`, the stub auth stack, the body limit, the bootstrap route). Each option is its `AppServerOptions` namesake — pass both entry points the same values, `surface_route`, `audit_log_sse` (a stub audit stream on the context, and the audit event specs in the surface), `post_route_middleware`, `transform_middleware`, `origin_carve_outs`, `max_body_size`, `host_gate` among them. The server's own option checks, its config diagnostics and its WS mount checks aren't reproduced. `testing/app_server.db.test.ts` holds the two surfaces equal across the options against `create_test_app`. Options: `CreateTestAppSurfaceSpecOptions` TSDoc.
 
 Throwing stubs surface mock escape: a test that accidentally reaches into
 stub territory breaks immediately with a label-scoped error rather than
@@ -338,7 +338,7 @@ fully assembled Hono app + the backend + helpers (and `TestApp`,
 Key module-scope values:
 
 - `stub_password_deps` — `PasswordHashDeps` hashing via `stub_hash_${password}` and verifying by equality. Deterministic, no Argon2 cost — use for every test not specifically exercising password hashing.
-- `TEST_ORIGIN` / `create_test_request_headers(extra?)` (from the dependency-free `testing/test_origin.ts`, so a cross-process suite reads them without the server assembly) — `'http://localhost:5173'`, the origin an in-process test request comes from (and `rpc_call`'s default `Origin`, cross-process too) and the one origin the loopback options allow, and the `{host: 'localhost', origin: TEST_ORIGIN}` pair every in-process request starts from, `extra` added after (the session headers builders are built on it).
+- `TEST_ORIGIN` / `create_test_request_headers(extra?)` (from the dependency-free `testing/test_origin.ts`, so a cross-process suite reads them without the server assembly) — `'http://localhost:5173'`, the origin an in-process test request comes from (and `rpc_call`'s default `Origin`, cross-process too) and the one origin the loopback options allow, and the `{host: 'localhost', origin: TEST_ORIGIN}` pair a request sent as a browser would starts from, `extra` added after. The session headers builders are built on it. The bearer and daemon-token ones send no `origin`, beside which the server discards either token.
 - `create_loopback_app_server_options()` — the loopback `create_app_server` options an in-process test server takes (`TEST_ORIGIN` allowed, the loopback proxy trusted, an empty env schema), fresh per call; `create_test_app` spreads it under its own defaults (`rate_limiters: 'disabled_for_testing'`, `await_pending_effects: true`).
 - `TEST_COOKIE_SECRET` — 64-hex-char deterministic cookie secret. Produces a valid `Keyring` via `create_keyring`. Never used in production — the stub guard plus fixed value is the contract.
 - `init_test_auth_schema` — the auth-only `init_schema` (`AUTH_MIGRATION_NS`) the fallback factory, `describe_rate_limiting_tests` and `describe_sse_route_tests` pass to `create_default_db_factory`: one module-level function, so on pglet-wasm they share one base.
@@ -427,7 +427,7 @@ middleware never sets `TEST_CONTEXT_PRESET_KEY`, and only the symbol counts
 
 ### `schema_introspect.ts` — `query_schema_snapshot`
 
-- `query_schema_snapshot(db, options?)` — introspects a live DB into a deterministic `SchemaSnapshot` via `pg_catalog` + `information_schema`. Throws on pglet when the snapshot holds an index, unless `accept_pglet_index_definitions` is passed: pglet's `indexdef` omits index modifiers, so its index definitions read as false differences against PostgreSQL and false agreement between two pglet schemas. Captures tables, columns (with `udt_name` to distinguish int4/int8, and `collation_name`, so a twin's column collated differently — `cell_member.position` is `C` — is drift), indexes (`indexdef`), constraints (`pg_get_constraintdef`), sequences, and enum types (`pg_enum` labels in declared `enumsortorder`, so an enum's label-set/order drift is gated). The `schema_version` migration tracker is always excluded — it's framework bookkeeping, not domain schema; twin impls keep it identical (same namespaces, names and partitioning), which `query_migration_tracker` + `assert_migration_trackers_equal` gate separately. Twinned by `fuz_db::query_schema_snapshot` (Rust); the `_testing_schema_snapshot` RPC's wire validator is the shared `SchemaSnapshot`, so the enum field must serialize on both sides.
+- `query_schema_snapshot(db, options?)` — introspects a live DB into a deterministic `SchemaSnapshot` via `pg_catalog` + `information_schema`. Throws on pglet when the snapshot holds an index, unless `accept_pglet_index_definitions` is passed: pglet's `indexdef` omits index modifiers, so its index definitions read as false differences against PostgreSQL and false agreement between two pglet schemas. Captures tables, columns (with `udt_name`, which names an array's element type and an enum, and `collation_name`, so a twin's column collated differently — `cell_member.position` is `C` — is drift), indexes (`indexdef`), constraints (`pg_get_constraintdef`), sequences, and enum types (`pg_enum` labels in declared `enumsortorder`, so an enum's label-set/order drift is gated). The `schema_version` migration tracker is always excluded — it's framework bookkeeping, not domain schema; twin impls keep it identical (same namespaces, names and partitioning), which `query_migration_tracker` + `assert_migration_trackers_equal` gate separately. Twinned by `fuz_db::query_schema_snapshot` (Rust); the `_testing_schema_snapshot` RPC's wire validator is the shared `SchemaSnapshot`, so the enum field must serialize on both sides.
 - `SchemaSnapshot` — the schema is canonical (a fuz_schema `strip_object`, co-located in `schema_introspect.ts` with its parts; the cross-impl `_testing_schema_snapshot` RPC action reuses it as its wire validator, and the type is `Infer`'d from it). Fully JSON-serializable; every collection deterministically sorted on capture so structural equality is stable across runs.
 - `query_migration_tracker(db)` / `MigrationTracker` — the migration-_identity_ twin of the snapshot: reads the `schema_version` tracker rows (`[{namespace, name, sequence, checksum}]`) the snapshot deliberately _excludes_. `MigrationTracker` is the `_testing_migration_tracker` RPC's wire validator; pairs with `assert_migration_trackers_equal` to gate that the two spines record byte-identical migration identity (the swap-freely invariant), catching a migration-name, namespace-partitioning or migration-text drift the provenance-agnostic schema snapshot can't see.
 
@@ -632,7 +632,7 @@ Policy invariants (configurable, sensible defaults):
 
 - `assert_sensitive_routes_rate_limited` — routes matching `sensitive_route_patterns` (default: `/login`, `/signup`, `/password`, `/bootstrap`) declare rate limiting or a 429 schema.
 - `assert_no_unexpected_public_mutations` — public mutation routes must be in `public_mutation_allowlist`.
-- `assert_mutation_routes_use_post` — routes with input schemas must not be GET (bypasses browser GET idempotency assumptions).
+- `assert_mutation_routes_use_post` — routes with input schemas must not be GET, whose body the server doesn't read.
 - `assert_keeper_routes_under_prefix` — keeper routes must be under `keeper_route_prefixes` (default `['/api/']`).
 
 Aggregate runners (called by the standard attack-surface suite):
@@ -680,11 +680,11 @@ adversarial/round-trip tests. A value that is no schema throws, naming it.
 - `to_object_schema_view(schema, label)` → `ObjectSchemaView` — the fields (`SchemaFieldInfo[]`, from `http/schema_helpers.ts`) of an object schema through its wrappers, each `base_type` its innermost fuz_schema kind (`SchemaFieldBaseType`: an object of any strictness reads `'object'`, `literal(null)` `'null'`, `literal(undefined)` `'void'`), and each field's schema, throwing on a schema that is no object schema. `to_body_input(input_schema, label)` is the body generators' gate: `null` for a void or null input, else the object view, and a throw for any other input — no body is never silently what an unbuildable input yields.
 
 - `to_field_json_schema(field_schema)` — the field's JSON Schema rendered with `io: 'input'`, so a field piped through a `transform` (`Username`) yields its input-side bounds and pattern instead of throwing; a `nullable` field's one non-null `anyOf` branch (or one non-null `type` of a `type` array) is returned. It renders with `unrepresentable: 'any'`, so it is never `null`: a part JSON Schema can't say (a `check`) is left out or `{}` and the bounds around it still read; it throws on a schema the emitter refuses even then. A pipe yields its input stage only, and a `check` never appears (a code-point length bound generates nothing). Every JSON Schema read in the generators goes through it.
-- `detect_format(field_schema)` — `detect_json_schema_format` over `to_field_json_schema`: the `format`, `'pattern'` for a regex, or `null`.
+- `detect_format(field_schema)` — `detect_json_schema_format` over `to_field_json_schema`: the `format`, `'pattern'` for a lone regex, or `null`.
 - `generate_valid_value(field, field_schema)` — base-type switch producing a valid sample (UUIDs → nil UUID, strings → `'xxxxxxxxxx'`, numbers → `1`, objects → `generate_valid_object` against the field schema, so a nested refinement is satisfied too, enums → first entry, records → `{}`, a void field → `undefined`, etc.). For branded-string refinements, walks a fallback chain synthesized from the `pattern` string the JSON Schema representation exposes: fixed-length hex (`^[0-9a-f]{N}$` — blake3 / sha256 / md5 digests; `0`.repeat(N)), prefix-lengthed slug (`^<prefix>_[A-Za-z0-9_-]{N}$` — `ApiTokenId`-style ids; `<prefix>_` + `x`.repeat(N)), absolute path prefix, URL prefix, two `/`-joined segments (an `owner/name` slug). First candidate the field accepts is used.
 - `generate_valid_string_param(field, field_schema)` — a string a URL-sourced field (route param, query value) accepts: the nil UUID for a UUID field, else the first of `test_value`, the generated valid value as a string, `1`, `0`, `true`, `false`, the field's JSON Schema `default` or lower bound as a string, each `min_value` / `max_value` bound anywhere in the schema as an integer (a string parsed into an integer whose range excludes the small candidates, as `db_routes`' `query_int` — bounds past a `transform`, which JSON Schema can't say) and a synthesized string the field accepts; `null` when none does. The params and query case generators build their base from it.
-- `resolve_valid_path(path, params_schema?, param_values?)` — swaps each whole param segment (as Hono reads a template) for a value the params schema accepts: a `param_values` entry (`RouteParamValues`) first, else `test_<name>` where the schema admits it, the nil UUID for a UUID param, or a synthesized value, always percent-encoded. A `:name{re}` param's value must match its pattern (RegExpRouter's reading), else it throws naming the route and pointing at `param_values` — no guess, no silent skip. The other refusals are its TSDoc.
-- `to_route_content_type(route)` — the `Content-Type` a well-formed request to the route sends: `application/json`, or `application/octet-stream` for a `raw_body` route. Every `POST` route refuses anything else with 415 before its other gates, so every probe in the harnesses (auth, params and query fuzz, 404, data exposure, round trip) sends it, body or not.
+- `resolve_valid_path(path, params_schema?, param_values?)` — swaps each whole param segment (as Hono reads a template) for a value: a `param_values` entry (`RouteParamValues`) first, else `test_<name>` where the schema admits it, the nil UUID for a UUID param, or a synthesized value, always percent-encoded. A value the params schema refuses comes back with no error. A `:name{re}` param's value must match its pattern (RegExpRouter's reading), else it throws naming the route and pointing at `param_values` — no guess, no silent skip. The other refusals are its TSDoc.
+- `to_route_content_type(route)` — the `Content-Type` a well-formed request to the route sends: `application/json`, or `application/octet-stream` for a `raw_body` route. A `POST` route checks it before its other gates, and answers 415 to one it refuses (`is_post_content_type_refused`), so every probe in the harnesses (auth, params and query fuzz, 404, data exposure, round trip) sends it, body or not.
 - `generate_valid_object(object_schema, schema) => {value, result}` — required and defaulted fields; when `schema` (refinements included) refuses those, each optional field alone in declaration order, the first that parses; failing that, the optional fields added cumulatively until it parses. Covers a `check` over optional fields (at least one of, exactly one of, both of) at any depth, and, where one optional field suffices, keeps the others (an `acting` declared first) out. Returns the last `parse` result (`GeneratedObject`) and leaves the throw to the caller, which renders its issues with `format_issues` (`schema_issues.ts`).
 - `generate_valid_object_with_field(object_schema, schema, base, field)` — a valid object carrying `field`, built from the valid `base`: `base` itself when it carries the field; else the field joins `base`, with the optional fields `base` omits filled as `generate_valid_object` fills them (a pair rule: `scope_kind` needs `scope_id`); failing that, the field replaces `base`'s optional fields, refilled around it (exactly one of: adding `slug` drops `id`). `null` when no object the generator builds carries the field. The body a single-fault case on a field the base omits changes.
 - `generate_valid_body(input_schema) => Record<string, unknown> | undefined` — builds a body satisfying the input schema (`generate_valid_object`); `undefined` for a void or null input. Throws for an input that is no object, void or null schema (`to_body_input`), and with the parse's issues if the generated body fails validation — surfaces broken generation logic with a descriptive error rather than a confusing 400 downstream.
@@ -815,7 +815,8 @@ Module-level `vi.mock()` for `api_token_queries` and `account_queries`, which
 bearer auth reads, and `role_grant_queries`, which it doesn't. They take effect
 when `middleware.ts` loads, directly or through `adversarial_headers.ts`: a test
 file's later imports of those modules get the mocks, which hold only the queries
-`middleware.ts` stubs, and an earlier import keeps the real module. Pair with
+`middleware.ts` stubs. An earlier import keeps the real module, and one that loads
+`auth/bearer_auth.ts` leaves the test apps on the real queries. Pair with
 `vi.restoreAllMocks()` in `afterEach` when mixing into `.db.test.ts` files.
 
 - `BearerAuthTestOptions`, `BearerAuthTestCase` — test-case table shape for the bearer auth runner.
@@ -868,9 +869,11 @@ a well-formed envelope. It fails on `method not found`, a crash (500,
 `authentication_required` or names no reason: the principal
 (`pick_auth_principal`, shared with the REST round trip, sent through
 `to_principal_transport` so it carries that credential alone) was picked
-because the method admits its credential. So **a handler answering 401 to a
-valid credential must name its reason** — `data.reason` over RPC (pass
-`{reason}` to `jsonrpc_errors.unauthenticated`), the flat `error` over REST. A
+because the method admits its credential, except that one admitting
+`'api_token'` alone gets a session it refuses, and goes in `skip_methods`. So
+**a handler answering 401 to a valid credential must name its reason** —
+`data.reason` over RPC (pass `{reason}` to `jsonrpc_errors.unauthenticated`),
+the flat `error` over REST. A
 ≥500 carrying a declared code (503 `service_unavailable`, 504 `timeout`, a
 consumer's `register_jsonrpc_error_code`) passes. Options: `{setup_test,
 surface_source, session_cookie_name, rpc_endpoints, skip_methods?,
@@ -944,11 +947,10 @@ streaming `fetch` body.
 ### `ws_round_trip.ts` — WebSocket harness (non-HTTP)
 
 In-process test driver for `register_action_ws`. Consumers pass specs +
-handlers, receive `{registry, connect()}` back. The full dispatch path is
-exercised (per-action auth, input validation, `ctx.notify`, broadcast via
-`ConnectionRegistry`, close-on-revoke), but Hono's wire upgrade is
-skipped — there is no server, so no runtime adapter; the cross-process suites
-cover real sockets.
+handlers, receive `{registry, connect()}` back. Per-action auth, input
+validation, `ctx.notify` and broadcast via `ConnectionRegistry` run. There is no
+server, so no wire upgrade: the module comment says what else doesn't run, and
+the cross-process suites cover real sockets.
 
 Three layers:
 
@@ -1158,9 +1160,9 @@ raw to the top-level `rpc_endpoints` slot on `CreateTestAppOptions` so
 `create_app_server` resolves it per-test with the real ctx — the only way
 action handlers can close over
 `ctx.deps` (e.g. `create_standard_rpc_actions(ctx.deps, …)`). Factory must return the same endpoint
-`path` regardless of ctx — `resolve_rpc_endpoints_for_setup` invokes it once
-with a stub ctx for path lookup and `create_app_server` invokes it again
-per-test for live dispatch.
+`path` regardless of ctx — `resolve_rpc_endpoints_for_setup` invokes it twice
+with stub ctxs for path lookup, throwing when the two differ in path or methods,
+and `create_app_server` invokes it again per-test for live dispatch.
 
 **Hard-fails via `require_rpc_endpoint_path`** at setup time when
 `rpc_endpoints` is empty — admin role_grant grant/revoke plus session/token
@@ -1225,12 +1227,12 @@ Response assertions:
 
 One-shot transport:
 
-- `RpcTestTransport = (url, init) => Promise<Response>` — duck type `Hono.request` already satisfies.
+- `RpcTestTransport = (url, init) => Promise<Response>` — sends a request and resolves to its response; `http_transport` makes one from a Hono app.
 - `http_transport(app)` — adapter for anything with a `request()` method.
 - `RpcCallResult` — discriminated `{ok: true, status, headers, result}` / `{ok: false, status, headers, error: {code, message, data?}}`. `headers` is the lowercased-key response-header snapshot so callers can assert header-level properties (e.g. the conformance runner's no-fingerprint invariant).
 - `headers_to_record(headers)` — snapshot a `Headers` into a lowercased-key `Record<string, string>` (multi-value collapses to the comma-joined form; `Set-Cookie` keeps only its last value — read `getSetCookie()` for cookies). Used by `rpc_call` and the conformance table's REST branch to thread response headers through for assertions.
 - `RpcCallArgs` — `{app, path, method, params?, params_json?, headers?, id?, verb?, suppress_default_origin?}`. `verb` defaults to `'POST'`; use `'GET'` for `side_effects: false` methods. `params_json` sends raw JSON text in place of `params` (exclusive with it) on either verb.
-- `rpc_call_raw(args)` — the same request as `rpc_call`, the response unparsed: `RpcCallRawResult` `{status, headers, set_cookies, body}` with the whole envelope (`set_cookies` every `Set-Cookie` line in order — the headers snapshot folds them). `parse_rpc_call_result(raw, method)` turns it into an `RpcCallResult`; `rpc_call` is the two composed.
+- `rpc_call_raw(args)` — the same request as `rpc_call`, the envelope unchecked: `RpcCallRawResult` `{status, headers, set_cookies, body}` with the whole envelope (`set_cookies` every `Set-Cookie` line in order — the headers snapshot folds them). `parse_rpc_call_result(raw, method)` turns it into an `RpcCallResult`; `rpc_call` is the two composed.
 - `rpc_call(args)` — merges `RPC_CALL_DEFAULT_HEADERS` (`host: 'localhost'`, `origin: TEST_ORIGIN`, `Content-Type: 'application/json'`) under caller headers. Envelope-shape violations throw; JSON-RPC errors return `{ok: false, error}` so callers assert on `error.code` / `error.data.reason`.
 - `rpc_call_non_browser(args)` — `rpc_call` without the default `origin`, for bearer probes: a bearer token sent with `Origin` is discarded as browser context, so the probe would never reach token validation.
 - `rpc_call_typed<T>(args, output_schema)` — parses the success `result` through the schema (`parse`); throws on envelope failure, error response, or schema mismatch. Use `rpc_call` when the test needs to assert on error shapes.
@@ -1242,7 +1244,7 @@ Registry lookups:
 - `find_rpc_method(rpc_endpoints, method)` — surface-shape lookup over `AppSurfaceRpcEndpoint[]` (generated by `generate_app_surface`).
 - `require_rpc_endpoint_path(rpc_endpoints)` — returns the single endpoint path; throws descriptively on zero or multiple endpoints. Used by the admin/audit suites to hard-fail at setup.
 - `RpcEndpointsSuiteOption` — union `Array<RpcEndpointSpec> | ((ctx: AppServerContext) => Array<RpcEndpointSpec>)` accepted by every DB-backed suite's `rpc_endpoints` field.
-- `resolve_rpc_endpoints_for_setup(rpc_endpoints, session_cookie_name)` — resolves the union to an array for setup-time inspection (path lookup, `find_rpc_action` presence checks). Factory form is invoked once with a stub `AppServerContext`; the produced actions are discarded because `create_app_server` invokes the factory a second time per-test with its real ctx. Safe when the factory is pure wrt endpoint `path` and action `spec.method` list.
+- `resolve_rpc_endpoints_for_setup(rpc_endpoints, session_cookie_name)` — resolves the union to an array for setup-time inspection (path lookup, `find_rpc_action` presence checks). Factory form is invoked twice with stub `AppServerContext`s, throwing when the two differ in path or methods; the produced actions are discarded because `create_app_server` invokes the factory again per-test with its real ctx. Safe when the factory is pure wrt endpoint `path` and action `spec.method` list.
 
 ### `rpc_attack_surface.ts` + `rpc_envelope_cases.ts` — `describe_rpc_attack_surface_tests`
 
@@ -1255,7 +1257,7 @@ The groups:
    - **keeper rejects non-daemon credentials** — on a method that admits `daemon_token`, each other builtin credential type its gate omits is rejected even when the account has the keeper role. The credential-type gate fires before the role gate (see `auth/CLAUDE.md` §Keeper auth shape).
    - correct auth passes — valid params (`input_overrides` or generated) reach the method's handler, a recording stub answering a generated schema-valid output, at 200
    - GET unauthenticated for `side_effects: false` reads
-2. **RPC adversarial envelopes** — the fixed cases of `create_rpc_envelope_cases(endpoint, {skip_methods?})` (hono-free `rpc_envelope_cases.ts`, shared with the cross-process `describe_rpc_adversarial_cross_tests`): malformed and response-shaped envelopes, batches, unknown methods, the GET read restriction and its query parsing, and anonymous ordering cases (an anonymous GET mutation or batch is `invalid_request`, never 401; params validation runs after authorization). Each is sent by an app its method admits and pinned — status, code, echoed `id`, `data.reason` — by `assert_rpc_envelope_refusal`. The case list is the module's TSDoc.
+2. **RPC adversarial envelopes** — the fixed cases of `create_rpc_envelope_cases(endpoint, {skip_methods?})` (hono-free `rpc_envelope_cases.ts`, shared with the cross-process `describe_rpc_adversarial_cross_tests`): malformed and response-shaped envelopes, batches, unknown methods, the GET read restriction and its query parsing, and anonymous ordering cases (an anonymous GET mutation or batch is `invalid_request`, never 401; params validation runs after authorization). Each is sent by an app its method admits and pinned — status, code, echoed `id`, `data.reason` — by `assert_rpc_envelope_refusal`. The cases are described on `create_rpc_envelope_cases`.
 3. **RPC adversarial params** — `generate_rpc_params_test_cases(input, options?)` (`rpc_envelope_cases.ts`): `generate_input_test_cases` minus its structural cases (a non-object `params` is refused at the envelope, not at params validation), taking the same `{base?, label?}`; a void input gets the undeclared-key cases. Every case expects 400 `invalid_params` with `data.reason` the broken field's declared `invalid_reason` (`expected_invalid_reason`), absent for an undeclared field. Shared with the cross-process suite. `input_overrides` (method name → valid params) seeds a method's cases from that base, and is the params of its auth cases that send any; an override its schema refuses throws at collection, naming the method.
 
 With `surface.rpc_endpoints` empty, registers one skipped test naming the
@@ -2082,17 +2084,16 @@ Conventions that hold across them:
   it over a cookie-free transport, or pass `Cookie` to send both on purpose.
   Exposes `cookies()` so `ws_transport` can thread the session cookie onto the
   WS upgrade.
-- `testing/set_cookie.ts` — the one `Set-Cookie` reader for the test
+- `testing/set_cookie.ts` — a `Set-Cookie` reader for test
   helpers that read a line's attributes or its `Max-Age` (the jar above,
   `session_cookie_effect.ts`, `cookie_attributes.ts`, the request-target
-  conformance's clear check), read as RFC 6265 §5.2 has a user agent read it
-  (browsers differ on lines no spine writes): `parse_set_cookie_line`
+  conformance's clear check), read as RFC 6265 §5.2 has a user agent read it: `parse_set_cookie_line`
   (`SetCookieLine`, `null` for a line a user agent ignores),
   `set_cookie_attribute` (the last of a name, any case) and
   `set_cookie_max_age` (the last valid `Max-Age`: an optional `-` then
   digits). Each caller decides what the reading means.
 - `testing/transports/bootstrap.ts` — stateless `bootstrap({transport, config})`
-  POSTs `/api/account/bootstrap` against the running binary, parses the
+  POSTs to `config.bootstrap_path` on the running binary, parses the
   `{ok, account, actor}` envelope, returns the keeper credentials. The
   transport carries the keeper session cookie in its jar after this call
   resolves.
@@ -2118,8 +2119,8 @@ Conventions that hold across them:
 - `testing/cross_backend/socket_tab.ts` — `SocketTab`, one browser tab's socket over the harness's sockets, for driving a frontend client cross-process: built over a sink (`{receive, sync_connection?}`, the client's) and `{wait_ms?, id_prefix?}`, it is a `WsRequestSocket` (`connected`, `ws`, `request`), so `create_room_rpc` and `create_presence_rpc` take it as they take the browser's socket. `connect(ws)` and `drop()` swap the socket by hand and call `sync_connection`; `pump()` hands the sink every notification heard so far, and `request(method, params)` every one ahead of its answer first (the browser's frame order), rejecting with a `ThrownJsonrpcError` as the browser socket does, or with a plain `Error` when no answer comes in `wait_ms`. `until(done, what, wait_ms?)` pumps and polls. Svelte-free; `rooms_ws` drives `RoomClient` through it, and `presence_ws` `PresenceClient`.
   It builds a real-upgrade WS client using the `ws` npm package (optional
   peerDep; consumers wiring cross-process tests `npm install --save-dev ws`).
-  Threads the keeper cookie onto the upgrade so per-action auth succeeds on
-  the first message. `on_request` (attached at construction, before the upgrade
+  Sends `cookies` on the upgrade, which a backend refuses with a 401 when it
+  carries no credential. `on_request` (attached at construction, before the upgrade
   completes) answers server-initiated requests via the shared `deliver_inbound`. `headers`
   adds upgrade headers — e.g. an `X-Forwarded-For`, which a backend trusting the
   loopback proxy resolves as the connection's client IP for every message.
@@ -2150,7 +2151,8 @@ Conventions that hold across them:
   admitted). Small unfragmented text frames only. Helpers `is_raw_ws_close`,
   `raw_ws_close_code`, `RAW_WS_OPCODE_TEXT` / `_CLOSE`, and
   `RAW_WS_UPGRADE_HEADERS` — an upgrade request's headers with RFC 6455's
-  sample key, for probing an upgrade refusal through any HTTP client.
+  sample key, for probing an upgrade refusal through `raw_http_send`
+  (`fetch` refuses to send them).
 - `testing/transports/raw_http.ts` — caller-built HTTP/1.1 bytes over a raw
   `node:net` socket, for what `fetch` can't send: two requests in one write,
   duplicate or malformed headers, a request head whose body never follows, an
@@ -2170,12 +2172,11 @@ Conventions that hold across them:
     answer must be followed by nothing (a `HEAD`'s).
   - `raw_http_send_head(base_url, {method?, path, headers, content_length,
     host?, read_timeout_ms?})` (`RawHttpHeadRequest`) — `raw_http_send` of a
-    request head alone, declaring `content_length` body bytes and sending none:
-    a server that refuses on the declared length answers, and one that reads
-    the body first fails on the read timeout. It writes `Host` (`host`, default
-    the base URL's) and `Content-Length` itself (naming either in `headers`
-    throws), defaults nothing else, and throws on a CR or LF in the host or a
-    header name or value. The over-cap probe takes the 1 MiB cap from
+    request head alone, declaring `content_length` body bytes and sending none,
+    for a server that refuses on the declared length. It writes `Host` (`host`,
+    default the base URL's) and `Content-Length` itself (naming either in
+    `headers` throws), defaults nothing else, and throws on a CR or LF in the
+    host or a header name or value. The over-cap probe takes the 1 MiB cap from
     `SPINE_BODY_LIMIT_DEFAULT_BYTES` (`spine_surface_constants.ts`).
   - `raw_http_request` frames a whole request from an array of header lines,
     written as given, so a name can repeat; `raw_http_header_lines` renders

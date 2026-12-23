@@ -1,20 +1,10 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process WebSocket transport.
+ * A `WsClient` over a real WebSocket to a spawned test backend.
  *
- * Implements the shared `WsClient` interface (see `testing/transports/ws_client.ts`) over a
- * real `WebSocket` upgrade against a spawned test binary. The cookie
- * captured by the sibling `FetchTransport` on bootstrap is threaded onto
- * the upgrade request so the WS session authenticates as the same
- * account.
- *
- * Uses the `ws` npm package — Node's native `WebSocket` (from undici)
- * follows the WHATWG spec strictly and doesn't accept custom request
- * headers on construction, so cookie-on-upgrade requires the `ws`
- * package's `headers` option. fuz_app declares `ws` as an optional
- * peerDependency — consumers wiring cross-process tests install it
- * themselves (`npm install --save-dev ws`).
+ * It uses the `ws` package, an optional peer dependency of fuz_app, so a project
+ * running cross-process tests installs it (`npm install --save-dev ws`).
  *
  * @module
  */
@@ -32,9 +22,8 @@ import {
 import { heartbeat_action_spec } from '../../actions/heartbeat.ts';
 
 /**
- * A cross-process `WsClient` with two additions for the cases a
- * JSON-serializing `send` cannot express: `send_text` writes a text frame
- * verbatim (a frame that is not JSON at all), and `send_binary` a binary one.
+ * A cross-process `WsClient` that can also send what a JSON-serializing `send`
+ * can't: a frame that isn't JSON, or a binary one.
  */
 export interface WsTransportClient extends WsClient {
 	/**
@@ -66,7 +55,7 @@ export const WS_REFUSAL_BODY_TIMEOUT_MS = 1000;
 export class WsUpgradeRefusedError extends Error {
 	/** The refusal's HTTP status. */
 	readonly status: number;
-	/** The refusal's body as text (empty when it had none). */
+	/** The refusal's body as text, or what arrived of it within `WS_REFUSAL_BODY_TIMEOUT_MS`. */
 	readonly body: string;
 
 	constructor(url: string, status: number, body: string) {
@@ -77,59 +66,46 @@ export class WsUpgradeRefusedError extends Error {
 	}
 }
 
-/** Construction options for `create_ws_transport`. */
 export interface WsTransportOptions {
 	/** Base URL the binary is reachable at — e.g. `http://localhost:8788`. Converted to `ws://` for the upgrade. */
 	readonly base_url: string;
 	/** WebSocket endpoint path on the binary (e.g. `/api/ws`). */
 	readonly ws_path: string;
 	/**
-	 * Session cookie values (full `Set-Cookie` strings as
-	 * `FetchTransport.cookies()` returns them) threaded onto the upgrade
-	 * `Cookie` header. Without these the upgrade is anonymous and
-	 * per-action auth fails on the first message.
+	 * The upgrade's `Cookie` as `name=value` pairs, as `FetchTransport.cookies`
+	 * returns them. When empty, a credential has to come in `headers`: a backend
+	 * refuses an anonymous upgrade with a 401.
 	 */
 	readonly cookies: ReadonlyArray<string>;
 	/**
-	 * Origin header for the upgrade. Backends running with
-	 * `ALLOWED_ORIGINS=http://localhost:*` accept `http://localhost:<port>`.
-	 * Defaults to `base_url` — acceptable because cross-process tests
-	 * always run against `localhost`. `null` sends no `Origin` at all, which a
-	 * daemon-token upgrade needs: both spines discard a daemon token (and a
-	 * bearer token) presented in a browser context.
+	 * The upgrade's `Origin`. `null` adds none, which a daemon-token or bearer
+	 * upgrade needs: both spines ignore either token beside an `Origin`.
+	 *
+	 * @default base_url
 	 */
 	readonly origin?: string | null;
 	/**
-	 * Optional per-call default for `wait_for` timeouts. Falls back to
-	 * `WS_CLIENT_DEFAULT_TIMEOUT_MS` if omitted.
+	 * The timeout of a `wait_for`, `wait_for_close` or `request` that passes none.
+	 *
+	 * @default WS_CLIENT_DEFAULT_TIMEOUT_MS
 	 */
 	readonly default_timeout_ms?: number;
 	/**
-	 * Optional responder for **server-initiated** requests (the
-	 * server→client direction ActionPeer adds). Attached before the
-	 * upgrade so a connect-time or on-demand `peer/ping` is answered as
-	 * soon as it arrives. Omit for the default observe-only client — a
-	 * server-initiated request is then surfaced as a normal message (today's
-	 * behavior).
+	 * Answers server-initiated requests, such as `peer/ping`. Without it they go
+	 * unanswered and appear in `messages`.
 	 */
 	readonly on_request?: WsRequestResponder;
 	/**
-	 * Extra headers for the upgrade request — e.g. an `X-Forwarded-For` that a
-	 * backend trusting the loopback proxy resolves as the connection's client
-	 * IP, which keys the per-IP action rate limiter for every message on the
-	 * socket. `cookies` and `origin` set their own headers.
+	 * Extra headers for the upgrade request, such as an `X-Forwarded-For`. A `Cookie` here is
+	 * replaced by a non-empty `cookies`, and an `Origin` by `origin` unless that is `null`.
 	 */
 	readonly headers?: Readonly<Record<string, string>>;
 }
 
 /**
- * Build a real-upgrade WS client pinned to `options.base_url` + `ws_path`.
- *
- * Resolves once the upgrade succeeds and the socket is in `OPEN` state;
- * rejects if the upgrade is refused (401, allowlist rejection, network
- * failure). Incoming messages are JSON-parsed and pushed onto the
- * `messages` array; `wait_for` checks already-received messages first
- * before waiting for new arrivals.
+ * Open a WebSocket to `options.base_url` + `ws_path`, resolving once the upgrade succeeds.
+ * Each incoming frame, binary ones included, is parsed as JSON, and kept as a string when it
+ * isn't JSON.
  *
  * An open socket is not yet an **admitted** connection: both spines answer
  * the handshake first and admit the connection a credential re-check later,
@@ -140,9 +116,7 @@ export interface WsTransportOptions {
  *
  * @throws WsUpgradeRefusedError if the server answers the upgrade with an
  *   HTTP response, carrying its status and body
- * @throws Error if the upgrade fails otherwise (network) — the rejection
- *   message carries the underlying error so the test surfaces the real
- *   cause rather than hanging.
+ * @throws Error if the connection fails before the upgrade
  */
 export const create_ws_transport = async (
 	options: WsTransportOptions
@@ -191,15 +165,12 @@ export const create_ws_transport = async (
 		resolve_close();
 	});
 
-	// Wait for the upgrade to complete (or fail) before resolving the
-	// factory promise. Suite bodies expect a connected client back.
 	await new Promise<void>((resolve, reject) => {
 		let settled = false;
 		const on_open = (): void => {
 			settled = true;
 			socket.on('error', (err) => {
-				// Post-open errors stash for diagnostics; close handler
-				// resolves the close() awaiters whether or not error fired.
+				// rethrown by `close()`; a 'close' event follows
 				close_error = err;
 			});
 			resolve();
@@ -213,8 +184,7 @@ export const create_ws_transport = async (
 		// otherwise abort with only the status in an error message; read the
 		// body, then close the connection. The socket is captured on entry: a
 		// finished response drops its `socket`, so `req.destroy()` alone would
-		// leave the connection open. A body that never ends is cut off after
-		// `WS_REFUSAL_BODY_TIMEOUT_MS`, rejecting with what arrived.
+		// leave the connection open.
 		const on_unexpected_response = (req: ClientRequest, res: IncomingMessage): void => {
 			const tcp = res.socket;
 			const chunks: Array<Buffer> = [];
@@ -282,22 +252,20 @@ export const create_ws_transport = async (
 export const WS_ADMISSION_PROBE_ID = 'admitted';
 
 /**
- * Open a real-upgrade WS client and round-trip `heartbeat` on it, so the
- * backend has **admitted** the connection by the time this resolves.
+ * Open a WebSocket and round-trip `heartbeat` on it, so the backend has
+ * **admitted** the connection by the time this resolves.
  *
- * Both spines answer the upgrade handshake before the connection is
- * registered and admitted (the credential is re-read in between), and deliver
- * no broadcast or targeted notification to a connection still pending
- * admission. A request is answered only once the connection is admitted, so
- * the round trip is the one signal a client has. Suites that open a socket and
- * then wait for a server-initiated message, or that need connections
- * registered in a known order, open through this.
+ * Open through this to wait for a server-initiated message
+ * (`create_ws_transport`), or to register connections in a known order. A
+ * request is answered only after admission.
  *
- * `heartbeat` is a protocol action, present on every WS endpoint. Its response
- * frame (id `WS_ADMISSION_PROBE_ID`) stays in the client's `messages`.
+ * The endpoint must serve `heartbeat` (`protocol_actions`). Its response frame
+ * (id `WS_ADMISSION_PROBE_ID`) stays in the client's `messages`.
  *
- * @throws Error if the upgrade fails, or the heartbeat is refused or times out
- *   — the socket is closed first
+ * @throws WsUpgradeRefusedError if the server refuses the upgrade
+ * @throws Error if the connection fails, or the heartbeat is refused or not
+ *   answered within `default_timeout_ms`. The last two close the socket first,
+ *   which takes up to 30 seconds when the server doesn't answer the close
  */
 export const create_admitted_ws_transport = async (
 	options: WsTransportOptions

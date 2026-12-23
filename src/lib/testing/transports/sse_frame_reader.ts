@@ -1,32 +1,28 @@
 import '../assert_dev_env.ts';
 
 /**
- * SSE frame reader over a `ReadableStreamDefaultReader<Uint8Array>`.
- *
- * Transport-agnostic core shared by the in-process SSE route suite
- * (`testing/sse_round_trip.ts`, reading a Hono `Response.body`) and the
- * cross-process `transports/sse_transport.ts` (reading a streaming `fetch`
- * body): `\n\n`-delimited framing, a per-read timeout (so vitest can't hang
- * on a stalled stream), and `wait_for_close` for server-initiated close
- * detection (the auth-guard revocation seam).
+ * Reads Server-Sent Events frames off a byte stream, with timeouts. The in-process SSE suite
+ * reads a Hono `Response.body` through it, and `transports/sse_transport.ts` a streaming
+ * `fetch` body.
  *
  * @module
  */
 
-/** Default per-read / wait-for-close timeout. */
 const SSE_FRAME_READ_TIMEOUT_MS = 2000;
 
-/** Frame-level reader returned by `create_sse_frame_reader`. */
+/** Reads the frames of one stream. Create one with `create_sse_frame_reader`. */
 export interface SseFrameReader {
 	/**
-	 * Read one complete SSE frame (up to the next `\n\n`), without the
-	 * trailing terminator. Throws if the per-read timeout elapses or the
-	 * stream ends before a frame arrives.
+	 * Read the next frame as raw text, up to its `\n\n` and without it. A comment, such as the
+	 * `: connected` that fuz_app's streams open with, is a frame too. `timeout_ms` bounds each
+	 * read of the stream, not the whole call. Throws when a read times out, or when the stream
+	 * ends or fails before a whole frame arrives.
 	 */
 	read_frame: (timeout_ms?: number) => Promise<string>;
 	/**
-	 * Drain until the server closes the stream. Resolves `true` if the
-	 * stream closes within `timeout_ms`, `false` on timeout.
+	 * Wait for the server to close the stream: `true` once it has, `false` if it is still open
+	 * after `timeout_ms`, or at once if a read fails, such as on a connection reset. Frames that
+	 * arrive meanwhile are kept for `read_frame`.
 	 */
 	wait_for_close: (timeout_ms?: number) => Promise<boolean>;
 	/** Cancel the underlying reader and release its lock. Safe to call when already closed. */
@@ -34,15 +30,13 @@ export interface SseFrameReader {
 }
 
 /**
- * Wrap a byte-stream reader in `\n\n`-delimited SSE frame parsing.
+ * Create an SSE frame reader over `reader`. Only `\n\n` ends a frame, so a stream that uses
+ * `\r\n` line endings never yields one.
  *
- * Preserves bytes past a frame terminator in an internal buffer for the next
- * `read_frame`. `read_frame` and `wait_for_close` both race each underlying
- * read against `timeout_ms` so a misbehaving stream surfaces as a failure
- * rather than a vitest hang. A timed-out read is kept in flight and the next
- * call awaits it, so no chunk is lost and the stream stays usable after a
- * timeout — a `wait_for_close` that answers `false` leaves it open, as a
- * `WsClient` socket's does. Each timer is cleared once its race settles.
+ * A read that times out stays in flight and the next call awaits it, so no chunk is lost and
+ * the stream stays usable after a timeout.
+ *
+ * @param default_timeout_ms - the timeout of a call that passes none
  */
 export const create_sse_frame_reader = (
 	reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -51,11 +45,7 @@ export const create_sse_frame_reader = (
 	const decoder = new TextDecoder();
 	let buffer = '';
 	let closed = false;
-	// The read in flight. A read that loses the race to its timeout stays
-	// pending until a pump consumes its result, and the next pump awaits that
-	// same read rather than starting a second one — so no chunk is lost and
-	// the stream stays usable after a timed-out wait, as a `WsClient` socket
-	// does.
+	// the read in flight, kept across a timeout until a pump consumes its result
 	let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
 
 	const cancel = async (): Promise<void> => {
@@ -71,8 +61,7 @@ export const create_sse_frame_reader = (
 		}
 	};
 
-	// Race a single read against a timeout — vitest would otherwise hang on a
-	// stalled stream. Returns false when the stream ended.
+	/** Buffer the next chunk, or throw after `timeout_ms`. `false` when the stream has ended. */
 	const pump_once = async (timeout_ms: number): Promise<boolean> => {
 		if (!pending) {
 			pending = reader.read();
@@ -109,7 +98,6 @@ export const create_sse_frame_reader = (
 	};
 
 	const read_frame = async (timeout_ms = default_timeout_ms): Promise<string> => {
-		// SSE frames end with a blank line — the canonical terminator is `\n\n`.
 		for (;;) {
 			const idx = buffer.indexOf('\n\n');
 			if (idx >= 0) {

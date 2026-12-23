@@ -1,21 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * Stateless cross-process bootstrap.
+ * The keeper bootstrap of a spawned test backend, over HTTP.
  *
- * POSTs `{bootstrap_path}` against the running test binary with the
- * preconfigured token + username + password, parses the
- * `BootstrapOutput` envelope, captures the session `Set-Cookie` onto
- * the supplied `FetchTransport` (which carries it on every subsequent
- * call), and returns the keeper credentials.
- *
- * Fires exactly once per backend lifetime — `spawn_backend` calls it
- * inside vitest's `globalSetup`. Per-test fixtures re-use the captured
- * keeper credentials; fresh per-test accounts come from
- * `fixture.create_account()` (signup+login through production RPC),
- * not re-bootstrap. The hybrid reset model in `default_cross_process_setup`
- * depends on this — re-bootstrap would race the bootstrap lock and
- * in-memory caches.
+ * A backend refuses a second bootstrap, so this runs once per backend, right after the spawn
+ * (`bootstrap_backend` does both). The first `_testing_reset` wipes the keeper it returns, so
+ * a test uses its fixture's (`BootstrappedBackendHandle`).
  *
  * @module
  */
@@ -28,61 +18,45 @@ import { format_issues } from '../../schema_issues.ts';
 import type { BackendConfig } from '../cross_backend/backend_config.ts';
 import type { FetchTransport } from './fetch_transport.ts';
 
-/**
- * The `BootstrapOutput` envelope shape the cross-process bootstrap call
- * cares about. Looser than the full `BootstrapOutput` schema in
- * `auth/bootstrap_route_schema.ts` — that schema is the canonical wire shape
- * on the server side, and this one is a structural subset the runner
- * uses to extract the keeper identity. Kept local so cross-process
- * testing doesn't pull the full auth-domain schema into its dep graph.
- */
+/** The keys of `BootstrapOutput` (`auth/bootstrap_route_schema.ts`) read here. Others are stripped. */
 const BootstrapResponse = strip_object({
 	account: strip_object({ id: Uuid, username: string }),
 	actor: strip_object({ id: Uuid })
 });
 
-/** Input for `bootstrap()`. */
 export interface BootstrapOptions {
 	/**
-	 * The cookie-threading HTTP transport pointed at the binary. After
-	 * `bootstrap()` resolves, the transport carries the keeper session
-	 * cookie — every later call against it is authenticated as keeper.
+	 * The transport to the backend. Its jar holds the keeper's session cookie once `bootstrap`
+	 * resolves, so later calls on it are authenticated as the keeper.
 	 */
 	readonly transport: FetchTransport;
 	/**
-	 * Backend config — used for `bootstrap_path` plus the
-	 * `bootstrap.username` / `bootstrap.password` / `bootstrap.token`
-	 * credentials. The runner already wrote `bootstrap.token` to
-	 * `bootstrap.token_path` before spawning, so the binary picks the
-	 * token up at startup.
+	 * The backend's config, read for `name`, `bootstrap_path`, and the token, username and
+	 * password in `bootstrap`. The token must already be in the file at `bootstrap.token_path`,
+	 * where `spawn_backend` writes it.
 	 */
 	readonly config: BackendConfig;
 }
 
-/** The keeper credentials captured from `POST /api/account/bootstrap`. */
+/** The keeper `bootstrap` created. */
 export interface BootstrapResult {
-	/**
-	 * Same transport that came in, now carrying the keeper session
-	 * cookie in its jar. Returned for call-site clarity (callers don't
-	 * have to remember the mutation happens in place).
-	 */
+	/** The transport passed in, now carrying the keeper's session cookie. */
 	readonly transport: FetchTransport;
-	/** Account JSON returned by `POST /bootstrap`. */
 	readonly account: { readonly id: Uuid; readonly username: string };
-	/** Actor JSON returned by `POST /bootstrap`. */
 	readonly actor: { readonly id: Uuid };
-	/** Raw `Set-Cookie` values for threading into a WS transport. */
+	/**
+	 * The transport's whole jar as `name=value` pairs (`FetchTransport.cookies`), for the
+	 * `cookies` of a WebSocket or SSE transport.
+	 */
 	readonly cookies: ReadonlyArray<string>;
 }
 
 /**
- * Fire `POST {config.bootstrap_path}` and capture the keeper session.
+ * `POST` the config's token, username and password to `bootstrap_path`, creating the keeper.
  *
- * @throws Error when the binary refuses bootstrap (non-2xx response) or
- *   the body fails to parse as the expected `{account, actor}` envelope.
- *   The error carries the status + raw body so a mistyped token /
- *   username collision / boot-time DB drift surfaces with enough
- *   context to debug.
+ * @throws Error when the backend refuses, with the status and the body, or answers a 2xx
+ *   whose JSON isn't the expected shape, with the body
+ * @throws SyntaxError when a 2xx body isn't JSON
  */
 export const bootstrap = async (options: BootstrapOptions): Promise<BootstrapResult> => {
 	const { transport, config } = options;
