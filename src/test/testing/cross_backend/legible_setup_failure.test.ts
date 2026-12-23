@@ -42,6 +42,21 @@ describe('with_legible_setup_failure', () => {
 		assert.deepStrictEqual(written, [`${message}\n`]);
 	});
 
+	test('a cause JSON has no form for is still reported, under the error it caused', async () => {
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+		for (const cause of [circular, 1n, Symbol('s'), () => 1]) {
+			written.length = 0;
+			const setup = with_legible_setup_failure('x', async () => {
+				throw new Error('port taken', { cause });
+			});
+			const error = await assert_rejects(() => setup());
+			assert.match(error.message, /^x global setup failed: port taken\n {2}caused by: ./);
+			assert.strictEqual(error.stack, error.message);
+			assert.deepStrictEqual(written, [`${error.message}\n`]);
+		}
+	});
+
 	test('a failure an inner wrapper reported passes through once', async () => {
 		const inner = with_legible_setup_failure('inner', async () => {
 			throw new Error('boom');

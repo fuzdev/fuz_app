@@ -9,12 +9,24 @@ import '../assert_dev_env.ts';
  * @module
  */
 
+import { inspect } from 'node:util';
+
+/** A thrown value that is no `Error`, as JSON, or as `inspect` prints it when JSON has no form for it. */
+const format_thrown_value = (value: unknown): string => {
+	try {
+		// `undefined` for a function or a symbol, whatever its type says
+		return JSON.stringify(value) ?? inspect(value);
+	} catch {
+		return inspect(value);
+	}
+};
+
 /** An error's message and its `cause` chain, one per line. */
 const format_error_chain = (err: unknown): string => {
 	const lines: Array<string> = [];
 	let current: unknown = err;
 	while (current !== undefined && lines.length < 8) {
-		lines.push(current instanceof Error ? current.message : JSON.stringify(current));
+		lines.push(current instanceof Error ? current.message : format_thrown_value(current));
 		current = current instanceof Error ? current.cause : undefined;
 	}
 	return lines.join('\n  caused by: ');
