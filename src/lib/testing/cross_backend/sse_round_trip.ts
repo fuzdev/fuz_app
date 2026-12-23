@@ -1,85 +1,19 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process SSE round-trip suite — the cross-process counterpart to the
- * in-process `testing/sse_round_trip.ts` harness.
+ * Cross-process SSE round-trip suite: a real streaming `fetch` of a spawned backend's
+ * audit-log stream (`create_sse_transport`). `testing/sse_round_trip.ts` is the in-process
+ * counterpart, over a Hono `Response.body`.
  *
- * Where the in-process harness reads a Hono `Response.body` directly, this
- * suite opens a **real** streaming `fetch` against a spawned backend's
- * audit-log SSE endpoint via `create_sse_transport`, threading the
- * fresh-per-test keeper's session cookie. It is the only coverage of the
- * spawned binary's live SSE path: the standard suites
- * (`describe_standard_auth_cross_tests`, `describe_standard_cross_tests`)
- * open no stream.
+ * An open stream never rechecks its credential or its role, so most cases hold that a
+ * revocation closes it. They see the close, not what made it, such as the revoking
+ * handler or the audit guard (`create_revocation_guard`).
  *
- * Its cases follow the in-process SSE self-test against fuz_app's
- * standard audit-log stream:
+ * Two closes are held on the WebSocket instead. A `token_revoke` can't reach the stock
+ * stream, which admits sessions only (`describe_cross_process_ws_tests`), and `admin` can't
+ * be granted at a scope, so scope matching is `describe_ws_role_gated_cross_tests`'.
  *
- * 1. **connects** — the stream opens and emits the `: connected` comment.
- * 2. **data frame** (gated on `rpc_path`) — a minted secondary's sessions are
- *    revoked over the keeper's admin channel (`admin_session_revoke_all`),
- *    broadcasting a `session_revoke_all` audit event naming the secondary as
- *    one `data:` frame to the subscribed keeper **without** closing its stream
- *    (the event targets the secondary, not the subscriber). The secondary is
- *    minted *before* the stream opens so `create_account`'s own audit events
- *    (invite / signup / login / token) don't land on it, and the case reads
- *    until the frame naming the secondary, skipping any other row's.
- * 3. **close-on-revoke, account-wide** (gated on `rpc_path`) — the subscriber's
- *    *own* sessions are revoked (`account_session_revoke_all`), which closes
- *    every stream of the account once the revoke commits (the handler's
- *    close, repeated by the audit guard on the `session_revoke_all` row).
- *    Asserted via `SseTransport.wait_for_close`.
- * 4. **close-on-revoke, session-scoped** (gated on `rpc_path`) — a second
- *    admin holds two sessions with a stream on each; the second session
- *    revokes the first (`account_session_revoke`), which closes only the
- *    stream registered under the named session's hash, while the caller's own
- *    stream stays open and still receives a broadcast — so a backend closing
- *    the whole account, or the caller's streams, on a session revoke fails it.
- * 5. **close on a role revoke** (gated on `rpc_path`) — `role_grant_revoke`
- *    of a second admin's global `admin` grant, the role the stream is gated on,
- *    closes its stream; a revoke of its global grant of a role the stream
- *    isn't gated on (`other_role`, skipped when it is `admin`) leaves the
- *    stream open and still receiving. The stream's gate is global-only
- *    (`admin` can't be scoped), so scope matching is held on the role-gated
- *    WebSocket by `describe_ws_role_gated_cross_tests`.
- * 6. **close on account delete** (gated on `rpc_path` and
- *    `capabilities.account_lifecycle`) — the keeper soft-deletes a second
- *    admin whose stream is open; the delete revokes its credentials and
- *    closes its stream.
- * 7. **close on the shared revocations** (gated on `rpc_path`; purge also
- *    on `capabilities.account_lifecycle`) — `admin_token_revoke_all`,
- *    `POST /password`, and `account_purge` of a second admin each close its
- *    stream, and its `POST /logout` and `account_session_revoke` of its own
- *    session each close the stream of the session they end
- *    while a second session's stream stays open and still receives a
- *    broadcast — the rows `create_account_revocations` shares with the WS
- *    suite.
- * 8. **per-session cap** — one stream past `max_per_scope` on one session
- *    closes the oldest (evict-oldest, no final frame) and leaves every other
- *    stream open. With `rpc_path`, each stream is proven admitted as it opens
- *    and each survivor proven open after the overflow by a broadcast frame;
- *    without it, by the connect comment and a short silence.
- *
- * Cases 2–7 need `rpc_path` (each drives an RPC method); 1 and 8 run without
- * it. Every close case (3–7, and 8 when `rpc_path` is given) first proves its
- * stream **admitted**: after the connect comment, an admin writes one audit
- * row (`app_settings_update`, `open_signup` set to its reset value) and the
- * stream must deliver its frame. The comment alone proves nothing — a
- * stream closed before admission is still answered `200` with the comment and
- * then ends — so a close observed without it can't tell a working revocation
- * from a broken admission.
- *
- * The close-on-revoke matrix is layered: cases 3–7 exercise the account-wide,
- * session-scoped and role-matched paths cross-process; `token_revoke`
- * (token-scoped — the stock stream admits sessions only) has its bearer close
- * covered on the WebSocket by `describe_cross_process_ws_tests`. A close seen
- * cross-process is the union of the revoking handler's and the audit guard's
- * (`create_revocation_guard`), so a case goes red only when both miss.
- *
- * Gated on `capabilities.sse` — backends without an end-to-end SSE stream
- * skip (the cases still surface as `.skip` in the report). Cross-process
- * only: `create_sse_transport` needs a real bound socket, so wire it from a
- * `*.cross.test.ts` file, never an in-process setup.
+ * It needs a bound socket, so call it from a `*.cross.test.ts` file.
  *
  * @module
  */
@@ -125,55 +59,73 @@ import {
 	SPINE_SSE_PATH
 } from './spine_surface_constants.ts';
 
-/** The audit event a session revoke-all writes, what the data-frame and cap cases read. */
+/** The audit event a session revoke-all writes, which the data-frame and cap cases read. */
 const SESSION_REVOKE_ALL_EVENT: AuditEventType = 'session_revoke_all';
 
-/** Configuration for `describe_cross_process_sse_tests`. */
 export interface CrossProcessSseTestOptions {
 	/**
-	 * Per-test fixture producer (`default_cross_process_setup(handle)`). Each
-	 * case reads the fresh-per-test keeper's session cookies from
-	 * `fixture.transport.cookies()` to thread onto the stream. The keeper
-	 * holds `ROLE_ADMIN` by default, so it can subscribe to the admin-gated
-	 * audit stream and drive `admin_session_revoke_all`.
+	 * Per-test fixture producer (`default_cross_process_setup(handle)`). Its keeper must hold
+	 * the admin role, which the stream and the admin verbs are gated on.
 	 */
 	readonly setup_test: SetupTest;
-	/** Backend capability flags; every case gates on `capabilities.sse`. */
+	/**
+	 * Every case needs `sse`, and the account delete and purge cases `account_lifecycle` too. A
+	 * case without its flag is registered as skipped.
+	 */
 	readonly capabilities: BackendCapabilities;
 	/** Base URL the backend is reachable at (e.g. `http://localhost:1178`). */
 	readonly base_url: string;
-	/** SSE stream path on the backend. Defaults to `/api/admin/audit/stream`. */
+	/**
+	 * SSE stream path on the backend.
+	 *
+	 * @default SPINE_SSE_PATH
+	 */
 	readonly sse_path?: string;
 	/**
-	 * RPC endpoint path (e.g. `/api/rpc`). The data-frame case and every
-	 * close-on-revoke case drive their revocation over it, and prove their
-	 * streams admitted with an `app_settings_update` written over it; they are
-	 * skipped without it. The cap case runs either way, proving its streams
-	 * by broadcast frames only with it. Every use needs the standard account +
-	 * admin actions mounted on the endpoint.
+	 * RPC endpoint path (e.g. `/api/rpc`), with the standard account, admin and role-grant
+	 * actions mounted on it.
+	 *
+	 * Without it only the connect and cap cases run, and the cap case then checks the surviving
+	 * streams by a short silence, not by a frame each receives.
 	 */
 	readonly rpc_path?: string;
-	/** Origin for the stream request. Defaults to `base_url`. */
+	/**
+	 * The stream request's `Origin`.
+	 *
+	 * @default base_url
+	 */
 	readonly origin?: string;
 	/**
-	 * The backend's per-session audit-stream cap, which the cap case opens one
-	 * stream past. Defaults to `AUDIT_LOG_SSE_MAX_PER_SCOPE`, the cap both
-	 * spines apply unless overridden; `null` (a backend with the cap disabled)
-	 * skips the case.
+	 * The backend's per-session audit-stream cap, which the cap case opens one stream past.
+	 * `null`, for a backend with no cap, skips the case.
+	 *
+	 * @default AUDIT_LOG_SSE_MAX_PER_SCOPE
 	 */
 	readonly max_per_scope?: number | null;
-	/** REST login route path, for the session-scoped close case's second session. Default `/api/account/login`. */
+	/**
+	 * REST login route path, for the cases that open a second session.
+	 *
+	 * @default SPINE_ACCOUNT_LOGIN_PATH
+	 */
 	readonly login_path?: string;
-	/** REST logout route path, for the logout close case. Default `/api/account/logout`. */
+	/**
+	 * REST logout route path, for its close case.
+	 *
+	 * @default SPINE_ACCOUNT_LOGOUT_PATH
+	 */
 	readonly logout_path?: string;
-	/** REST password-change route path, for its close case. Default `/api/account/password`. */
+	/**
+	 * REST password-change route path, for its close case.
+	 *
+	 * @default SPINE_ACCOUNT_PASSWORD_PATH
+	 */
 	readonly password_path?: string;
 	/**
-	 * A role the stream is not gated on, which the keep case assigns globally
-	 * and revokes, the stream staying open — one the backend's registry holds
-	 * with the `admin` grant path. Default `SPINE_PARTICIPANT_ROLE`, the
-	 * spine's own; `ROLE_ADMIN`, the stream's own gate, skips that case, a
-	 * skip the suite declares itself.
+	 * A role the stream isn't gated on. One case assigns it globally and revokes it, and the
+	 * stream has to stay open. The backend's registry must hold it with the `admin` grant path.
+	 * `ROLE_ADMIN`, the stream's own gate, skips the case.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly other_role?: string;
 }
@@ -192,9 +144,8 @@ const parse_data_frame = (frame: string): AuditDataFrame | null => {
 };
 
 /**
- * Assert a decoded SSE frame is a well-formed audit `{method, params}`
- * payload whose `params` validate against the matching `audit_log_event_specs`
- * entry.
+ * Assert that an SSE frame is an audit `{method, params}` payload whose `params` validate
+ * against the `audit_log_event_specs` entry of its `method`.
  *
  * @returns the payload
  */
@@ -228,13 +179,10 @@ const assert_connected_comment = async (sse: SseTransport, label: string): Promi
 const TRIGGERED_FRAME_TIMEOUT_MS = 5000;
 
 /**
- * Read the stream until an audit frame of `method` that `match` accepts
- * arrives, skipping comment frames and other rows' frames (a login, an
- * earlier probe).
+ * Read the stream until an audit frame of `method` that `match` accepts arrives, skipping
+ * comment frames and other rows' frames.
  *
- * @returns the matching frame's payload
- * @throws Error naming `label` when none arrives — the stream ended or went
- *   quiet past `TRIGGERED_FRAME_TIMEOUT_MS` — with the read's error as `cause`
+ * @throws Error naming `label` when none arrives within `TRIGGERED_FRAME_TIMEOUT_MS`, the stream ends, or a frame of `method` is malformed, with that failure as `cause`
  */
 const read_audit_frame = async (
 	sse: SseTransport,
@@ -258,12 +206,11 @@ const read_audit_frame = async (
 };
 
 /**
- * Write one audit row through `trigger` (an admin's transport) and read the
- * stream until a frame of its kind arrives. The row is an `app_settings_update`
- * setting `open_signup` to `false`, its value on a fresh reset, audited on
- * every spine whether or not it changes anything. It changes only the
- * settings row's `updated_at` / `updated_by` and adds an audit row — no case
- * reads either, and the per-test reset clears both.
+ * Write one audit row through `trigger` (an admin's transport) and read the stream until a
+ * frame of its kind arrives.
+ *
+ * The row is an `app_settings_update` setting `open_signup` to `false`, its value on a fresh
+ * reset. It is audited whether or not it changes the value.
  */
 const read_probe_frame = async (
 	sse: SseTransport,
@@ -284,11 +231,12 @@ const read_probe_frame = async (
 };
 
 /**
- * Open an audit stream and prove the backend admitted it before a case
- * revokes anything: the connect comment, then one broadcast row's frame.
- * The comment alone proves nothing — a stream closed before admission is
- * still answered `200` with the comment and then ends — so without the frame
- * a backend whose admission is broken passes every close case.
+ * Open an audit stream and prove the backend admitted it, by the connect comment and then
+ * one broadcast row's frame.
+ *
+ * The comment alone proves nothing: a stream closed before admission is still answered
+ * `200` with the comment, and then ends. Without the frame, a backend whose admission is
+ * broken would pass every close case.
  */
 const open_admitted_stream = async (options: {
 	readonly base_url: string;
@@ -313,12 +261,17 @@ const open_admitted_stream = async (options: {
 };
 
 /**
- * Register the cross-process SSE round-trip suite. Its cases run over a
- * real streaming `fetch`: connected-comment, audit data frame, account-wide
- * close-on-revoke, session-scoped close-on-revoke, close on a revoke of the
- * gating role's global grant and not on other role revokes, close on account delete,
- * close on admin token revoke-all, logout, password change and purge, and the
- * per-session cap.
+ * Register the cross-process SSE round-trip suite, over the backend's audit-log stream:
+ *
+ * - the stream opens with the connect comment, and carries an audit row as a data frame
+ * - a revoke of all the subscriber's sessions, of its global grant of the gating role, of its
+ *   tokens by an admin, a password change, an account delete and a purge each close it
+ * - a revoke of one session, and a logout, close that session's stream and leave the
+ *   account's other session's open
+ * - a revoke of a global grant of another role leaves it open
+ * - one stream past the per-session cap closes the session's oldest
+ *
+ * Each stream a close case revokes is first proven admitted, by a broadcast frame read on it.
  */
 export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOptions): void => {
 	const {
@@ -427,8 +380,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		);
 
 		// Revoke the subscriber's OWN sessions → the handler closes the keeper's
-		// streams once the revoke commits (the audit guard repeats the close on
-		// the `session_revoke_all` row).
+		// streams once the revoke commits.
 		test_if(
 			requires(capabilities, ['sse'], rpc_path !== undefined),
 			'stream closes when the subscriber sessions are revoked',
@@ -580,8 +532,7 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 
 		// Only a grant of the gating role reaches the stream: a global revoke of
 		// a role the stream isn't gated on closes nothing, and the stream stays
-		// open and still receives a broadcast. Scope matching can't be held here
-		// (`admin` is global-only); `describe_ws_role_gated_cross_tests` holds it.
+		// open and still receives a broadcast.
 		test_if(
 			requires(capabilities, ['sse'], rpc_path !== undefined && other_role !== ROLE_ADMIN),
 			'a revoke of a global grant of another role leaves the stream open',
@@ -668,8 +619,8 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 		// The revocations of `revocation_drivers.ts`, shared with the WS suite,
 		// each close the target admin's stream on the session they were sent on.
 		// A session-scoped one (logout, a revoke of the current session) leaves a
-		// second session's stream open and
-		// receiving, so a backend closing the whole account on it fails. Without
+		// second session's stream open and receiving, so a backend closing the
+		// whole account on it fails. Without
 		// `rpc_path` the rows still register, as skipped cases, and never run —
 		// so the empty path is never sent.
 		const revocations = create_account_revocations({

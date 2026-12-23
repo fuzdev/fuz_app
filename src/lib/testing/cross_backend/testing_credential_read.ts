@@ -1,14 +1,12 @@
 import '../assert_dev_env.ts';
 
 /**
- * `_testing_credential_read` — the testing seam behind the cross-impl
- * credential conformance table (`credential_conformance.json`): its input and
- * output schemas, the pure read it answers with, its spec, and the action
- * builder.
+ * `_testing_credential_read`, the test-binary action behind the cross-impl credential
+ * conformance table (`credential_conformance.json`): its schemas, the pure read it answers
+ * with, its spec, and the action builder.
  *
- * A leaf like `testing_origin_check.ts`, and hono-free for the same reason: a
- * consumer whose backend is a spawned Rust binary runs the table without
- * installing `hono`.
+ * Nothing here loads `hono`, so a consumer whose backend is a spawned Rust binary runs the
+ * table without installing it. Keep it so.
  *
  * @module
  */
@@ -37,36 +35,28 @@ import { bounded_string } from '../../primitive_schemas.ts';
 import { TESTING_ACTION_AUTH } from './spine_surface_constants.ts';
 
 /**
- * The `data.reason` of every refusal `_testing_credential_read` gives its
- * `lines`: a value that is no list of strings, a list or a line over its cap
- * (`TESTING_CREDENTIAL_READ_LINES_MAX`,
- * `TESTING_CREDENTIAL_READ_LINE_LENGTH_MAX`), and a line it cannot read as a
- * header line — no `:`, a name that is no HTTP token, or a character that is
- * no byte a field value holds: above U+00FF (a line is bytes, one per
- * character), or a control character other than HTAB, which an HTTP parser
- * refuses before any spine code runs.
+ * The `data.reason` of every refusal `_testing_credential_read` gives its `lines`: not a list
+ * of strings, a list or a line over its cap, or a line that is no header line.
+ *
+ * A header line has a `:`, an HTTP token before it, and only characters that are bytes a
+ * field value holds: none above U+00FF, and no ASCII control character but HTAB.
  */
 export const ERROR_TESTING_CREDENTIAL_READ_LINE = 'invalid_header_line';
 
 /**
- * The longest header line `_testing_credential_read` reads, in UTF-16 code
- * units — one a byte for every character a line may hold. A cap both spines
- * state, so neither reads a line the other's header types refuse for its
- * length; far above any credential line.
+ * The longest header line `_testing_credential_read` reads, in UTF-16 code units, which is
+ * its bytes, since each character of a line stands for one. Both spines apply the cap, so
+ * neither reads a line that the other's header types refuse for its length.
  */
 export const TESTING_CREDENTIAL_READ_LINE_LENGTH_MAX = 1024;
 
-/** The most header lines `_testing_credential_read` reads — both spines' cap. */
+/** The most header lines `_testing_credential_read` reads. Both spines apply the cap. */
 export const TESTING_CREDENTIAL_READ_LINES_MAX = 32;
 
-/** Input of `_testing_credential_read`, a `@fuzdev/fuz_schema` `object`. */
 export const TestingCredentialReadInput = object({
 	/**
-	 * The request's header lines, each `Name: value`, in the order sent — a
-	 * name may repeat. Every character is one byte a field value may hold
-	 * (HTAB, U+0020–U+007E, U+0080–U+00FF), as a runtime hands a handler a
-	 * header's bytes. At most `TESTING_CREDENTIAL_READ_LINES_MAX` lines of at
-	 * most `TESTING_CREDENTIAL_READ_LINE_LENGTH_MAX` characters each.
+	 * The request's header lines, each `Name: value`, in the order sent. A name may repeat. Each
+	 * character stands for one byte (HTAB, U+0020–U+007E, U+0080–U+00FF).
 	 */
 	lines: meta(
 		pipe(
@@ -87,8 +77,9 @@ export const SessionCookieReadKind = literals(['absent', 'invalid', 'valid']);
 export type SessionCookieReadKind = Infer<typeof SessionCookieReadKind>;
 
 /**
- * Output of `_testing_credential_read`, a `@fuzdev/fuz_schema` `object`: how
- * each credential leg reads the lines, before any database work.
+ * What the credential readers make of the lines (`auth/credential_headers.ts`). It isn't
+ * whether a request with them authenticates: no database is read, and an `Origin` or
+ * `Referer` line, for which the auth middleware discards both tokens, is ignored.
  */
 export const TestingCredentialReadOutput = object({
 	/**
@@ -98,18 +89,15 @@ export const TestingCredentialReadOutput = object({
 	 * the `auth_session` row.
 	 */
 	session_cookie: SessionCookieReadKind,
-	/** The API token the bearer leg would look up, or `null` when it reads none. */
+	/** The API token `read_bearer_token` reads, or `null` when it reads none. */
 	bearer_token: nullable(string),
-	/** The daemon token the daemon leg would compare, or `null` when it reads none. */
+	/** The daemon token `read_daemon_token` reads, or `null` when it reads none. */
 	daemon_token: nullable(string)
 });
 export type TestingCredentialReadOutput = Infer<typeof TestingCredentialReadOutput>;
 
-/** What `run_testing_credential_read` verifies the session cookie with. */
 export interface TestingCredentialReadDeps {
-	/** The server's cookie keyring. */
 	readonly keyring: Keyring;
-	/** The server's session cookie name. */
 	readonly session_cookie_name: string;
 }
 
@@ -129,14 +117,12 @@ const is_header_line_bytes = (line: string): boolean => {
 };
 
 /**
- * Split `Name: value` lines into the per-name lines the credential readers
- * take — what an HTTP parser does to a request head: the name ends at the
- * first `:` and compares in ASCII lowercase, the value loses its outer SP and
- * HTAB, and lines of one name keep their order.
+ * Split `Name: value` lines into the per-name lines the credential readers take, as an HTTP
+ * parser does a request head: the name ends at the first `:` and compares in ASCII lowercase,
+ * the value loses its outer SP and HTAB, and lines of one name keep their order.
  *
- * @param lines - the header lines
- * @returns the lines of a header by its lowercase name (`[]` for a header not sent)
- * @throws ThrownJsonrpcError `invalid_params` with reason `ERROR_TESTING_CREDENTIAL_READ_LINE` for a line with no `:`, a name that is no token, or a character no header line holds
+ * @returns a lookup of a header's lines by its lowercase name, `[]` for a header not sent
+ * @throws ThrownJsonrpcError `invalid_params` with reason `ERROR_TESTING_CREDENTIAL_READ_LINE` for a line that is no header line
  */
 export const parse_testing_header_lines = (
 	lines: ReadonlyArray<string>
@@ -159,16 +145,11 @@ export const parse_testing_header_lines = (
 };
 
 /**
- * Answer one `_testing_credential_read` input: read each credential out of
- * the lines with the readers the auth middleware legs call
- * (`parse_session_from_cookies`,
- * `read_bearer_token`, `read_daemon_token`). The action handler and the
- * conformance table's unit test both call this, so the table checks the same
- * functions the wire serves.
+ * Answer one `_testing_credential_read` input, with the readers the auth middleware calls. It
+ * applies no cap to `lines`: the input schema does.
  *
- * @param input - the header lines
- * @param deps - the keyring the cookie is verified with, and its name
- * @returns the reading the Rust twin returns for the same lines
+ * Twin of the function of the same name in `fuz_testing/src/testing_credential_read.rs`.
+ *
  * @throws ThrownJsonrpcError `invalid_params` for a line `parse_testing_header_lines` refuses
  */
 export const run_testing_credential_read = async (
@@ -189,19 +170,11 @@ export const run_testing_credential_read = async (
 };
 
 /**
- * `_testing_credential_read` — read the three credentials out of a list of
- * header lines, so the shared conformance table
- * (`credential_conformance.json`) checks each backend's header grammar over
- * the wire, row by row. Pure: no database, no state beyond the server's
- * keyring and cookie name. The Rust mirror is
- * in `fuz_testing`.
+ * The spec of `_testing_credential_read`, which reads no state beyond the server's keyring
+ * and cookie name.
  *
- * Like `_testing_origin_check`, it is **not** bundled by
- * `create_testing_actions`: a consumer whose Rust binary doesn't mount the
- * mirror would fail its action-manifest parity gate. The spine test binary
- * appends it at the full-mount layer (`build_full_spine_rpc_actions`).
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`.
+ * `create_testing_actions` doesn't bundle it: a consumer whose Rust binary doesn't mount the
+ * Rust twin would fail its action-manifest parity gate. A binary appends it on its own.
  */
 export const testing_credential_read_action_spec = {
 	method: '_testing_credential_read',
@@ -218,11 +191,7 @@ export const testing_credential_read_action_spec = {
 		'{lines}, for the cross-impl credential conformance table.'
 } as const satisfies RequestResponseActionSpec;
 
-/**
- * Build the standalone `_testing_credential_read` action (see the spec doc).
- *
- * @param deps - the server's keyring and session cookie name
- */
+/** Build the `_testing_credential_read` action (`testing_credential_read_action_spec`). */
 export const create_testing_credential_read_action = (deps: TestingCredentialReadDeps): RpcAction =>
 	rpc_action(testing_credential_read_action_spec, (input) =>
 		run_testing_credential_read(input, deps)

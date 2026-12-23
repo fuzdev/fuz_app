@@ -1212,8 +1212,8 @@ built (`open_test_database`, `testing/cross_backend/test_database.ts`), and the
 config factory takes its URL. By default it is a native `pglet_server` of its
 own (pglet speaks the Postgres wire protocol, so the binary connects as to
 PostgreSQL), built with `cargo build -p pglet_server --bin pglet_server` in the
-binary's workspace and profile, whose lockfile already holds the pglet the
-spine's `fuz_testing` runs — or named by `PGLET_SERVER_BIN`. Under
+binary's workspace and profile, so it is the pglet that workspace's
+`fuz_testing` runs — or named by `PGLET_SERVER_BIN`. Under
 `FUZ_TEST_POSTGRES_URL` it is a PostgreSQL database
 `fuz_testing_<repo>_<backend>` instead, dropped if a killed run left it and
 again after the teardown. There is no manual `createdb` step, and nothing to

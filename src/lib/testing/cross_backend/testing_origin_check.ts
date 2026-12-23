@@ -1,14 +1,14 @@
 import '../assert_dev_env.ts';
 
 /**
- * `_testing_origin_check` — the testing seam behind the cross-impl origin
- * conformance table (`origin_conformance.json`): its input and output schemas,
- * the pure check it answers with, its spec, and the action builder.
+ * `_testing_origin_check`, the test-binary action behind the cross-impl origin conformance
+ * table (`origin_conformance.json`): its schemas, the pure check it answers with, its spec,
+ * and the action builder.
  *
- * Split from `testing_reset_actions.ts`, whose other seams reach the
- * in-process app server and through it the optional `hono` peer. This leaf is
- * hono-free, so a consumer whose backend is a spawned Rust binary can run the
- * conformance table without installing `hono`.
+ * It is split from `testing/cross_backend/testing_reset_actions.ts`, which loads the
+ * in-process app server and through it the optional `hono` peer. Nothing here loads `hono`,
+ * so a consumer whose backend is a spawned Rust binary runs the table without installing it.
+ * Keep it so.
  *
  * @module
  */
@@ -39,7 +39,6 @@ import {
 import { allows_request_hosts } from '../../http/host.ts';
 import { TESTING_ACTION_AUTH } from './spine_surface_constants.ts';
 
-/** Input of `_testing_origin_check`, a `@fuzdev/fuz_schema` `object`. */
 export const TestingOriginCheckInput = object({
 	/** An allowlist value, as `FUZ_ALLOWED_ORIGINS` would carry it. */
 	patterns: string,
@@ -54,9 +53,9 @@ export const TestingOriginCheckInput = object({
 export type TestingOriginCheckInput = Infer<typeof TestingOriginCheckInput>;
 
 /**
- * Output of `_testing_origin_check`, a `@fuzdev/fuz_schema` `union`: the
- * request-level answer when the list parses, else every refusal — `index` the
- * 1-based entry position, absent for a list-level refusal.
+ * `allowed` is the answer for the request when `patterns` parses. Otherwise `errors` holds
+ * every reason it doesn't, `index` the 1-based position of the entry at fault, absent when
+ * the fault is the whole list's.
  */
 export const TestingOriginCheckOutput = union([
 	object({ ok: literal(true), allowed: boolean }),
@@ -73,15 +72,11 @@ export const TestingOriginCheckOutput = union([
 export type TestingOriginCheckOutput = Infer<typeof TestingOriginCheckOutput>;
 
 /**
- * Answer one `_testing_origin_check` input: parse `patterns` with
- * `parse_allowed_origins`, then run the request-level check for one `Origin`
- * carrying `origin` (`null` — no `Origin` — passes), and with `hosts` the host
- * gate's check of those `Host` values too. The action handler and
- * the conformance table's unit test both call this, so the table checks the
- * same function the wire serves.
+ * Answer one `_testing_origin_check` input: parse `patterns` with `parse_allowed_origins`,
+ * then check `origin`, and `hosts` when given. `allowed` needs both checks to pass. A `null`
+ * origin passes its own.
  *
- * @param input - the allowlist value and the `Origin` value
- * @returns the answer the Rust twin returns for the same input
+ * The Rust twin is the action's handler in `fuz_testing/src/testing_origin_check.rs`.
  */
 export const run_testing_origin_check = (
 	input: TestingOriginCheckInput
@@ -104,18 +99,10 @@ export const run_testing_origin_check = (
 };
 
 /**
- * `_testing_origin_check` — run the origin allowlist's parse and request
- * check for one `{patterns, origin}` pair, so the shared conformance table
- * (`origin_conformance.json`) checks each backend's grammar and matcher over
- * the wire, row by row. Pure: no database, no state. The Rust mirror is
- * in `fuz_testing`.
+ * The spec of `_testing_origin_check`, which reads no state.
  *
- * Like `_testing_action_manifest`, it is **not** bundled by
- * `create_testing_actions`: a consumer whose Rust binary doesn't mount the
- * mirror would fail its action-manifest parity gate. The spine test binary
- * appends it at the full-mount layer (`build_full_spine_rpc_actions`).
- *
- * `auth` gates on the daemon-token credential, matching `_testing_reset`.
+ * `create_testing_actions` doesn't bundle it: a consumer whose Rust binary doesn't mount the
+ * Rust twin would fail its action-manifest parity gate. A binary appends it on its own.
  */
 export const testing_origin_check_action_spec = {
 	method: '_testing_origin_check',
@@ -131,6 +118,6 @@ export const testing_origin_check_action_spec = {
 		'{patterns, origin, hosts?} input, for the cross-impl origin conformance table.'
 } as const satisfies RequestResponseActionSpec;
 
-/** Build the standalone `_testing_origin_check` action (see the spec doc). */
+/** Build the `_testing_origin_check` action (`testing_origin_check_action_spec`). */
 export const create_testing_origin_check_action = (): RpcAction =>
 	rpc_action(testing_origin_check_action_spec, async (input) => run_testing_origin_check(input));

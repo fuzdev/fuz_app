@@ -5,7 +5,7 @@ import '../assert_dev_env.ts';
  * the TS spine binary's full mount (`full_spine_mount.ts`) and the Rust
  * `testing_spine_stub` — so the cross-backend `cell_gated_create` suite
  * proves the parent-aware create authorizer agrees TS↔Rust. The twin of the
- * Rust `TestCellGatedCreateAuthorize`, **directory model**.
+ * Rust `TestCellGatedCreateAuthorize`: the two answer the same verdicts.
  *
  * A **global** admin may create anything — a scoped `admin` row is no admin
  * here. For anyone else:
@@ -29,29 +29,25 @@ import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import type { CellCreateAuthorize } from '../../auth/cell_create_authorize.ts';
 import { SPINE_PARTICIPANT_ROLE } from './spine_surface_constants.ts';
 
-/** The admin-only root kind the test policy gates (talk's `space` analog). */
+/** The root kind only an admin may create. */
 export const SPACE_CELL_KIND = 'space';
 
 /**
- * The app-role the gated edges require (besides admin) — the `participant`
- * role both reference spines register. Mirrors the Rust policy's
- * `"participant"` literal.
+ * The role a non-admin needs, globally, to create along a gated edge. Must match the Rust
+ * policy's `"participant"` literal.
  */
 export const PARTICIPATION_ROLE = SPINE_PARTICIPANT_ROLE;
 
 /**
  * The gated parent → child edges: under a `space`, a `post` or a `react`;
- * under a `post`, a `comment`. Mirrors the Rust policy's match.
+ * under a `post`, a `comment`. Must match the Rust policy's.
  */
 export const GATED_EDGES: Readonly<Record<string, ReadonlyArray<string>>> = {
 	[SPACE_CELL_KIND]: ['post', 'react'],
 	post: ['comment']
 };
 
-/**
- * The directory-model test authorizer — `authorize` is a **pure** function of
- * the input. Byte-equivalent with the Rust `TestCellGatedCreateAuthorize`.
- */
+/** The test create policy the reference spines mount, by the rules the module comment lists. */
 export const test_cell_gated_create_authorize: CellCreateAuthorize = {
 	authorize: (auth, input) => {
 		// the global grant only: a scoped `admin` row bypasses nothing

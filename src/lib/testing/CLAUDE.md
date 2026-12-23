@@ -2021,8 +2021,8 @@ Conventions that hold across them:
   a test file that has only the URL a setup provided.
   `prepare_pglet_server_binary({workspace_dir, profile?, bin_override?})`
   builds `cargo build -p pglet_server --bin pglet_server` in the backend's own
-  workspace (its lockfile holds the pglet the Rust spine runs; the same profile
-  reuses the built library) through `prepare_cargo_binary`, unless
+  workspace (so it is the pglet that workspace's `fuz_testing` runs; the same
+  profile reuses the built library) through `prepare_cargo_binary`, unless
   `PGLET_SERVER_BIN` (`PGLET_SERVER_BIN_ENV`) names a prebuilt one.
 - `testing/cross_backend/bootstrap_backend.ts` / `create_dual_spawn_global_setup.ts` — spawn and bootstrap one backend, or two (`provide_keys`); the dual spawn's `databases` (`{a?, b?}`, each a `DualSpawnDatabase`, `{name, pglet_server}`) opens each side's database before either spawn, its config factory getting the URL (`'memory://'` for a side with none), and closes them after both teardowns; `cargo_binaries` (`{a?, b?}`) builds a side's binary once the databases are open; `before_bootstrap(config)` runs once the backend is healthy and before its keeper bootstrap, for a probe of the pre-bootstrap window, and a throw from it tears the backend down and fails the setup. The dual spawn's `after_bootstrap(handle, side)` runs once a backend's bootstrap has succeeded, before any test, for a read of what the bootstrap wrote; a throw tears down every backend spawned so far.
 - `testing/cross_backend/cargo_binary.ts` — `prepare_cargo_binary({workspace_dir,

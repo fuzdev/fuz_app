@@ -23,11 +23,9 @@ import '../assert_dev_env.ts';
  *   denied without parking, and a `<rest>` gated again is denied;
  * - anything else — denied (`room_not_found`).
  *
- * A test policy, not a model. The `admin:` rule reads the grant live through
- * the request's database, inside the reserve window, as every authorizer must
- * (`RoomAuthorize`); no other rule reads the database. The gate parks inside
- * that window too, so an eviction, a leave, or a move landing while a join or
- * watch is parked reaches it in flight. A cross-language test contract.
+ * A test policy, not a model. Only the `admin:` rule reads the database: it
+ * reads the grant live, once any gate is released, as `RoomAuthorize` asks of
+ * every authorizer.
  *
  * @module
  */
@@ -40,12 +38,7 @@ import { split_testing_gate_key, type TestingGate } from './testing_gate.ts';
 /** The id the rules decide: a gated id's rest, any other id itself. */
 const ungated = (room_id: string): string => split_testing_gate_key(room_id)?.rest ?? room_id;
 
-/**
- * Whether `room_id`'s rule reads the actor's global `admin` grant.
- *
- * @param room_id - the room the request names
- * @returns `true` for an `admin:` room
- */
+/** Whether the verdict for `room_id` rests on the actor's global `admin` role: an `admin:` id, gated or not. */
 export const test_room_rule_reads_admin = (room_id: string): boolean => {
 	const key = ungated(room_id);
 	const colon = key.indexOf(':');
@@ -53,13 +46,10 @@ export const test_room_rule_reads_admin = (room_id: string): boolean => {
 };
 
 /**
- * The verdict for `room_id`, as the module doc lists — pure, so the rule table
- * is checked without a database. Twin of the Rust `TestRoomAuthorize::verdict`.
+ * The verdict for `room_id`, by the rules the module comment lists. A gated id gets its
+ * rest's. Twin of the Rust `TestRoomAuthorize::verdict`.
  *
- * @param room_id - the room the request names
- * @param access - join or watch
- * @param holds_admin - the live read, consulted only by the `admin:` rule
- * @returns the verdict
+ * @param holds_admin - whether the actor holds the global `admin` role, which only the `admin:` rule consults
  */
 export const test_room_verdict = (
 	room_id: string,
@@ -93,12 +83,10 @@ export const test_room_verdict = (
 };
 
 /**
- * The test policy (module doc), reading the `admin:` rule's grant live through
- * the request's `db` and parking a gated id on `gate`. Twin of the Rust
- * `TestRoomAuthorize`.
+ * The test room policy the module comment describes, parking a gated id on `gate`. Twin of
+ * the Rust `TestRoomAuthorize`.
  *
- * @param gate - the gate the backdoor (`_testing_gate`) drives
- * @returns the authorizer
+ * @param gate - the gate `_testing_gate` drives
  */
 export const create_test_room_authorize = (gate: TestingGate): RoomAuthorize => ({
 	authorize: async (input, db) => {

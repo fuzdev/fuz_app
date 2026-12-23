@@ -24,9 +24,8 @@ import '../assert_dev_env.ts';
  *   they first appear, then decides every set;
  * - anything else — denied (absent from the answer).
  *
- * A test policy, not a model: it reads nothing. The gate parks inside the
- * reserve window, so an eviction, a withdrawal, or a close landing while a
- * batch is parked reaches it in flight. A cross-language test contract.
+ * A test policy, not a model: it reads no authority, which a real one
+ * has to (`PresenceAuthorize`).
  *
  * @module
  */
@@ -39,12 +38,8 @@ import type {
 import { split_testing_gate_key, type TestingGate } from './testing_gate.ts';
 
 /**
- * The verdict for `set_id`, as the module doc lists. Twin of the Rust
- * `TestPresenceAuthorize::verdict`.
- *
- * @param set_id - the set the request names
- * @param access - watch or hold
- * @returns the verdict
+ * The verdict for `set_id`, by the rules the module comment lists. A gated id gets its
+ * rest's. Twin of the Rust `TestPresenceAuthorize::verdict`.
  */
 export const test_presence_verdict = (set_id: string, access: PresenceAccess): PresenceVerdict => {
 	const key = split_testing_gate_key(set_id)?.rest ?? set_id;
@@ -72,11 +67,8 @@ export const test_presence_verdict = (set_id: string, access: PresenceAccess): P
 };
 
 /**
- * The gates a batch parks on: each distinct gate its sets name, in the order
- * they first appear. Twin of the Rust `TestPresenceAuthorize::gates`.
- *
- * @param set_ids - the batch's sets
- * @returns the gates' names
+ * The gates a batch parks on: each distinct gate its sets name, in the order they first
+ * appear. Twin of the Rust `TestPresenceAuthorize::gates`.
  */
 export const test_presence_gates = (set_ids: ReadonlyArray<string>): Array<string> => {
 	const names: Array<string> = [];
@@ -88,11 +80,10 @@ export const test_presence_gates = (set_ids: ReadonlyArray<string>): Array<strin
 };
 
 /**
- * The test policy (module doc), parking a gated batch on `gate`. Twin of the
- * Rust `TestPresenceAuthorize`.
+ * The test presence policy the module comment describes, parking a gated batch on `gate`.
+ * Twin of the Rust `TestPresenceAuthorize`.
  *
- * @param gate - the gate the backdoor (`_testing_gate`) drives
- * @returns the authorizer
+ * @param gate - the gate `_testing_gate` drives
  */
 export const create_test_presence_authorize = (gate: TestingGate): PresenceAuthorize => ({
 	authorize: async (input) => {

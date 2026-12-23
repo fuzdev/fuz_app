@@ -1,27 +1,19 @@
 import '../assert_dev_env.ts';
 
 /**
- * The database a spawned test backend runs over, provisioned by the harness
- * before the spawn and gone after its teardown.
+ * The database a spawned test backend runs over, provisioned by the harness before the spawn
+ * and gone after its teardown. It starts empty, so a backend boots over nothing another run
+ * or another backend wrote.
  *
- * By default it is a native `pglet_server` of its own (pglet speaks the
- * Postgres wire protocol, so `tokio-postgres` and `pg` both reach it),
- * spawned on a port the kernel picks. Under `FUZ_TEST_POSTGRES_URL`
- * (`FUZ_TEST_POSTGRES_URL_ENV`) it is instead a PostgreSQL database of its
- * own on that server, `fuz_testing_<repo>_<name>`, dropped if a killed run
- * left it and dropped again on `close()` — under a session advisory lock on
- * the name, so a second run of it fails rather than dropping the first's.
- * Either way it starts empty, so a backend boots over nothing another run or
- * another backend wrote.
+ * By default it is a native `pglet_server` of its own, on a port the kernel picks. pglet
+ * speaks the Postgres wire protocol, so `tokio-postgres` and `pg` both reach it. Under
+ * `FUZ_TEST_POSTGRES_URL` (`FUZ_TEST_POSTGRES_URL_ENV`) it is instead a PostgreSQL database
+ * on that server, `fuz_testing_<repo>_<name>` (`to_test_database_name`). `close()` drops it,
+ * and the next run drops one that a killed run left.
  *
- * One pglet server per database: pglet keeps one store per process and
- * ignores the database name a client asks for, so two backends that must not
- * share rows can't share a server. Two that must — the backend swap and both
- * spines live — share one `TestDatabase`.
- *
- * The `pglet_server` binary is built in the backend's own Cargo workspace
- * (`prepare_pglet_server_binary`), whose lockfile already holds the pglet the
- * Rust spine's `fuz_testing` runs, or named by `PGLET_SERVER_BIN`.
+ * It is a pglet server per database because pglet keeps one store per process and ignores
+ * the database name a client asks for. Two backends that must share rows, such as both
+ * spines live over one database, share one `TestDatabase`.
  *
  * @module
  */
@@ -47,64 +39,59 @@ import type { BackendConfig } from './backend_config.ts';
 import { prepare_cargo_binary } from './cargo_binary.ts';
 import { register_exit_cleanup } from './exit_cleanup.ts';
 
-/** Env var naming a prebuilt `pglet_server` binary, which `prepare_pglet_server_binary` returns unbuilt. */
+/** Env var naming a prebuilt `pglet_server` binary, which `prepare_pglet_server_binary` returns instead of building one. */
 export const PGLET_SERVER_BIN_ENV = 'PGLET_SERVER_BIN';
 
 /** The Cargo package, and binary, of the pglet wire server. */
 export const PGLET_SERVER_CRATE = 'pglet_server';
 
-/** Which engine a `TestDatabase` runs on. */
 export type TestDatabaseEngine = 'pglet' | 'postgres';
 
 /** A database provisioned for spawned test backends. */
 export interface TestDatabase {
-	/** The `postgres://` URL a backend's `DATABASE_URL` takes. */
+	/** The URL a backend's `DATABASE_URL` takes. */
 	readonly url: string;
 	readonly engine: TestDatabaseEngine;
-	/**
-	 * Empty it — drop and recreate its `public` schema — so the next backend
-	 * migrates and bootstraps from nothing (`empty_test_database`).
-	 */
+	/** Drops and recreates the `public` schema, so the next backend migrates and bootstraps from nothing (`empty_test_database`). */
 	readonly empty: () => Promise<void>;
 	/** Stop its pglet server, or drop its PostgreSQL database. Idempotent. */
 	readonly close: () => Promise<void>;
 }
 
-/** Options for `open_test_database`. */
 export interface OpenTestDatabaseOptions {
 	/**
-	 * Names it: the PostgreSQL database is `fuz_testing_<repo>_<name>`, `<repo>`
-	 * the running repo's directory (as `default_test_backend_prefix` namespaces
-	 * temp directories), so two repos' backends of one name never share a
-	 * database. Lowercase ASCII, digits and `_`, starting with a letter.
+	 * The database's name within the repo: lowercase ASCII, digits and `_`, starting with a
+	 * letter. A pglet run never checks it. On PostgreSQL it is the end of the full name, and
+	 * one that breaks the rule throws (`to_test_database_name`).
 	 */
 	readonly name: string;
 	/**
-	 * The PostgreSQL server to create the database on, through a role with
-	 * `CREATEDB` — `process.env[FUZ_TEST_POSTGRES_URL_ENV]`. `undefined` for a
-	 * pglet server; blank is refused.
+	 * The PostgreSQL server to create the database on, through a role with `CREATEDB`:
+	 * `process.env[FUZ_TEST_POSTGRES_URL_ENV]`. `undefined` starts a pglet server, and
+	 * blank is refused.
 	 */
 	readonly postgres_url: string | undefined;
 	/**
-	 * The `pglet_server` binary's path, asked for only when `postgres_url` is
-	 * unset — `prepare_pglet_server_binary`, so a PostgreSQL run builds nothing.
-	 * `null` for a database that must be PostgreSQL (a gate pglet can't
-	 * answer, like index rendering), which then fails naming the variable
-	 * rather than running on another engine or skipping.
+	 * Returns the `pglet_server` binary's path, such as from `prepare_pglet_server_binary`.
+	 * Called only without a `postgres_url`, so a PostgreSQL run builds nothing.
+	 *
+	 * `null` for a database that must be PostgreSQL, for a gate pglet can't answer such as index
+	 * rendering. Without a `postgres_url` it then throws naming the variable.
 	 */
 	readonly pglet_server_bin: (() => string) | null;
 }
 
-/** The longest database name PostgreSQL keeps whole. */
+/** The longest database name PostgreSQL keeps whole, in bytes. */
 const POSTGRES_NAME_LENGTH_MAX = 63;
 
 /**
- * The PostgreSQL database `open_test_database` names for `name`:
- * `fuz_testing_<repo>_<name>`, the repo directory's name lowercased with
- * every character PostgreSQL would need quoted as `_`.
+ * The PostgreSQL database `open_test_database` names for `name`: `fuz_testing_<repo>_<name>`,
+ * `<repo>` the working directory's name, lowercased, with `_` for every character but ASCII
+ * letters, digits and `_`.
  *
- * @param name - the database's name within the repo
- * @returns the database name
+ * Two checkouts whose directory names come out equal, such as `my-app` and `my_app`, name
+ * the same database.
+ *
  * @throws Error when `name` breaks the naming rule or the whole name is too long
  */
 export const to_test_database_name = (name: string): string => {
@@ -121,16 +108,15 @@ export const to_test_database_name = (name: string): string => {
 };
 
 /**
- * Provision a database for spawned test backends: a pglet server of its own,
- * or under `postgres_url` a PostgreSQL database of its own, empty either way.
+ * Provision an empty database for spawned test backends: a pglet server of its own, or with
+ * `postgres_url` a PostgreSQL database of its own.
  *
- * @param options - its name, the PostgreSQL server, and the pglet binary
- * @returns the database; `close()` it after the backends' teardown
- * @throws Error when the pglet server doesn't start, when the PostgreSQL
- *   database can't be created (naming the variable, or the missing `CREATEDB`),
- *   when another run holds the PostgreSQL database's name, when `postgres_url`
- *   is blank, or when a PostgreSQL-only database (`pglet_server_bin: null`) has
- *   none
+ * On PostgreSQL it first drops a database of the same name. A session advisory lock on the
+ * name, held until `close()`, makes a second run through the same `postgres_url` throw
+ * rather than drop the first's.
+ *
+ * @returns the database, to `close()` after the backends' teardown
+ * @throws Error when the pglet server doesn't start, when the PostgreSQL database can't be created (naming the variable, or the missing `CREATEDB`), when another run holds its name, when `postgres_url` is blank, or when `pglet_server_bin` is `null` with no `postgres_url`
  */
 export const open_test_database = async (
 	options: OpenTestDatabaseOptions
@@ -139,11 +125,8 @@ export const open_test_database = async (
 	const postgres_url = to_test_postgres_url(options.postgres_url);
 	if (postgres_url) {
 		const database = to_test_database_name(name);
-		// The name is stable, so another run of the same project (or a clone in a
-		// directory of the same name) would drop this run's live database before
-		// its port claim refused it. A session advisory lock on the name, held by
-		// an admin connection for the database's life, makes the second run fail
-		// first; the lock goes with the connection, so a killed run frees it.
+		// taken before the drop, which would otherwise take another run's live
+		// database. A killed run's lock goes with its connection.
 		const lock = await lock_test_database_name(postgres_url, database);
 		const url = with_database_name(postgres_url, database);
 		try {
@@ -186,10 +169,11 @@ export const open_test_database = async (
 };
 
 /**
- * Take a session advisory lock on `database`'s name through an admin
- * connection to `postgres_url`, returning the connection that holds it.
+ * Take a session advisory lock on `database`'s name, over a connection to `postgres_url` that
+ * holds it until `end()`. PostgreSQL keeps advisory locks per database, so it excludes only a
+ * run whose `postgres_url` names the same one.
  *
- * @throws Error when another session holds it — another run of this database
+ * @throws Error when the server can't be reached, or another session holds the lock
  */
 const lock_test_database_name = async (
 	postgres_url: string,
@@ -225,14 +209,11 @@ const lock_test_database_name = async (
 };
 
 /**
- * Refuse a backend config built for `database` that doesn't run over it — a
- * config factory that ignores the URL it was given (a hardcoded one left
- * behind) still type-checks, and would run on another database beside an
- * unused one.
+ * Refuse a backend config whose `DATABASE_URL` isn't the URL of the database provisioned for
+ * it. A config factory that ignores the URL it was given still type-checks, and its backend
+ * would run on another database beside an unused one.
  *
- * @param config - the backend's config
- * @param database - the database provisioned for it
- * @throws Error naming the backend when its `DATABASE_URL` is not the database's URL
+ * @throws Error naming the backend
  */
 export const assert_config_on_database = (
 	config: Pick<BackendConfig, 'name' | 'env'>,
@@ -247,12 +228,11 @@ export const assert_config_on_database = (
 };
 
 /**
- * Empty the database at `url` — drop and recreate its `public` schema
- * (`reset_public_schema`), which holds every table the spines migrate. What
- * `TestDatabase.empty` runs, for a test file that has the URL but not the
- * `TestDatabase` (a global setup provides only what serializes).
+ * Empty the database at `url`, a `TestDatabase`'s, by dropping and recreating its `public`
+ * schema (`reset_public_schema`), which holds every table the spines migrate.
  *
- * @param url - a `TestDatabase`'s URL
+ * It is `TestDatabase.empty` for a test file that has only the URL, since a global setup
+ * provides only what serializes.
  */
 export const empty_test_database = async (url: string): Promise<void> => {
 	const { db, close } = await create_db(url);
@@ -263,29 +243,32 @@ export const empty_test_database = async (url: string): Promise<void> => {
 	}
 };
 
-/** Where `prepare_pglet_server_binary` builds `pglet_server`. */
 export interface PgletServerBinaryOptions {
 	/**
-	 * The Cargo workspace the backend's binary is built in — its lockfile holds
-	 * the pglet the Rust spine runs, so the server is the same pglet.
+	 * The Cargo workspace the backend's binary is built in, so the server is the pglet that
+	 * workspace's `fuz_testing` runs.
 	 */
 	readonly workspace_dir: string;
-	/** The Cargo profile — the backend binary's, so the pglet library is built once. Default `'dev'`. */
+	/**
+	 * The Cargo profile. Pass the backend binary's, so the pglet library is built once.
+	 *
+	 * @default 'dev'
+	 */
 	readonly profile?: string;
-	/** A prebuilt binary that wins over the build. Default `$PGLET_SERVER_BIN`. */
+	/**
+	 * A prebuilt binary's path, returned as given in place of a build. An empty one builds.
+	 *
+	 * @default process.env.PGLET_SERVER_BIN
+	 */
 	readonly bin_override?: string;
 }
 
 /**
- * The `pglet_server` binary a pglet `TestDatabase` spawns: `bin_override`
- * (`$PGLET_SERVER_BIN`) unbuilt when set, else built with
- * `cargo build -p pglet_server --bin pglet_server` in the workspace
- * (`prepare_cargo_binary`, so `FUZ_TESTING_NO_REBUILD=1` skips the build) —
- * a path dependency's binary, which Cargo builds like the workspace's own.
+ * The path of the `pglet_server` binary a pglet `TestDatabase` spawns: `bin_override` as
+ * given, else the absolute path of the one `prepare_cargo_binary` builds in the workspace.
+ * `FUZ_TESTING_NO_REBUILD=1` skips the build and returns the path unchecked.
  *
- * @param options - the workspace, profile and override
- * @returns the binary's absolute path
- * @throws Error when the workspace is missing or the build fails
+ * @throws Error when the workspace is missing, the build fails, or `cargo metadata` fails
  */
 export const prepare_pglet_server_binary = (options: PgletServerBinaryOptions): string => {
 	const { workspace_dir, profile, bin_override = process.env[PGLET_SERVER_BIN_ENV] } = options;
@@ -293,7 +276,6 @@ export const prepare_pglet_server_binary = (options: PgletServerBinaryOptions): 
 	return prepare_cargo_binary({ workspace_dir, package: PGLET_SERVER_CRATE, profile });
 };
 
-/** A spawned `pglet_server`: its connection URL and a kill. */
 export interface PgletServer {
 	readonly url: string;
 	/** SIGKILL its process group. Idempotent. */
@@ -307,18 +289,14 @@ const PGLET_SERVER_READY_TIMEOUT_MS = 10_000;
 const PGLET_LISTENING_LINE = /^pglet listening on (\S+)$/;
 
 /**
- * Spawn `pglet_server` on a port the kernel picks (`--port 0`), in-memory (its
- * default B+tree store, with real transactions), and resolve once it prints
- * the address it listens on — it listens before printing, so it accepts
- * connections from then on.
+ * Spawn `pglet_server` in memory, on a port the kernel picks, and resolve once it prints the
+ * address it listens on. It accepts connections from then on.
  *
- * The server leads a process group of its own and is SIGKILLed with it by
- * `kill()`, and as this process ends (`register_exit_cleanup`), so no server
- * outlives the run that spawned it — but a SIGKILLed vitest leaves its servers
+ * The server leads its own process group, which `kill()` SIGKILLs, and so does this process
+ * as it ends (`register_exit_cleanup`). A vitest that is itself SIGKILLed leaves its servers
  * running, as it leaves its backends.
  *
- * @param bin - the `pglet_server` binary
- * @returns the server
+ * @param bin - the `pglet_server` binary's path
  * @throws Error when it fails to spawn, exits, or prints no listening line in time
  */
 export const spawn_pglet_server = (bin: string): Promise<PgletServer> =>

@@ -20,17 +20,16 @@ import { SPINE_RPC_PATH, SPINE_SCOPE_KIND } from './spine_surface_constants.ts';
 
 /**
  * Makes a live scope of the kind a suite scopes its grants at, returning its
- * id. A consumer whose scope kind isn't the spine's passes its own (a
- * classroom made through its own verb).
+ * id. A consumer whose scope kind isn't the spine's passes its own, such as one
+ * that makes a classroom through the consumer's own verb.
  */
 export type CreateTestScope = (fixture: TestFixture) => Promise<Uuid>;
 
 /**
- * The spine binaries' scope: a `SPINE_SCOPE_KIND` cell, created by the fixture's
- * keeper through `cell_create`.
+ * The spine binaries' scope: a `SPINE_SCOPE_KIND` cell, created by the fixture's keeper
+ * through `cell_create`.
  *
  * @param rpc_path - the RPC endpoint `cell_create` is mounted on
- * @returns the scope maker
  */
 export const create_spine_space_scope =
 	(rpc_path: string = SPINE_RPC_PATH): CreateTestScope =>
@@ -56,12 +55,11 @@ export const create_spine_space_scope =
 export type DeleteTestScope = (fixture: TestFixture, scope_id: Uuid) => Promise<void>;
 
 /**
- * Soft-deletes a `create_spine_space_scope` cell through `cell_delete`, as its
- * keeper — a teardown, since `space` is the spine's cell-backed scope kind
+ * Soft-deletes a `create_spine_space_scope` cell through `cell_delete`, as its keeper. The
+ * delete is a teardown because the spine's `space` scopes are cells
  * (`create_cell_scope_kind`).
  *
  * @param rpc_path - the RPC endpoint `cell_delete` is mounted on
- * @returns the scope ender
  */
 export const delete_spine_space_scope =
 	(rpc_path: string = SPINE_RPC_PATH): DeleteTestScope =>
@@ -77,17 +75,14 @@ export const delete_spine_space_scope =
 	};
 
 /**
- * Why a scoped case of `role` can't run, when the role applies at the global
- * scope only: a builtin (`admin`, `keeper`; a scoped one is refused
- * `role_grant_builtin_scoped`), or a role `roles` holds with no applicable
- * scope kind. `null` when the role may be scoped, or `roles` doesn't hold it
- * and it's no builtin. The scoped suites skip those cases with this reason,
- * declaring the skip themselves, since the backend already said it by its
- * role and registry.
+ * Why a scoped case of `role` can't run, as a skip's reason, when the role applies at the
+ * global scope only: a builtin (`admin`, `keeper`), or a role `roles` holds with no
+ * applicable scope kind.
  *
- * @param role - the role a scoped case would grant
- * @param roles - the backend's role registry, when it passed one
- * @returns the skip's reason, or `null`
+ * `null` when the role may be scoped, and also when it is no builtin and `roles` is omitted
+ * or doesn't hold it.
+ *
+ * @param roles - the backend's role registry, when the suite was given one
  */
 export const to_global_only_role_reason = (role: string, roles?: RoleRegistry): string | null => {
 	if (is_builtin_role(role)) {

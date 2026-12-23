@@ -1,17 +1,12 @@
 import '../assert_dev_env.ts';
 
 /**
- * The standard auth suites against a spawned backend:
- * `describe_standard_integration_tests`, and
- * `describe_standard_admin_integration_tests` when the consumer supplies a
- * `RoleRegistry`. Every request they send goes through the fixture
- * transports, each test building its own fixture, so fuz_app's transcript
- * differential runs them — the login, session, token and invite verbs each
- * diffed request by request, and the database each test leaves.
+ * The standard auth suites against a spawned backend: `describe_standard_integration_tests`,
+ * and `describe_standard_admin_integration_tests` given a `RoleRegistry`.
  *
- * The rest of the standard suites — the middleware-gate probes, written to a
- * raw socket, and the round trips and data exposure, which build fixtures
- * outside a test — are `describe_standard_cross_tests` (`standard.ts`).
+ * Every request they send goes through the fixture transports, and each test builds its own
+ * fixture, so a harness can record a run at those transports. A suite that breaks either
+ * rule belongs in `testing/cross_backend/standard.ts`.
  *
  * @module
  */
@@ -25,55 +20,44 @@ import type { UncoveredEntry } from '../error_coverage.ts';
 import type { BackendCapabilities } from './capabilities.ts';
 import type { SetupTest } from './setup.ts';
 
-/** Configuration for `describe_standard_auth_cross_tests`. */
 export interface StandardAuthCrossTestOptions {
-	/** Per-test fixture-producing function. */
 	setup_test: SetupTest;
-	/**
-	 * App surface. Constructed in TS by the consumer; same shape for
-	 * in-process and cross-process tests.
-	 */
+	/** The backend's app surface, built in TS whatever the backend is written in. */
 	surface_source: AppSurfaceSpec;
-	/**
-	 * Backend capability declarations, read by the integration suite's gated
-	 * cases.
-	 */
+	/** The backend's capability flags, read by the integration suite's gated cases. */
 	capabilities: BackendCapabilities;
-	/** The session cookie's name — read for the session cookie and the factory-form `rpc_endpoints` resolution. */
+	/** The session cookie's name, also used to resolve factory-form `rpc_endpoints` at setup. */
 	session_cookie_name: string;
 	/**
-	 * RPC endpoint specs — required. The integration suite drives
-	 * `account_verify`, `account_session_*` and `account_token_*` through the
-	 * RPC surface, and the admin suite, when wired, the admin and role-grant
-	 * verbs.
+	 * RPC endpoint specs, for the account, admin and role-grant methods the suites call. The
+	 * integration suite's signup invite cases skip when they lack `invite_create`.
 	 */
 	rpc_endpoints: RpcEndpointsSuiteOption;
-	/**
-	 * Role registry from `create_role_registry()`.
-	 * When provided, the admin integration suite is included.
-	 */
+	/** The backend's role registry (`create_role_registry`). Omitted, the admin suite isn't run. */
 	roles?: RoleRegistry;
 	/**
-	 * Path prefix where admin routes are mounted.
-	 * Default `'/api/admin'`.
+	 * Path prefix the admin REST routes are mounted at, for the admin suite.
+	 *
+	 * @default '/api/admin'
 	 */
 	admin_prefix?: string;
 	/**
-	 * Forwarded to `describe_standard_integration_tests` — overrides the
-	 * default error-coverage threshold on the scoped REST surface. Set to
-	 * `0` to skip the assertion entirely.
+	 * The least share of its routes' declared error paths the integration suite must observe
+	 * (`StandardIntegrationTestOptions.error_coverage_min`). `0` skips the assertion.
+	 *
+	 * @default DEFAULT_INTEGRATION_ERROR_COVERAGE
 	 */
 	error_coverage_min?: number;
 	/**
-	 * Forwarded to `describe_standard_integration_tests` — called with the
-	 * declared error paths of its counted routes it never observed.
+	 * Called after the integration suite's tests with the declared error paths they
+	 * never observed (`StandardIntegrationTestOptions.check_uncovered_errors`).
 	 */
 	check_uncovered_errors?: (uncovered: Array<UncoveredEntry>) => void;
 }
 
 /**
- * Run the standard auth suites against a spawned backend — integration, and
- * admin when `roles` is provided.
+ * Run the standard integration suite against a spawned backend, and the admin one when
+ * `roles` is given. `describe_standard_cross_tests` runs the rest of the standard suites.
  */
 export const describe_standard_auth_cross_tests = (options: StandardAuthCrossTestOptions): void => {
 	describe_standard_integration_tests({
