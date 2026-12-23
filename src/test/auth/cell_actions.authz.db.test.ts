@@ -18,6 +18,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
+import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import {
@@ -27,15 +28,19 @@ import {
 	cell_delete_action_spec,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_PATH_ADMIN_ONLY,
-	ERROR_CELL_VISIBILITY_MANAGE_ONLY
+	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
+	type CellUpdateOutput
 } from '#lib/auth/cell_action_specs.ts';
+import { create_cell_actions } from '#lib/auth/cell_actions.ts';
 import { type CellPath } from '#lib/auth/cell_json_schema.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { TestApp, TestAccount } from '#lib/testing/test_app.ts';
-import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
-import { error_reason } from './rpc_test_helpers.ts';
+import { create_test_audit_emitter } from '#lib/testing/stubs.ts';
+import { create_test_context } from '#lib/testing/entities.ts';
+import { cell_test_roles, create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
+import { create_test_action_context, error_reason } from './rpc_test_helpers.ts';
 import { describe_db } from '../cell_db_fixture.ts';
 
 /** Grant an actor-shaped grant from `granter` onto `cell_id`. */
@@ -376,6 +381,38 @@ describe_db('cell_actions authz', (get_db) => {
 			);
 			assert.ok(upd.ok, JSON.stringify(upd));
 			assert.strictEqual(upd.result.cell.path, '/well-known/admin2');
+		});
+
+		// JSON drops an `undefined` key, so only a handler called in process sees one
+		test('a `path` key holding undefined leaves the path, as an absent one does', async () => {
+			const app = await create_cell_test_app(get_db);
+			const admin = await app.create_account({ username: 'admin_path_undef', roles: [ROLE_ADMIN] });
+			const { id } = await create_cell(app, {
+				kind: 'note',
+				data: {},
+				path: '/well-known/kept' as CellPath,
+				headers: admin.create_session_headers()
+			});
+			const update = create_cell_actions(
+				{
+					log: new Logger('test', { level: 'off' }),
+					audit: create_test_audit_emitter(),
+					authorize_create: undefined
+				},
+				{ roles: cell_test_roles }
+			).find((a) => a.spec.method === cell_update_action_spec.method);
+			assert.ok(update);
+			const actor = { ...create_test_context().actor, id: admin.actor.id };
+			// the owner without the admin role isn't refused: no `path` was supplied
+			for (const roles of [[{ role: ROLE_ADMIN }], []]) {
+				const { account, role_grants } = create_test_context(roles);
+				const { cell } = (await update.handler(
+					{ cell_id: id, data: { label: `edited ${roles.length}` }, path: undefined },
+					{ ...create_test_action_context({ account, actor, role_grants }), db: get_db() }
+				)) as CellUpdateOutput;
+				assert.strictEqual(cell.data.label, `edited ${roles.length}`);
+				assert.strictEqual(cell.path, '/well-known/kept');
+			}
 		});
 	});
 

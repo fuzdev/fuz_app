@@ -451,7 +451,7 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellUpdateOutput> => {
 		const auth = ctx.auth;
-		const path_provided = Object.hasOwn(input, 'path');
+		const path_provided = input.path !== undefined;
 		// `path` writes are admin-only. Check before fetching so non-admins
 		// can't probe for cell existence by varying `path` shape.
 		if (path_provided && !has_scoped_role(auth, ROLE_ADMIN, null)) {
@@ -496,7 +496,7 @@ export const create_cell_actions = (
 			updated = await query_cell_update(ctx, input.cell_id, {
 				data: input.data && cell_data_to_json(input.data),
 				visibility: input.visibility,
-				path: path_provided ? (input.path ?? null) : undefined,
+				path: input.path,
 				updated_by: auth.actor.id
 			});
 		} catch (err) {
