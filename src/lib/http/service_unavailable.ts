@@ -1,15 +1,13 @@
 /**
- * A shared resource out of capacity for now — what every surface answers with
- * the flat 503 `{"error": "service_unavailable"}`, no `message`, as it does a
- * database that can't serve the request.
+ * Two kinds of caught error that mean the server can't serve a request for now: the
+ * database is unavailable (`is_db_unavailable_error`), or a capability is at capacity
+ * (`ServiceUnavailableError`).
  *
- * `ServiceUnavailableError` is what a capability throws when it refuses work
- * at admission (the Argon2 gate, `auth/password_argon2.ts`), and
- * `is_service_unavailable_error` is the one predicate the 503 sites read:
- * the route catch (`http/route_spec.ts`), the thrown → JSON-RPC conversion
- * (`http/jsonrpc_errors.ts`), and the app's `onError`
- * (`server/app_error_handler.ts`). The Rust spine answers the same body with
- * `fuz_http::db_unavailable_response`.
+ * Thrown in a REST route or in middleware, either is answered with the flat 503
+ * `{"error": "service_unavailable"}` and no `message`, as the Rust spine's
+ * `fuz_http::db_unavailable_response` answers. Thrown in an action, it is the
+ * JSON-RPC `service_unavailable` error, which has a `message`
+ * (`to_thrown_jsonrpc_error`).
  *
  * @module
  */
@@ -28,10 +26,11 @@ const SERVICE_UNAVAILABLE_BRAND: unique symbol = Symbol.for(
 );
 
 /**
- * Thrown by a capability that refuses work because it is at capacity — no
- * fault, and nothing of the request was attempted. Answered with the flat 503;
- * a route's `finally` releases its rate-limit reservations unsettled, so the
- * refusal charges nothing.
+ * Thrown by a capability that refuses work because it is at capacity, such as the
+ * Argon2 gate (`auth/password_argon2.ts`). The refused work never ran, though the
+ * request may have done other work before it.
+ *
+ * Keep internals out of the `message`: an action's caller receives it.
  */
 export class ServiceUnavailableError extends Error {
 	constructor(message: string) {
@@ -44,13 +43,9 @@ Object.defineProperty(ServiceUnavailableError.prototype, SERVICE_UNAVAILABLE_BRA
 });
 
 /**
- * Whether a caught error is a request the server can't serve for now, which
- * every surface answers with a 503: the database unavailable
- * (`is_db_unavailable_error`) or a capability at capacity
+ * Whether a caught error is one of two kinds: the database is unavailable
+ * (`is_db_unavailable_error`), or a capability is at capacity
  * (`ServiceUnavailableError`).
- *
- * @param error - the caught error
- * @returns `true` when the request should answer 503
  */
 export const is_service_unavailable_error = (error: unknown): boolean =>
 	is_db_unavailable_error(error) ||
@@ -60,9 +55,8 @@ export const is_service_unavailable_error = (error: unknown): boolean =>
 /**
  * Log a 503's cause as each kind deserves: the database unavailable is an
  * error (an operator needs it), a capability at capacity a warning (load, no
- * fault) — the Rust spine's `password_work_busy_response` warns too.
+ * fault).
  *
- * @param log - the logger
  * @param error - the caught error, one `is_service_unavailable_error` accepts
  * @param context - the line's lead; defaults to `database unavailable:` or `service unavailable:` by kind
  */

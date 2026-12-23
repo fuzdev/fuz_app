@@ -10,21 +10,11 @@
  * browser send an `OPTIONS` preflight first, and since fuz_app answers no
  * preflight with CORS headers, the real request is never sent.
  *
- * The session cookie's `SameSite=Strict` doesn't close this on its own:
- * same-site ignores the port, so a page on `http://localhost:8000` is
- * same-site with a server on `http://localhost:4460` and its requests carry
- * the cookie. The origin allowlist (`http/origin.ts`) refuses such a page
- * unless a wildcard (`http://localhost:*`) admits it; this gate refuses it
- * whatever the allowlist says.
- *
- * So every `POST` route carries a content-type check, run first by
- * `apply_route_specs` (`is_post_content_type_refused`, 415
- * `unsupported_content_type`): a JSON route takes only `application/json`,
- * bodyless or not, and a `raw_body` route takes any well-formed type that
- * isn't safelisted. Both read the `Content-Type` lines the client sent through
- * `read_content_type` (`http/request_headers.ts`), so a second line, or an
- * empty one, is refused on every runtime. Only `POST` needs it: `PUT`, `PATCH`, and `DELETE` are never
- * simple methods, so the browser always preflights them.
+ * So `apply_route_specs` runs a content-type check first on every `POST` route
+ * (`is_post_content_type_refused`, 415 `unsupported_content_type`). Only `POST`
+ * needs it: `PUT`, `PATCH`, and `DELETE` are never simple methods, so the browser
+ * always preflights them. `docs/security.md` §CSRF Protection says what the
+ * session cookie's `SameSite` and the origin allowlist leave open without it.
  *
  * The check rests on the server answering no preflight. A consumer that adds
  * CORS middleware granting cross-origin requests reopens what this closes.
@@ -50,10 +40,9 @@ const CORS_SAFELISTED_CONTENT_TYPES: ReadonlySet<string> = new Set([
  * True when a browser could have sent a `POST` with this `Content-Type`
  * cross-origin without a preflight: none, or a CORS-safelisted one.
  *
- * A malformed `Content-Type` (`read_content_type` refuses it — two lines, an
- * empty one, an essence off the grammar, a byte outside header text) counts
- * as simple too: a browser would refuse to call some of those safelisted, so
- * this only ever refuses too much, never too little.
+ * A malformed `Content-Type`, one `read_content_type` refuses, counts as simple
+ * too: a browser would refuse to call some of those safelisted, so this only ever
+ * refuses too much, never too little.
  *
  * @param content_type - the request's `Content-Type`, as `read_content_type` read it
  */
@@ -71,8 +60,8 @@ export const is_json_content_type = (content_type: HeaderRead<string>): boolean 
 
 /**
  * True when a `POST` route refuses this `Content-Type`: a JSON route anything
- * but `application/json`, a `raw_body` route a CORS-safelisted type, none, or
- * a malformed one.
+ * but `application/json`, bodyless or not, and a `raw_body` route a
+ * CORS-safelisted type, none, or a malformed one.
  *
  * @param content_type - the request's `Content-Type`, as `read_content_type` read it
  * @param raw_body - the route's `RouteSpec.raw_body`

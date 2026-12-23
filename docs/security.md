@@ -1558,11 +1558,11 @@ The RPC dispatcher refuses a call whose object `params` hold an own
 `params_proto_key`, on every method and transport (POST, GET, WebSocket),
 before the input schema runs and after the authority gates and the rate
 limit. `JSON.parse` reads `"__proto__"` as an ordinary own key, but a client
-that copies stored JSON back with plain assignment — any shallow copy or
-deep-merge loop over cell `data` — hits the prototype setter instead, the
+that copies stored JSON back with plain assignment — a merge loop or
+`Object.assign` over cell `data` — hits the prototype setter instead, the
 classic prototype-pollution sink. Without the walk the key would be stored and
 served: a loose schema passes it through, and the Rust spine keeps it. Own `constructor` and
-`prototype` keys are inert on a plain object and stay admitted. The walk is
+`prototype` keys stay admitted. The walk is
 iterative and linear in the body's nodes. The Rust spine
 (`fuz_http::scan_json_value`) answers the same body.
 

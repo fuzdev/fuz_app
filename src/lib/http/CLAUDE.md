@@ -49,7 +49,7 @@ declarative routes and DEV-only validation is in
 - `http/health_schema.ts` — `HEALTH_PATH` + `HealthResponse`, browser-safe, shared by the health route and `ui/backend_probe.svelte.ts`.
 - `http/common_routes.ts` — health, readiness (`/ready`) and server-status route specs.
 - `http/db_routes.ts` — the keeper-only, allowlisted table browser.
-- `http/service_unavailable.ts` — `ServiceUnavailableError` (what a capability at capacity throws, the Argon2 gate's refusal), `is_service_unavailable_error` (it or the database unavailable — the predicate every 503 site reads), `log_service_unavailable`.
+- `http/service_unavailable.ts` — `ServiceUnavailableError` (what a capability at capacity throws, the Argon2 gate's refusal), `is_service_unavailable_error` (it or the database unavailable), `log_service_unavailable`.
 - `http/role_snapshot_refusal.ts` — a role snapshot refusal as dispatchers read it (the pre-commit reconfirm's, or a handler's per-site re-read's, both built by `role_revoked_refusal`): the realm-global brand (`mark_role_snapshot_refusal` / `read_role_snapshot_refusal`, carrying the grant ids found no longer standing) and `RoleSnapshotRefusalRecorder`, which `create_app_server` hands every dispatcher to write the `role_snapshot_refused` audit row (`auth/role_snapshot_refused.ts`).
 - `http/pending_effects.ts` — the two effect queues (§Pending Effects): `emit_after_commit`, `emit_revocation`, `seal_post_commit_effects`, `is_post_commit_effects_sealed`, `dispatch_with_post_commit_rollback` (`DispatchWithPostCommitRollbackOptions`), `transaction_with_post_commit_rollback`, `flush_request_effects` over `flush_pending_effects` + `flush_post_commit_effects`, `RequestTracker` / `AcceptedRequest` (`create_request_tracker`, `create_request_tracker_view`), `RequestEffectsContext`, `EmitAfterCommitContext`, `EffectErrorContext`.
 
@@ -254,7 +254,7 @@ the route error map from `http/route_errors.ts`. Each function's rules are its
 TSDoc:
 
 - `is_null_schema`, `is_void_schema` (kind checks, not parses), `is_strict_object_schema`, `SchemaFieldInfo`
-- `to_void_params`, `to_input_params` — the one params normalizer every receiving end runs before the input parse (twin of the Rust `require_void_params`)
+- `to_void_params`, `to_input_params` — the params normalizer the server's dispatch and a peer's both run before the input parse (twin of the Rust `require_void_params`)
 - `scan_json_value` — the `__proto__`-key and NUL scan behind `ERROR_PARAMS_PROTO_KEY` / `ERROR_PARAMS_NUL` (twin of `fuz_http::scan_json_value`)
 - `safe_parse_dropping_unknown_keys` — the forward-compatible read of a remote-authored payload (response `result`s, peer replies), matching serde's ignore-unknown-fields default
 - `schema_to_surface` — a schema → JSON Schema for the surface; throws on what it can't write rather than answering `null`, which would read as "no input"
@@ -270,9 +270,9 @@ surface explorer, adversarial test generation, and policy invariants.
 - `AppSurfaceSpec` — the surface plus its source specs and `route_error_maps`; runtime-only, for tests and introspection.
 - `GenerateAppSurfaceOptions` — the inputs; `ws_endpoints` takes resolved specs, so the surface records the origin patterns the upgrade gate matches. `RpcEndpointSpec` (`{path, actions}`) puts RPC endpoints on the surface without coupling to `create_rpc_endpoint`.
 
-`generate_app_surface` warns on every non-strict input, writes every schema
-through `schema_to_surface` (inputs on the input side, outputs, errors and
-event params on the output side), notes an `info` diagnostic per partly
+`generate_app_surface` warns on every route `input` that is neither null nor a
+strict object, writes every schema but `env_schema` through `schema_to_surface` (inputs on the
+input side, outputs, errors and event params on the output side), notes an `info` diagnostic per partly
 unrepresentable schema and throws on one it can't write, writes each route's
 error map status by status, and surfaces RPC methods with their `RouteAuth`
 unchanged. `create_app_surface_spec` adds the source specs.

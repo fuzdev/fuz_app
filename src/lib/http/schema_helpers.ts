@@ -1,9 +1,7 @@
 /**
- * Shared pure helpers for schema introspection and middleware matching.
- *
- * Used by both `http/route_spec.ts` (input validation) and `http/surface.ts`
- * (attack surface generation). Extracted to avoid circular dependencies
- * between routes and middleware.
+ * Pure helpers over schemas and middleware paths: what kind a schema is, the
+ * JSON value a request or a reply is parsed from, the JSON Schema the surface
+ * carries, and which middleware applies to a path.
  *
  * @module
  */
@@ -35,11 +33,10 @@ export type SchemaFieldBaseType =
  * (`to_object_schema_view`, `testing/schema_generators.ts`).
  */
 export interface SchemaFieldInfo {
-	/** The field's key. */
 	name: string;
 	/** The innermost layer's kind, `SchemaFieldBaseType`. */
 	base_type: SchemaFieldBaseType;
-	/** Whether the key must be present: no `optional` layer. */
+	/** Whether the field has no `optional` layer. That includes a field with a default, whose key can be missing. */
 	required: boolean;
 	/** Whether the parse fills the key in when it is missing. */
 	has_default: boolean;
@@ -48,25 +45,18 @@ export interface SchemaFieldInfo {
 }
 
 /**
- * Check if a schema is exactly `literal(null)`.
- *
- * Reads the schema's kind rather than parsing `null`, to avoid false
- * positives from `nullable(string)` or similar schemas that accept null but
- * also accept other values.
+ * Whether a schema is exactly `literal(null)`. A `nullable(string)`, which accepts
+ * `null` among other values, is not.
  */
 export const is_null_schema = (schema: AnySchema): boolean =>
 	schema.kind === 'literal' && schema.def === null;
 
 /**
- * Check if a schema is exactly `literal(undefined)` (what `s.void` is,
- * `meta` copies included).
+ * Whether a schema is exactly `literal(undefined)`, which is what `s.void` is. An
+ * `optional` schema is not.
  *
- * RPC action specs use a void schema to declare a parameterless method —
- * JSON-RPC 2.0 forbids `params: null` (params must be omitted or be a
- * Structured value), so void is the correct schema for "no params" and the
- * dispatcher maps absent params to `undefined` for these specs. Like
- * `is_null_schema`, it reads the schema's kind rather than parsing
- * `undefined`, so an optional schema is not void.
+ * It is the input of an action that takes no params. A null schema doesn't fit there,
+ * as JSON-RPC 2.0 forbids `params: null`.
  */
 export const is_void_schema = (schema: AnySchema): boolean =>
 	schema.kind === 'literal' && schema.def === undefined;
@@ -83,9 +73,6 @@ export const is_void_schema = (schema: AnySchema): boolean =>
  * normalized: RPC params are by-name only. The Rust spine's
  * `require_void_params` accepts the same shapes. Receiving ends reach it
  * through `to_input_params`.
- *
- * @param raw_params - the request's `params` as parsed off the wire
- * @returns `undefined` for an empty shape, else `raw_params` unchanged
  */
 export const to_void_params = (raw_params: unknown): unknown => {
 	if (raw_params === undefined || raw_params === null) return undefined;
@@ -100,17 +87,13 @@ export const to_void_params = (raw_params: unknown): unknown => {
 };
 
 /**
- * Normalize the raw `params` of an RPC call for `input` to validate: for a
- * void input (`is_void_schema`), `to_void_params`; for
- * any other input, an absent or `null` `params` reads as `{}`, so an
- * all-optional object input accepts a call that omits them. Every receiving
- * end — the server dispatch (`perform_action`) and a peer receiving a
- * request or notification (`ActionDispatcher`) — reads params through this,
- * so a peer is never stricter than the server.
+ * Normalize the raw `params` of an RPC call for `input` to validate: for a void
+ * input (`is_void_schema`), `to_void_params`; for any other, an absent or `null`
+ * `params` reads as `{}`, so an all-optional object input accepts a call that
+ * omits them.
  *
- * @param input - the action's input schema
- * @param raw_params - the call's `params` as parsed off the wire
- * @returns the value the input parse (`parse`) reads
+ * The server's dispatch and a peer's both read params through this, so neither is
+ * stricter than the other about absent ones.
  */
 export const to_input_params = (input: AnySchema, raw_params: unknown): unknown =>
 	is_void_schema(input) ? to_void_params(raw_params) : (raw_params ?? {});
@@ -124,35 +107,25 @@ export interface JsonValueScan {
 }
 
 /**
- * Walks a parsed JSON value once for the two things a request may not store,
- * at any depth: an own `__proto__` key, and U+0000 in a string or a key.
+ * Walks a parsed JSON value once for an own `__proto__` key, and for U+0000 in a
+ * string or a key, at any depth.
  *
  * `JSON.parse` defines `"__proto__"` as an ordinary own key, but the first
- * plain assignment that copies it (`target[key] = value`, as any shallow copy
- * or merge loop does) hits the prototype setter instead, so stored JSON
+ * plain assignment that copies it (`target[key] = value`, as a merge loop or
+ * `Object.assign` does) hits the prototype setter instead, so stored JSON
  * carrying one is a prototype-pollution sink for whoever reads it back. An
- * own `constructor` or `prototype` key is inert on a plain object and is not
- * checked.
+ * own `constructor` or `prototype` key is not checked.
  *
  * U+0000 is valid JSON (`"\u0000"`), but Postgres refuses it in `text` and in
- * `jsonb`, so a value holding one fails its write with a 500. The dispatcher
- * refuses either in `params` (`invalid_params`, the proto key first), and a
- * route refuses a NUL in its JSON body (`invalid_request_body`), both after
- * the authority gates as any input refusal is.
+ * `jsonb`, so a value holding one fails its write with a 500.
  *
- * Walks with an explicit stack rather than recursion: `JSON.parse` accepts
- * nesting deep enough to overflow the call stack, and the walk is linear in
- * the value's nodes, which the request body limit bounds. It reads the parsed
- * value, not the text, so of two duplicate keys only the kept one is walked —
- * as on the Rust spine, whose `serde_json::Value` keeps the last too. The twin
- * is `fuz_http::scan_json_value`.
- *
- * @param value - a value as `JSON.parse` produced it
- * @returns what the walk found
+ * It reads the parsed value, not the text, so of two duplicate keys only the kept
+ * one is walked. The twin is `fuz_http::scan_json_value`.
  */
 export const scan_json_value = (value: unknown): JsonValueScan => {
 	let proto_key = false;
 	let nul = false;
+	// an explicit stack: `JSON.parse` accepts nesting deep enough to overflow the call stack
 	const stack: Array<unknown> = [value];
 	while (stack.length > 0 && !(proto_key && nul)) {
 		const current = stack.pop();
@@ -177,46 +150,24 @@ export const scan_json_value = (value: unknown): JsonValueScan => {
 
 /**
  * `parse(schema, value)`, except that keys the schema doesn't declare are
- * dropped rather than refused — the forward-compatible read of a payload a
- * remote authored.
+ * dropped rather than refused: the forward-compatible read of a payload a
+ * remote authored. `value` itself is never mutated.
  *
- * Output schemas are strict so the server's DEV output validation catches a
- * handler leaking fields it shouldn't. The receiving side, though, is often
- * older than the remote it talks to — a deploy lands before open tabs reload
- * — and a remote that adds a field is making a compatible change. So when
- * every issue is an unknown key (`unknown_key_targets`), those keys are
- * stripped from a copy of `value` and it's parsed again, until a parse
- * succeeds or reports anything else; any other issue (a wrong type, a missing
- * field, `null` where a value is required) still fails. `value` itself is
- * never mutated. This matches serde's default on the Rust spine, which
- * ignores unknown fields.
+ * Output schemas are strict, so that the server's DEV output validation catches a
+ * handler leaking fields. The receiving side is often older than the remote it
+ * talks to, since a deploy lands before open tabs reload, and a remote that adds
+ * a field is making a compatible change. This matches serde's default on the Rust
+ * spine, which ignores unknown fields.
  *
- * A parse reports at most a hundred issues, so a pass that only
- * deleted the reported keys would take a parse per hundred unknown keys,
- * quadratic in a payload of many. So after the first parse that reports
- * unknown keys, one schema-guided pass deletes every key a strict `object`
- * doesn't name anywhere the schema reaches — object entries, array items,
- * record values, the `tagged_union` option the discriminator picks — and the next
- * parse usually succeeds. A key under a `union` is never
- * stripped: which option will match isn't known, and the union fails as one
- * issue of its own. A later `pipe` stage is stripped only as reported, as the
- * pass reads only a pipe's first schema, so keys a later stage refuses that
- * the first names still go a hundred a parse. A pass that finds
- * nothing to strip ends it, and the passes are capped at
- * `UNKNOWN_KEY_PASSES_MAX`, past which the last failure is
- * returned, so the work stays linear in the payload whatever its shape.
+ * It still fails on:
  *
- * A `union` reports one issue of its own, so a key inside one is not
- * stripped and the parse fails; a `tagged_union` reports its matched option's
- * issues, so those are.
+ * - any other issue, such as a wrong type or a missing field
+ * - an unknown key inside a `union`, which fails as one issue of the union's own.
+ *   A `tagged_union`'s unknown keys are dropped, by the option its discriminator
+ *   picks
  *
- * Used for a response's `result` and a received `remote_notification`'s
- * params (`ActionEvent`), and for a peer's reply to a server-initiated
- * request (`peer/ping`).
- *
- * @param schema - the declared shape
- * @param value - the remote-authored payload
- * @returns the parse result, with undeclared keys dropped on success
+ * An unknown key that only a later stage of a `pipe` refuses can fail too, such as one
+ * a `transform` moved, or one of too many (`UNKNOWN_KEY_PASSES_MAX`).
  */
 export const safe_parse_dropping_unknown_keys = <T extends AnySchema>(
 	schema: T,
@@ -251,23 +202,28 @@ export const safe_parse_dropping_unknown_keys = <T extends AnySchema>(
 
 /**
  * The most parses after the first that `safe_parse_dropping_unknown_keys`
- * runs, each after stripping the keys the one before refused.
+ * runs, each after stripping the keys the one before refused. The bound keeps the
+ * work linear in the payload.
  */
 export const UNKNOWN_KEY_PASSES_MAX = 4;
 
-// deletes from `value`, in place, every own key of an object a strict
-// `object` validates that the object doesn't name, walking the schema with
-// the value: object entries, every item of an `array`, every value of a
-// `record` or `keyed_record` and the `rest` of an `object_with_rest`, a
-// `tagged_union`'s option by its discriminator as the `tagged_union` picks it,
-// and through `optional`, `nullable`, the defaults, a `pipe`'s first schema,
-// and `lazy` (`unwrap_schema`). A `union` is left alone: which option will
-// match isn't known, and one option's strip could delete a key another names.
-// Any key deleted is one the first parse of that position refuses, or is under
-// a `keyed_record` key that itself fails, which fails the parse whatever is
-// stripped. Each object is walked once, by the first schema that reaches it, so
-// an aliased or cyclic value ends. Returns whether any key was deleted. An
-// explicit stack, as a value can nest deeper than the call stack
+/**
+ * Deletes from `value`, in place, every own key that a strict `object` validating
+ * it doesn't name, and returns whether any was deleted. A parse reports at most a
+ * hundred issues, so stripping only the reported keys would take a parse per
+ * hundred.
+ *
+ * Walks the schema with the value: object entries, every item of an `array`, every
+ * value of a `record` or `keyed_record` and the `rest` of an `object_with_rest`, a
+ * `tagged_union`'s option by its discriminator as the `tagged_union` picks it,
+ * and through `optional`, `nullable`, the defaults, a `pipe`'s first schema,
+ * and `lazy` (`unwrap_schema`). A `union` is left alone: which option will
+ * match isn't known, and one option's strip could delete a key another names.
+ *
+ * Each object is walked once, by the first schema that reaches it, so an aliased or
+ * cyclic value ends. An explicit stack, as a value can nest deeper than the call
+ * stack.
+ */
 const strip_unknown_keys_by_schema = (schema: AnySchema, value: unknown): boolean => {
 	let removed = false;
 	const seen: Set<object> = new Set();
@@ -352,19 +308,21 @@ const get_at_path = (value: unknown, path: ReadonlyArray<PropertyKey>): unknown 
 };
 
 /**
- * Check if a schema is a strict object: an `object` (which refuses unknown
- * keys, where `strip_object` drops them and `loose_object` keeps them).
+ * Whether a schema is a strict `object`, which refuses unknown keys, where
+ * `strip_object` drops them and `loose_object` keeps them.
  *
- * A refined strict object reads strict: a `pipe` is read through to its first
- * schema when no stage of it is a `transform` (`message`, `flavor`, `brand`
- * and `meta` keep the kind they wrap), so `pipe(O, O)` reads strict through
- * to `O`. A transformed object is not a strict object.
+ * A `pipe` reads as its first schema, or as not strict when one of its stages is a
+ * `transform`. `meta`, `message`, `brand` and `flavor` keep the kind of what they
+ * are given. An `optional` or a `lazy` of a strict object reads not strict, though it
+ * refuses unknown keys too.
  */
 export const is_strict_object_schema = (schema: AnySchema): boolean =>
 	untransformed_head(schema)?.kind === 'object';
 
-// the schema a value reaches first through every `pipe` it starts with, or
-// `null` when any of those pipes has a `transform` stage
+/**
+ * The schema a value reaches first through every `pipe` it starts with, or
+ * `null` when any of those pipes has a `transform` stage.
+ */
 const untransformed_head = (schema: AnySchema): AnySchema | null => {
 	let s = schema;
 	while (s.kind === 'pipe') {
@@ -375,7 +333,6 @@ const untransformed_head = (schema: AnySchema): AnySchema | null => {
 	return s;
 };
 
-/** Options of `schema_to_surface`. */
 export interface SchemaToSurfaceOptions {
 	/**
 	 * Which side of a parse to describe: `'input'`, what it accepts (a
@@ -388,8 +345,8 @@ export interface SchemaToSurfaceOptions {
 	/** Names the schema in a thrown error, e.g. `POST /api/thing input`. */
 	source?: string;
 	/**
-	 * Called with the emitter's message when part of the schema has no JSON
-	 * Schema form and is left out or written as `{}` there.
+	 * Called when part of the schema has no JSON Schema form and is left out or
+	 * written as `{}`: once, with the emitter's message for the first such part.
 	 */
 	on_unrepresentable?: (message: string) => void;
 }
@@ -397,36 +354,20 @@ export interface SchemaToSurfaceOptions {
 /**
  * Convert a `@fuzdev/fuz_schema` schema to its JSON Schema for the surface
  * (`to_json_schema`), with `$schema`, `default` and `id_access` stripped from
- * every node.
+ * every node. `null` for a null schema (`is_null_schema`) and a void schema
+ * (`is_void_schema`): no body, no params.
  *
- * A value that is no schema throws first (`assert_validation_schema`),
- * naming `options.source`, so a slot that surface generation reads before
- * any registration does — a route's, an event's `params`, a `ws_endpoints`
- * action's — fails server assembly naming the slot, as registration refuses
- * a route's or action's slot, not as a JSON Schema the emitter could not
- * write.
+ * A part JSON Schema can't say (a transform on the output side, a `check`) is
+ * left out or written as `{}`, and `options.on_unrepresentable` hears of it.
+ * `unknown` is `{}` too, with no such call.
  *
- * Returns `null` for a null schema (`is_null_schema`) and a void schema
- * (`is_void_schema`): no body, no params. Any other schema is written on the
- * side `options.io` names. A part JSON Schema can't say (a transform on the
- * output side, a `check`) is left out or written as `{}` (a
- * `pipe(string, check(…))` writes as `{type: 'string'}`), and
- * `options.on_unrepresentable` hears the emitter's message, so the surface
- * describes what it can and records the gap.
+ * A schema it can't write throws rather than answer `null`, which would read as
+ * "takes no input" and drop the schema out of every suite reading the surface. An
+ * output whose root is a transform (`pipe(object(…), transform(…))`) throws too,
+ * unless that root has a `description` or other metadata the surface keeps.
+ * `generate_app_surface` runs at server assembly, so either fails the server at boot.
  *
- * It never answers `null` for a schema it failed to write, as that would
- * read as "takes no input" and drop the schema out of every suite reading the
- * surface: a schema with no JSON Schema form at all (`{}` where the schema
- * isn't `unknown`), and one the emitter refuses outright (an entry named like
- * a member of `Object.prototype`, metadata that isn't JSON), throw. So an
- * output whose root is a transform (`pipe(object(…), transform(…))`) throws,
- * and since `generate_app_surface` runs at server assembly, a route or action
- * declaring one fails the server at boot.
- *
- * @param schema - the schema to describe
- * @param options - the side to describe, the schema's name for errors, and a listener for gaps
- * @returns the JSON Schema, or `null` for a null or void schema
- * @throws Error naming `options.source` when the value is no schema, when the schema can't be written, or when nothing of it can
+ * @throws Error naming `options.source` when the value is no schema, when the emitter refuses it (such as an entry named like a member of `Object.prototype`), or when it has no JSON Schema form at all
  */
 export const schema_to_surface = (schema: AnySchema, options?: SchemaToSurfaceOptions): unknown => {
 	assert_validation_schema(schema, options?.source ?? 'schema');
@@ -495,12 +436,9 @@ const SUBSCHEMA_MAP_KEYWORDS: ReadonlySet<string> = new Set([
  * `default` or `id_access` survives in `properties`, and a `const`, `enum` or
  * metadata value is copied as written.
  *
- * `$schema` is noise for snapshots. `default` can be non-deterministic when
- * schemas use function defaults (e.g.
- * `with_default_fn(string, () => new Date().toISOString())`), and defaults
- * are runtime behavior, not attack surface structure. `id_access`
- * (`id_access.ts`) is the census's declaration, carried by the action
- * manifest, not the surface.
+ * `$schema` is noise for snapshots. `default` is runtime behavior, not attack
+ * surface structure. `id_access` (`id_access.ts`) is the census's declaration,
+ * carried by the action manifest, not the surface.
  */
 const strip_json_schema_noise = (node: unknown): unknown => {
 	if (typeof node !== 'object' || node === null || Array.isArray(node)) return node;
@@ -525,12 +463,9 @@ const strip_json_schema_noise = (node: unknown): unknown => {
 };
 
 /**
- * Check if a middleware path pattern applies to a route path.
- *
- * Supports Hono-style patterns:
- * - `/api/*` matches `/api/anything`
- * - `/api/zap/*` matches `/api/zap/runs` but not `/api/account/login`
- * - Exact match: `/health` matches `/health`
+ * Whether a middleware path pattern applies to a route path. `*` matches every
+ * path, and `/api/*` matches `/api` and every path under it. Any other pattern
+ * matches only the identical path: the `:id` of `/api/:id` is literal text.
  */
 export const middleware_applies = (mw_path: string, route_path: string): boolean => {
 	if (mw_path === '*') return true;
@@ -543,12 +478,8 @@ export const middleware_applies = (mw_path: string, route_path: string): boolean
 };
 
 /**
- * Check if two middleware path patterns can match a common route path — the
- * pattern-against-pattern form of `middleware_applies`, over the same
- * grammar (`*`, an exact path, or a `/prefix/*` that also matches `/prefix`).
- *
- * @param a - one Hono-style pattern
- * @param b - the other
+ * Whether two middleware path patterns can match a common route path, each read
+ * as `middleware_applies` reads it.
  */
 export const middleware_paths_overlap = (a: string, b: string): boolean => {
 	if (a === '*' || b === '*') return true;
@@ -562,9 +493,6 @@ export const middleware_paths_overlap = (a: string, b: string): boolean => {
  * Check if a middleware layer carves a route path out: one of its
  * `carve_outs` applies to it (`middleware_applies`), whether or not its own
  * `path` does.
- *
- * @param spec - the layer's optional `carve_outs`
- * @param route_path - the route path to check
  */
 export const middleware_carves_out = (
 	spec: { readonly carve_outs?: ReadonlyArray<{ readonly path: string }> | null },
@@ -576,9 +504,6 @@ export const middleware_carves_out = (
  * Check if a middleware layer runs on a route path: its `path` pattern
  * applies (`middleware_applies`) and none of its `carve_outs` does
  * (`middleware_carves_out`).
- *
- * @param spec - the layer's `path` and optional `carve_outs`
- * @param route_path - the route path to check
  */
 export const middleware_spec_applies = (
 	spec: {

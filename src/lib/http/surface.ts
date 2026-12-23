@@ -1,9 +1,7 @@
 /**
- * App surface generation — JSON-serializable attack surface from route and middleware specs.
- *
- * Pure schema helpers (`is_null_schema`, `schema_to_surface`, `middleware_applies`,
- * `middleware_spec_applies`) live in `http/schema_helpers.ts`, and each route's
- * error map (`resolve_route_error_map`) in `http/route_errors.ts`.
+ * The app surface: a JSON-serializable description of what an app declares — its
+ * middleware, routes, RPC and WebSocket endpoints, env vars, and SSE events —
+ * generated from their specs.
  *
  * @module
  */
@@ -36,7 +34,6 @@ import { find_schema_sensitivity, type Sensitivity } from '../sensitivity.ts';
 
 // --- Surface types ---
 
-/** A route in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceRoute {
 	method: string;
 	path: string;
@@ -49,8 +46,8 @@ export interface AppSurfaceRoute {
 	transaction: boolean;
 	/**
 	 * Whether this route carries raw bytes / a streaming protocol rather than
-	 * JSON (see `RouteSpec.raw_body`). When `true`, `input_schema` /
-	 * `output_schema` being `null` means "raw bytes", not "no body".
+	 * JSON (see `RouteSpec.raw_body`). When `true`, a `null` `input_schema` or
+	 * `output_schema` can mean raw bytes rather than no body.
 	 */
 	raw_body: boolean;
 	/** Rate limit key type declared on the route spec. `null` when not rate-limited. */
@@ -61,7 +58,7 @@ export interface AppSurfaceRoute {
 	query_schema: unknown;
 	/** JSON Schema representation of the request body schema. `null` for no-body routes. */
 	input_schema: unknown;
-	/** JSON Schema representation of the success response schema. */
+	/** JSON Schema representation of the success response schema. `null` for a null or void output. */
 	output_schema: unknown;
 	/** JSON Schema representations of error responses, keyed by HTTP status code. `null` when none. */
 	error_schemas: Record<string, unknown> | null;
@@ -69,7 +66,6 @@ export interface AppSurfaceRoute {
 	response_headers?: Record<string, string>;
 }
 
-/** A middleware in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceMiddleware {
 	name: string;
 	path: string;
@@ -79,31 +75,31 @@ export interface AppSurfaceMiddleware {
 	carve_outs?: Array<{ path: string; reason: string }>;
 }
 
-/** An env var in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceEnv {
 	name: string;
 	description: string;
 	/** Sensitivity level from `meta(schema, {sensitivity})`. `null` when not sensitive. */
 	sensitivity: Sensitivity | null;
+	/** Whether `undefined` parses to some other value. */
 	has_default: boolean;
+	/** Whether `undefined` parses, as it does with a default too. */
 	optional: boolean;
 }
 
-/** An SSE event in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceEvent {
 	method: string;
 	description: string;
+	/** The channel the event broadcasts on. `null` for a cross-channel event. */
 	channel: string | null;
 	params_schema: unknown;
 }
 
-/** A method within an RPC endpoint in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceRpcMethod {
 	name: string;
 	auth: RouteAuth;
-	/** JSON Schema representation of the input schema. `null` for null-input methods. */
+	/** JSON Schema representation of the input schema. `null` when the method takes no params. */
 	input_schema: unknown;
-	/** JSON Schema representation of the output schema. */
+	/** JSON Schema representation of the output schema. `null` for a null or void output. */
 	output_schema: unknown;
 	side_effects: boolean;
 	description: string;
@@ -111,26 +107,20 @@ export interface AppSurfaceRpcMethod {
 	rate_limit_key: RateLimitKey | null;
 }
 
-/** An RPC endpoint in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceRpcEndpoint {
 	path: string;
 	methods: Array<AppSurfaceRpcMethod>;
 }
 
-/** A method within a WebSocket endpoint in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceWsMethod {
 	name: string;
-	/** `request_response` (inbound dispatch) or `remote_notification` (server → client). */
+	/** `request_response` or `remote_notification`, never `local_call`. */
 	kind: ActionKind;
-	/**
-	 * Per-action auth shape. `null` for `remote_notification` (server →
-	 * client) — notifications have no inbound dispatch and therefore no
-	 * auth axis. `request_response` always carries a `RouteAuth`.
-	 */
+	/** The action's auth. `null` for a `remote_notification`, which no per-action auth check covers. */
 	auth: RouteAuth | null;
 	/** JSON Schema of the input schema. `null` for nullary inputs. */
 	input_schema: unknown;
-	/** JSON Schema of the output schema. */
+	/** JSON Schema of the output schema. `null` for a null or void output. */
 	output_schema: unknown;
 	description: string;
 	side_effects: boolean;
@@ -138,22 +128,17 @@ export interface AppSurfaceWsMethod {
 	rate_limit_key: RateLimitKey | null;
 }
 
-/** A WebSocket endpoint in the generated attack surface (JSON-serializable). */
 export interface AppSurfaceWsEndpoint {
 	path: string;
 	/**
 	 * Upgrade-time origin allowlist — the spec's own `allowed_origins`, or the
 	 * server's when it declares none — one entry per regex, stringified via
-	 * `RegExp.prototype.toString()` (`'/<source>/<flags>'`). An empty array
-	 * refuses every request that carries an `Origin`. Reviewers read this as the
-	 * exact pattern matched at the upgrade gate, not a wildcard approximation.
-	 * Reconstruct via `new RegExp(source, flags)` if needed.
+	 * `RegExp.prototype.toString()` (`'/<source>/<flags>'`).
 	 */
 	allowed_origins: ReadonlyArray<string>;
 	/**
-	 * Upgrade-time role gate — empty array when no `required_roles` was
-	 * declared (any-authenticated). Documents the coarse gate; per-action
-	 * `auth` on each method covers per-message authorization.
+	 * The roles that may upgrade: any one of them, held as a global grant. Empty when
+	 * the upgrade needs no role. Each method's `auth` still applies per message.
 	 */
 	required_roles: ReadonlyArray<string>;
 	methods: Array<AppSurfaceWsMethod>;
@@ -179,17 +164,8 @@ export interface AppSurface {
 }
 
 /**
- * The surface bundled with the source specs that produced it.
- *
- * `AppSurface` is JSON-serializable (snapshots, UI, startup logging) —
- * it's the observability layer, written to disk by `gro gen` for human
- * inspection + drift detection.
- *
- * `AppSurfaceSpec` is runtime-only — tests, introspection, attack
- * surface assertions. Both in-process and cross-process tests construct
- * an `AppSurfaceSpec` in TS via `create_test_app_surface_spec` (or a
- * consumer equivalent); the cross-process-ness lives in the transport
- * + per-test fixture, not the schema source.
+ * The surface bundled with the source specs that produced it. Runtime-only, as
+ * the specs hold handlers and schemas: `surface` alone is JSON-serializable.
  */
 export interface AppSurfaceSpec {
 	surface: AppSurface;
@@ -197,21 +173,18 @@ export interface AppSurfaceSpec {
 	middleware_specs: Array<MiddlewareSpec>;
 	/**
 	 * Each route's error map (`resolve_route_error_map` against `middleware_specs`),
-	 * keyed `METHOD path` (`format_route_key`) — the one the surface writes, and
-	 * the one the DEV error check and the test helpers read.
+	 * keyed `METHOD path` (`format_route_key`).
 	 */
 	route_error_maps: ReadonlyMap<string, RouteErrorMap>;
 	rpc_endpoints: Array<RpcEndpointSpec>;
 	ws_endpoints: Array<ResolvedWsEndpointSpec>;
 }
 
-/** An RPC endpoint definition for surface generation. */
 export interface RpcEndpointSpec {
 	path: string;
 	actions: Array<RpcAction>;
 }
 
-/** Options for `generate_app_surface`. */
 export interface GenerateAppSurfaceOptions {
 	route_specs: Array<RouteSpec>;
 	middleware_specs: Array<MiddlewareSpec>;
@@ -220,18 +193,15 @@ export interface GenerateAppSurfaceOptions {
 	event_specs?: Array<EventSpec>;
 	rpc_endpoints?: Array<RpcEndpointSpec>;
 	/**
-	 * Mounted WS endpoints (the same array `create_app_server.ws_endpoints`
-	 * auto-mounts). Each entry's actions surface into
-	 * `AppSurface.ws_endpoints[i].methods` for attack-surface tests +
-	 * startup logging. Each carries its effective `allowed_origins` —
-	 * `resolve_ws_endpoints` fills in the server's list where a spec omits
-	 * it — so the surface records the exact patterns the upgrade gate matches.
+	 * The WS endpoints, each with the `allowed_origins` and `actions` it is mounted
+	 * with: `resolve_ws_endpoints` fills in what a spec omits. A `local_call`
+	 * action is left out of the surface, as it is never dispatched over WS.
 	 */
 	ws_endpoints?: ReadonlyArray<ResolvedWsEndpointSpec>;
 	/**
 	 * Each route's error map, keyed `METHOD path`, when the caller has built
 	 * it (`resolve_app_route_error_maps` over the same routes and middleware);
-	 * resolved here otherwise.
+	 * resolved here otherwise. Every route needs an entry.
 	 */
 	route_error_maps?: ReadonlyMap<string, RouteErrorMap>;
 }
@@ -240,12 +210,11 @@ export interface GenerateAppSurfaceOptions {
 
 /**
  * Convert a `@fuzdev/fuz_schema` env schema to surface entries, one per
- * entry in order, reading each field's `meta`: the description from its
- * layers (`get_schema_fields`), and the fail-safe `find_schema_sensitivity`
- * for secrets. `optional` and `has_default` are what a parse of `undefined`
- * does: accepted, and accepted with a value other than `undefined`.
+ * entry in order. The description comes from the field's `meta`, on any of its
+ * layers (`get_schema_fields`), and is empty without one. The sensitivity is the
+ * strongest it declares (`find_schema_sensitivity`).
  *
- * @param schema - an object schema (under any wrappers) with `meta` on its fields
+ * @param schema - an object schema, under any wrappers
  * @throws TypeError if `schema` is not an object schema
  */
 export const env_schema_to_surface = (schema: AnySchema): Array<AppSurfaceEnv> => {
@@ -268,8 +237,7 @@ export const env_schema_to_surface = (schema: AnySchema): Array<AppSurfaceEnv> =
  * Convert SSE event specs to surface entries, each event's `params` written
  * as the output side (`schema_to_surface`) — the server sends them.
  *
- * @param event_specs - the events to describe
- * @param diagnostics - receives an `info` diagnostic per part of a schema with no JSON Schema form
+ * @param diagnostics - receives one `info` diagnostic for each event whose params JSON Schema can only partly say
  * @throws Error naming the event when its params schema can't be written
  */
 export const events_to_surface = (
@@ -285,9 +253,11 @@ export const events_to_surface = (
 	}));
 };
 
-// `schema_to_surface` with its source named, recording each part of a schema
-// with no JSON Schema form as an `info` diagnostic: a transform's output or a
-// `check` is ordinary, so it's recorded on the surface, not warned at startup
+/**
+ * `schema_to_surface` with its source named, recording a schema that JSON Schema
+ * can only partly say as one `info` diagnostic. A transform's output or a `check`
+ * is ordinary, so it's recorded on the surface, not warned at startup.
+ */
 const create_to_surface =
 	(diagnostics: Array<AppSurfaceDiagnostic> | undefined) =>
 	(schema: AnySchema, io: 'input' | 'output', source: string): unknown =>
@@ -305,14 +275,23 @@ const create_to_surface =
 				: undefined
 		});
 
-// an input that is not a strict `object`: a `strip_object` drops unknown keys
-// and a `loose_object` keeps them, so the text names neither
+/**
+ * The warning for a route input that is not a strict `object`. A `strip_object`
+ * drops unknown keys and a `loose_object` keeps them, so the text names neither.
+ */
 const NOT_STRICT_INPUT_MESSAGE =
 	'Input schema is not a strict object (@fuzdev/fuz_schema `object`) — unknown keys may not be refused';
 
 /**
- * Generate a JSON-serializable attack surface from middleware, route specs,
- * and optional env/event metadata.
+ * Generate the JSON-serializable attack surface of an app from its specs.
+ *
+ * `diagnostics` gets a `warning` for each route whose `input` is neither null
+ * (`is_null_schema`) nor a strict object (`is_strict_object_schema`), and an `info`
+ * for each schema it writes that JSON Schema can only partly say (`env_schema` gets
+ * none). The strictness of `params`, `query`, and RPC and WebSocket inputs isn't
+ * checked.
+ *
+ * @throws Error when a schema can't be written (`schema_to_surface`), when `env_schema` is no object schema, or when `route_error_maps` has no entry for a route
  */
 export const generate_app_surface = (options: GenerateAppSurfaceOptions): AppSurface => {
 	const { route_specs, middleware_specs, env_schema, event_specs, rpc_endpoints, ws_endpoints } =
@@ -424,17 +403,11 @@ export const generate_app_surface = (options: GenerateAppSurfaceOptions): AppSur
 					path: ep.path,
 					allowed_origins: ep.allowed_origins.map((re) => re.toString()),
 					required_roles: ep.required_roles ?? [],
-					// `local_call` specs are frontend-side helpers — registry-only
-					// on the backend, never dispatched over WS. Drop them from the
-					// surface so attack-surface tests reflect dispatchable methods
-					// only. Notifications are kept (server → client emit).
 					methods: ep.actions
 						.filter((a) => a.spec.kind !== 'local_call')
 						.map((a) => ({
 							name: a.spec.method,
 							kind: a.spec.kind,
-							// `request_response` carries a `RouteAuth`; notifications
-							// have `auth: null` (server-pushed, no inbound dispatch).
 							auth: a.spec.auth,
 							input_schema: to_surface(a.spec.input, 'input', `${ep.path} ${a.spec.method} input`),
 							output_schema: to_surface(
@@ -455,8 +428,8 @@ export const generate_app_surface = (options: GenerateAppSurfaceOptions): AppSur
 };
 
 /**
- * Create an `AppSurfaceSpec` — the surface bundled with its source specs and
- * each route's error map, built once and read by both.
+ * Create an `AppSurfaceSpec`: the surface (`generate_app_surface`) bundled with its
+ * source specs and each route's error map.
  */
 export const create_app_surface_spec = (options: GenerateAppSurfaceOptions): AppSurfaceSpec => {
 	const route_error_maps =

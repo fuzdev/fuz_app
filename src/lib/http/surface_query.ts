@@ -1,15 +1,7 @@
 /**
- * Pure query functions over `AppSurface` data.
- *
- * Usable in tests, the adversarial auth runner, and future surface explorer UI.
- * Replaces duplicated inline `.filter()` patterns.
- *
- * Categorical filters (`filter_role_routes`, `filter_keeper_routes`,
- * `filter_credential_gated_routes`) and `surface_auth_summary` group the
- * flat-record `RouteAuth` shape into categorical buckets for adversarial test
- * runners and the surface explorer. The buckets are
- * derived views over the authority axes (`account`, `actor`, `roles`,
- * `credential_types`) — see `http/auth_shape.ts` for the canonical shape.
+ * Pure queries over `AppSurface` data. The filters and `surface_auth_summary` read
+ * `surface.routes` alone. An RPC endpoint's routes are public there, whatever auth
+ * its methods declare, and a WebSocket endpoint has none.
  *
  * @module
  */
@@ -24,11 +16,11 @@ import {
 	is_role_auth
 } from './auth_shape.ts';
 
-/** Filter routes that require any form of authentication. */
+/** Every route that isn't public (`is_public_auth`), an optional-auth one included. */
 export const filter_protected_routes = (surface: AppSurface): Array<AppSurfaceRoute> =>
 	surface.routes.filter((r) => !is_public_auth(r.auth));
 
-/** Filter routes that are publicly accessible (no auth surface at all). */
+/** Every route whose `account` and `actor` are both `none` (`is_public_auth`). */
 export const filter_public_routes = (surface: AppSurface): Array<AppSurfaceRoute> =>
 	surface.routes.filter((r) => is_public_auth(r.auth));
 
@@ -36,49 +28,34 @@ export const filter_public_routes = (surface: AppSurface): Array<AppSurfaceRoute
 export const filter_role_routes = (surface: AppSurface): Array<AppSurfaceRoute> =>
 	surface.routes.filter((r) => is_role_auth(r.auth));
 
-/** Filter routes that require keeper credentials (`daemon_token`). */
+/** Every route whose credential gate admits `daemon_token`, alone or beside other types (`is_keeper_auth`). */
 export const filter_keeper_routes = (surface: AppSurface): Array<AppSurfaceRoute> =>
 	surface.routes.filter((r) => is_keeper_auth(r.auth));
 
 /**
- * Filter routes gated to a credential channel (any non-empty
- * `auth.credential_types`), whichever channel that is.
- *
- * Superset of `filter_keeper_routes`: keeper is the `daemon_token` gate, and
- * the same axis points the other way on the session-only routes (the
- * credential-minting actions, `POST /logout` / `POST /password`, the audit
- * SSE stream). Adversarial runners need the whole bucket, since every route
- * in it answers `credential_type_required` to a channel it does not admit.
+ * Every route gated to a credential channel (any non-empty
+ * `auth.credential_types`), whichever channel that is. The routes of
+ * `filter_keeper_routes` are among them.
  */
 export const filter_credential_gated_routes = (surface: AppSurface): Array<AppSurfaceRoute> =>
 	surface.routes.filter((r) => is_credential_gated_auth(r.auth));
 
 /**
- * The auth bucket of a `RouteAuth` — the one categorizer `surface_auth_summary`
- * counts by:
- *
- * - `none` for fully public routes (account === 'none' && actor === 'none')
- * - `keeper` when `credential_types` includes `'daemon_token'`
- * - `role`, naming each role declared on `auth.roles`
- * - `credential`, naming each channel a role-less route's `credential_types`
- *   admits — the session-only gates (`POST /logout`, `POST /password`, the
- *   `account_*` credential-lifecycle actions), plus any channel a consumer
- *   registers
- * - `authenticated` for `account === 'required'` without role / credential gate
- * - `optional` when either axis is `'optional'` and no other bucket fits
- * - `other` as a last-resort bucket for shapes that don't match above
- *
- * Keeper is tested before the role bucket and the general credential bucket
- * after it, which is not an inconsistency: keeper is an authority *level* — a
- * ceiling no session or api token reaches — so it names the route, while a
- * session gate is a *channel* restriction layered over whatever authority the
- * route already declares. So the audit SSE stream, gated to the session
- * channel and to the admin role, buckets as `role` (`admin`).
+ * What `surface_auth_summary` counts a route under. `names` are the roles or the
+ * credential types the route's gate admits.
  */
 type RouteAuthBucket =
 	| { kind: 'none' | 'keeper' | 'authenticated' | 'optional' | 'other' }
 	| { kind: 'role' | 'credential'; names: ReadonlyArray<string> };
 
+/**
+ * The bucket of a route's auth, by the first check that fits.
+ *
+ * Keeper is tested before the role gate and any other credential gate after it.
+ * A `daemon_token` gate marks an authority level, so it names the route, while
+ * another credential gate restricts the channel of whatever authority the route
+ * already declares.
+ */
 const categorize_route_auth = (auth: RouteAuth): RouteAuthBucket => {
 	if (is_public_auth(auth)) return { kind: 'none' };
 	if (is_keeper_auth(auth)) return { kind: 'keeper' };
@@ -105,8 +82,6 @@ export const filter_routes_with_query = (surface: AppSurface): Array<AppSurfaceR
  * Format a route as `'METHOD /path'` (e.g. `'GET /health'`): a surface route or
  * a route spec, its path the template. The key of a route in a map of route
  * error maps (`resolve_app_route_error_maps`).
- *
- * @param route - the route's method and path template
  */
 export const format_route_key = (route: {
 	readonly method: string;
@@ -114,13 +89,9 @@ export const format_route_key = (route: {
 }): string => `${route.method} ${route.path}`;
 
 /**
- * The top-level property names of an event's params, read from the JSON
- * Schema's `properties`. A params schema that isn't an object with
- * `properties` (a primitive, an array, a union) names none, rather than
- * its own JSON Schema keywords.
- *
- * @param event - the surface event, its `params_schema` the JSON Schema
- * @returns the property names in declaration order, or `[]`
+ * The top-level property names of an event's params, in declaration order, read
+ * from the JSON Schema's `properties`. `[]` for a params schema without them, such
+ * as a primitive, an array, or a union.
  */
 export const surface_event_param_names = (event: AppSurfaceEvent): Array<string> => {
 	const schema = event.params_schema;
@@ -133,16 +104,15 @@ export const surface_event_param_names = (event: AppSurfaceEvent): Array<string>
 };
 
 /**
- * Summarize route auth distribution across the surface.
+ * Count the surface's routes by auth, each under the first of these that fits:
  *
- * Categorical view over the flat auth record — `none`, `keeper`, `role` and
- * `credential` (counted per name), `authenticated`, `optional`, `other`.
- * Keeper outranks a role, and a role outranks a channel gate, so the audit
- * SSE stream (admin role, session channel) counts under `role`. Multi-role
- * and multi-channel specs contribute one count per role / channel they admit.
- *
- * @returns counts by auth category, with role and channel counts broken out
- *   by name
+ * - `none`: public (`is_public_auth`)
+ * - `keeper`: a credential gate that admits `daemon_token`, alone or beside other types
+ * - `role`: a role gate, counted under every role it names
+ * - `credential`: any other credential gate, counted under every type it admits
+ * - `authenticated`: requires an account, with neither gate
+ * - `optional`: either axis is `'optional'`
+ * - `other`: `actor: 'required'` with `account: 'none'`, which registration refuses
  */
 export const surface_auth_summary = (
 	surface: AppSurface
