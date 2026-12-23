@@ -843,6 +843,8 @@ export interface ResolvedActionMethodRateLimiters {
  *
  * @param method_rate_limits - `AppServerOptions.action_method_rate_limits`
  * @param mode - the resolved `rate_limiters` mode
+ * @throws RangeError under `'enforced'`, when options are out of range
+ *   (`RateLimiterOptions`), after disposing the limiters already built
  * @internal
  */
 export const resolve_action_method_rate_limiters = (
@@ -852,14 +854,20 @@ export const resolve_action_method_rate_limiters = (
 	const limiters: Map<string, RateLimiter> = new Map();
 	const built: Array<RateLimiter> = [];
 	if (!method_rate_limits) return { limiters, built };
-	for (const [method, value] of Object.entries(method_rate_limits)) {
-		if (value instanceof RateLimiter) {
-			limiters.set(method, value);
-		} else if (mode === 'enforced') {
-			const limiter = new RateLimiter({ ...value });
-			built.push(limiter);
-			limiters.set(method, limiter);
+	try {
+		for (const [method, value] of Object.entries(method_rate_limits)) {
+			if (value instanceof RateLimiter) {
+				limiters.set(method, value);
+			} else if (mode === 'enforced') {
+				const limiter = new RateLimiter({ ...value });
+				built.push(limiter);
+				limiters.set(method, limiter);
+			}
 		}
+	} catch (error) {
+		// the caller never gets `built`, so nothing else would stop their timers
+		for (const limiter of built) limiter.dispose();
+		throw error;
 	}
 	return { limiters, built };
 };
@@ -1628,7 +1636,8 @@ const assemble_app_server = async (
 			request_tracker,
 			deps.audit,
 			upkeep,
-			shutdown_drain_timeout_ms,
+			// a timer past the longest delay fires at once, which would skip the wait
+			Math.min(shutdown_drain_timeout_ms, PERIODIC_INTERVAL_MS_MAX),
 			log
 		);
 		// then what assembly acquired — the audit listeners and closer members

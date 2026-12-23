@@ -272,6 +272,36 @@ describe('AppServer.close', () => {
 		}
 	});
 
+	test('a bound past the longest timer delay still waits for the work in flight', async () => {
+		const entered = Promise.withResolvers<void>();
+		const harness = create_harness();
+		const server = await create_app_server({
+			...base_options(harness.backend),
+			shutdown_drain_timeout_ms: 2 ** 31,
+			create_route_specs: () => [
+				define_route({
+					method: 'GET',
+					path: '/api/slow',
+					auth: { account: 'none', actor: 'none' },
+					description: 'A handler that takes a moment',
+					input: literal(null),
+					output: loose_object({}),
+					handler: async () => {
+						entered.resolve();
+						await new Promise((resolve) => setTimeout(resolve, 50));
+						return route_ok({});
+					}
+				})
+			]
+		});
+		servers.push(server);
+		const answered = server.app.request('/api/slow', { headers: { host: 'localhost' } });
+		await entered.promise;
+		const report = await server.close();
+		await answered;
+		assert.deepStrictEqual(report, { requests: 0, audit_writes: 0, upkeep: 0 });
+	});
+
 	test('disposes only the limiters it built, never an injected one', async () => {
 		const injected = create_rate_limiter({ cleanup_interval_ms: 0 });
 		const dispose = vi.spyOn(RateLimiter.prototype, 'dispose');

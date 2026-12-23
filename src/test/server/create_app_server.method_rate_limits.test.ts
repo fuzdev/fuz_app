@@ -196,6 +196,23 @@ describe('assembly refuses a budget it cannot charge', () => {
 		});
 		assert.ok(context.action_method_rate_limiters.has('thing_ws_only'));
 	});
+
+	test('options out of range dispose the budgets built before them', async () => {
+		const dispose = vi.spyOn(RateLimiter.prototype, 'dispose');
+		const error = await assemble_rejects({
+			action_method_rate_limits: {
+				thing_ip: BUDGET,
+				thing_account: { ...BUDGET, max_attempts: Number.NaN }
+			}
+		});
+		assert.instanceOf(error, RangeError);
+		assert.strictEqual(
+			dispose.mock.contexts.filter((l) => (l as RateLimiter).options.max_attempts === 2).length,
+			1,
+			'the budget built first'
+		);
+		assert.strictEqual(dispose.mock.calls.length, APP_SERVER_RATE_LIMITER_KEYS.length + 1);
+	});
 });
 
 describe('resolution', () => {
