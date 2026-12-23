@@ -201,8 +201,9 @@ export class ActionDispatcher {
 	 * malformed envelope. Never throws; unexpected failures become
 	 * JSON-RPC error responses.
 	 *
-	 * @returns response message for requests, `null` for notifications, or
-	 *   an `invalid_request` error for malformed input
+	 * @returns the response to a request, `null` for a notification, or an
+	 *   `invalid_request` error for anything else, such as a request whose `id`
+	 *   isn't a string or number, or a JSON-RPC response
 	 */
 	async receive(message: unknown): Promise<JsonrpcMessageFromServerToClient | null> {
 		try {
@@ -216,16 +217,16 @@ export class ActionDispatcher {
 	}
 
 	async #receive_message(message: unknown): Promise<JsonrpcMessageFromServerToClient | null> {
-		if (is_jsonrpc_request(message)) {
+		const id = to_jsonrpc_message_id(message);
+		// the guard checks only that `id` is a key, and a request whose id isn't a
+		// string or number can't be answered
+		if (is_jsonrpc_request(message) && id !== null) {
 			return this.#receive_request(message);
 		} else if (is_jsonrpc_notification(message)) {
 			await this.#receive_notification(message);
 			return null;
 		} else {
-			return create_jsonrpc_error_response(
-				to_jsonrpc_message_id(message),
-				jsonrpc_error_messages.invalid_request()
-			);
+			return create_jsonrpc_error_response(id, jsonrpc_error_messages.invalid_request());
 		}
 	}
 

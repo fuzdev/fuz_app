@@ -19,7 +19,11 @@ import { Transports, type Transport } from '#lib/actions/transports.ts';
 import { console_action_log, resolve_action_log } from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
-import { JSONRPC_ERROR_CODES, register_jsonrpc_error_code } from '#lib/http/jsonrpc_errors.ts';
+import {
+	JSONRPC_ERROR_CODES,
+	jsonrpc_error_messages,
+	register_jsonrpc_error_code
+} from '#lib/http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '#lib/http/jsonrpc.ts';
 
 import {
@@ -309,6 +313,25 @@ describe('ActionDispatcher', () => {
 		const result = await peer.receive({ not: 'jsonrpc' });
 		assert.ok(result);
 		assert.ok('error' in result);
+	});
+
+	test('receive refuses a request whose id is not a string or number, undispatched', async () => {
+		const env = new TestEnvironment([ping_spec], 'backend');
+		let calls = 0;
+		env.add_handler('ping', 'receive_request', () => {
+			calls++;
+			return { pong: true };
+		});
+		const peer = new ActionDispatcher({ environment: env });
+
+		for (const id of [null, {}, true]) {
+			assert.deepStrictEqual(await peer.receive({ jsonrpc: '2.0', id, method: 'ping' }), {
+				jsonrpc: '2.0',
+				id: null,
+				error: jsonrpc_error_messages.invalid_request()
+			});
+		}
+		assert.strictEqual(calls, 0);
 	});
 
 	test('default_send_options.queue propagates to transport', async () => {

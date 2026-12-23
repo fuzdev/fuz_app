@@ -166,41 +166,31 @@ export class ImportBuilder {
 		const statements: Array<string> = [];
 
 		for (const [from, module_imports] of this.imports) {
-			const items = Array.from(module_imports.values());
+			const named: Array<ImportItem> = [];
 
-			// Check if all imports are types
-			const all_types = items.every((item) => item.kind === 'type');
-
-			if (all_types) {
-				// Use type-only import syntax
-				const sorted_names = items
-					.map((item) => item.name)
-					.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-				statements.push(`import type {${sorted_names.join(', ')}} from '${from}';`);
-			} else {
-				// Check for namespace imports (should be only one per module)
-				const namespace_import = items.find((item) => item.kind === 'namespace');
-				if (namespace_import) {
-					statements.push(`import ${namespace_import.name} from '${from}';`);
+			// A namespace import can't share a statement with named ones
+			for (const item of module_imports.values()) {
+				if (item.kind === 'namespace') {
+					statements.push(`import ${item.name} from '${from}';`);
 				} else {
-					// Mixed imports - sort values first, then types, alphabetically within each group
-					const sorted_items = items.sort((a, b) => {
-						// First sort by kind: values before types
-						if (a.kind !== b.kind) {
-							return a.kind === 'value' ? -1 : 1;
-						}
-						// Then sort alphabetically within the same kind using standard comparison
-						return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-					});
-
-					const formatted_imports = sorted_items.map((item) => {
-						if (item.kind === 'namespace') {
-							return item.name; // namespace imports like "* as foo" are used as-is
-						}
-						return item.kind === 'type' ? `type ${item.name}` : item.name;
-					});
-					statements.push(`import {${formatted_imports.join(', ')}} from '${from}';`);
+					named.push(item);
 				}
+			}
+			if (named.length === 0) continue;
+
+			// Values first, then types, alphabetically within each
+			named.sort((a, b) => {
+				if (a.kind !== b.kind) return a.kind === 'value' ? -1 : 1;
+				return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+			});
+
+			if (named.every((item) => item.kind === 'type')) {
+				statements.push(
+					`import type {${named.map((item) => item.name).join(', ')}} from '${from}';`
+				);
+			} else {
+				const names = named.map((item) => (item.kind === 'type' ? `type ${item.name}` : item.name));
+				statements.push(`import {${names.join(', ')}} from '${from}';`);
 			}
 		}
 
@@ -1091,13 +1081,6 @@ export const generate_frontend_action_handlers = (
  * - initiator: 'both' → all valid phases
  */`;
 
-	if (filtered.length === 0) {
-		// Empty spec list — emit `FrontendActionHandlers {}` and skip the
-		// dangling `;` that the body template would otherwise produce.
-		return `${interface_doc}
-export interface FrontendActionHandlers {}`;
-	}
-
 	const handler_options = {
 		action_event_type: 'TypedActionEvent',
 		collections_path: options?.collections_path
@@ -1107,6 +1090,13 @@ export interface FrontendActionHandlers {}`;
 		.filter(Boolean)
 		.map((block) => `\t${block}`)
 		.join(';\n');
+
+	if (!lines) {
+		// No spec, or none with a frontend phase: the body template would emit a
+		// dangling `;`.
+		return `${interface_doc}
+export interface FrontendActionHandlers {}`;
+	}
 
 	return `${interface_doc}
 export interface FrontendActionHandlers {

@@ -120,6 +120,29 @@ describe('ImportBuilder', () => {
 		assert.strictEqual(b.build(), "import * as specs from './specs.ts';");
 	});
 
+	test('a namespace import keeps the other imports of its module', () => {
+		const b = new ImportBuilder();
+		b.add_type('./specs.ts', 'Foo');
+		b.add('./specs.ts', '* as specs');
+		b.add('./specs.ts', 'bar');
+		b.add('./specs.ts', '* as more');
+		assert.deepStrictEqual(b.preview(), [
+			"import * as specs from './specs.ts';",
+			"import * as more from './specs.ts';",
+			"import {bar, type Foo} from './specs.ts';"
+		]);
+	});
+
+	test('a namespace import beside only types leaves them in an import type', () => {
+		const b = new ImportBuilder();
+		b.add('./specs.ts', '* as specs');
+		b.add_type('./specs.ts', 'Foo');
+		assert.deepStrictEqual(b.preview(), [
+			"import * as specs from './specs.ts';",
+			"import type {Foo} from './specs.ts';"
+		]);
+	});
+
 	test('value import does not downgrade to type', () => {
 		const b = new ImportBuilder();
 		b.add('./foo.ts', 'Foo');
@@ -1542,6 +1565,13 @@ describe('empty-input behavior', () => {
 		assert.ok(result.includes('export interface FrontendActionHandlers {}'));
 		// Regression pin: the prior implementation emitted `{\n;\n}` here.
 		assert.ok(!/\{\s*;\s*\}/.test(result));
+		assert.ok(!imports.has_imports());
+	});
+
+	test('generate_frontend_action_handlers — no spec with a frontend phase, no dangling semicolon', () => {
+		const imports = new ImportBuilder();
+		const result = generate_frontend_action_handlers([create_lc('backend')], imports);
+		assert.ok(result.includes('export interface FrontendActionHandlers {}'), result);
 		assert.ok(!imports.has_imports());
 	});
 
