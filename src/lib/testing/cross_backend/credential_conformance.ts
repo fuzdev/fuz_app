@@ -5,21 +5,11 @@ import '../assert_dev_env.ts';
  * through each backend's `_testing_credential_read` action.
  *
  * `credential_conformance.json` (beside this module) is the one statement of
- * how both spines read the three credential headers — the session cookie in
+ * how both spines read the three credential headers: the session cookie in
  * `Cookie`, the API token in `Authorization: Bearer`, the daemon token in
  * `X-Daemon-Token` (`auth/credential_headers.ts`, the Rust
- * `fuz_auth::credential_headers`). It holds two tables:
- *
- * - **rows** — `{name, lines, read, authenticates, clears_session_cookie}`:
- *   a request's credential header lines (each `Name: value`; a name may
- *   repeat), how each credential leg reads them (`read`), and what a request
- *   carrying them observably does — which credential authenticates it
- *   (`null` for none) and whether the response clears the session cookie.
- * - **refused** — `{name, lines, reason}`: lines that are no header lines at
- *   all, or more or longer lines than the action reads
- *   (`TESTING_CREDENTIAL_READ_LINES_MAX`,
- *   `TESTING_CREDENTIAL_READ_LINE_LENGTH_MAX`), which
- *   `_testing_credential_read` refuses with `invalid_params` and that reason.
+ * `fuz_auth::credential_headers`). It holds `rows` (`CredentialConformanceRow`) and
+ * `refused` (`CredentialConformanceRefusedRow`).
  *
  * A line is bytes, one per character: a character U+0080–U+00FF is that byte
  * on the wire, which a runtime hands a handler as the same character.
@@ -29,16 +19,16 @@ import '../assert_dev_env.ts';
  * from its own keyring and credentials. The legs:
  *
  * - the TS unit test, through the action's input schema and
- *   `run_testing_credential_read`;
+ *   `run_testing_credential_read`
  * - the Rust unit test in `fuz_testing`, over a byte-identical copy of the
- *   file (`conformance_table_copies.cross.test.ts`, in the Rust stub cross
- *   project, holds the two copies byte-equal);
+ *   file, so an edit here is copied there
  * - `describe_credential_conformance_cross_tests` here, sending every row to
- *   a backend's `_testing_credential_read` action;
- * - `credential_conformance_wire.ts`, sending each row's lines as a real
- *   request and asserting `authenticates` and `clears_session_cookie`.
+ *   a backend's `_testing_credential_read` action
+ * - `testing/cross_backend/credential_conformance_wire.ts`, sending each row's
+ *   lines as a real request and asserting `authenticates` and
+ *   `clears_session_cookie`
  *
- * A row may carry a `note` for the reader. Edited by hand, never generated.
+ * The file is edited by hand, never generated.
  *
  * @module
  */
@@ -78,6 +68,7 @@ import {
  */
 export const CredentialConformanceRow = object({
 	name: string,
+	/** Each a name, a colon, and a value. A name may repeat. */
 	lines: array(string),
 	read: TestingCredentialReadOutput,
 	/** The credential that authenticates the request, `null` when none does. */
@@ -88,7 +79,11 @@ export const CredentialConformanceRow = object({
 });
 export type CredentialConformanceRow = Infer<typeof CredentialConformanceRow>;
 
-/** A refused row: lines `_testing_credential_read` refuses — no header lines, or past its caps. */
+/**
+ * A refused row: lines `_testing_credential_read` refuses with `invalid_params` and
+ * `reason`. They are no header lines, or more or longer than it reads
+ * (`TESTING_CREDENTIAL_READ_LINES_MAX`, `TESTING_CREDENTIAL_READ_LINE_LENGTH_MAX`).
+ */
 export const CredentialConformanceRefusedRow = object({
 	name: string,
 	lines: array(string),
@@ -97,7 +92,6 @@ export const CredentialConformanceRefusedRow = object({
 });
 export type CredentialConformanceRefusedRow = Infer<typeof CredentialConformanceRefusedRow>;
 
-/** The conformance table, a `@fuzdev/fuz_schema` `object`. */
 export const CredentialConformance = object({
 	rows: pipe(array(CredentialConformanceRow), min_length(1)),
 	refused: pipe(array(CredentialConformanceRefusedRow), min_length(1))
@@ -111,9 +105,8 @@ export const CREDENTIAL_CONFORMANCE_URL: URL = new URL(
 );
 
 /**
- * Read and validate the committed conformance table.
+ * Read the committed conformance table.
  *
- * @returns the parsed table
  * @throws Error when the file doesn't match `CredentialConformance`
  */
 export const load_credential_conformance = (): CredentialConformance =>
@@ -136,7 +129,6 @@ export const CREDENTIAL_CONFORMANCE_PLACEHOLDERS = [
 	'daemon_token'
 ] as const;
 
-/** A placeholder name — see `CREDENTIAL_CONFORMANCE_PLACEHOLDERS`. */
 export type CredentialConformancePlaceholder = (typeof CREDENTIAL_CONFORMANCE_PLACEHOLDERS)[number];
 
 /** The value each placeholder takes on one leg. */
@@ -161,7 +153,7 @@ export interface CredentialConformancePlaceholderInput {
 	readonly keyring: Keyring;
 }
 
-/** The base64 alphabet's first two characters, swapped to break a MAC. */
+/** Break a signed value's MAC: its signature's first character becomes `A`, or `B` when it is `A`. */
 const swap_first_signature_char = (signed: string): string => {
 	const dot = signed.lastIndexOf('.');
 	assert.ok(dot !== -1, 'a signed cookie value holds a `.` before its signature');
@@ -182,9 +174,9 @@ const swap_first_signature_char = (signed: string): string => {
  * - `session_cookie_rowless` — a signed, unexpired payload naming a session
  *   token no row holds.
  *
- * @param input - the live credentials and the keyring
- * @returns the value of every placeholder
- * @throws Error when a derived spelling would equal the valid cookie, which would make its row vacuous
+ * @throws Error when `cookie_name` has no lowercase letter, or the session cookie
+ *   percent-encodes to itself. Either would make a row vacuous.
+ * @throws AssertionError when the session cookie has no `.` before a signature
  */
 export const build_credential_conformance_placeholders = async (
 	input: CredentialConformancePlaceholderInput
@@ -215,12 +207,10 @@ export const build_credential_conformance_placeholders = async (
 const PLACEHOLDER_REGEX = /\{([a-z_]+)\}/g;
 
 /**
- * Fill a table string's `{placeholders}`.
+ * Fill the `{placeholders}` of a header line or an expected token. Only braces
+ * around lowercase letters and `_` are read as one: `{Nope}` is left as written.
  *
- * @param text - a header line or an expected token
- * @param placeholders - the leg's values
- * @returns `text` with each placeholder replaced
- * @throws Error on a `{name}` that is no known placeholder
+ * @throws Error on a placeholder `placeholders` doesn't hold
  */
 export const fill_credential_conformance_placeholders = (
 	text: string,
@@ -233,7 +223,7 @@ export const fill_credential_conformance_placeholders = (
 		return placeholders[name as CredentialConformancePlaceholder];
 	});
 
-/** One read row with its placeholders filled. */
+/** A read row with its placeholders filled. */
 export interface CredentialConformanceCheck {
 	/** The row's name, for a failure message. */
 	readonly label: string;
@@ -245,13 +235,7 @@ export interface CredentialConformanceCheck {
 	readonly expected: TestingCredentialReadOutput;
 }
 
-/**
- * Fill every read row's lines and expected tokens.
- *
- * @param table - the conformance table
- * @param placeholders - the leg's values
- * @returns one check per read row, in table order
- */
+/** Fill every read row's lines and expected tokens, in table order. */
 export const to_credential_conformance_checks = (
 	table: CredentialConformance,
 	placeholders: CredentialConformancePlaceholders
@@ -276,9 +260,9 @@ export const to_credential_conformance_checks = (
  * every row that disagrees. Tokens are named by placeholder in the message,
  * never printed.
  *
- * @param checks - the table's checks
- * @param answers - the reading each check got, in order
+ * @param answers - the reading each check got, in the order of `checks`
  * @param backend - the name the failure message gives the answerer
+ * @throws AssertionError when any row disagrees
  */
 export const assert_credential_conformance = (
 	checks: ReadonlyArray<CredentialConformanceCheck>,
@@ -316,7 +300,6 @@ const describe_reading = (got: unknown, check: CredentialConformanceCheck): stri
 	});
 };
 
-/** Options for `describe_credential_conformance_cross_tests`. */
 export interface CredentialConformanceCrossTestOptions {
 	/** Per-test fixture producer (cross-process). */
 	readonly setup_test: SetupTest;
@@ -330,7 +313,11 @@ export interface CredentialConformanceCrossTestOptions {
 	readonly cookie_keys: string;
 	/** A valid daemon token (keeper) — `handle.daemon_token`. */
 	readonly daemon_token: string;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path.
+	 *
+	 * @default '/api/rpc'
+	 */
 	readonly rpc_path?: string;
 }
 
@@ -338,7 +325,6 @@ export interface CredentialConformanceCrossTestOptions {
  * Build the keyring a backend verifies cookies with, from its
  * `SECRET_FUZ_COOKIE_KEYS` value.
  *
- * @param cookie_keys - the backend's `SECRET_FUZ_COOKIE_KEYS`
  * @throws Error when the value is no valid keyring
  */
 export const create_credential_conformance_keyring = (cookie_keys: string): Keyring => {
@@ -373,14 +359,12 @@ const keeper_placeholders = (
 };
 
 /**
- * Register the credential conformance suite: every row of the committed
- * table, sent to the backend's `_testing_credential_read` action over the
- * keeper's daemon-token channel, must get the reading the table names, and
- * every refused row the `invalid_params` refusal with its reason. The suite
- * skips itself on a backend that doesn't declare the action.
+ * Register the suite that sends every row of the committed table, the refused ones
+ * included, to the backend's `_testing_credential_read` with the keeper's daemon
+ * token.
  *
- * The lines travel as JSON strings, each character one byte, so a row with a
- * non-ASCII byte reaches the action as it would reach a handler.
+ * It fails on a backend that doesn't mount the action. `describe_spine_cross_suites`
+ * skips it for one that doesn't declare it.
  */
 export const describe_credential_conformance_cross_tests = (
 	options: CredentialConformanceCrossTestOptions

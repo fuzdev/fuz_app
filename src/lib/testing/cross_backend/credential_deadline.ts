@@ -1,17 +1,15 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process **credential deadline** suite — a long-lived connection
+ * Cross-process **credential deadline** suite: a long-lived connection
  * closes when the credential it was opened with expires.
  *
- * A WebSocket or an audit stream is authorized once, at open, and closed on
- * revocation by identity — but expiry writes nothing a revocation listener
- * could hear. So each spine carries the credential's deadline onto the
- * connection (`ResolvedAuth.credential_deadline`: the earlier of a session's
- * cookie and row expiry, an API token's row expiry) and closes it there: a
+ * The credential of a WebSocket or an audit stream is checked as it opens and not
+ * again, and a revocation closes the connection by identity. Expiry writes nothing
+ * a revocation listener could hear, so each spine carries the credential's deadline
+ * on the connection (`ResolvedAuth.credential_deadline`) and closes it there: a
  * socket with `WS_CLOSE_SESSION_REVOKED` and
- * `WS_CLOSE_CREDENTIAL_EXPIRED_REASON`, a stream by ending it as a revoked one
- * ends.
+ * `WS_CLOSE_CREDENTIAL_EXPIRED_REASON`, a stream by ending it.
  *
  * Each case pulls a fresh account's credential expiries in to
  * `EXPIRY_SECONDS` from now with the daemon-token
@@ -25,18 +23,10 @@ import '../assert_dev_env.ts';
  * 4. The seam only shortens: a second call asking for a later expiry moves
  *    nothing, and the socket still closes at the first deadline.
  *
- * The fourth reachable combination, API token × audit stream, is not here:
- * the stock audit stream admits sessions only on both spines. Each spine
- * covers it below the wire — the Rust stream route on a widened credential
- * gate, the TS deadline wait shared by both transports.
+ * API token × audit stream is not here: the stock audit stream admits sessions
+ * only on both spines.
  *
- * The cases run concurrently, each on its own account under one reset for the
- * suite: the seam shortens only the account it names, so each case waits out
- * its own deadline and the suite takes about one. Every case keeps the full
- * `EXPIRY_SECONDS` margin — the "open short of the deadline" check needs it.
- *
- * Gated on `capabilities.ws` (cases 1, 2, 4) and `capabilities.sse` (case 3);
- * cross-process only — the seam is mounted on the spine test binaries.
+ * Cross-process only.
  *
  * @module
  */
@@ -62,13 +52,16 @@ import type { SetupTest, TestFixture } from './setup.ts';
 import { SPINE_RPC_PATH, SPINE_SSE_PATH } from './spine_surface_constants.ts';
 import { open_session_ws, to_session_cookie, type WsEndpointTarget } from './ws_endpoint.ts';
 
-/** The shortened lifetime each case gives its credentials, in seconds. */
+/**
+ * The shortened lifetime each case gives its credentials, in seconds. Long enough
+ * for the connection to open and answer before the deadline, which each case checks.
+ */
 const EXPIRY_SECONDS = 2;
 
 /**
- * How long past the deadline a close may take before the case fails — wide
- * for a loaded machine, and bounded so a missing close fails rather than
- * hangs.
+ * How long past `EXPIRY_SECONDS` a case waits for the close, counted from once the
+ * connection is open and has answered. Wide for a loaded machine, and bounded so a
+ * missing close fails rather than hangs.
  */
 const CLOSE_GRACE_MS = 4000;
 
@@ -78,30 +71,34 @@ const CLOSE_GRACE_MS = 4000;
  */
 const EARLIEST_CLOSE_MS = EXPIRY_SECONDS * 1000 - 300;
 
-/** Configuration for `describe_credential_deadline_cross_tests`. */
 export interface CredentialDeadlineCrossTestOptions extends WsEndpointTarget {
 	/** Fixture producer (`default_cross_process_setup(handle)`), called once for the suite. */
 	readonly setup_test: SetupTest;
 	/** Backend capability flags — the WebSocket cases gate on `ws`, the stream case on `sse`. */
 	readonly capabilities: BackendCapabilities;
-	/** The audit-log stream path. Default `/api/admin/audit/stream`. */
+	/**
+	 * The audit-log stream path.
+	 *
+	 * @default '/api/admin/audit/stream'
+	 */
 	readonly sse_path?: string;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path, serving `_testing_shorten_credential_expiry`.
+	 *
+	 * @default '/api/rpc'
+	 */
 	readonly rpc_path?: string;
 	/**
 	 * Roles each account this suite opens a socket for is created with, for a
 	 * backend whose WS upgrade requires a role (an admin-gated `/api/ws`
-	 * refuses a roleless account's upgrade). Each must be admin-grantable — the
-	 * fixture offers it. Default none.
+	 * refuses a roleless account's upgrade). Each must be admin-grantable, since
+	 * the fixture offers it.
+	 *
+	 * @default []
 	 */
 	readonly ws_account_roles?: ReadonlyArray<string>;
 }
 
-/**
- * Register the credential-deadline suite: a WebSocket on a session or an API
- * token closes with 4001 "Credential expired" at its credential's expiry, an
- * audit stream on a session ends there, and the expiry seam never extends.
- */
 export const describe_credential_deadline_cross_tests = (
 	options: CredentialDeadlineCrossTestOptions
 ): void => {

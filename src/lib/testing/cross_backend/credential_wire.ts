@@ -9,8 +9,6 @@ import '../assert_dev_env.ts';
  * cookie and the API token to two seeded `extra_accounts`, the daemon token to
  * the keeper — so the account `account_verify` answers as names the
  * credential that authenticated, and a 401 names none.
- * `credential_conformance_wire.ts` and `request_header_conformance_wire.ts`
- * read their rows' outcomes this way.
  *
  * @module
  */
@@ -90,7 +88,11 @@ export const create_credential_wire_seed = (
 	]
 });
 
-/** What an `account_verify` answer says of the credential behind it. */
+/**
+ * The credential behind an `account_verify` answer. `unexpected` says, for a failure
+ * message, what came instead of one of the three: a status other than 200 or 401, a
+ * result that is no account, or an account behind none of them.
+ */
 export type AuthenticatedCredential = BuiltinCredentialType | { readonly unexpected: string };
 
 /** A credential reading for a failure message. */
@@ -212,8 +214,11 @@ export const send_raw_row = async (
 
 /**
  * `POST` `account_verify` to `rpc_path` carrying `header_lines` (and
- * `Connection: close`), read until the server closes, so a second response
- * on the connection is there to count.
+ * `Connection: close`), read until the server closes or the read times out, so a
+ * second response on the connection is there to count.
+ *
+ * @returns every byte `received`, and the first `response`, `null` when
+ *   `raw_http_parse_response` finds none, as after a refused connection
  */
 export const send_raw_verify = async (
 	request: CredentialWireRequest & { readonly rpc_path: string }
@@ -235,7 +240,7 @@ export const send_raw_verify = async (
 /**
  * The credential an RPC `account_verify` response names; `null` for a 401.
  *
- * @param suite - the calling suite, named in a throw
+ * @param suite - the calling suite, named in `credential_of_verify_envelope`'s throw
  */
 export const credential_of_verify_response = (
 	response: RawHttpResponse,
@@ -279,7 +284,7 @@ export const send_raw_upgrade = (
  * Ask an accepted socket who it is: send `account_verify` and read the
  * credential its answer names.
  *
- * @param suite - the calling suite, named in a throw
+ * @param suite - the calling suite, named in `credential_of_verify_envelope`'s throw
  * @returns the credential, or why none could be read
  */
 export const verify_socket_credential = async (

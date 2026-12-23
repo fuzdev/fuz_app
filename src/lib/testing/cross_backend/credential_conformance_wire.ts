@@ -2,37 +2,32 @@ import '../assert_dev_env.ts';
 
 /**
  * The credential conformance table over raw sockets: each row's header lines
- * sent to the live backend as they are written, and the real outcome asserted
- * — which credential authenticated the request, and whether the response
+ * sent to the live backend as they are written, and the real outcome asserted:
+ * which credential authenticated the request, and whether the response
  * clears the session cookie.
  *
- * Where `credential_conformance.ts` asks a backend how it *reads* the lines
- * (through its credential-read backdoor), this sends them: the runtime's HTTP
- * parser, its joining of repeated lines, and the whole middleware chain sit
- * between the bytes and the answer. It is what proves a repeated
- * `Authorization` line authenticates nothing on a WebSocket upgrade, that a
- * non-ASCII byte in a sibling cookie hides nothing, and that the clear is on
- * the wire with the exact string. It needs no backdoor of its own, so it runs
- * on a backend that doesn't mount that backdoor.
+ * Where `testing/cross_backend/credential_conformance.ts` asks a backend how it
+ * *reads* the lines (through its credential-read backdoor), this sends them: the
+ * runtime's HTTP parser, its joining of repeated lines, and the whole middleware
+ * chain sit between the bytes and the answer. It runs on a backend that doesn't
+ * mount that backdoor.
  *
- * **Which credential authenticated** is read from `account_verify`, which
- * answers the calling account: the session cookie, the API token and the
- * daemon token each belong to a different account (two seeded
- * `extra_accounts`, and the keeper behind the daemon token), so the account
- * in the answer names the credential, and a 401 names none.
+ * How the account in an `account_verify` answer names the credential is
+ * `testing/cross_backend/credential_wire.ts`'s.
  *
- * Every row is sent twice:
+ * Every row is sent as an RPC `POST`: the answering account, the session
+ * `Set-Cookie` lines (exactly the clearing string, or none), and exactly one
+ * response on the connection.
  *
- * - as an RPC `POST` — status, the answering account, the session
- *   `Set-Cookie` lines (exactly the clearing string, or none), and exactly one
- *   response on the connection;
- * - as a WebSocket upgrade (`capabilities.ws`) — `101` when a credential
- *   authenticates and `401` otherwise, the clear on a refusal and never on an
- *   accepted upgrade; and on the accepted socket an `account_verify` frame
- *   (`capabilities.ws_account_actions`), whose answering account names the
- *   credential the upgrade was admitted on.
+ * With `capabilities.ws`, every row is also sent as a WebSocket upgrade:
  *
- * A request carries no `Origin`, which the bearer and daemon-token legs would
+ * - `101` when a credential authenticates and `401` otherwise
+ * - on a `401`, the clear or none, as the row says; on a `101`, never the clear
+ * - with `capabilities.ws_account_actions`, an `account_verify` frame on the
+ *   accepted socket, whose answering account names the credential the upgrade
+ *   was admitted on
+ *
+ * No request carries an `Origin`, which the bearer and daemon-token legs would
  * read as a browser context.
  *
  * Beside the table, imperative cases for what a row can't say: the clear's
@@ -45,21 +40,11 @@ import '../assert_dev_env.ts';
  * **What it needs of a backend**, beyond the spine's auth stack:
  *
  * - `account_verify` on the RPC endpoint (`rpc_path`), admitting a session, an
- *   API token and the daemon token — the standard account actions. A backend
+ *   API token and the daemon token: the standard account actions. A backend
  *   answering `method_not_found` fails the suite naming it.
  * - The `POST` login route at `login_path`.
- * - A `setup_test` seeding the two `extra_accounts` `credential_wire.ts` names
- *   (`create_credential_wire_seed`), the session
- *   one with `CREDENTIAL_SESSION_ACCOUNT_PASSWORD` (the login case signs in as
- *   it — the suite creates no account of its own, so it needs neither signup
- *   nor invites), and no `extra_actors`: the upgrade leg sends no `acting`
- *   selector, which a multi-actor keeper's upgrade requires.
  * - With `capabilities.ws`: the upgrade at `ws_path` admitting each of the
- *   three credentials with no `Origin`. Where the upgrade is role-gated, the
- *   two accounts and the keeper hold its roles (seeded — `extra_accounts`'
- *   `roles` and `extra_keeper_roles`).
- * - With `capabilities.ws_account_actions`: `account_verify` on that socket.
- *   Without it the upgrade leg pins status and clear alone.
+ *   three credentials with no `Origin`.
  *
  * Raw-socket by necessity, so **cross-process only**.
  *
@@ -105,15 +90,12 @@ import {
 	SPINE_WS_PATH
 } from './spine_surface_constants.ts';
 
-/** Options for `describe_credential_conformance_wire_cross_tests`. */
 export interface CredentialConformanceWireCrossTestOptions {
 	/**
-	 * Per-test fixture producer (cross-process), seeding the
-	 * `CREDENTIAL_SESSION_ACCOUNT_USERNAME` (with
-	 * `CREDENTIAL_SESSION_ACCOUNT_PASSWORD`) and
-	 * `CREDENTIAL_BEARER_ACCOUNT_USERNAME` `extra_accounts`, and no
-	 * `extra_actors`. Where the backend's WebSocket upgrade is role-gated, both
-	 * accounts and the keeper (`extra_keeper_roles`) hold its roles.
+	 * Per-test fixture producer (cross-process), seeding what
+	 * `create_credential_wire_seed` describes, given the roles the backend's
+	 * WebSocket upgrade requires. It seeds no `extra_actors`: the upgrade leg sends
+	 * no `acting` selector, which a multi-actor account's upgrade requires.
 	 */
 	readonly setup_test: SetupTest;
 	/**
@@ -133,19 +115,30 @@ export interface CredentialConformanceWireCrossTestOptions {
 	readonly cookie_keys: string;
 	/** A valid daemon token (keeper) — `handle.daemon_token`. */
 	readonly daemon_token: string;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path.
+	 *
+	 * @default '/api/rpc'
+	 */
 	readonly rpc_path?: string;
-	/** WebSocket endpoint path. Default `SPINE_WS_PATH`. */
+	/**
+	 * WebSocket endpoint path.
+	 *
+	 * @default '/api/ws'
+	 */
 	readonly ws_path?: string;
-	/** REST login route path. Default `SPINE_ACCOUNT_LOGIN_PATH`. */
+	/**
+	 * REST login route path.
+	 *
+	 * @default '/api/account/login'
+	 */
 	readonly login_path?: string;
 }
 
 /**
  * The attributes both spines write on every session `Set-Cookie`, in their
- * order. An independent copy of each spine's `SESSION_COOKIE_ATTRIBUTES`, so a
- * change to either producer's string fails here — the TS spine's too, which
- * this module could otherwise only compare with itself.
+ * order. A copy of each spine's `SESSION_COOKIE_ATTRIBUTES` and not an import, so
+ * a change to either fails here.
  */
 const WIRE_SESSION_COOKIE_ATTRIBUTES = 'Path=/; HttpOnly; Secure; SameSite=Strict';
 
@@ -172,7 +165,7 @@ export const describe_credential_conformance_wire_cross_tests = (
 	// by the TS spine's formatter
 	const clear_cookie = `${cookie_name}=; ${WIRE_SESSION_COOKIE_ATTRIBUTES}; Max-Age=0`;
 
-	/** The table's wire rows, filled with this fixture's live credentials. */
+	/** Every read row of the table, filled with this fixture's live credentials. */
 	const wire_checks = async (
 		accounts: CredentialWireAccounts
 	): Promise<Array<CredentialConformanceCheck>> => {

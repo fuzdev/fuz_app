@@ -1,37 +1,23 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend **credential-header robustness** probe — the auth sibling of
- * `body_size_smuggling.ts`.
+ * Cross-backend **credential-header robustness** probe, the auth sibling of
+ * `testing/cross_backend/body_size_smuggling.ts`.
  *
- * What a *control-char-injected* or *oversized* credential header does is
- * framework territory — each spine's HTTP parser decides before the spine
- * reads a byte — so this raw-socket suite asserts the **security invariants
- * that must hold however the parser resolves it**, without blessing one
- * resolution:
+ * What a control-character or oversized credential header does is up to each
+ * spine's HTTP parser, which may refuse the request or pass on a value the spine
+ * then reads as no token. So this suite asserts only what must hold either way:
  *
- * - **a control-char-injected credential header can't smuggle or authenticate**
- *   — embedded `CRLF` / bare `CR` in the value never frames a second request
- *   (no smuggle) and never authenticates (the truncated / rejected value is no
- *   token).
- * - **no response desync** — each crafted request yields at most one HTTP
- *   response.
- * - **an oversized credential header can't wedge the server** — after a request
- *   with a 64 KiB `X-Daemon-Token` (well past both frameworks' header caps), a
- *   subsequent normal request on a fresh connection still gets a response. The
- *   oversized request's own outcome (4xx / 431 / connection close) is
- *   don't-care; surviving it is the property.
+ * - a CRLF or a bare CR inside an `X-Daemon-Token` value frames no second
+ *   request (at most one response comes back) and never authenticates
+ * - after a request with a 64 KiB `X-Daemon-Token`, whatever became of it, a
+ *   normal request on a fresh connection still gets a response
  *
- * A *duplicated* credential header is not here: both spines discard one, and
- * the exact outcome — which credential authenticates, one response — is pinned
- * row by row in `credential_conformance_wire.ts`.
+ * Credential headers sent *twice* are rows of
+ * `testing/cross_backend/credential_conformance_wire.ts`.
  *
- * Raw-socket by necessity (`fetch` can't emit malformed headers),
- * so — like `body_size_smuggling.ts` — this is **cross-process only** and
- * fixture-free: it needs only the base URL and the RPC path — every
- * credential it sends is garbage. Cited property: `docs/security.md`
- * §"Credential Type Hierarchy" (a leaked / conflicting credential header can't
- * escalate the credential ceiling) + §"API Token Security" (bearer handling).
+ * Raw-socket by necessity (`fetch` can't emit malformed headers), so
+ * **cross-process only**, and fixture-free: every credential it sends is garbage.
  *
  * @module
  */
@@ -50,18 +36,22 @@ import {
 import { CREDENTIAL_WIRE_VERIFY_BODY } from './credential_wire.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** Options for the credential-header robustness probe — needs only the raw URL. */
 export interface CredentialHeaderRobustnessCrossTestOptions {
 	/** Base URL the spawned backend is reachable at (e.g. `http://localhost:1178`). */
 	readonly base_url: string;
-	/** RPC endpoint path to target. Default `/api/rpc`. */
+	/**
+	 * RPC endpoint path to target. It must serve `account_verify`, or the check that
+	 * a garbage token never authenticates can't fail.
+	 *
+	 * @default '/api/rpc'
+	 */
 	readonly rpc_path?: string;
 }
 
-/** A value that is never a real credential — used for the conflicting / garbage copies. */
+/** Fails the daemon token's shape check, so it is never a real credential. */
 const GARBAGE_TOKEN = 'not-a-real-credential-value';
 
-/** Write `request_bytes` to a fresh raw socket and read until the server closes. */
+/** Write `request_bytes` to a fresh raw socket and read until the server closes or the read times out. */
 const send_raw = async (base_url: string, request_bytes: string): Promise<string> =>
 	(await raw_http_exchange(base_url, request_bytes, { read_timeout_ms: RAW_HTTP_READ_TIMEOUT_MS }))
 		.received;
@@ -96,15 +86,10 @@ export const describe_credential_header_robustness_cross_tests = (
 
 	describe('credential-header robustness', () => {
 		test('control-char-injected credential header (CR/LF) cannot smuggle or authenticate', async () => {
-			// Embedded CRLF and a bare CR (header-splitting attempts) in a garbage
-			// `X-Daemon-Token` value. A strict HTTP parser rejects the request
-			// (400 / connection close); a lenient one truncates the value to a
-			// non-token or treats the injected line as an extra (harmless) header.
-			// Either way the framework-agnostic invariants hold: the injected bytes
-			// never frame a SECOND request (no smuggle), and the garbage credential
-			// never authenticates (no 2xx, which `account_verify` answers a valid
-			// daemon token). `<= 1` (not `=== 1`) because a strict parser may close
-			// without a readable response — that's also "no smuggle".
+			// The CRLF makes two well-formed header lines, the garbage token and
+			// `X-Injected`. The bare CR is malformed: a parser may refuse it, close with
+			// no response (which passes too), or cut the value short. Neither may answer
+			// 2xx, which `account_verify` gives any authenticated caller.
 			const malformed: ReadonlyArray<{ readonly label: string; readonly value: string }> = [
 				{ label: 'CRLF header-split', value: `${GARBAGE_TOKEN}\r\nX-Injected: 1` },
 				{ label: 'bare CR', value: `${GARBAGE_TOKEN}\rX-Injected: 1` }
@@ -131,8 +116,8 @@ export const describe_credential_header_robustness_cross_tests = (
 		});
 
 		test('oversized credential header does not crash or wedge the server', async () => {
-			// 64 KiB — well past both frameworks' header-size caps, so the request is
-			// rejected (4xx / 431 / connection close). Its own outcome is don't-care.
+			// 64 KiB is over Node's cap on a head and under hyper's default, so the
+			// answer differs by backend and isn't asserted
 			const oversized = 'a'.repeat(64 * 1024);
 			const req = rpc_post(
 				host,
@@ -142,8 +127,7 @@ export const describe_credential_header_robustness_cross_tests = (
 			);
 			await send_raw(base_url, req);
 
-			// The property: the server survives it. A normal request on a fresh
-			// connection must still get a response (no crash, no wedged accept loop).
+			// no crash, and no wedged accept loop
 			const probe = `GET ${rpc_path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`;
 			await raw_http_send(base_url, probe);
 		});

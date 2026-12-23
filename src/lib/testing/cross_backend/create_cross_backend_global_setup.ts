@@ -4,15 +4,17 @@ import '../assert_dev_env.ts';
  * Generic vitest `globalSetup` factory for cross-backend integration suites.
  *
  * Pairs with `make_cross_backend_project`: each cross-backend vitest project
- * sets its own `test.name`, and this factory derives the backend name from
- * that project name (vitest 4 passes the `TestProject` to globalSetup),
- * builds the backend's binary and provisions its database when
- * `cargo_binaries` names it (`open_test_database`: a `pglet_server` of its own,
- * or a PostgreSQL database of its own under `FUZ_TEST_POSTGRES_URL`), builds
- * the matching `BackendConfig` over its URL, spawns + bootstraps it via
- * `bootstrap_backend`,
- * and `provide`s a serializable handle that `*.cross.test.ts` files read
- * with `inject_backend_handle` (`provided_context.ts`).
+ * sets its own `test.name`, and the setup derives the backend's name from it. For
+ * that backend it then:
+ *
+ * 1. builds the binary and opens a database, when `cargo_binaries` names it
+ * 2. builds its `BackendConfig` over the database's URL
+ * 3. spawns and bootstraps it (`bootstrap_backend`)
+ * 4. provides a serializable handle, which `*.cross.test.ts` files read with
+ *    `inject_backend_handle` (`testing/cross_backend/provided_context.ts`)
+ *
+ * The teardown it returns to vitest tears down the backend, then closes the
+ * database.
  *
  * A consumer's `global_setup.ts` collapses to:
  *
@@ -27,12 +29,6 @@ import '../assert_dev_env.ts';
  *   cargo_binaries: {rust: MY_CARGO_BINARY},
  * });
  * ```
- *
- * vitest 4's `provide` hard-rejects non-serializable values, so the live
- * `child` / `teardown` / `keeper_transport` are stripped via
- * `serialize_bootstrapped_handle`; the teardown closure stays in the
- * globalSetup process and is returned for vitest to fire after the suite —
- * the backend's teardown, then its database's `close()`.
  *
  * @module
  */
@@ -62,11 +58,10 @@ const DEFAULT_PROJECT_NAME_PREFIX = /^cross_backend_(?:ts_)?/;
 
 export interface CrossBackendGlobalSetupOptions {
 	/**
-	 * Map of derived backend name → `BackendConfig` factory. The derived
-	 * name (see `derive_name`) selects the factory; unknown names throw with
-	 * the full supported list so a misnamed project surfaces clearly. The
-	 * factory gets the URL of the database provisioned for a backend
-	 * `cargo_binaries` names, or `'memory://'` (in-process pglet, the TS
+	 * Map of derived backend name → `BackendConfig` factory. A project whose
+	 * derived name (see `derive_name`) has no factory fails the setup, naming the
+	 * ones that do. The factory gets the URL of the database provisioned for a
+	 * backend `cargo_binaries` names, or `'memory://'` (in-process pglet, the TS
 	 * family's default) for any other.
 	 */
 	readonly configs: Readonly<Record<string, (database_url: string) => BackendConfig>>;
@@ -77,13 +72,13 @@ export interface CrossBackendGlobalSetupOptions {
 	readonly derive_name?: (project_name: string) => string;
 	/**
 	 * The backends built by Cargo, by backend name. The selected one is built
-	 * before its config and its spawn (`prepare_cargo_binary`), so the build's
-	 * output is shown and it runs outside the startup window, and gets a
-	 * database of its own (`open_test_database`, named for the backend), empty
-	 * at its spawn and gone after its teardown: a `pglet_server` built in the
-	 * binary's workspace and profile (`prepare_pglet_server_binary`), or a
-	 * PostgreSQL database under `FUZ_TEST_POSTGRES_URL`. A key naming no config
-	 * throws.
+	 * (`prepare_cargo_binary`) before its config and its spawn, so the build's
+	 * output is shown and it runs outside the startup window.
+	 *
+	 * It also gets an empty database of its own (`open_test_database`, named for
+	 * the backend), closed after its teardown or a failed bootstrap: a PostgreSQL
+	 * one when `FUZ_TEST_POSTGRES_URL` is set, else a `pglet_server` for the
+	 * binary's workspace and profile (`prepare_pglet_server_binary`).
 	 */
 	readonly cargo_binaries?: Readonly<Record<string, CargoBinaryOptions>>;
 }
@@ -110,14 +105,14 @@ const default_cross_backend_global_setup_deps: CrossBackendGlobalSetupDeps = {
 };
 
 /**
- * Build a vitest `globalSetup` default export. Returns the
- * `(project) => teardown` function vitest 4 expects, its failures readable
+ * Build a vitest `globalSetup` default export: a function taking the
+ * `TestProject` and resolving to the teardown. Its failures are readable
  * (`with_legible_setup_failure`).
  *
- * @param options - the configs, the project-name reduction, and the Cargo-built backends
- * @param deps - the database opener, the spawn, the Cargo build and the PostgreSQL server, the shipped ones by default
- * @throws Error when a `cargo_binaries` key names no config, and from the
- *   setup when a backend's config ignores the database provisioned for it
+ * @param deps - for testing the setup itself
+ * @throws Error when a `cargo_binaries` key names no config. The setup itself
+ *   rejects when the project's derived name has no config, when a config ignores
+ *   the database provisioned for it, and when a build, database or bootstrap fails.
  */
 export const create_cross_backend_global_setup = (
 	{

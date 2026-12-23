@@ -1,40 +1,16 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for **session cookie attributes** over real HTTP.
+ * Cross-backend parity suite for the session cookie's `Set-Cookie` attributes:
  *
- * The session cookie's `Set-Cookie` attributes are the load-bearing browser
- * security boundary: `HttpOnly` keeps the token out of JS (XSS can't read it),
- * `Secure` keeps it off plaintext HTTP, `SameSite=Strict` is the primary CSRF
- * defense (the Origin allowlist is only defense-in-depth), and `Path=/` scopes
- * it to the whole app. A regression dropping any one of these is a real
- * downgrade — and it's wire-observable, so both spines must emit the same
- * hardened set. The cross-backend conformance table deliberately keeps
- * `Set-Cookie` *out* of its byte-identity comparison (the signed value
- * legitimately differs per request and per impl), so the attribute contract
- * had no cross-backend pin: the TS spine's attributes were covered by
- * `session_cookie.ts`'s own tests, but the Rust spine's `sign_session_cookie`
- * / `format_session_clear_cookie` strings were asserted nowhere. This suite closes
- * that gap on both impls by parsing the raw `Set-Cookie` and asserting the
- * attributes directly. Three properties:
+ * - a login sets `HttpOnly; Secure; SameSite=Strict; Path=/` and a positive
+ *   integer `Max-Age`
+ * - a login refused for a wrong password sets no session cookie
+ * - a logout clears the cookie with `Max-Age=0` and the same flags
  *
- * - **successful login sets a hardened cookie** — `HttpOnly; Secure;
- *   SameSite=Strict; Path=/` plus a positive integer `Max-Age` (the session
- *   lifetime). The signed value is opaque here; only the attributes are pinned.
- * - **a failed login sets no session cookie** — a denial mints no credential,
- *   so there is no `Set-Cookie` for the session name at all. A spine that
- *   leaked a (signed-but-unauthenticated) cookie on the 401 would fail here.
- * - **logout clears the cookie with `Max-Age=0` and the same hardened flags** —
- *   the clear must not silently drop `Secure` / `HttpOnly` / `SameSite=Strict`
- *   (a cleared-but-unhardened `Set-Cookie` is a downgrade window).
- *
- * Both surfaces are flat REST (`POST /api/account/{login,logout}`) on every
- * spine, so this is an imperative suite (not a `conformance_table` row) — the
- * sibling of `origin.ts` / `login_security.ts`. Cross-process only: reading the
- * raw `Set-Cookie` attributes needs the wire response (the in-process
- * `parse_session_from_cookies` / `session_cookie.rs` unit tests cover each impl's cookie
- * codec directly). Cited property: `docs/security.md` §"Session Security"
- * (the "Cookie attributes" bullet — `HttpOnly; Secure; SameSite=Strict; Path=/`).
+ * Cross-process only: the logout case needs the cookie jar of a cross-process
+ * `fresh_transport`, which the in-process one doesn't have. The property is
+ * `docs/security.md` §Session Security, "Cookie attributes".
  *
  * @module
  */
@@ -51,28 +27,32 @@ import {
 import type { SetupTest } from './setup.ts';
 import { SPINE_ACCOUNT_LOGIN_PATH, SPINE_ACCOUNT_LOGOUT_PATH } from './spine_surface_constants.ts';
 
-/** Options for the session-cookie-attribute parity suite. */
 export interface CookieAttributesCrossTestOptions {
-	/** Per-test fixture producer (cross-process only — see the module doc). */
+	/** Per-test fixture producer, cross-process only. */
 	readonly setup_test: SetupTest;
 	/**
 	 * The spine's session cookie name (`handle.config.cookie_name`, e.g.
-	 * `__Host-fuz_session`). The `Set-Cookie` under test is matched by this name so a
-	 * future cookie-name change surfaces here as "no session cookie set" rather
-	 * than a silent miss.
+	 * `__Host-fuz_session`). A wrong one fails the login and logout cases as no
+	 * session cookie set, and the failed-login case passes.
 	 */
 	readonly cookie_name: string;
-	/** REST login route path. Default `/api/account/login`. */
+	/**
+	 * REST login route path.
+	 *
+	 * @default '/api/account/login'
+	 */
 	readonly login_path?: string;
-	/** REST logout route path. Default `/api/account/logout`. */
+	/**
+	 * REST logout route path.
+	 *
+	 * @default '/api/account/logout'
+	 */
 	readonly logout_path?: string;
 }
 
 /**
- * Find the `Set-Cookie` for the session cookie among a response's headers.
- * `getSetCookie()` returns each `Set-Cookie` as its own string (the only way
- * to read attributes — `Headers.get()` collapses multiple cookies to one
- * comma-joined string). Returns `undefined` when no session cookie was set.
+ * The first `Set-Cookie` line that names the session cookie, or `undefined` when
+ * none does. Reads `getSetCookie`, since `Headers.get` joins the lines into one.
  */
 const find_session_cookie = (res: Response, cookie_name: string): SetCookieLine | undefined => {
 	for (const line of res.headers.getSetCookie()) {
@@ -82,7 +62,6 @@ const find_session_cookie = (res: Response, cookie_name: string): SetCookieLine 
 	return undefined;
 };
 
-/** Assert the hardened attribute set shared by the set + cleared cookies. */
 const assert_hardened_flags = (cookie: SetCookieLine, label: string): void => {
 	assert.ok(
 		set_cookie_attribute(cookie, 'httponly') !== undefined,

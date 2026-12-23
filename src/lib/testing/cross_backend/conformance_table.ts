@@ -3,50 +3,23 @@ import '../assert_dev_env.ts';
 /**
  * Table runner for the declarative cross-backend conformance suite.
  *
- * `describe_conformance_table_tests` takes a list of `ConformanceCase`
- * rows plus the standard `{setup_test, surface_source, capabilities}`
- * fixture protocol every Tier 1 suite uses — so **one runner drives both
- * transports**: in-process via `default_in_process_setup` (fast, every
- * `gro test`) and cross-process via `default_cross_process_setup` (the
- * conformance gate, exercising each impl's real auth resolution over real
- * HTTP). Same case definition, transport-parameterized.
+ * `describe_conformance_table_tests` runs one list of `ConformanceCase` rows
+ * over either fixture: in-process (`default_in_process_setup`) or against a
+ * spawned backend over real HTTP (`default_cross_process_setup`).
  *
- * Each row references a `method`; the runner resolves its `input` /
- * `output` schema from the live spec registry (RPC) or `RouteSpec` (the 6
- * REST auth routes) — the row never carries a schema. The principal the
- * row runs `as` resolves to a `TestFixture` accessor via
- * `resolve_conformance_principal` — no inline credential minting.
+ * A row names a `method`, never a schema. The runner checks a success against
+ * the `output` of the method's action spec, or of its `RouteSpec` for a REST
+ * auth route (`rest_auth_route_suffixes`). A request is sent as the row has
+ * it, unchecked against `input`.
  *
- * Every response also passes an always-on **no-fingerprint** invariant
- * (`assert_no_fingerprint_headers` over `FINGERPRINT_HEADERS` — `Server` /
- * `X-Powered-By` / `WWW-Authenticate` must stay absent on both spines), and
- * a row may pin further header expectations via `expect.headers`. Headers are
- * deliberately kept out of the equivalence-group `{status, body}` comparison.
+ * Every HTTP response is also held to:
  *
- * On HTTP every response is also held to what it does to the session cookie:
- * the row's `expect.set_cookie` — omitted meaning none — is matched against
- * `classify_session_cookie_effect` of its `Set-Cookie` lines, which reads the
- * clear and the mint through the spine's own formatters, with a floor behind
- * it that no response outside 2xx mints one (`assert_session_cookie`). An RPC
- * error row is held to its JSON-RPC `error.code` too, not just the status it
- * answers. Rows that can't honestly run are refused at collection
- * (`check_conformance_cases`).
+ * - no `FINGERPRINT_HEADERS`
+ * - the session cookie effect, `expect.set_cookie` or else none
+ *   (`assert_session_cookie`)
  *
- * Given `ws`, the runner sends each case as a frame on a WebSocket instead:
- * the principal opens an admitted socket and the frame meets the per-message
- * gates. The frame carries the same JSON-RPC envelope the HTTP body does, so
- * the same rows hold, read through the status the HTTP binding maps the
- * frame's error code to; the cases a socket can't carry are left out
- * (`is_ws_conformance_case`).
- *
- * A case binding `request.acting` gets `params.acting` filled with a real
- * actor id at run time (`ConformanceActingBinding`), so rows can act as a
- * named actor of a multi-actor keeper without knowing its id.
- *
- * A case's RPC method resolves from the declared `rpc_endpoints` first, then
- * from `live_rpc_endpoints` when given — the methods a backend live-mounts
- * off the declared surface (cell verbs, opt-in resolvers, `_testing_*`
- * backdoors), so rows can reach them too.
+ * Given `ws`, the rows a socket can carry run as WebSocket frames instead
+ * (`ConformanceTableOptions.ws`).
  *
  * @module
  */
@@ -99,7 +72,6 @@ import {
 	type ResolvedConformancePrincipal
 } from './conformance_principal.ts';
 
-/** Options for `describe_conformance_table_tests`. */
 export interface ConformanceTableOptions {
 	/** The conformance cases to run, in order. */
 	readonly cases: ReadonlyArray<ConformanceCase>;
@@ -107,9 +79,9 @@ export interface ConformanceTableOptions {
 	readonly setup_test: SetupTest;
 	/** Surface spec — supplies the `RouteSpec`s for the REST branch. */
 	readonly surface_source: AppSurfaceSpec;
-	/** Declared backend capabilities (reserved for capability-gated rows). */
+	/** Never read. The table gates no row on a capability. */
 	readonly capabilities: BackendCapabilities;
-	/** RPC endpoints — resolved to find each method's action spec. */
+	/** The declared RPC endpoints, where a method is looked up first. */
 	readonly rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * The RPC endpoints the backend live-mounts, for methods kept off the
@@ -119,22 +91,28 @@ export interface ConformanceTableOptions {
 	 * live mount is fine. Omitted, only declared methods resolve.
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
-	/** The session cookie's name — needed to resolve the `rpc_endpoints` factory form. */
+	/**
+	 * The session cookie's name, which a response's `Set-Cookie` lines are matched
+	 * by. The factory form of `rpc_endpoints` is resolved with it too.
+	 */
 	readonly session_cookie_name: string;
 	/** Maps the `role_holder` / `wrong_role` principals to seeded usernames. */
 	readonly principals?: ConformancePrincipalConfig;
 	/**
 	 * Run the cases over a WebSocket at this endpoint instead of HTTP: each RPC
 	 * case's principal opens an admitted socket and sends its request as a
-	 * frame. Only the cases `is_ws_conformance_case` admits run; the rest are
-	 * left out, and so is an equivalence group left with fewer than two members.
+	 * frame. Only the cases `is_ws_conformance_case` admits run, and an
+	 * equivalence group left with fewer than two of them isn't compared.
 	 */
 	readonly ws?: WsEndpointTarget;
-	/** `describe` block label. Defaults to `'conformance table'`. */
+	/**
+	 * The `describe` block's label.
+	 *
+	 * @default 'conformance table'
+	 */
 	readonly suite_name?: string;
 }
 
-/** What `resolve_conformance_rpc_endpoints` reads. */
 export interface ConformanceRpcEndpointsOptions {
 	/** The declared RPC endpoints. */
 	readonly rpc_endpoints: RpcEndpointsSuiteOption;
@@ -145,13 +123,10 @@ export interface ConformanceRpcEndpointsOptions {
 }
 
 /**
- * Resolve the endpoints a conformance case's RPC method is looked up in: the
- * declared `rpc_endpoints`, then `live_rpc_endpoints`. `find_rpc_action`
- * takes the first match, so a declared method resolves from the declared
- * surface even when the live mount repeats it.
- *
- * @param options - the declared and live endpoints, and the session cookie name
- * @returns the endpoints in lookup order
+ * The endpoints a case's RPC method is looked up in: the declared
+ * `rpc_endpoints`, then `live_rpc_endpoints`. `find_rpc_action` takes the first
+ * match, so a declared method resolves from the declared surface even when the
+ * live mount repeats it.
  */
 export const resolve_conformance_rpc_endpoints = (
 	options: ConformanceRpcEndpointsOptions
@@ -163,12 +138,9 @@ export const resolve_conformance_rpc_endpoints = (
 ];
 
 /**
- * Principals that cannot hold a socket: each presents no usable credential
- * (`anonymous`, the browser-discarded and malformed bearers, the dead
- * credentials) or one the upgrade refuses (`scoped_token` — a narrowed token
- * is refused `surface:ws_upgrade`), so the upgrade answers before any frame.
- * The front-door table (`describe_transport_composition_cross_tests`) pins
- * those upgrade refusals.
+ * Principals that cannot hold a socket, since the upgrade refuses them before any
+ * frame. Each authenticates by no credential, but for `scoped_token`, whose
+ * narrowed token the upgrade refuses for its scope (`surface:ws_upgrade`).
  */
 const WS_UNAVAILABLE_PRINCIPALS: ReadonlySet<ConformancePrincipal> = new Set([
 	'anonymous',
@@ -190,9 +162,6 @@ const WS_UNAVAILABLE_PRINCIPALS: ReadonlySet<ConformancePrincipal> = new Set([
  * header value and no session cookie effect (a frame has no headers; an
  * absence pin, `'none'` included, holds vacuously), as a principal that can
  * hold a socket.
- *
- * @param c - the case
- * @returns whether the WS leg runs it
  */
 export const is_ws_conformance_case = (c: ConformanceCase): boolean =>
 	!c.request.method.startsWith('/') &&
@@ -219,12 +188,7 @@ const assert_fields = (actual: unknown, fields: Record<string, unknown>, label: 
 	}
 };
 
-/**
- * Whether `key` is present as an own property of `value` or any object nested
- * within it (arrays and objects walked recursively). The shape-agnostic test
- * behind `expect.absent_fields` — a secret column leaking at any depth (inside
- * a list element, a nested record) is caught, not just a top-level field.
- */
+/** Whether `key` is an own property of `value` or of anything nested in it. */
 const has_key_anywhere = (value: unknown, key: string): boolean => {
 	if (Array.isArray(value)) return value.some((v) => has_key_anywhere(v, key));
 	if (value !== null && typeof value === 'object') {
@@ -234,7 +198,6 @@ const has_key_anywhere = (value: unknown, key: string): boolean => {
 	return false;
 };
 
-/** Assert none of the sensitive field names appear anywhere in the response body. */
 const assert_absent_fields = (
 	body: unknown,
 	absent: ReadonlyArray<string>,
@@ -250,12 +213,10 @@ const assert_absent_fields = (
 };
 
 /**
- * Response headers that fingerprint the backend implementation or framework.
- * Neither spine emits these; the runner asserts they stay absent on EVERY
- * conformance response so a framework upgrade or consumer middleware that adds
- * (say) `Server:` to one spine can't silently become a backend-identifying
- * oracle. Lowercased — matched against the lowercased-key snapshot
- * `headers_to_record` produces.
+ * Response headers that fingerprint the backend or its framework, in lowercase to
+ * match the keys of `headers_to_record`. Neither spine sends one, and the runner
+ * holds every HTTP response to that, so a framework upgrade that adds `Server` to
+ * one spine fails.
  */
 export const FINGERPRINT_HEADERS: ReadonlyArray<string> = [
 	'server',
@@ -263,10 +224,7 @@ export const FINGERPRINT_HEADERS: ReadonlyArray<string> = [
 	'www-authenticate'
 ];
 
-/**
- * Assert a response carries none of the `FINGERPRINT_HEADERS`. Run on every
- * case unconditionally — the always-on no-fingerprint floor.
- */
+/** Assert a response carries none of the `FINGERPRINT_HEADERS`. */
 export const assert_no_fingerprint_headers = (
 	headers: Record<string, string>,
 	label: string
@@ -281,10 +239,10 @@ export const assert_no_fingerprint_headers = (
 };
 
 /**
- * Assert each declared header expectation: a string value must be present and
- * equal (header name matched case-insensitively), `null` must be absent. The
- * negative-space twin for headers — `expect.headers` pins a header beyond the
- * always-on no-fingerprint floor.
+ * Assert each expected header, by case-insensitive name: a string must equal the
+ * header's value, and `null` means the header is absent.
+ *
+ * @param headers - the response's headers, with lowercased keys
  */
 export const assert_expected_headers = (
 	headers: Record<string, string>,
@@ -305,10 +263,8 @@ export const assert_expected_headers = (
 };
 
 /**
- * Run a case's header invariants: the always-on no-fingerprint floor on every
- * response plus any declared `expect.headers`. Header assertions are kept off
- * the equivalence-group `{status, body}` normalized response — `Set-Cookie` /
- * `Date` legitimately vary, so headers are never compared for byte-identity.
+ * Assert the headers of a case's response: no `FINGERPRINT_HEADERS`, then any
+ * `expect.headers`. On the WS leg there are no headers, so it checks nothing.
  */
 const assert_response_headers = (headers: Record<string, string>, c: ConformanceCase): void => {
 	assert_no_fingerprint_headers(headers, c.name);
@@ -318,21 +274,15 @@ const assert_response_headers = (headers: Record<string, string>, c: Conformance
 const is_success_status = (status: number): boolean => status >= 200 && status < 300;
 
 /**
- * Assert a response's session cookie lines against the row's
- * `expect.set_cookie` (omitted, `'none'`), by the classification both the
- * runner and the differential read (`classify_session_cookie_effect`) — the
- * assertion that decides a row.
+ * Assert what a response does to the session cookie: its `Set-Cookie` lines must
+ * classify (`classify_session_cookie_effect`) as the row's `expect.set_cookie`,
+ * `'none'` when omitted.
  *
- * Ahead of it runs the floor: a response that is not 2xx mints no session
- * cookie (`find_session_cookie_mints`, which reads a mint in any shape). It is
- * a backstop, not a second guarantee: `check_conformance_cases` refuses a
- * non-2xx row expecting a mint, so on a row the table collected, a refusal
- * that mints already fails the effect assertion. The floor names the cause
- * plainly when it does, and holds for a caller asserting a row the collection
- * never saw.
+ * Ahead of that, a response that is not 2xx must mint no session cookie, in any
+ * shape (`find_session_cookie_mints`). `check_conformance_cases` refuses a
+ * non-2xx row expecting a mint, so on a collected row this only names the cause
+ * more plainly. It also holds for a row that was never collected.
  *
- * @param sent - the response, with every `Set-Cookie` line
- * @param c - the case
  * @param cookie_name - the session cookie's name
  */
 export const assert_session_cookie = (
@@ -359,17 +309,16 @@ export const assert_session_cookie = (
 };
 
 /**
- * The wire-distinguishing content a case observed — `{status, body}` where
- * `body` is the success `result` or the error envelope (`{code, message,
- * data?}` for RPC, the flat `{error, ...}` for REST). Equivalence groups
- * compare this for byte-identity, so it is exactly what a prober sees.
+ * What an equivalence group compares of a case's response: the status, and the
+ * parsed `body`, which is an RPC success's `result`, an RPC error's
+ * `{code, message, data?}`, or a REST response's whole body. The headers are left
+ * out, since `Date` and `Set-Cookie` can vary between answers.
  */
 interface NormalizedResponse {
 	readonly status: number;
 	readonly body: unknown;
 }
 
-/** What `send_conformance_case` needs besides the case. */
 export interface SendConformanceCaseOptions {
 	/** The per-test fixture the principal resolves from. */
 	readonly fixture: TestFixture;
@@ -385,8 +334,9 @@ export interface SendConformanceCaseOptions {
 	/** Send the request as a frame on a socket at this endpoint instead of over HTTP. */
 	readonly ws?: WsEndpointTarget;
 	/**
-	 * Headers added to the HTTP request beneath the principal's, which win on
-	 * a name clash. Not sent on the WS leg (a frame carries no headers).
+	 * Headers added to the HTTP request. The principal's win a name clash, except on
+	 * a REST row spelling the name in another casing, where both values are sent.
+	 * Not sent on the WS leg.
 	 */
 	readonly request_headers?: Readonly<Record<string, string>>;
 }
@@ -397,17 +347,15 @@ export type ConformanceCaseTarget =
 	| { readonly kind: 'rest'; readonly route: RouteSpec };
 
 /**
- * One case's request as sent and its response unparsed: the HTTP status, the
- * response-headers snapshot (lowercased keys), every `Set-Cookie` line in
- * order (the snapshot keeps only one), and the JSON body exactly as the server
- * sent it — the whole JSON-RPC envelope for an RPC method, `undefined` for a
- * REST body that is not JSON.
+ * One case's response, unparsed. `headers` has lowercased keys and holds one of
+ * several `Set-Cookie` lines; `set_cookies` has every one, in order. `body` is the
+ * whole JSON body, an RPC method's envelope included, and `undefined` for a REST
+ * body that is not JSON.
  *
- * Over a WebSocket the body is the response frame, the headers and
- * `Set-Cookie` lines are empty (a frame carries none), and the status is the
- * one the HTTP binding answers for the frame's outcome: `200` for a result,
- * else `jsonrpc_error_code_to_http_status` of its error code — so a row's
- * `expect.status` reads as the error code on both transports.
+ * Over a WebSocket `body` is the response frame, and `headers` and `set_cookies`
+ * are empty. The status is the one the HTTP binding answers for the frame's
+ * outcome: `200` for a result, else `jsonrpc_error_code_to_http_status` of its
+ * error code, so a row's `expect.status` reads alike on both transports.
  */
 export interface ConformanceCaseResponse {
 	readonly target: ConformanceCaseTarget;
@@ -421,15 +369,13 @@ export interface ConformanceCaseResponse {
  * Resolve a case's principal on `fixture` and send its request, asserting
  * nothing about the response.
  *
- * The send half of the table runner, shared with the cross-backend
- * differential (`describe_differential_conformance_tests`), which sends one
- * case to two backends and compares what came back.
+ * An HTTP request carries `TEST_ORIGIN` as its `Origin`, unless the principal
+ * suppresses it or a header already names one.
  *
- * @param c - the case
- * @param options - the fixture, surface and endpoints to send through
- * @returns the resolved target and the raw response
- * @throws Error when the method is on neither the RPC surface nor the REST
- *   auth routes
+ * @throws Error when the case can't be sent as written, such as a method on
+ *   neither the RPC endpoints nor the REST auth routes, a principal or `acting`
+ *   binding the fixture can't resolve, or a case `is_ws_conformance_case` refuses
+ *   given `ws`. Also when an RPC response over HTTP is not JSON.
  */
 export const send_conformance_case = async (
 	c: ConformanceCase,
@@ -538,18 +484,14 @@ const CONFORMANCE_REQUEST_ID = 'test';
 
 /**
  * Open an admitted socket as the principal, send one request frame, and read
- * its response frame — the WS leg of `send_conformance_case`.
+ * its response frame: the WS leg of `send_conformance_case`.
  *
- * The upgrade carries the principal's headers (its cookie, bearer or daemon
- * token) and an `Origin`, the target's, unless the principal suppresses it.
- * It also names the principal's own actor as `?acting=`, which both spines
- * resolve at the upgrade (a multi-actor account's upgrade without one is
- * refused 400 `actor_required`). Per-frame dispatch resolves the actor from each frame's
- * own `acting` on both. Because the leg always sends `?acting=`, it does not
- * cover the upgrade's own refusal — the front-door table's multi-actor row
- * does. The socket closes afterwards; a close error is not the case's subject
- * (a request that revokes its own credential closes the socket after its
- * reply).
+ * The upgrade always names the principal's own actor as `?acting=`, since a
+ * multi-actor account's upgrade without one is refused 400 `actor_required`. A
+ * frame's actor comes from its own `acting`, not from the upgrade's.
+ *
+ * A close error is dropped, since a request that revokes its own credential closes
+ * the socket after its reply.
  */
 const send_ws_frame = async (
 	method: string,
@@ -649,11 +591,7 @@ const bind_acting = (c: ConformanceCase, actor_id: string): Record<string, unkno
 	return { ...params, acting: actor_id };
 };
 
-/**
- * Run one conformance case end-to-end: resolve the principal, dispatch the
- * request, and assert the expected status / reason / fields. Returns the
- * normalized response so the caller can feed an equivalence group.
- */
+/** Send one case and assert its expectations, returning what an equivalence group compares. */
 const run_case = async (
 	c: ConformanceCase,
 	options: ConformanceTableOptions,
@@ -675,16 +613,13 @@ const run_case = async (
 			? assert_rest_case(c, sent.target.route, sent)
 			: assert_rpc_case(c, sent.target.action, sent);
 
-	// Negative-space field check, uniform across REST + RPC and success + error
-	// bodies: a sensitive column (`password_hash`, `token_hash`) must not appear
-	// anywhere in what the prober sees.
+	// a sensitive column must not appear anywhere in the body, a refusal's included
 	if (c.expect.absent_fields) {
 		assert_absent_fields(normalized.body, c.expect.absent_fields, c.name);
 	}
 	return normalized;
 };
 
-/** Assert a case targeting an RPC method. */
 const assert_rpc_case = (
 	c: ConformanceCase,
 	action: RpcAction,
@@ -739,7 +674,6 @@ const assert_rpc_case = (
 	return { status: res.status, body: res.error };
 };
 
-/** Assert a case targeting one of the 6 REST auth routes. */
 const assert_rest_case = (
 	c: ConformanceCase,
 	route: RouteSpec,
@@ -764,21 +698,17 @@ const assert_rest_case = (
 };
 
 /**
- * Refuse the rows a table can't honestly run, before any is sent, each throw
- * naming the case:
+ * Refuse the rows a table can't honestly run, before any is sent
+ * (`describe_conformance_table_tests` runs it at collection):
  *
- * - a REST row pinning `error_reason: null` — a REST error body always names
- *   its code in `error`, so the row pins that code instead;
- * - a REST row setting `error_code`, which only a JSON-RPC envelope carries;
+ * - a REST row pinning `error_reason: null`, since a REST error body always
+ *   names its code in `error`
+ * - a REST row setting `error_code`, which only a JSON-RPC envelope carries
  * - a row whose status is not 2xx expecting the session cookie minted
- *   (`set_cookie` `'set'` or `'clear_then_set'`) — no refusal may mint one,
- *   so the row contradicts the floor `assert_session_cookie` holds every
- *   response to.
+ *   (`set_cookie` `'set'` or `'clear_then_set'`), which could never pass
+ *   `assert_session_cookie`
  *
- * `describe_conformance_table_tests` runs it at collection.
- *
- * @param cases - the cases a table would run
- * @throws Error naming the first case that can't be written
+ * @throws Error naming the first such case
  */
 export const check_conformance_cases = (cases: ReadonlyArray<ConformanceCase>): void => {
 	for (const c of cases) {
@@ -809,17 +739,15 @@ export const check_conformance_cases = (cases: ReadonlyArray<ConformanceCase>): 
 };
 
 /**
- * Register a `describe` block running every `ConformanceCase` as a
- * vitest `test` (or `xfail_until` for deferred-by-design rows). Drives
- * either transport via the shared `{setup_test, surface_source,
- * capabilities}` protocol.
+ * Register a `describe` block with a test for each case, or an `xfail_until` for
+ * one marked `xfail`, then one for each equivalence group.
+ *
+ * @throws Error at collection on a case `check_conformance_cases` refuses
  */
 export const describe_conformance_table_tests = (options: ConformanceTableOptions): void => {
 	const resolved_rpc_endpoints = resolve_conformance_rpc_endpoints(options);
-	// Per-group normalized responses, populated as the member case tests run
-	// and consulted by the per-group byte-identity assertions registered after
-	// the case loop — vitest runs a describe's tests in registration order, so
-	// the group assertions execute last, after every member has recorded.
+	// Filled as the case tests run, and read by the group tests registered after
+	// them: vitest runs a describe's tests in registration order.
 	const equivalence_groups = new Map<
 		string,
 		Array<{ name: string; normalized: NormalizedResponse }>
@@ -855,12 +783,10 @@ export const describe_conformance_table_tests = (options: ConformanceTableOption
 				test(label, body);
 			}
 		}
-		// Negative-space gate: every member of an equivalence group must have
-		// produced a byte-identical `{status, body}`. This holds the impl under
-		// test to "a prober cannot distinguish these masked paths" — the
-		// promotion of a masked pair (wrong-password ≡ account-not-found,
-		// found-but-unauthorized ≡ not-found) from "same status + reason" to
-		// "wire-indistinguishable". Runs per impl, so each spine is held to it.
+		// Every member that recorded must have answered the same status and a
+		// deep-equal body, so a prober can't tell the masked paths apart by them. One
+		// whose case failed, an `xfail` included, recorded nothing. Each impl is held to
+		// it alone.
 		for (const group of group_names) {
 			test(`equivalence group '${group}' — members are wire-indistinguishable`, () => {
 				const members = equivalence_groups.get(group) ?? [];
@@ -871,8 +797,7 @@ export const describe_conformance_table_tests = (options: ConformanceTableOption
 						`needs at least a pair (check the member cases ran and weren't all xfail).`
 				);
 				const [first, ...rest] = members;
-				// `members.length >= 2` guarantees `first` is defined; the explicit
-				// assert narrows it for the typechecker (noUncheckedIndexedAccess).
+				// narrows `first` for the typechecker (noUncheckedIndexedAccess)
 				assert.ok(first);
 				for (const member of rest) {
 					assert.deepStrictEqual(

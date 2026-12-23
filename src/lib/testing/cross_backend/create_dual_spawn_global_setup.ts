@@ -1,18 +1,14 @@
 import '../assert_dev_env.ts';
 
 /**
- * Generic **dual-spawn** vitest `globalSetup` factory — spawns + bootstraps
- * *two* backends at once and `provide`s both serialized handles, for any
- * cross-impl gate that needs both alive together. (The per-backend
- * `create_cross_backend_global_setup` derives one backend from the project
- * name; this brings up a pair.)
+ * Generic **dual-spawn** vitest `globalSetup` factory: spawns and bootstraps two
+ * backends and provides both serialized handles, for a cross-impl gate that needs
+ * both alive together. `create_cross_backend_global_setup` is the one for a single
+ * backend, picked by project name.
  *
- * Its primary use is the **schema- / action-manifest-parity** gates (capture
- * each backend over a `_testing_*` introspection RPC and diff with
- * `assert_schema_snapshots_equal` / `assert_action_manifests_equal`) — which is
- * why the default `provide_keys` are `parity_handle_*`. The login-security gate
- * (`global_setup_login_security.ts`) reuses it with its own keys; any future
- * two-backend gate can too.
+ * Its primary use is schema and action-manifest parity: capture each backend
+ * over a `_testing_*` introspection RPC, then diff with
+ * `assert_schema_snapshots_equal` / `assert_action_manifests_equal`.
  *
  * A consumer's dual-spawn `global_setup.ts` collapses to:
  *
@@ -29,10 +25,11 @@ import '../assert_dev_env.ts';
  * ```
  *
  * The `.cross.test.ts` reads both with `inject_parity_handles`
- * (`provided_context.ts`, which declares the default keys) and asserts. Run this project in a
- * later `groupOrder` than the single-backend projects (or with distinct
- * ports) — it reuses both configs' ports, so it must not run concurrently
- * with the per-backend projects.
+ * (`testing/cross_backend/provided_context.ts`).
+ *
+ * Give its configs ports no other project uses, or run it in a vitest invocation of
+ * its own. Vitest runs the global setup of every project in the run before any test,
+ * so a later `groupOrder` doesn't keep two backends off one port.
  *
  * @module
  */
@@ -68,37 +65,35 @@ export interface DualSpawnDatabase {
 
 export interface DualSpawnGlobalSetupOptions {
 	/**
-	 * The two backend config factories to spawn. `a` is spawned first; on
-	 * its success `b` is spawned (with `a` torn down if `b` throws). Label
-	 * them in the consuming test (e.g. via `assert_schema_snapshots_equal`'s labels).
-	 * Each gets the URL of the database `databases` provisions for its side,
-	 * or `'memory://'` (in-process pglet, the TS family's default) for a side
-	 * with none.
+	 * The two backend config factories to spawn. `a` is spawned first, and `b` on
+	 * its success. Label them in the consuming test (e.g. via
+	 * `assert_schema_snapshots_equal`'s labels). Each gets the URL of the database
+	 * `databases` provisions for its side, or `'memory://'` (in-process pglet, the
+	 * TS family's default) for a side with none.
 	 */
 	readonly configs: {
 		readonly a: (database_url: string) => BackendConfig;
 		readonly b: (database_url: string) => BackendConfig;
 	};
 	/**
-	 * The sides that run over a database the setup provisions before any
-	 * spawn (`open_test_database`): a `pglet_server` of its own, or a
-	 * PostgreSQL database of its own under `FUZ_TEST_POSTGRES_URL`. Each is
-	 * closed after both backends' teardown. Omit a side for none.
+	 * The sides that run over a database of their own, which the setup provisions
+	 * before any spawn (`open_test_database`): a PostgreSQL one when
+	 * `FUZ_TEST_POSTGRES_URL` is set, else what `DualSpawnDatabase.pglet_server`
+	 * says. Each is closed after both backends' teardown. Omit a side for none.
 	 */
 	readonly databases?: { readonly a?: DualSpawnDatabase; readonly b?: DualSpawnDatabase };
 	/**
 	 * The sides whose backend Cargo builds: each is built (`prepare_cargo_binary`)
 	 * once every database is open, so a missing PostgreSQL fails ahead of the
-	 * build, and before either spawn. It gives the side no database; `databases`
-	 * does, a `pglet_server` from the same workspace or PostgreSQL alone.
+	 * build, and before either spawn. It gives the side no database: `databases`
+	 * does.
 	 */
 	readonly cargo_binaries?: { readonly a?: CargoBinaryOptions; readonly b?: CargoBinaryOptions };
 	/**
-	 * `project.provide` keys for the two serialized handles (read by
-	 * `inject` in the test). Default `parity_handle_a` / `parity_handle_b`
-	 * (the primary parity use, declared on vitest's `ProvidedContext` by
-	 * `provided_context.ts`); override for other dual-spawn gates, augmenting
-	 * `ProvidedContext` for those keys yourself.
+	 * `project.provide` keys for the two serialized handles, `parity_handle_a` and
+	 * `parity_handle_b` by default. `inject_parity_handles` reads only the
+	 * defaults. For other keys, augment vitest's `ProvidedContext` yourself and read
+	 * them with `inject` and `reconstruct_bootstrapped_handle`.
 	 */
 	readonly provide_keys?: { readonly a: string; readonly b: string };
 	/**
@@ -108,9 +103,9 @@ export interface DualSpawnGlobalSetupOptions {
 	 */
 	readonly before_bootstrap?: (config: BackendConfig) => Promise<void>;
 	/**
-	 * Run against each backend once its keeper bootstrap has succeeded, before
-	 * the other is spawned and before any test — for a read of what the
-	 * bootstrap wrote, which per-test resets overwrite. `side` names the
+	 * Run against each backend once its keeper bootstrap has succeeded, before any
+	 * test, for a read of what the bootstrap wrote, which per-test resets
+	 * overwrite. `a`'s call finishes before `b` is spawned. `side` names the
 	 * config. A throw tears down every backend spawned so far and fails the
 	 * setup. Omit for none.
 	 */
@@ -118,11 +113,13 @@ export interface DualSpawnGlobalSetupOptions {
 }
 
 /**
- * Build a vitest `globalSetup` default export that provisions the sides'
- * databases, builds the sides' Cargo binaries, then spawns both backends. Its
- * failures are readable (`with_legible_setup_failure`).
+ * Build a vitest `globalSetup` default export that opens the sides' databases,
+ * builds their Cargo binaries, then spawns both backends. Its failures are readable
+ * (`with_legible_setup_failure`).
  *
- * @throws Error when both sides name one database
+ * @throws Error when both sides name one database. The setup itself rejects when a
+ *   config ignores the database provisioned for it, and when a database, build,
+ *   bootstrap or hook fails, once what was already up is torn down.
  */
 export const create_dual_spawn_global_setup = ({
 	configs,
