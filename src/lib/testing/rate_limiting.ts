@@ -1,23 +1,12 @@
 import './assert_dev_env.ts';
 
 /**
- * Rate limiting integration test suite.
+ * Rate limiting test suite for a consumer's login route.
  *
- * Verifies that sensitive routes (login, bootstrap, token creation) enforce
- * rate limits when rate limiters are enabled. Tests create a tight rate limiter
- * (2 attempts / 1 minute) and fire requests until 429 is returned.
- *
- * Consumers call `describe_rate_limiting_tests` with their route factory and
- * session cookie name — rate limit enforcement tests come for free.
- *
- * Each test body constructs its own `TestApp` with a per-test rate limiter
- * override in `app_options`, so this suite reads its inputs directly from
- * the options bag instead of going through the per-test fixture protocol —
- * the single-fixture model can't carry three different rate-limiter
- * configurations. Consumers pass `default_in_process_suite_options(...)`
- * anyway for shape uniformity with the other Tier 1 suites; the extra
- * `{setup_test, surface_source, capabilities}` fields from the helper
- * spread are ignored by TS and the suite body alike.
+ * Each test builds its own `TestApp` with one login limiter on, since a single
+ * fixture can't carry a different limiter per test. So the suite takes the app's
+ * factories rather than a `setup_test`, and ignores that field and the others it
+ * doesn't declare when spread from `default_in_process_suite_options`.
  *
  * @module
  */
@@ -41,34 +30,27 @@ import { find_auth_route, assert_rate_limit_retry_after_header } from './integra
 import type { RpcEndpointsSuiteOption } from './rpc_helpers.ts';
 import { init_test_auth_schema } from './app_server.ts';
 
-/**
- * Configuration for `describe_rate_limiting_tests`.
- */
 export interface RateLimitingTestOptions {
-	/** The session cookie's name. */
 	session_cookie_name: string;
 	/** Route spec factory — same one used in production. */
 	create_route_specs: (ctx: AppServerContext) => Array<RouteSpec>;
-	/** Optional overrides for `AppServerOptions`. */
+	/** Overrides for `AppServerOptions`. The tests set the three login limiters themselves. */
 	app_options?: SuiteAppOptions;
 	/**
-	 * Database factories to run tests against. Default: the default factory
-	 * (`create_default_db_factory`) only.
+	 * Database factories to run tests against.
+	 *
+	 * @default [create_default_db_factory(init_test_auth_schema)]
 	 */
 	db_factories?: Array<DbFactory>;
 	/**
-	 * Maximum attempts before rate limiting kicks in.
-	 * Default: `2` (tight limit for fast tests).
+	 * Attempts each test's limiter allows a minute.
+	 *
+	 * @default 2
 	 */
 	max_attempts?: number;
 	/**
-	 * RPC endpoint specs mounted on the test app. Optional — both suites below
-	 * exercise REST auth routes, so nothing here needs an RPC path.
-	 *
-	 * Accepts either an array (eager) or a factory
-	 * `(ctx: AppServerContext) => Array<RpcEndpointSpec>` — the factory form
-	 * is required when action handlers must close over the per-test
-	 * `ctx.deps`.
+	 * RPC endpoints to mount on the test app. The tests call only the REST login route, so
+	 * none is needed.
 	 */
 	rpc_endpoints?: RpcEndpointsSuiteOption;
 }
@@ -90,9 +72,8 @@ const assert_login_refused = async (res: Response, label: string): Promise<void>
 };
 
 /**
- * Standard rate limiting integration test suite.
+ * Register the login rate limiting tests:
  *
- * Creates these test groups:
  * 1. IP rate limiting on login — fires `max_attempts + 1` login requests,
  *    verifies the last returns 429 with a valid `REST_RATE_LIMIT_EXCEEDED` body
  *    and that another client IP (by `X-Forwarded-For` through the test app's
@@ -104,25 +85,21 @@ const assert_login_refused = async (res: Response, label: string): Promise<void>
  * 3. Per-account success rate limiting on login — wrong passwords leave the
  *    success bucket alone; `max_attempts` correct logins then fill it, and
  *    the next login, a correct or a wrong password, answers the 429 with
- *    `Retry-After`. Needs the consumer's account routes to pass
- *    `ctx.login_success_rate_limiter`.
+ *    `Retry-After`.
  *
- * Every request under the limit must answer the 401
- * `REST_INVALID_CREDENTIALS` refusal, so a crash can't pass as "not limited".
+ * The account routes must be given the context's `login_ip_rate_limiter`,
+ * `login_account_rate_limiter` and `login_success_rate_limiter`.
  *
- * There is deliberately no bearer-auth group: the bearer path carries no rate
- * limiter on either spine, because an API token's entropy — not throttling —
- * is what bounds guessing it. See `auth/bearer_auth.ts`.
- *
- * Each test group asserts that required routes exist, failing with a descriptive
- * message if the consumer's route specs are misconfigured.
+ * A wrong password under the limit must answer the 401
+ * `REST_INVALID_CREDENTIALS` refusal, and a correct one a 200, so a crash can't
+ * pass as "not limited".
  */
 export const describe_rate_limiting_tests = (options: RateLimitingTestOptions): void => {
+	// no bearer group: that path has no limiter (`auth/bearer_auth.ts`)
 	const max_attempts = options.max_attempts ?? 2;
 	const factories = options.db_factories ?? [create_default_db_factory(init_test_auth_schema)];
 	const describe_db = create_describe_db(factories, auth_integration_truncate_tables);
 
-	/** Create a tight rate limiter for testing — low attempt count, long window. */
 	const create_test_rate_limiter = (): RateLimiter =>
 		new RateLimiter({ max_attempts, window_ms: 60_000, cleanup_interval_ms: 0 });
 

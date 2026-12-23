@@ -17,7 +17,7 @@ import './assert_dev_env.ts';
 /** A listener as the mock calls it, with the event the test fired. */
 export type MockWebSocketListener = (event: any) => void;
 
-/** The close code `close()` sends without one — a normal closure. */
+/** The code `close` records and `fire_close` sends when given none, a normal closure. */
 const NORMAL_CLOSURE = 1000;
 
 /**
@@ -38,8 +38,12 @@ const to_clamped_unsigned_short = (value: number): number => {
 /**
  * The socket. Like a browser's, `close()` doesn't fire `close` itself: it
  * leaves the socket `CLOSING` until the close event, the server's answer,
- * which a test fires with `fire_close`. It converts and refuses a close code
- * as a browser does.
+ * which a test fires with `fire_close`.
+ *
+ * Unlike a browser's, it has no `onopen`-style handlers, ignores listener options such
+ * as `once`, and records what `send` is given in every state. The `fire_*` methods act in
+ * every state too. `fire_error` doesn't close the socket: follow it with `fire_close`, as
+ * a browser's failed connection does.
  */
 export class MockWebSocket {
 	static readonly CONNECTING = 0;
@@ -93,10 +97,9 @@ export class MockWebSocket {
 	}
 
 	/**
-	 * Converts `code` as a browser does — clamped to an unsigned short and
-	 * rounded, ties to even, so `3000.5` closes with 3000 and `NaN` is 0 — and
-	 * records the converted code. Records nothing on a socket already closing
-	 * or closed.
+	 * Converts `code` as a browser does, clamped to an unsigned short and rounded, ties to
+	 * even, so `3000.5` closes with 3000, and records the converted code. Records nothing on
+	 * a socket already closing or closed.
 	 *
 	 * @throws DOMException `InvalidAccessError` when the converted code is
 	 *   neither 1000 nor in 3000–4999, as a browser does
@@ -116,7 +119,7 @@ export class MockWebSocket {
 		this.readyState = MockWebSocket.CLOSING;
 	}
 
-	/** The server accepts the connection. */
+	/** The server accepts the connection: the socket is `OPEN`, then `open` fires. */
 	fire_open(): void {
 		this.readyState = MockWebSocket.OPEN;
 		this.dispatch('open', new Event('open'));
@@ -128,8 +131,9 @@ export class MockWebSocket {
 	}
 
 	/**
-	 * The connection closes with `code` and `reason` — a duck-typed event,
-	 * since `CloseEvent` differs across environments.
+	 * The connection closes: the socket is `CLOSED`, then `close` fires. The event is a
+	 * plain object, since `CloseEvent` differs across environments, and its `wasClean` is
+	 * true for code 1000 alone.
 	 */
 	fire_close(code: number = NORMAL_CLOSURE, reason: string = ''): void {
 		this.readyState = MockWebSocket.CLOSED;
@@ -145,7 +149,7 @@ export class MockWebSocket {
 export interface MockWebSocketInstall {
 	/** Every socket constructed since the install, oldest first. */
 	readonly instances: Array<MockWebSocket>;
-	/** Set to make the constructor throw, as a browser does on a bad URL. */
+	/** Set to make the constructor throw, as a browser's does on a bad URL. */
 	throw_on_construct: boolean;
 	/** The socket constructed last; throws when none was. */
 	last: () => MockWebSocket;
@@ -157,8 +161,6 @@ export interface MockWebSocketInstall {
  * Swap a `MockWebSocket` class in as `globalThis.WebSocket` — call in a
  * `beforeEach` and `restore` in the `afterEach`. Each install records into
  * its own `instances`.
- *
- * @returns the install's record of sockets and its `restore`
  */
 export const install_mock_websocket = (): MockWebSocketInstall => {
 	const original = globalThis.WebSocket;

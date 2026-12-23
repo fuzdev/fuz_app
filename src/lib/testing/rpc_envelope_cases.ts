@@ -5,9 +5,7 @@ import './assert_dev_env.ts';
  * data.
  *
  * Hono-free, so the in-process `describe_rpc_attack_surface_tests` and the
- * cross-process `describe_rpc_adversarial_cross_tests` run one set: the
- * envelope cases (`create_rpc_envelope_cases`) and the per-method params
- * cases (`generate_rpc_params_test_cases`).
+ * cross-process `describe_rpc_adversarial_cross_tests` run one set.
  *
  * @module
  */
@@ -34,21 +32,15 @@ import {
 
 const PROTOCOL_METHODS: ReadonlySet<string> = new Set(PROTOCOL_ACTION_METHODS);
 
-/** The request id every envelope case sends where it sends one. */
 const RPC_ENVELOPE_PROBE_ID = 'envelope_probe';
 
-/**
- * One malformed-envelope request and the refusal it owes.
- *
- * Data, so the in-process group here and the cross-process
- * `describe_rpc_adversarial_cross_tests` run the same set.
- */
+/** One malformed-envelope request and the refusal it owes. */
 export interface RpcEnvelopeCase {
 	readonly name: string;
 	/**
-	 * Who sends it: the principal `method`'s auth admits, so the envelope check
-	 * is what refuses, or no credential at all — the ordering cases, where an
-	 * answer of 401 would mean auth ran before the envelope check.
+	 * Who sends it: the principal `method`'s auth admits, so that auth isn't what
+	 * refuses it, or a caller with no credential, for the cases that pin an order
+	 * against auth.
 	 */
 	readonly as: 'authorized' | 'anonymous';
 	/** The declared method whose auth picks the principal (`'authorized'`). */
@@ -60,14 +52,13 @@ export interface RpcEnvelopeCase {
 	readonly expect: {
 		readonly status: number;
 		readonly code: JsonrpcErrorCode;
-		/** The echoed `id` — `null` where the request carries none the server can read. */
+		/** The response's `id`: the request's, or `null` for a refusal that doesn't echo it. */
 		readonly id: JsonrpcRequestId | null;
-		/** `error.data.reason` exactly, or `null` to require it absent. */
+		/** `error.data.reason` exactly, or `null` to require it absent or `null`. */
 		readonly reason: string | null;
 	};
 }
 
-/** Options for `create_rpc_envelope_cases`. */
 export interface RpcEnvelopeCaseOptions {
 	/**
 	 * Method names never chosen as a case's method. An entry naming no method
@@ -79,15 +70,16 @@ export interface RpcEnvelopeCaseOptions {
 /**
  * The JSON values that are neither an object nor `null`, one per JSON type.
  * No input schema admits one from a `GET` `?params=`, and a POST envelope
- * refuses each, and `null` beside them.
+ * refuses each, as it does `null`.
  */
 const RPC_NON_OBJECT_PARAMS: ReadonlyArray<string> = ['42', '[1]', '"x"', 'true'];
 
 const BACKSLASH = String.fromCharCode(92);
 
 /**
- * The token cap on one JSON message, both spines' `MAX_JSON_TOKENS` — an
- * independent copy, so a value changed on one side fails here.
+ * The token cap on one JSON message, both spines' `MAX_JSON_TOKENS`. An
+ * independent copy, so a spine that raises its cap well past it fails the case
+ * built from it. One that lowers its cap still passes.
  */
 const MAX_JSON_TOKENS_ON_THE_WIRE = 16_384;
 
@@ -100,10 +92,8 @@ const RPC_GET_PARAMS_CASE_MAX_LENGTH = 4096;
 
 /**
  * JSON object texts that both spines refuse as invalid JSON and `JSON.parse`
- * accepts, each with a label: an escaped lone surrogate, a number out of `f64`
- * range, nesting 128 deep (what `serde_json` refuses, `parse_json_text`), and
- * more tokens than `MAX_JSON_TOKENS` (refused by the token pre-scan before any
- * parse, `count_json_tokens`; both in `@fuzdev/fuz_app/http/json_text.ts`).
+ * accepts, each with a label. The last is refused for its token count, before any
+ * parse (`count_json_tokens`), and the others by the parse (`parse_json_text`).
  */
 export const SERDE_REFUSED_PARAMS_JSON: ReadonlyArray<readonly [label: string, json: string]> = [
 	['a lone surrogate escape', `{"x":"${BACKSLASH}ud800"}`],
@@ -127,25 +117,25 @@ export const rpc_get_side_effects_reason = (method: string): string =>
  * Build the malformed-envelope cases for one RPC endpoint — the dispatcher's
  * envelope parse, method lookup, and GET read restriction.
  *
- * The POST cases and the GET read cases ride the endpoint's first read method
- * (`side_effects: false`), the GET mutation cases its first mutation that
- * needs an account. `_testing_*` and protocol methods are never chosen. A case
- * whose method the endpoint lacks is left out.
+ * Most cases use the endpoint's first read (`side_effects: false`), and are left out
+ * when it has none. The rest:
  *
- * Every read (`side_effects: false`) gets a `GET` with each non-object
- * `params` value (`42`, `[1]`, `"x"`, `true`) → `invalid_params`: the query string is no envelope,
- * so the dispatcher's params validation is what refuses it.
+ * - Every read gets a `GET` with each non-object `params` value (`42`, `[1]`, `"x"`,
+ *   `true`), refused `invalid_params`. The query string is no envelope, so the
+ *   dispatcher's params validation is what refuses it.
+ * - The first mutation that isn't public gets a `GET`, refused `invalid_request`.
  *
- * Three cases pin an order against auth, sent with no credential: a `GET` of
- * a mutating method is refused `invalid_request` (the read restriction runs
- * after the method lookup and before authorization), a batch array is
- * refused `invalid_request` with `id: null` (the envelope parse runs first,
- * and batches are unsupported), and a `GET` with non-object params on a
- * read requiring an identity is the 401 (params validation runs after authorization).
+ * Three cases pin an order against auth, sent with no credential:
  *
- * @param endpoint - the endpoint from the generated surface
- * @param options - methods never chosen
- * @returns the cases, in a fixed order
+ * - That `GET` of a mutation is still `invalid_request`, since the read restriction runs
+ *   before authorization.
+ * - A batch array naming that mutation is `invalid_request` with `id: null`. The envelope
+ *   parse runs first, and batches are unsupported.
+ * - A `GET` with non-object params, of the first read that requires an identity, is the
+ *   401. Params validation runs after authorization.
+ *
+ * `_testing_*` methods, protocol methods and `skip_methods` get no case.
+ *
  * @throws Error on a `skip_methods` entry naming no method on the endpoint
  */
 export const create_rpc_envelope_cases = (
@@ -292,9 +282,8 @@ export const create_rpc_envelope_cases = (
 		}
 	}
 
-	// The GET query string is no envelope, so a non-object `params` reaches the
-	// dispatcher's params validation — on every read, since a spine that decodes
-	// params per handler can drift on any of them.
+	// on every read, since a spine that decodes params per handler can drift on any
+	// of them
 	for (const r of eligible) {
 		if (r.side_effects) continue;
 		for (const value of RPC_NON_OBJECT_PARAMS) {
@@ -311,8 +300,6 @@ export const create_rpc_envelope_cases = (
 		}
 	}
 
-	// params validation runs after authorization: an anonymous non-object
-	// `params` hears the 401 of any anonymous call, not a 400 about its input.
 	// The read must require an identity — an identity-optional one admits the
 	// anonymous caller, whose params validation then refuses
 	const protected_read = eligible.find(
@@ -374,12 +361,10 @@ export const create_rpc_envelope_cases = (
 };
 
 /**
- * Build the `RequestInit` + path suffix for an envelope case.
+ * Build the URL and `RequestInit` that send an envelope case. The URL is `endpoint_path`,
+ * with the case's query string for a `GET`.
  *
- * @param endpoint_path - the RPC endpoint path
- * @param c - the case
- * @param headers - auth headers to merge in
- * @returns the URL (path + query for GET) and the init
+ * @param headers - headers to add, such as the credential's
  */
 export const to_rpc_envelope_request = (
 	endpoint_path: string,
@@ -398,12 +383,10 @@ export const to_rpc_envelope_request = (
 		: { url: `${endpoint_path}${c.request.query}`, init: { method: 'GET', headers } };
 
 /**
- * Assert a response body is the refusal an envelope case owes: a well-formed
- * JSON-RPC error envelope with the case's code, echoed id, and `data.reason`.
+ * Assert a response is the refusal an envelope case owes: its status, and a well-formed
+ * JSON-RPC error envelope with its code, echoed `id`, and `data.reason`.
  *
- * @param status - the response's HTTP status
  * @param body - the parsed response body
- * @param c - the case
  */
 export const assert_rpc_envelope_refusal = (
 	status: number,
@@ -431,11 +414,8 @@ export const assert_rpc_envelope_refusal = (
  * whole-body key cases: it takes no `params` or an empty object, and refuses
  * any key. Every case returned owes 400 `invalid_params`.
  *
- * @param input - the method's input schema
- * @param options - a valid base `params` to seed the cases (`InputTestCaseOptions.base`),
- *   and the method name for error messages
- * @returns the cases, each a `params` object
- * @throws Error if the base `params`, seeded or generated, fails the input schema
+ * @throws Error if the base `params`, seeded (`InputTestCaseOptions.base`) or
+ *   generated, fails the input schema. A void input ignores the seed.
  */
 export const generate_rpc_params_test_cases = (
 	input: AnySchema,

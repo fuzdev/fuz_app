@@ -1,15 +1,11 @@
 import './assert_dev_env.ts';
 
 /**
- * RPC-flow helpers for role_grant lifecycle in tests.
+ * Granting a role in a test the way production does, by an offer and its accept over RPC,
+ * with the audit events and notifications they bring.
  *
- * Sibling to `testing/db_entities.ts`'s `create_test_role_grant_direct` — that one
- * seeds a role_grant directly via `query_create_role_grant` (bypassing the
- * consent flow) for tests that focus on revoke or isolation semantics. This
- * file ships the RPC-driven complement: `role_grant_offer_and_accept`
- * exercises the same `role_grant_offer_create` + `role_grant_offer_accept`
- * specs the admin UI consumes, so consumer tests pick up post-commit
- * fan-out (audit, SSE broadcasts, `_supersede` notifications) end-to-end.
+ * A test that only needs the grant to exist, such as one of revoking or isolation, can
+ * insert the row with `create_test_role_grant_direct` (`testing/db_entities.ts`).
  *
  * @module
  */
@@ -28,24 +24,17 @@ import { rpc_call_for_spec, type RpcCallArgs } from './rpc_helpers.ts';
 export interface RoleGrantOfferAndAcceptArgs {
 	app: RpcCallArgs['app'];
 	rpc_path: string;
-	/**
-	 * Account doing the granting. `TestApp` / `TestAccount` cover the
-	 * in-process shape; `TestFixture` covers the cross-backend fixture
-	 * protocol. All three carry `account.id` + `create_session_headers`.
-	 */
+	/** Who makes the offer, on its own session. A `TestApp` or `TestFixture` is its keeper. */
 	grantor: TestApp | TestAccount | TestFixture;
 	recipient: TestAccount;
 	role: string;
 }
 
 /**
- * Drive the full consent flow (grantor offer → recipient accept) over the
- * production RPC surface and return the materialized role_grant id.
+ * Offer `role` to the recipient's account as the grantor, then accept as the recipient,
+ * over RPC. The role grant is unscoped.
  *
- * `grantor` and `recipient` carry both the account id (for `to_account_id`
- * derivation) and the `create_session_headers` factory (for cookie-threaded
- * auth) — closing that loop on a single object per party rules out
- * caller-side header/account mismatch.
+ * @throws AssertionError when the endpoint refuses either call
  */
 export const role_grant_offer_and_accept = async (
 	args: RoleGrantOfferAndAcceptArgs

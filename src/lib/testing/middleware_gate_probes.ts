@@ -3,7 +3,7 @@ import './assert_dev_env.ts';
 /**
  * Probes of the middleware gates a route's error map declares: a foreign
  * `Origin` (403 `forbidden_origin`), a `Host` the server doesn't answer to
- * (403 `forbidden_host`, the Rust spine's host gate), a declared
+ * (403 `forbidden_host`), a declared
  * `Content-Length` one byte over the route's cap (413 `payload_too_large`),
  * and a `Content-Length` that isn't a length (400 `invalid_content_length`).
  *
@@ -20,15 +20,12 @@ import './assert_dev_env.ts';
  * unreadable-length probe runs in-process only: over a socket the runtime's
  * HTTP parser (Node's, hyper) refuses such a length with a bodiless 400 of its
  * own before the application sees it, and `fetch` can't send one. In-process
- * the length reaches the body limit unparsed, and the 400 is the limit's own —
- * the answer a Bun server gives when a request repeats an equal
- * `Content-Length`, which Bun hands over joined into one value.
+ * the length reaches the body limit unparsed, and the 400 is the limit's own.
  *
- * `describe_middleware_gate_tests` runs one per declared gate of each route
- * the standard integration suite counts (`is_standard_integration_route`). It
- * is a suite of its own, not a group of that one, because over a socket it
- * writes raw heads: the suites that send only through the fixture transports
- * stay free of a raw-socket sender.
+ * `describe_middleware_gate_tests` is a suite of its own, not a group of the
+ * standard integration suite, because over a socket it writes raw heads: the
+ * suites that send only through the fixture transports stay free of a
+ * raw-socket sender.
  *
  * @module
  */
@@ -74,13 +71,13 @@ export const GATE_PROBE_UNREADABLE_LENGTH = 'not-a-length';
 /** One probe: a request head a route's declared gate must refuse with `expected`. */
 export interface MiddlewareGateProbe {
 	readonly method: RouteMethod;
-	/** The route's path, a template with no params among the routes probed. */
+	/** The route's path, which has no params. */
 	readonly path: string;
 	/** The refusal the route's error map declares for the gate. */
 	readonly expected: RestErrorDef;
 	/** Request headers beyond `Host` and `Content-Length`. */
 	readonly headers: Readonly<Record<string, string>>;
-	/** The `Host` to send, `null` for the backend's own. */
+	/** The `Host` to send, or `null` to leave it to the transport. */
 	readonly host: string | null;
 	/** The `Content-Length` to declare; no body byte is sent. */
 	readonly content_length: number | string;
@@ -88,9 +85,12 @@ export interface MiddlewareGateProbe {
 
 /** Options for `plan_middleware_gate_probes`. */
 export interface MiddlewareGateProbePlanOptions {
-	/** The routes to probe, each a path with no params. */
+	/** The routes to probe. One whose path has a param or a wildcard throws. */
 	readonly route_specs: ReadonlyArray<RouteSpec>;
-	/** Each route's error map, middleware included (`AppSurfaceSpec.route_error_maps`). */
+	/**
+	 * Each route's error map, middleware included (`AppSurfaceSpec.route_error_maps`).
+	 * With `null`, only the errors a route spec itself declares are read.
+	 */
 	readonly route_error_maps: ReadonlyMap<string, RouteErrorMap> | null;
 	/**
 	 * The backend's base URL, or `null` in-process. Without a socket the
@@ -113,18 +113,16 @@ export interface MiddlewareGateProbePlanOptions {
 	readonly rpc_max_body_bytes?: number;
 }
 
-/** Whether `defs` declares `def`'s status and code. */
 const declares = (defs: ReadonlyArray<RestErrorDef>, def: RestErrorDef): boolean =>
 	defs.some((d) => d.status === def.status && d.code === def.code);
 
 /**
  * Plan the gate probes of each route: one per gate its error map declares,
- * in route order.
+ * in route order. The unreadable length is left out over a socket.
  *
- * @param options - the routes, their maps, the socket and the caps
- * @returns the probes, none for a gate a route's map doesn't declare
  * @throws Error when a route's path has a param or a wildcard segment, which a
  *   probe would send as the literal template
+ * @throws Error when `route_error_maps` is given and has no entry for a route
  */
 export const plan_middleware_gate_probes = (
 	options: MiddlewareGateProbePlanOptions
@@ -141,8 +139,7 @@ export const plan_middleware_gate_probes = (
 					'which a probe would send as the literal template'
 			);
 		}
-		// a `POST` refuses anything but its content type with 415, so each probe
-		// sends it and the gate is the only refusal left
+		// a `POST` can refuse its content type with a 415, so its probes send one it takes
 		const headers: Record<string, string> =
 			method === 'POST' ? { 'content-type': to_route_content_type(spec) } : {};
 		const cap = path === options.rpc_path ? rpc_max_body_bytes : max_body_bytes;
@@ -200,10 +197,9 @@ export type MiddlewareGateProbeTransport = (url: string, init: RequestInit) => P
 /**
  * Send a probe: over the socket when there is one, else through `transport`.
  *
- * @param probe - the probe
  * @param base_url - the backend's base URL, or `null` in-process
  * @param transport - the in-process transport, read only without a `base_url`
- * @returns the response, its body JSON when the server sent JSON
+ * @returns the response. Over a socket it keeps only the `Content-Type` header.
  * @throws Error when an unreadable length is to go over a socket, or no
  *   transport is given in-process
  */
@@ -248,12 +244,8 @@ export const send_middleware_gate_probe = async (
  * Assert a probe was refused as its route declares, then record the refusal
  * in `collector`, which checks the body against the route's map.
  *
- * @param probe - the probe sent
- * @param response - its response
- * @param collector - the error coverage to record the refusal in
- * @param route_specs - the routes the collector resolves the path against
- * @mutates collector - records the probe's route, status and code
- * @throws AssertionError when the response's status or `error` code isn't the
+ * @param response - the probe's response, its body unread
+ * @throws Error when the response's status or `error` code isn't the
  *   declared refusal, or its body is off the route's map
  */
 export const assert_middleware_gate_refusal = async (
@@ -285,20 +277,18 @@ export const assert_middleware_gate_refusal = async (
 /** Configuration for `describe_middleware_gate_tests`. */
 export interface MiddlewareGateTestOptions {
 	/**
-	 * Per-test fixture-producing function. Read in-process only, once, for the
-	 * transport every probe shares; over a socket the probes need no fixture.
+	 * Builds the fixture. Called in-process only, once, for the transport every probe
+	 * shares.
 	 */
 	setup_test: SetupTest;
-	/** App surface: the counted routes and their error maps, middleware included. */
 	surface_source: AppSurfaceSpec;
 	/** The session cookie's name, to resolve factory-form `rpc_endpoints` at setup. */
 	session_cookie_name: string;
 	/** RPC endpoint specs — the endpoint's path is a counted route. */
 	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
-	 * Base URL the backend is reachable at, or `null` in-process. Over a socket
-	 * the probes write their heads to it (`fetch` replaces a caller's `Host` and
-	 * `Content-Length`); in-process they go through the fixture's transport.
+	 * The backend's base URL, where the probes write raw request heads, or `null` to send
+	 * them in-process through the fixture's transport.
 	 */
 	base_url: string | null;
 	/**
@@ -309,29 +299,25 @@ export interface MiddlewareGateTestOptions {
 	 */
 	max_body_bytes?: number;
 	/**
-	 * The backend's request-body cap on the RPC endpoint, in bytes, when it
-	 * isn't `max_body_bytes`.
+	 * The backend's request-body cap on the RPC endpoint, in bytes.
+	 *
+	 * @default max_body_bytes
 	 */
 	rpc_max_body_bytes?: number;
 }
 
 /**
- * One test per middleware gate each route the standard integration suite
- * counts declares in its error map (`plan_middleware_gate_probes`): the origin
- * check, the host gate, the body limit, and in-process the unreadable length.
- * Each probe is a bodiless head with no credential that the gate refuses
- * before auth, rate limiting or body parsing, so the probes leave no state; a
- * gate a route's map doesn't declare (a carve-out, a backend without the
- * layer) gets no probe. Each refusal's body is held to the route's map.
+ * Register a test for each middleware gate that a route's error map declares: the
+ * origin check, the host gate, the body limit, and in-process the unreadable length
+ * (`plan_middleware_gate_probes`). The routes are those the standard integration suite
+ * counts (`is_standard_integration_route`). Each refusal's body is held to the route's
+ * map.
  *
- * Every gate refusal (`MIDDLEWARE_GATE_ERROR_CODES`) a counted route declares
- * must have a planned probe — the unreadable length aside over a socket — or
- * the call throws at collection, so a planner that drops a probe can't pass by
- * registering fewer tests, whatever a run filters or excludes.
- *
- * @param options - the routes, the backend's socket and its caps
- * @throws Error at setup when `options.rpc_endpoints` names no single endpoint,
- *   or a declared gate refusal has no planned probe
+ * @throws Error at collection when `options.rpc_endpoints` doesn't hold exactly one
+ *   endpoint
+ * @throws Error at collection when a gate refusal a route declares
+ *   (`MIDDLEWARE_GATE_ERROR_CODES`) has no planned probe, the unreadable length over a
+ *   socket aside
  */
 export const describe_middleware_gate_tests = (options: MiddlewareGateTestOptions): void => {
 	const route_specs = options.surface_source.route_specs;
@@ -347,9 +333,8 @@ export const describe_middleware_gate_tests = (options: MiddlewareGateTestOption
 		rpc_path,
 		rpc_max_body_bytes: options.rpc_max_body_bytes
 	});
-	// every gate refusal a counted route declares has a probe planned — checked
-	// at collection, so a planner that drops one fails whatever a run filters or
-	// excludes; the unreadable length goes unprobed over a socket (the module doc)
+	// checked at collection rather than in a test, which a run could filter out, so a
+	// planner that drops a probe can't pass with fewer tests
 	const planned: Set<string> = new Set(
 		probes.map((p) => `${p.method} ${p.path} ${p.expected.status} ${p.expected.code}`)
 	);

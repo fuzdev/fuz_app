@@ -3,21 +3,13 @@ import './assert_dev_env.ts';
 /**
  * Schema-driven round-trip validation test suite.
  *
- * For every route spec in the supplied `surface_source`, generates a
- * valid request (auth, params, body) and validates the response against
- * declared output or error schemas. DB-backed via the suite's
- * `setup_test` fixture-producing callback.
+ * For every route of the surface, generates a valid request and validates the
+ * response against the route's declared output or error schemas.
  *
- * Cadence: per-describe `setup_test()` call. Each test in the suite
- * fires one HTTP request against a shared fixture, so the per-test cost of
- * re-bootstrapping isn't paid here. A mutation called as the authed account
- * runs on a fresh account of its own (`round_trip_uses_fresh_account`) — a
- * generated logout or self-delete would otherwise end the shared account's
- * credential — and a 401 to any non-public request fails
- * (`is_unauthenticated_refusal`), so a credential lost some other way goes
- * red rather than vacuous. Suites with state-isolation requirements
- * (integration, admin_integration, audit_completeness) call `setup_test()`
- * per test.
+ * The tests share one fixture, so they don't each pay for a bootstrap. A generated
+ * mutation called as the authed account runs on a fresh account
+ * (`round_trip_uses_fresh_account`), since a logout or a self-delete would end the shared
+ * account's credential.
  *
  * @module
  */
@@ -57,24 +49,24 @@ import type { RouteSpec } from '../http/route_spec.ts';
 /** Options for `describe_round_trip_validation`. */
 export interface RoundTripTestOptions {
 	/**
-	 * Per-test fixture-producing function. `describe_round_trip_validation`
-	 * invokes this once in `beforeAll` (per-describe cadence — see module
-	 * docstring) to share a single bootstrapped keeper + accounts across
-	 * every route case.
+	 * Builds the fixture. Called once, in `beforeAll`, for the fixture every route's test
+	 * shares.
 	 */
 	setup_test: SetupTest;
-	/**
-	 * App surface (with route specs) for route iteration. Constructed in
-	 * TS by the consumer; same shape for in-process and cross-process tests.
-	 */
 	surface_source: AppSurfaceSpec;
 	/**
 	 * Routes to skip, in `'METHOD /path'` format, each registered as a skipped
 	 * test. An entry naming no route on the surface, or a `raw_body` route
 	 * (skipped already), throws at collection.
+	 *
+	 * A route that admits `'api_token'` alone goes here, since no principal sends one.
 	 */
 	skip_routes?: Array<string>;
-	/** Override generated bodies for specific routes (`'METHOD /path'` → body). */
+	/**
+	 * Bodies to send in place of generated ones (`'METHOD /path'` → body). A key naming no
+	 * route is ignored. On a route that needs an actor, an `acting` given here doesn't pick
+	 * it: the test sends the principal's own.
+	 */
 	input_overrides?: Map<string, Record<string, unknown>>;
 	/**
 	 * Path param values for specific routes (`'METHOD /path'` → param name →
@@ -83,18 +75,15 @@ export interface RoundTripTestOptions {
 	 */
 	param_values?: RouteParamValues;
 	/**
-	 * Success-case fixtures for routes whose **populated success body** the
-	 * generic nil-id input can't reach — referential REST routes whose path
-	 * params / body must point at existing rows. Maps `'METHOD /path'` to an
-	 * async factory that receives the per-test `fixture` (so it can seed the
-	 * referenced state) and returns `{url?, body?}`: an explicit resolved `url`
-	 * (when the factory built it from the ids it just seeded) and/or a request
-	 * `body`. Omit `url` to fall back to the generated valid path.
+	 * Requests that must answer a 2xx whose body the route's `output` accepts, for routes
+	 * whose params or body must name existing rows. Generated ids name none, so the
+	 * generated request reaches only an error.
 	 *
-	 * Distinct from `input_overrides` (body-only, accepts a valid error
-	 * envelope): a `success_fixtures` entry **asserts a 2xx response** and
-	 * validates it against the route's `output` schema — the success-shape
-	 * parity check the nil-id round-trip can't perform.
+	 * Maps `'METHOD /path'` to a function that seeds what the request needs and returns
+	 * its `url` and `body`. Without a `url` the generated path is sent, and without a
+	 * `body` none is. `acting` isn't added. The requests go out one after another in a
+	 * single test, on the shared accounts, so one that ends a session breaks those after
+	 * it. A key naming no route fails that test.
 	 */
 	success_fixtures?: Map<
 		string,
@@ -103,22 +92,19 @@ export interface RoundTripTestOptions {
 }
 
 /**
- * Guard against a refusal that says the request carried no valid credential
- * when it carried one (`is_unauthenticated_refusal`), the REST twin of
- * `assert_rpc_authenticated`. Every non-public route is sent a live
- * credential its auth admits, so a 401 reading `authentication_required`, or
- * naming no reason, means the credential stopped working — most often because
- * an earlier request ended it. A public route may answer 401 (a login with a
- * wrong password), and so may a handler refusing an authenticated request
- * with a reason of its own (`invalid_credentials`). A 403
- * `credential_type_required` fails too, as in `assert_rpc_authenticated`: the
- * principal was picked because the route's auth admits its credential type,
- * so that refusal means the credential never arrived as sent.
+ * Assert that a response doesn't refuse the credential its request carried, the REST twin
+ * of `assert_rpc_authenticated`. Every other answer passes, and so does any answer to the
+ * `'public'` principal.
  *
- * @param route_key - the route, as `METHOD /path`
- * @param status - the HTTP status
+ * - A 401 whose `error` is `authentication_required`, or that has none, fails
+ *   (`is_unauthenticated_refusal`). The credential stopped working, most often because an
+ *   earlier request ended it. A 401 with another reason is the handler's own answer.
+ * - A 403 `credential_type_required` fails (`is_credential_type_refusal`). A route that
+ *   admits `'api_token'` alone answers it too, since no principal sends one.
+ *
+ * @param route_key - the route, as `METHOD /path`, for the message
  * @param body - the parsed response body, or `undefined` when not JSON
- * @param principal - the principal the request was sent as
+ * @throws AssertionError on either refusal
  */
 export const assert_route_authenticated = (
 	route_key: string,
@@ -145,19 +131,18 @@ export const assert_route_authenticated = (
 };
 
 /**
- * Run schema-driven round-trip validation tests.
+ * Register a test per route that sends one generated request, as the principal
+ * `pick_auth_principal` picks, and validates the response against the route's schemas.
  *
- * For each route:
- * 1. Resolve URL with valid params
- * 2. Generate a valid request body (or use override)
- * 3. Pick auth headers matching the route's auth requirement
- * 4. Fire the request through the principal's transport (`to_principal_transport`)
- *    and validate the response
+ * A declared error passes too, unless it refuses the credential
+ * (`assert_route_authenticated`), and so does a 500 `internal_error` or a 503
+ * `service_unavailable`, declared or not. So a route whose generated ids name no row is
+ * checked on its error alone: give it a `success_fixtures` entry. The 403 of a route whose
+ * role the keeper lacks passes too, its handler never reached. No query is generated but
+ * `acting`, so a route that requires another query param is checked on its 400.
  *
- * `raw_body` routes and `skip_routes` entries register as skipped tests, and
- * a route that answers an SSE stream (Content-Type sniff) skips at run time.
- * Routes returning non-2xx with valid input are still validated against their
- * declared error schemas.
+ * `raw_body` routes and `skip_routes` entries register as skipped tests, and a
+ * route that answers an SSE stream skips at run time.
  *
  * @throws Error at collection when a `skip_routes` entry names no route on
  *   the surface, or names a `raw_body` route
@@ -173,11 +158,8 @@ export const describe_round_trip_validation = (options: RoundTripTestOptions): v
 		new Set(describe_time_specs.map(format_route_key)),
 		'a route on the surface'
 	);
-	// Raw-byte / streaming routes (git smart-HTTP, binary upload/download)
-	// can't be round-tripped — no meaningful body to synthesize, no JSON
-	// shape to assert — so they're skipped by the spec marker rather than
-	// making every consumer hand-list them, and a hand-listed one is refused
-	// as redundant. Skips are registered as skipped tests, never as passes.
+	// a `raw_body` route has no JSON body to synthesize or assert, so the spec's
+	// marker skips it and consumers needn't list it
 	const driven_specs: Array<RouteSpec> = [];
 	const skipped_specs: Array<{ spec: RouteSpec; reason: string }> = [];
 	for (const spec of describe_time_specs) {
@@ -216,11 +198,7 @@ export const describe_round_trip_validation = (options: RoundTripTestOptions): v
 			});
 		});
 
-		// The actor id of whichever account the principal calls as — so an
-		// `actor: 'required'` route that declares `acting?: ActingActor` gets the
-		// matching actor supplied explicitly (its sole actor, here), rather than
-		// relying on implicit single-actor resolution. Keeps such routes drivable
-		// without a consumer skip-list entry. `null` for public routes.
+		// the actor id of the account the principal calls as, `null` for a public route
 		const to_acting_actor_id = (principal: AuthPrincipal, authed: TestAccount): string | null => {
 			switch (principal) {
 				case 'public':
@@ -247,18 +225,13 @@ export const describe_round_trip_validation = (options: RoundTripTestOptions): v
 			const override = options.input_overrides?.get(route_key);
 			let body = override ?? generate_valid_body(spec.input);
 
-			// a mutation called as the authed account runs on a fresh one, so a
-			// logout or a self-delete can't end the shared account's credential
 			const principal = pick_auth_principal(spec.auth);
 			const authed = round_trip_uses_fresh_account(principal, spec.method !== 'GET')
 				? await fixture.create_account({ roles: [] })
 				: authed_account;
 			const headers = to_principal_headers(principal, fixture, authed, admin_account);
 
-			// Auto-supply `acting` for actor-required routes that declare it. The
-			// `actor !== 'none' ⟺ acting declared` registry invariant means a
-			// route either declares `acting` in `query` (REST GET/body-less) or
-			// `input` — supply the picked account's actor in the matching channel.
+			// sent explicitly where the route declares it, in `query` or in `input`
 			let request_url = url;
 			const acting_id = needs_actor(spec.auth) ? to_acting_actor_id(principal, authed) : null;
 			if (acting_id !== null) {

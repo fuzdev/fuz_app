@@ -15,31 +15,42 @@ import type { ResolvedAuth } from '../auth/resolved_auth.ts';
 import { hash_session_token } from '../auth/session_queries.ts';
 import { token_scope_full, type TokenScope } from '../auth/token_scope.ts';
 
-/** Options for `create_test_resolved_auth`. */
 export interface TestResolvedAuthOptions {
 	credential_type: BuiltinCredentialType;
 	/** The account the credential resolved — the row the authorization phase builds on. */
 	account: AccountRow;
 	/**
 	 * The raw session token a `session` credential carries, hashed into its
-	 * `session_hash` the way the session leg hashes the cookie's. Default a
-	 * fresh uuid. Ignored for other credential types.
+	 * `session_hash` the way the session leg hashes the cookie's. Ignored for other
+	 * credential types.
+	 *
+	 * @default a fresh uuid
 	 */
 	session_id?: string;
-	/** The `api_token` credential's token id. Default a fresh uuid. Ignored for other credential types. */
+	/**
+	 * The `api_token` credential's token id. Ignored for other credential types.
+	 *
+	 * @default a fresh uuid
+	 */
 	api_token_id?: string;
-	/** The `api_token` credential's scope. Default `full`. Ignored for other credential types. */
+	/**
+	 * The `api_token` credential's scope. Ignored for other credential types.
+	 *
+	 * @default token_scope_full()
+	 */
 	scope?: TokenScope;
-	/** The credential deadline. Default `null`; always `null` for a daemon token. */
+	/**
+	 * When the credential stops authenticating, on the `performance.now()` clock, or
+	 * `null` for never. Ignored for a daemon token, whose deadline is always `null`.
+	 *
+	 * @default null
+	 */
 	credential_deadline?: number | null;
 }
 
 /**
  * Build the `ResolvedAuth` arm for a credential type, as the auth middleware
  * would for that credential.
- *
- * @param options - the credential type, account, and the fields of its arm
- * @returns the resolved credential
  */
 export const create_test_resolved_auth = (options: TestResolvedAuthOptions): ResolvedAuth => {
 	const { credential_type, account } = options;

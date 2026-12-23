@@ -3,14 +3,12 @@ import './assert_dev_env.ts';
 /**
  * Table-driven middleware test helpers.
  *
- * Provides mock builders for bearer auth middleware dependencies,
- * a generic test runner that iterates case tables, and a reusable
- * middleware stack factory for integration testing.
- *
- * Importing this module — directly, or through `testing/adversarial_headers.ts`
- * — mocks the query modules bearer auth reads (`api_token_queries`,
- * `account_queries`, `role_grant_queries`) for the whole importing file:
- * `vi.mock` is hoisted.
+ * Loading this module, directly or through `testing/adversarial_headers.ts`, mocks
+ * `auth/api_token_queries.ts`, `auth/account_queries.ts` and
+ * `auth/role_grant_queries.ts` for every import that comes after it in the test file.
+ * An import above it keeps the real module, and one that loads `auth/bearer_auth.ts`
+ * leaves the test apps running the real queries. The mocks hold only the queries stubbed
+ * here, and reading any other export of those modules throws.
  *
  * @module
  */
@@ -48,8 +46,8 @@ import type { TokenScope } from '../auth/token_scope.ts';
 import { create_test_resolved_auth } from './resolved_auth.ts';
 import type { RestErrorDef } from '../http/error_schemas.ts';
 
-// Mock the query modules so test cases can control return values.
-// vi.mock() is hoisted by vitest, so these run before any imports resolve.
+// vitest hoists these above this module's own imports, so a `bearer_auth.ts` first loaded
+// here gets the mocks
 vi.mock('../auth/api_token_queries.js', () => ({
 	query_validate_api_token: vi.fn(),
 	query_api_token_touch: vi.fn()
@@ -67,31 +65,35 @@ vi.mock('../auth/role_grant_queries.js', () => ({
 
 // --- Types ---
 
-/** Mock configuration for bearer auth middleware test setup. */
+/** A bearer auth case's request, what the mocked queries answer, and the expected response. */
 export interface BearerAuthTestOptions {
-	/** Test description. */
 	name: string;
-	/** Request headers. */
 	headers?: Record<string, string>;
-	/** Pre-set request context (simulates session already resolved). */
+	/**
+	 * Resolves the request to a session of this context's account before bearer auth runs,
+	 * and presets `REQUEST_CONTEXT_KEY` to it.
+	 */
 	pre_context?: RequestContext;
-	/** What `query_validate_api_token()` returns. */
+	/** What `query_validate_api_token` returns. */
 	mock_validate_result?: unknown;
-	/** What `query_account_by_id()` returns. */
+	/** What `query_account_by_id` returns. */
 	mock_find_by_id_result?: unknown;
-	/** What `query_actor_by_id()` returns. */
+	/** What `query_actor_by_id` returns, which bearer auth never calls. */
 	mock_find_actor_by_id_result?: unknown;
-	/** What `query_role_grant_find_active_for_actor()` returns. */
+	/** What `query_role_grant_find_active_for_actor` returns, which bearer auth never calls. */
 	mock_role_grants_result?: unknown;
 	/** Expected HTTP status, or `'next'` if the middleware should call `next()`. */
 	expected_status: number | 'next';
-	/** The error definition the JSON body must be — its code, and a body its schema accepts. */
+	/**
+	 * The error definition the refusal must match: its status, its code, and a body its
+	 * schema accepts. Ignored when `expected_status` is `'next'`.
+	 */
 	expected_error?: RestErrorDef;
 }
 
-/** A full test case for the table-driven bearer auth runner. */
+/** A case of `describe_bearer_auth_cases`. */
 export interface BearerAuthTestCase extends BearerAuthTestOptions {
-	/** Whether the request should reach token validation or be short-circuited. */
+	/** Whether the token must be looked up (`query_validate_api_token`). */
 	validate_expectation: 'called' | 'not_called';
 	/**
 	 * If true, assert the request resolved to exactly the `api_token` arm of
@@ -110,18 +112,18 @@ export interface BearerAuthTestCase extends BearerAuthTestOptions {
 	 * should lie ahead, within a second.
 	 */
 	expected_credential_deadline_ms?: number | null;
-	/** If true, assert the pre-existing session credential is preserved. */
+	/** If true, assert the request still resolves to a session, as `pre_context` set it. */
 	assert_context_preserved?: boolean;
-	/** Optional callback for custom spy assertions on the mocks bundle. */
+	/** Called with the mocks after the other assertions. */
 	assert_mocks?: (mocks: BearerAuthMocks) => void;
 }
 
 // --- Mock builders ---
 
-/** The mocks `create_bearer_auth_test_app` configures and returns, per test case. */
+/** The mocked queries, which every test app shares and each new one resets. */
 export interface BearerAuthMocks {
 	mock_validate: ReturnType<typeof vi.fn>;
-	/** `query_api_token_touch` — the usage record a token that authenticated gets. */
+	/** `query_api_token_touch`, called when a token authenticates. */
 	mock_touch: ReturnType<typeof vi.fn>;
 	mock_find_by_id: ReturnType<typeof vi.fn>;
 	mock_find_actor_by_id: ReturnType<typeof vi.fn>;
@@ -129,21 +131,9 @@ export interface BearerAuthMocks {
 	mock_find_active_for_actor: ReturnType<typeof vi.fn>;
 }
 
-/** Stub `QueryDeps` for bearer auth tests (no real DB needed). */
 const STUB_DEPS: QueryDeps = { db: {} as any };
 
-/**
- * Create mock dependencies for `create_bearer_auth_middleware`, configured per test case.
- *
- * Configures the module-level mocks for `query_validate_api_token`,
- * `query_account_by_id`, `query_actor_by_id`, and `query_role_grant_find_active_for_actor`
- * so each test case controls return values independently.
- *
- * @returns mocks bundle with spy references
- * @mutates module-level `vi.mock` registrations for `api_token_queries`,
- *   `account_queries`, and `role_grant_queries` — each call resets and re-binds
- *   every spy in the bundle, so cases run in sequence without bleeding state.
- */
+/** Reset the module's mocked queries and set what each returns from `tc`. */
 const create_bearer_auth_mocks = (tc: BearerAuthTestOptions): BearerAuthMocks => {
 	const mock_validate = vi.mocked(query_validate_api_token);
 	const mock_touch = vi.mocked(query_api_token_touch);
@@ -162,11 +152,6 @@ const create_bearer_auth_mocks = (tc: BearerAuthTestOptions): BearerAuthMocks =>
 	mock_find_actor_by_id
 		.mockReset()
 		.mockImplementation(() => Promise.resolve(tc.mock_find_actor_by_id_result) as any);
-	// `resolve_acting_actor` enumerates actors. Default: wrap the
-	// `mock_find_actor_by_id_result` in a single-element array so
-	// single-actor account scenarios resolve transparently; empty when
-	// the actor mock is undefined/null. Multi-actor scenarios should
-	// override this directly via `mockResolvedValue`.
 	mock_find_actors_by_account.mockReset().mockImplementation(() => {
 		const actor = tc.mock_find_actor_by_id_result;
 		return Promise.resolve(actor ? [actor] : []) as any;
@@ -185,14 +170,18 @@ const create_bearer_auth_mocks = (tc: BearerAuthTestOptions): BearerAuthMocks =>
 	};
 };
 
-/** Default client IP set by the proxy stub in test apps. */
+/** The client IP every request to a `create_bearer_auth_test_app` app has. */
 export const TEST_CLIENT_IP = '127.0.0.1';
 
 /**
- * Create a Hono app wired with `create_bearer_auth_middleware` using mocked deps.
+ * Create a Hono app running `create_bearer_auth_middleware` over the mocked queries.
  *
- * The route handler at `/api/test` returns the resolved credential in the
- * response body, enabling assertions on `ResolvedAuth` and `REQUEST_CONTEXT_KEY`.
+ * `GET /api/test` answers `{ok, resolved_auth, request_context_set}`. `resolved_auth` is
+ * the request's `ResolvedAuth`, `null` for none, with `credential_deadline` as the
+ * milliseconds left. `request_context_set` is true only with a `pre_context`.
+ *
+ * @mutates the module's mocked queries - resets them and sets what they return from `tc`,
+ *   for apps created earlier too
  */
 export const create_bearer_auth_test_app = (
 	tc: BearerAuthTestOptions
@@ -206,13 +195,8 @@ export const create_bearer_auth_test_app = (
 
 	const app = new Hono();
 
-	// inject pre-existing session identity if the test case specifies one.
-	// `pre_context` simulates the session leg having authenticated the caller
-	// — sets the session `ResolvedAuth` (what bearer auth checks to skip) and
-	// pre-populates `REQUEST_CONTEXT_KEY` as a test
-	// escape-hatch (production bearer middleware is account-only and never
-	// sets this key — see `auth/CLAUDE.md` Production-middleware invariant)
-	// so consumer expectations on the full context shape stay testable.
+	// production's bearer middleware never sets `REQUEST_CONTEXT_KEY` (`auth/CLAUDE.md`
+	// Production-middleware invariant)
 	if (tc.pre_context) {
 		const pre_context = tc.pre_context;
 		app.use('*', async (c, next) => {
@@ -237,11 +221,6 @@ export const create_bearer_auth_test_app = (
 
 	app.use(AUTH_MIDDLEWARE_PATH, bearer_middleware);
 
-	// route handler echoes the account-grain credential the middleware writes
-	// (bearer auth sets the `api_token` arm of `ResolvedAuth`; it never builds
-	// the full request context — that is the dispatcher's authorization
-	// phase). `request_context_set` is only true when a test pre-populates it
-	// via `pre_context`.
 	app.get('/api/test', (c) => {
 		const auth = get_resolved_auth(c);
 		const ctx = c.get(REQUEST_CONTEXT_KEY);
@@ -268,11 +247,7 @@ export const create_bearer_auth_test_app = (
 
 // --- Table-driven test runner ---
 
-/**
- * Run a table of bearer auth middleware test cases.
- *
- * Generates one `test()` per case inside a `describe()` block.
- */
+/** Register a `describe` with one test per bearer auth case. */
 export const describe_bearer_auth_cases = (
 	suite_name: string,
 	cases: Array<BearerAuthTestCase>
@@ -388,15 +363,27 @@ export const TEST_MIDDLEWARE_PATH = '/api/test';
 
 /** Options for `create_test_middleware_stack_app`. */
 export interface TestMiddlewareStackOptions {
-	/** Trusted proxy IPs. @default `['10.0.0.1']` */
+	/**
+	 * Trusted proxy IPs.
+	 *
+	 * @default ['10.0.0.1']
+	 */
 	trusted_proxies?: Array<string>;
-	/** Comma-separated allowed origin patterns. @default `'https://app.example.com'` */
+	/**
+	 * Comma-separated allowed origin patterns.
+	 *
+	 * @default 'https://app.example.com'
+	 */
 	allowed_origins?: string;
-	/** Connection IP or factory. @default first trusted proxy */
+	/**
+	 * The connecting peer's IP, or a function returning it.
+	 *
+	 * @default the first of trusted_proxies
+	 */
 	connection_ip?: string | (() => string | undefined);
 }
 
-/** Return type of `create_test_middleware_stack_app`. */
+/** The app and the mocked queries of `create_test_middleware_stack_app`. */
 export interface TestMiddlewareStackApp {
 	app: Hono;
 	mock_validate: ReturnType<typeof vi.fn>;
@@ -407,14 +394,14 @@ export interface TestMiddlewareStackApp {
 }
 
 /**
- * Create a Hono app with real proxy + origin + bearer middleware for integration testing.
+ * Create a Hono app running the real proxy, origin and bearer middleware over the mocked
+ * queries.
  *
- * All DB queries return undefined (no real database needed).
- * The echo route at `TEST_MIDDLEWARE_PATH` returns `{ok, client_ip, has_context}`.
+ * `GET` on `TEST_MIDDLEWARE_PATH` answers `{ok, client_ip, account_id}`, the id `null`
+ * when nothing authenticated. The queries find nothing, so no token authenticates until
+ * the test sets `mock_validate` and `mock_find_by_id`.
  *
- * @returns the app and mock spies (reconfigure via `mockImplementation` for valid-token paths)
- * @mutates module-level `vi.mock` registrations for the bearer-auth query
- *   modules — each call resets the spies before wiring the stack.
+ * @mutates the module's mocked queries - resets them, for apps created earlier too
  * @throws Error when `allowed_origins` is not a valid allowlist
  */
 export const create_test_middleware_stack_app = (
@@ -463,9 +450,6 @@ export const create_test_middleware_stack_app = (
 	app.use(ORIGIN_MIDDLEWARE_PATH, origin_mw);
 	app.use(AUTH_MIDDLEWARE_PATH, bearer_mw);
 
-	// echo route for assertions — exposes the account-grain identity bearer
-	// auth writes (`ResolvedAuth.account`); the full request context is the
-	// dispatcher's authorization phase concern, not middleware.
 	app.get(TEST_MIDDLEWARE_PATH, (c) => {
 		return c.json({
 			ok: true,
