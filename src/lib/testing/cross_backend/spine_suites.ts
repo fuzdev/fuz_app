@@ -1,122 +1,37 @@
 import '../assert_dev_env.ts';
 
 /**
- * One call that runs every shipped single-backend cross suite a backend's
- * capabilities admit — `describe_spine_cross_suites(handle, options)`.
+ * Every shipped single-backend cross suite a backend's capabilities admit, run by one call:
+ * `describe_spine_cross_suites`. A consumer that wires a file per suite misses each suite
+ * added here, and one that makes this call gets it.
  *
- * A consumer's cross project otherwise wires one file per upstream suite, so a
- * suite added here never reaches it unless someone adds the file. The one-call
- * form runs `SUITE_NAMES` — the closed registry of shipped suites, each named by
- * its module — and builds every suite's options from the handle: the paths,
- * cookie name and capabilities from `handle.config` (`to_cross_suite_options`),
- * the daemon token from the handle, and each suite's `setup_test` through
- * `default_cross_process_setup` with whatever seeding that suite needs (the
- * multi-actor keeper, the offer grantor, the cell role holder). Each suite
- * gates its own cases on the capabilities, so a backend runs what it mounts.
+ * The call derives each suite's options from the handle: the paths, cookie name and
+ * capabilities from `handle.config` (`to_cross_suite_options`), the daemon token, and a
+ * `setup_test` with the seeding that suite needs. What the handle doesn't carry is an
+ * option, such as the declared surface. `SpineCrossSuitesOptions.overrides` replaces a
+ * derived option.
  *
- * **Options are additive.**
+ * **Every skip is stated.** A suite skips the cases its backend can't run, and closing
+ * tests fail on a gated skip nothing states and on an entry that covers no skip:
  *
- * - `exclude` names a suite with the reason it can't run on this backend; the
- *   reason is required and shows in the run as a skipped test, so a skip is
- *   stated in code and visible in the report. The suites in
- *   `UNEXCLUDABLE_SPINE_SUITES` can't be excluded, by suite or by case, and an
- *   override of one is held to an allowlist (`check_unexcludable_override`):
- *   `testing_backdoor` checks `capabilities.testing_backdoors`, which the
- *   backdoor gating reads, and takes only `extra_methods` and a dropped `ws`;
- *   `capability_mounts` checks the mount flags every suite gates on, takes
- *   nothing, and probes the paths the gated suites send to — the gated WS and
- *   readiness paths as `ws_role_gated` and `ready` run with them.
- * - `exclude_cases` names single tests of a suite that does run, each by its
- *   name path (describe titles and test name, joined with `' > '`) with a
- *   required reason; one `beforeEach` skips them at run time, so each shows as
- *   skipped with its reason, and an entry matching no collected test of its
- *   suite fails the closing check test.
- * - `expected_capability_skips` declares each capability flag the backend
- *   lacks, once, with a required reason: it covers every case a suite gates on
- *   that flag (`test_if(requires(capabilities, [...]), ...)`), a case lacking
- *   several flags only when each is declared. `expected_skips` declares the
- *   other gated skips by name path, each with a required reason — a case whose
- *   flags hold but whose option-derived residue doesn't, an option-derived
- *   predicate, a suite skipped for an undeclared backdoor. Both required — `{}`
- *   declares none — so a closing test (`check_declared_skips`) always fails on
- *   an undeclared gated skip, on a path whose test runs or that names no test,
- *   and on a flag no skip lacks, and a skip is never only a skipped line in the
- *   report. A declared flag the backend's capabilities hold `true` throws at
- *   collection. An `exclude` entry declares its suite's skip itself. A skip
- *   the suites read off what the backend already passed needs no declaration,
- *   and one declared fails as stale or redundant: a resolver suite whose
- *   method the mounted surface lacks (`SURFACE_GATED_SPINE_SUITES`), and the
- *   scoped conferral cases and the stream's keep case when the conferral role
- *   applies at the global scope only (`to_global_only_role_reason`).
- * - `rate_limit_exemptions` names the backend's own methods that have side
- *   effects or are callable without an account yet carry no rate class, each
- *   with its reason.
- *   Required — `{}` declares none. A closing census test
- *   (`assert_rate_limit_census`) reads the backend's live action manifest over
- *   `_testing_action_manifest` and fails on every such method neither classed
- *   nor exempted, on a stale entry, and on one repeating the spine's inherited
- *   `SPINE_RATE_LIMIT_EXEMPTIONS`; on a backend not declaring the backdoor it
- *   is a gated skip, so `expected_skips` must name it
- *   (`RATE_LIMIT_CENSUS_TEST_PATH`).
- * - `id_access_exemptions` / `id_access_overrides` are the backend's tables
- *   for the id-access census: the id fields of its own specs that declare no
- *   `id_access`, each with its reason, and the kinds its injected predicates
- *   give `delegated` (or otherwise restated) fields, each with its reason.
- *   Required — `{}` declares none. A census test (`assert_id_access_census`)
- *   reads the specs of the mounted RPC surface (`rpc_endpoints` and
- *   `live_rpc_endpoints`), never the live backend, so it never skips; the live
- *   column is the action-manifest parity gates'. WS-only verbs (the room
- *   verbs, say) are not on the RPC surface this call checks; the in-process
- *   census covers them, and a consumer mounting room verbs restates its own
- *   room authorizer's kind there.
- * - `overrides` replaces a suite's derived options, field by field (a shallow
- *   merge over what the handle gives) — a role list the backend's WS upgrade
- *   requires, an `xfail` for a tracked divergence, a narrower capability set.
- *   An entry can be a function of the derived options instead, for a change
- *   built on a derived value. A required option the merge leaves `undefined`
- *   throws at collection.
- * - `rpc_success_fixtures` / `rpc_input_overrides` go to the `standard` suite's RPC round-trip; `rpc_input_overrides` also seeds
- *   `rpc_adversarial`'s params cases (each override is the valid base they
- *   break one field of). A key naming a method on neither the declared surface
- *   nor `live_rpc_endpoints` throws at collection.
- * - `ws_required_roles` names the roles the backend's WS upgrade requires, so the
- *   suites that open sockets for accounts they create give them those roles.
- * - `suite_roles` names the roles the role-shaped suites use when the backend's
- *   registry lacks the spine's own (`cell_editor`, `participant`); the call
- *   seeds the holder each needs.
+ * - `exclude` leaves out a whole suite, and `exclude_cases` single tests, each with a reason
+ * - `expected_capability_skips` states the skips a missing capability causes, by flag
+ *   (`ConsumerGatingCapability`)
+ * - `expected_skips` names the other gated skips by path, such as a suite whose every case
+ *   drives a backdoor the backend doesn't declare
+ * - a suite states the skip itself when its cause is something the backend already passed:
+ *   a resolver suite whose method isn't mounted (`SURFACE_GATED_SPINE_SUITES`), or a
+ *   conferral role that can't run the case (`SpineSuiteRoles.conferral`)
  *
- * **Inputs the handle doesn't carry.** The declared surface (`surface_source`,
- * `session_cookie_name`, `rpc_endpoints`, `roles`) is a required option. Paths and
- * roles that name what the reference spines mount (the role-gated WS endpoint
- * and its roles) default to the `SPINE_*` constants, and a suite whose
- * capability flag is off never reaches them. Anything else a suite needs comes
- * from the handle when it can (`session_cookie_codec`'s `cookie_keys` from the
- * config's `SECRET_FUZ_COOKIE_KEYS`), else from `overrides`; when neither has
- * it, the call throws naming the suite — provide it or exclude the suite.
+ * **Backdoors.** `capabilities.testing_backdoors` must declare
+ * `SPINE_SUITES_REQUIRED_BACKDOORS`, `_testing_db_invariants` unless
+ * `setup.exclude_db_invariants` turns that check off with `all`, and the ones that
+ * `fact_serving`, `rooms` and `presence` need when the backend declares those. The call
+ * throws naming what is missing.
  *
- * **Backdoors.** The backend's `capabilities.testing_backdoors` must declare
- * `SPINE_SUITES_REQUIRED_BACKDOORS` (the per-test reset and the audit barrier),
- * `_testing_db_invariants` (the per-test invariant check) unless
- * `setup.exclude_db_invariants` turns the check off with `all`,
- * `_testing_put_fact` when it declares `fact_serving`, and
- * `ROOM_TESTING_BACKDOOR_METHODS` (`_testing_room_evict`) when it declares
- * `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` (`_testing_presence_evict`,
- * `_testing_presence_withdraw`, and `_testing_presence_publish`) when it
- * declares `presence`, and `TESTING_GATE_BACKDOOR_METHODS` (`_testing_gate`)
- * when it declares either; the call throws otherwise.
- * A suite every case of which drives another backdoor
- * (`credential_conformance`, `credential_deadline`, `origin_conformance`,
- * `ws_outbound_overflow`) skips itself on a backend not declaring it, shown
- * like an exclude with a reason naming the backdoor — so an exclude, override
- * or `exclude_cases` entry for it is refused as dead.
- *
- * **Not in the one call**: the suites `STANDALONE_CROSS_SUITES` names, each
- * with its reason. Each keeps its own entry point.
- *
- * Suites are registered without a wrapping `describe`, so their test names are
- * the same as when each is called on its own — and an `exclude_cases` path is
- * the name the reporter prints after the file and any `describe` wrapping the
- * call.
+ * Suites are registered without a wrapping `describe`, so a test has the same name as when
+ * its suite is called on its own. The suites in `STANDALONE_CROSS_SUITES` aren't in the
+ * call, and each keeps its own entry point.
  *
  * @module
  */
@@ -360,12 +275,12 @@ import {
 import { DB_INVARIANTS_EXCLUDE_ALL, type DbInvariantExclusions } from '../db_invariant_queries.ts';
 
 /**
- * Every shipped suite `describe_spine_cross_suites` runs, each named by its
- * module under `testing/cross_backend/` (`ws_round_trip` is
- * `describe_cross_process_ws_tests`; `standard_auth` and `standard` the two
- * halves of the standard suites, the auth ones and the rest). Closed: a
- * guard test holds it, with `STANDALONE_CROSS_SUITES`, to every module that
- * exports a `describe_*` suite, so a new suite fails until it is registered.
+ * Every shipped suite `describe_spine_cross_suites` runs, in run order, each named by its
+ * module under `testing/cross_backend/`. `ws_round_trip` is
+ * `describe_cross_process_ws_tests`, and `standard_auth` and `standard` are the two halves
+ * of the standard suites, the auth ones and the rest.
+ *
+ * A module that exports a `describe_*` suite is listed here or in `STANDALONE_CROSS_SUITES`.
  */
 export const SUITE_NAMES = [
 	'account_lifecycle',
@@ -437,9 +352,8 @@ export type StandaloneSuiteName =
 	| 'ws_action_rate_limit';
 
 /**
- * The shipped suite modules `describe_spine_cross_suites` leaves out, each with
- * why. Their entry points stay as they are; a consumer calls them beside the
- * one call.
+ * The shipped suite modules `describe_spine_cross_suites` leaves out, each with why. A
+ * consumer calls them beside the one call.
  */
 export const STANDALONE_CROSS_SUITES: Readonly<Record<StandaloneSuiteName, string>> = {
 	differential:
@@ -483,13 +397,12 @@ export const UNEXCLUDABLE_SPINE_SUITES: Readonly<Partial<Record<SuiteName, strin
 type UnexcludableSuiteName = 'capability_mounts' | 'testing_backdoor';
 
 /**
- * The override keys each unexcludable suite admits — an allowlist, so an
- * option added to the suite later is refused until it is classified here.
- * Any key passes with the value the handle derives; beyond that, `free` keys
- * take any value, `droppable` ones `undefined` too (dropping the cases they
- * turn on), and `fixed` ones nothing else (`capabilities` compared flag for
- * flag, a list as a multiset). Everything a
- * fixed key or an unlisted one could move is what the suite checks against.
+ * The override keys each unexcludable suite admits. It is an allowlist, so an option added
+ * to the suite later is refused until it is classified here.
+ *
+ * Any key passes with the value the handle derives. Beyond that, a `free` key takes any
+ * value, a `droppable` one `undefined` too (dropping the cases it turns on), and a `fixed`
+ * one nothing else, since moving it would move what the suite checks against.
  */
 const UNEXCLUDABLE_OVERRIDE_KEYS: {
 	readonly [K in UnexcludableSuiteName]: {
@@ -580,7 +493,6 @@ export interface SuiteOptionsMap {
 export type SuiteOverride<K extends SuiteName> =
 	Partial<SuiteOptionsMap[K]> | ((derived: SuiteOptionsMap[K]) => Partial<SuiteOptionsMap[K]>);
 
-/** Per-suite option overrides, each merged over the options the handle gives. */
 export type SuiteOverrides = { readonly [K in SuiteName]?: SuiteOverride<K> };
 
 /**
@@ -612,11 +524,9 @@ export interface CrossSuiteHandleOptions {
 }
 
 /**
- * The suite options a handle's `config` supplies — the fields most cross
- * suites take beside `setup_test`. For a suite called on its own:
- * `describe_ready_cross_tests({setup_test, ...to_cross_suite_options(handle)})`
- * passes extra fields the suite's type doesn't list, so destructure what it
- * takes instead when calling it with an object literal.
+ * The suite options a handle's `config` supplies, the fields most cross suites take beside
+ * `setup_test`. For a suite called on its own:
+ * `describe_ready_cross_tests({setup_test, ...to_cross_suite_options(handle)})`.
  */
 export const to_cross_suite_options = (
 	handle: Pick<ReconstructedBootstrappedBackendHandle, 'config'>
@@ -626,86 +536,106 @@ export const to_cross_suite_options = (
 };
 
 /**
- * The roles the role-shaped suites use, for a backend whose registry lacks
- * the spine's own. Set them here rather than in `overrides`: the call seeds
- * the holder each needs.
+ * The roles the role-shaped suites use, for a backend whose registry lacks the spine's own.
  */
 export interface SpineSuiteRoles {
 	/**
-	 * The role `cell_grant_role`'s grants and `cell_rules`' owner-guard case
-	 * name, seeded on each suite's holder at reset.
-	 * Default `SPINE_CELL_EDITOR_ROLE`. `ROLE_KEEPER` serves a backend with only
-	 * the builtin roles; `ROLE_ADMIN` can't (an admin reaches every cell).
+	 * The role `cell_grant_role`'s grants and `cell_rules`' `shared_with: 'me'` case name. The
+	 * call seeds each suite's holder with it, so set it here and not in `overrides`, which
+	 * would leave the holder on the default role. `ROLE_KEEPER` serves a backend with only the
+	 * builtin roles. `ROLE_ADMIN` throws, since an admin reaches every cell.
+	 *
+	 * @default SPINE_CELL_EDITOR_ROLE
 	 */
 	readonly cell_grant?: string;
 	/**
-	 * The admin-grantable role `role_grant_offer_lifecycle` offers,
-	 * `role_grant_participation` confers, `actor_search` assigns in scopes,
-	 * `role_grant_offer_notification_ws` assigns in a scope and revokes, and
-	 * `sse_round_trip` assigns globally and revokes, the audit stream staying open. Default `SPINE_PARTICIPANT_ROLE`;
-	 * `ROLE_ADMIN` serves a backend with only the builtin roles (the scoped
-	 * assign, scoped revoke and `actor_search` cases then skip, as a builtin is
-	 * global-only, and so does `sse_round_trip`'s keep case, `admin` being the stream's gate).
-	 * The scoped assign, the scope teardown, the scoped revoke, the `actor_search`
-	 * cases, and the keep
-	 * case skip by what the backend already passed — a builtin, or a role
-	 * `roles` holds with no applicable scope kind — so the suites declare
-	 * those skips themselves, and `expected_skips` naming one fails as stale.
+	 * The admin-grantable role the conferral suites use: `role_grant_offer_lifecycle` offers
+	 * it, `role_grant_participation` confers it, `actor_search` and
+	 * `role_grant_offer_notification_ws` assign it in a scope, and `sse_round_trip` assigns it
+	 * globally. `ROLE_ADMIN` serves a backend with only the builtin roles.
+	 *
+	 * The scoped cases skip for a role that applies at the global scope only
+	 * (`to_global_only_role_reason`), and `sse_round_trip`'s case that a revoke of another
+	 * role keeps the stream open skips for `ROLE_ADMIN`, the stream's own gate. The suites
+	 * state these skips themselves.
+	 *
+	 * For a role that applies at other scope kinds and not at `space`, override `scope_kind`
+	 * in `actor_search`, `role_grant_participation` and `role_grant_offer_notification_ws`,
+	 * and `create_scope` wherever the suite makes its own scopes. `actor_search` takes them
+	 * from the backend's own `actor_search` id seeder when `id_seeders` has one.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly conferral?: string;
 }
 
 /** Options for `describe_spine_cross_suites`. */
 export interface SpineCrossSuitesOptions {
-	/** The declared surface — `standard_auth`, `standard` and `rpc_adversarial` enumerate it. */
+	/** The declared surface, which `standard_auth`, `standard` and `rpc_adversarial` enumerate. */
 	readonly surface_source: AppSurfaceSpec;
-	/** The session cookie's name, for `standard_auth` and `standard`. */
+	/**
+	 * The session cookie's name, for `standard_auth` and `standard`. A factory-form
+	 * `rpc_endpoints` or `live_rpc_endpoints` is resolved with it too.
+	 */
 	readonly session_cookie_name: string;
-	/** The backend's RPC endpoints, for `standard_auth` and `standard`. */
+	/**
+	 * The backend's declared RPC endpoints, for `standard_auth` and `standard`. With
+	 * `live_rpc_endpoints` they are the mounted surface: what the id-access census and the id
+	 * seeding read, and what decides whether a `SURFACE_GATED_SPINE_SUITES` suite runs.
+	 */
 	readonly rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
-	 * The RPC endpoints the backend live-mounts, for the methods it keeps off
-	 * the declared surface (cell verbs, opt-in resolvers, `_testing_*`
-	 * backdoors); given, `rpc_adversarial` sends them bad envelopes and params
-	 * too. A backend's whole live mount is a fine value — a declared method
-	 * still runs once, from the declared surface.
+	 * The RPC endpoints the backend live-mounts, for the methods it keeps off the declared
+	 * surface (cell verbs, opt-in resolvers, `_testing_*` backdoors). Given,
+	 * `rpc_adversarial` sends those bad envelopes and params too, and they join the mounted
+	 * surface `rpc_endpoints` describes. Left out, a `SURFACE_GATED_SPINE_SUITES` suite whose
+	 * method isn't in `rpc_endpoints` skips itself, and the skip fails nothing. The whole live
+	 * mount is a fine value: a declared method still runs once, from the declared surface.
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
-	/** The backend's role registry; given, `standard_auth` runs its admin suite. */
+	/**
+	 * The backend's role registry. Given, `standard_auth` runs its admin suite, and the scoped
+	 * cases skip when the registry gives the conferral role no scope kind
+	 * (`SpineSuiteRoles.conferral`). Without it, only a builtin role is known to apply at the
+	 * global scope only.
+	 */
 	readonly roles?: RoleRegistry;
 	/**
-	 * Setup options every suite's `setup_test` starts from — a signup path the
-	 * backend mounts elsewhere, `reject_unknown_audit_metadata_keys` for a
-	 * backend's own spine suite. A suite's own seeding is added to it (the role,
-	 * account and actor lists concatenate).
+	 * Setup options every suite's `setup_test` starts from, such as a signup path the backend
+	 * mounts elsewhere. A suite's own seeding is added to it: the role, account and actor
+	 * lists concatenate.
 	 */
 	readonly setup?: CrossProcessSetupOptions;
 	/**
-	 * Suites this backend doesn't run, each with a non-empty reason. Each shows
-	 * in the run as one skipped test carrying the reason. Not a suite in
-	 * `UNEXCLUDABLE_SPINE_SUITES`, nor one that already skips itself — for an
-	 * undeclared backdoor, or for the method it drives missing from the
-	 * mounted surface (`SURFACE_GATED_SPINE_SUITES`: `actor_lookup`,
-	 * `actor_search`, `self_service_role_set`).
+	 * Suites this backend doesn't run, each with a non-empty reason. Each shows in the run as
+	 * one skipped test carrying the reason. Throws on a suite in `UNEXCLUDABLE_SPINE_SUITES`,
+	 * one `overrides` names too, and one that already skips itself, for an undeclared backdoor
+	 * or for a method the mounted surface lacks (`SURFACE_GATED_SPINE_SUITES`).
 	 */
 	readonly exclude?: Readonly<Partial<Record<SuiteName, string>>>;
 	/**
 	 * Single tests this backend doesn't run, by suite, each by its name path
-	 * (`SuiteCaseExclusions`) with a non-empty reason; each shows in the run as
-	 * skipped with its reason. An entry naming a suite the call doesn't run, a
-	 * suite in `UNEXCLUDABLE_SPINE_SUITES`, or a path no collected test of that
-	 * suite has, fails.
+	 * (`SuiteCaseExclusions`) with a non-empty reason. Each shows in the run as skipped with
+	 * its reason. An entry for a suite that is excluded, skips itself, or is in
+	 * `UNEXCLUDABLE_SPINE_SUITES` throws, and a path no collected test of its suite has fails
+	 * a closing test.
 	 */
 	readonly exclude_cases?: SuiteCaseExclusions;
 	/**
-	 * The gated skips this backend owes that no capability flag explains —
-	 * each test a suite registers skipped for an option-derived predicate, a
-	 * capability gate's residue, or an undeclared backdoor, by its name path
-	 * below the calling suite, with a non-empty reason; `{}` when the backend
-	 * owes none. A closing test (`check_declared_skips`) fails on such a skip
-	 * not listed here, and on an entry whose test runs, that names no test, or
-	 * that names a capability skip. An `exclude`d suite's skip is declared by
-	 * its `exclude` entry.
+	 * The gated skips no capability flag explains, each by its name path below the calling
+	 * suite with a non-empty reason; `{}` when the backend owes none. They are:
+	 *
+	 * - a test skipped for an option-derived predicate, or for the part of a capability gate
+	 *   that isn't a flag
+	 * - a suite skipped for an undeclared backdoor (under `SPINE_SUITES_SKIPPED_TITLE`), whose
+	 *   path ends in a generated reason: copy it from the closing test's failure
+	 * - the rate census, when the backend doesn't declare `_testing_action_manifest`
+	 *   (`RATE_LIMIT_CENSUS_TEST_PATH`)
+	 *
+	 * A closing test (`check_declared_skips`) fails on such a skip not listed here. It also
+	 * fails on an entry whose test runs, that names no test, or that names a skip stated
+	 * elsewhere: a capability skip, or one the suite states itself. An `exclude`d suite's
+	 * skip needs no entry.
 	 */
 	readonly expected_skips: Readonly<Record<string, string>>;
 	/**
@@ -714,71 +644,83 @@ export interface SpineCrossSuitesOptions {
 	 * (`requires`), and a case lacking several is covered only when each is
 	 * declared. Keep it beside the backend's other declarations, not derived
 	 * from its capability config: a flag flipped by mistake then fails the run.
-	 * A flag the config holds `true` throws at collection, and one no skip in
-	 * the run lacks fails the closing test as stale.
+	 * A flag the config holds `true` throws at collection, as does a reference
+	 * policy, whose skip needs no entry. One no skip in the run lacks fails the
+	 * closing test as stale.
 	 */
 	readonly expected_capability_skips: ExpectedCapabilitySkips;
 	/**
-	 * The backend's own rate-limit exemptions — method → non-empty reason, for
-	 * each method it mounts that has side effects or is callable without an
-	 * account (`auth.account` `'none'` or `'optional'`) yet declares no `rate_limit`; `{}` when it has
-	 * none. The spine's own (`SPINE_RATE_LIMIT_EXEMPTIONS`) are inherited, so
-	 * list only yours. The census test fails on an unclassed method missing
-	 * here and on a stale entry (`rate_limit_census.ts`).
+	 * The backend's own rate-limit exemptions, method → non-empty reason, for each method it
+	 * mounts that has side effects or is callable without an account (`auth.account` `'none'`
+	 * or `'optional'`) yet declares no `rate_limit`; `{}` when it has none. The spine's own
+	 * (`SPINE_RATE_LIMIT_EXEMPTIONS`) are inherited, so list only yours. A census test reads
+	 * the live action manifest, and fails on an unclassed method missing here and on a stale
+	 * entry (`testing/cross_backend/rate_limit_census.ts`).
 	 */
 	readonly rate_limit_exemptions: Readonly<Record<string, string>>;
 	/**
-	 * The backend's own id-access exemptions — `method.field` → non-empty
-	 * reason, for each id field of its mounted RPC specs (`rpc_endpoints` and
-	 * `live_rpc_endpoints`) that declares no `id_access`; `{}` when it has none. The spine's own
-	 * (`SPINE_ID_ACCESS_EXEMPTIONS`) are inherited, so list only yours
-	 * (`id_access_census.ts`).
+	 * The backend's own id-access exemptions, `method.field` → non-empty reason, for each id
+	 * field of its mounted RPC specs (`rpc_endpoints` and `live_rpc_endpoints`) that declares
+	 * no `id_access`; `{}` when it has none. The spine's own (`SPINE_ID_ACCESS_EXEMPTIONS`)
+	 * are inherited, so list only yours (`testing/cross_backend/id_access_census.ts`).
+	 *
+	 * A WebSocket-only verb isn't on that surface, so this census doesn't check it:
+	 * `assert_rpc_surface_id_access_census` takes such verbs as `extra_specs`.
 	 */
 	readonly id_access_exemptions: Readonly<Record<string, string>>;
 	/**
-	 * The backend's id-access overrides — `method.field` → `{access, reason}`,
-	 * the concrete kind its injected predicate gives a field (every
-	 * `delegated` spine field it mounts needs one); `{}` when it has none. A
-	 * mounting keeping the default offer predicate passes
-	 * `DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES`. Census-side only: the
-	 * manifest keeps what the spec declares.
+	 * The backend's id-access overrides, `method.field` → `{access, reason}`: the concrete
+	 * kind its injected predicate gives a field. Every `delegated` spine field it mounts needs
+	 * one; `{}` when it has none. A mounting keeping the default offer predicate passes
+	 * `DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES`. The census and the id seeding read them,
+	 * and the action manifest keeps what the spec declares.
 	 */
 	readonly id_access_overrides: Readonly<Record<string, IdAccessOverride>>;
 	/**
-	 * The backend's own id seeders — method → `IdSeeder`, for each method of
-	 * its mounted RPC surface with a masked id field the spine's seeders
-	 * (`SPINE_ID_SEEDERS`, inherited) don't cover; `{}` when it adds none. A
-	 * seeder at an inherited key replaces the spine's only with
-	 * `replaces_inherited` saying why, and holds each `view`, `edit` or
-	 * `manage` field at its level boundary (`levels`) or says why not
-	 * (`unleveled`) (`id_seeding.ts`).
+	 * The backend's own id seeders, method → `IdSeeder`, for each method of its mounted RPC
+	 * surface with a masked id field (`find_masked_id_fields`) that the spine's seeders
+	 * (`SPINE_ID_SEEDERS`, inherited) don't cover; `{}` when it adds none. Each gives every
+	 * masked `view`, `edit` or `manage` field a `levels` entry, or an `unleveled` reason. One at
+	 * an inherited key replaces the spine's, and needs `replaces_inherited` saying why
+	 * (`testing/cross_backend/id_seeding.ts`).
 	 */
 	readonly id_seeders: Readonly<Record<string, IdSeeder>>;
 	/**
-	 * Masked methods the backend can't seed — method → non-empty reason; `{}`
-	 * when it has none. An entry for an inherited method drops the spine's
-	 * seeder there.
+	 * The methods with a masked id field (`find_masked_id_fields`) that the backend can't seed,
+	 * method → non-empty reason; `{}` when it has none. An entry for an inherited method drops
+	 * the spine's seeder there.
 	 */
 	readonly id_seeding_skips: Readonly<Record<string, string>>;
-	/** Per-suite option overrides, a shallow merge over what the handle gives. */
+	/**
+	 * Per-suite option overrides, a shallow merge over what the handle gives. Throws on a suite
+	 * that skips itself, when the merge leaves a required option `undefined` or empty, and on
+	 * a change a suite in `UNEXCLUDABLE_SPINE_SUITES` doesn't admit: `capability_mounts` takes
+	 * none, and `testing_backdoor` only `extra_methods` and an `undefined` `ws`.
+	 */
 	readonly overrides?: SuiteOverrides;
-	/** The roles the role-shaped suites use, when the backend lacks the spine's own. */
 	readonly suite_roles?: SpineSuiteRoles;
 	/**
-	 * The roles the backend's WS upgrade on `ws_path` requires (an admin-gated
-	 * `/api/ws`: `[ROLE_ADMIN]`). Given, the suites that open sockets for
-	 * accounts they create — `credential_deadline`, `session_cap`,
-	 * `ws_round_trip` — create them holding these (`ws_account_roles`), and
-	 * `role_grant_offer_notification_ws` expects revoking one to close the
-	 * socket (`ws_required_roles`). Each must be admin-grantable.
+	 * The roles the backend's WS upgrade on `ws_path` requires (an admin-gated `/api/ws`:
+	 * `[ROLE_ADMIN]`), each admin-grantable. Given, these suites seed them:
+	 *
+	 * - `credential_deadline`, `session_cap` and `ws_round_trip` on the accounts they create
+	 *   to open sockets
+	 * - `credential_conformance_wire` and `request_header_conformance_wire` on their credential
+	 *   accounts and the keeper
+	 * - `capability_mounts` and `request_target_conformance_wire` on the keeper
+	 *
+	 * With `ROLE_ADMIN` among them, `role_grant_offer_notification_ws` expects its revoke to
+	 * close the socket. When the roles don't include it, exclude that suite, since the
+	 * accounts it creates hold no other global role, and put a listed role in
+	 * `setup.extra_keeper_roles`, since suites such as `ws_envelope` open their sockets as the
+	 * keeper.
 	 */
 	readonly ws_required_roles?: ReadonlyArray<string>;
 	/**
-	 * The backend's request-body cap on `rpc_path`, in bytes, when it isn't the
-	 * spine default (`SPINE_BODY_LIMIT_DEFAULT_BYTES`): the boundary
-	 * `body_size`, `body_size_smuggling`, `transport_composition`'s RPC
-	 * over-cap row and `standard`'s body-limit probe of the RPC endpoint
-	 * probe.
+	 * The backend's request-body cap on `rpc_path`, in bytes, when it isn't the spine default
+	 * (`SPINE_BODY_LIMIT_DEFAULT_BYTES`). `body_size`, `body_size_smuggling`,
+	 * `transport_composition`'s RPC over-cap row and `standard`'s body-limit probe of the RPC
+	 * endpoint take it as their boundary.
 	 */
 	readonly rpc_max_body_bytes?: number;
 	/**
@@ -808,11 +750,7 @@ interface SuiteContext {
 	readonly options: SpineSuiteRegistrationOptions;
 	/** A `setup_test` from the base setup options plus this suite's seeding. */
 	readonly setup: (seed?: CrossProcessSetupOptions) => SetupTest;
-	/**
-	 * The registration's setup wrapper, applied after the override merge to
-	 * every slot a derived setup filled (`derived_setups`, what `setup`
-	 * returned) — so a setup an override puts there is wrapped too.
-	 */
+	/** `SpineSuiteRegistration.wrap_setup_test`, with every setup `setup` returned (`wrap_setup_slots`). */
 	readonly wrap_setup_test: {
 		readonly wrap: (setup_test: SetupTest) => SetupTest;
 		readonly derived_setups: WeakSet<SetupTest>;
@@ -856,10 +794,9 @@ interface SuiteEntry<K extends SuiteName> {
  * WebSockets, sends on raw sockets, or reads the audit event stream — sends
  * the recording can't see — or it is HTTP only but its requests carry each
  * backend's own secrets re-spelled inside strings (`embedded_secrets`), which
- * no normalization places. fuz_app's import census holds each kind to what
- * the suite's module reaches.
+ * no normalization places.
  *
- * @internal Read by fuz_app's transcript differential — not stable API.
+ * @internal
  */
 export type SpineSuiteTranscriptExclusionKind =
 	'websocket' | 'raw_socket' | 'sse' | 'embedded_secrets';
@@ -870,7 +807,7 @@ export type SpineSuiteTranscriptExclusionKind =
  * when every request it sends goes through the fixture transports the
  * transcript records, else excluded with its kind and why.
  *
- * @internal Read by fuz_app's transcript differential — not stable API.
+ * @internal
  */
 export type SpineSuiteTranscript =
 	| 'http'
@@ -1084,7 +1021,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		required: { setup_test: true, capabilities: true }
 	},
 	cell_rules: {
-		// the owner-guard case's holder, seeded as `cell_grant_role` seeds it
+		// the `shared_with: 'me'` case's holder, seeded as `cell_grant_role` seeds it
 		derive: (c) => {
 			const role = c.options.suite_roles?.cell_grant ?? CELL_EDITOR_ROLE;
 			return {
@@ -1596,9 +1533,8 @@ const merge_db_invariant_exclusions = (
 };
 
 /**
- * Concatenate a suite's seeding onto the base setup options, and merge their
- * database invariant exclusions by name — to `all` alone when either side
- * excludes `all`, which a named entry beside it would make redundant.
+ * Add a suite's seeding to the base setup options: the lists concatenate, and the invariant
+ * exclusions merge (`merge_db_invariant_exclusions`).
  */
 const merge_setup_options = (
 	base: CrossProcessSetupOptions | undefined,
@@ -1616,24 +1552,18 @@ const merge_setup_options = (
 });
 
 /**
- * The backdoors every case of `name` drives beyond
- * `SPINE_SUITES_REQUIRED_BACKDOORS` — a backend not declaring one skips the
- * suite.
+ * The backdoors every case of `name` drives beyond `SPINE_SUITES_REQUIRED_BACKDOORS`, empty
+ * for a suite needing none. A backend not declaring one skips the suite.
  *
- * @param name - the suite
- * @returns its `SuiteEntry.backdoors`, empty for a suite needing none
  * @internal
  */
 export const get_spine_suite_backdoors = (name: SuiteName): ReadonlyArray<TestingBackdoorMethod> =>
 	SUITE_ENTRIES[name].backdoors ?? [];
 
 /**
- * Whether fuz_app's transcript differential runs `name` — the transcript's
- * suite list is the `'http'` ones.
+ * Whether fuz_app's transcript differential runs `name` (`SpineSuiteTranscript`).
  *
- * @param name - the suite
- * @returns its `SuiteEntry.transcript`
- * @internal Read by fuz_app's transcript differential — not stable API.
+ * @internal
  */
 export const get_spine_suite_transcript = (name: SuiteName): SpineSuiteTranscript =>
 	SUITE_ENTRIES[name].transcript;
@@ -1642,8 +1572,7 @@ const is_suite_name = (name: string): name is SuiteName =>
 	(SUITE_NAMES as ReadonlyArray<string>).includes(name);
 
 /**
- * Each suite whose backdoors `declared` lacks, with the generated reason it is
- * skipped — the suites of `run` whose every case drives a backdoor (`SuiteEntry.backdoors`).
+ * Each suite of `run` with a backdoor `declared` lacks (`SuiteEntry.backdoors`), with its skip's reason.
  */
 const to_backdoor_skips = (
 	declared: ReadonlyArray<string>,
@@ -1664,9 +1593,9 @@ const to_backdoor_skips = (
 };
 
 /**
- * The suites that drive one opt-in method, each with it: a backend whose
- * mounted surface (`rpc_endpoints`, then `live_rpc_endpoints`) lacks the
- * method has nothing for the suite to drive, so the suite skips itself.
+ * The suites that drive one opt-in method, each with that method. A backend whose mounted
+ * surface (`rpc_endpoints`, then `live_rpc_endpoints`) lacks the method has nothing for the
+ * suite to drive, so the suite skips itself.
  */
 export const SURFACE_GATED_SPINE_SUITES: Readonly<Partial<Record<SuiteName, string>>> =
 	Object.freeze({
@@ -1676,11 +1605,8 @@ export const SURFACE_GATED_SPINE_SUITES: Readonly<Partial<Record<SuiteName, stri
 	});
 
 /**
- * The suites in the run that skip themselves for a method the mounted surface
- * lacks (`SURFACE_GATED_SPINE_SUITES`), each with its reason. The suite
- * declares the skip itself, since the backend said it by its surface, so it
- * is owed no declaration, and an `exclude`, override or `exclude_cases` entry
- * naming it is refused as redundant.
+ * The suites of `run` that skip themselves for a method the mounted surface lacks
+ * (`SURFACE_GATED_SPINE_SUITES`), each with its reason.
  */
 const to_surface_skips = (
 	options: SpineSuiteRegistrationOptions,
@@ -1701,12 +1627,12 @@ const to_surface_skips = (
 };
 
 /**
- * Refuse an exclude with an empty reason, an unknown suite name, a suite both
- * excluded and overridden, a backend missing a backdoor the suites share, an
- * exclude or override of a suite that skips itself for an undeclared
- * backdoor or for a method the mounted surface lacks, any exclusion of an `UNEXCLUDABLE_SPINE_SUITES` suite, and an `exclude_cases` entry
- * naming a suite the call doesn't run or carrying no reason — before anything
- * is registered.
+ * Refuse options the call can't honor, before anything is registered: an unknown suite or
+ * method, an entry with no reason or one another option contradicts, an entry for a suite
+ * the registration doesn't run or read, and a backdoor the backend needs and doesn't
+ * declare.
+ *
+ * @throws Error naming the first problem
  */
 const validate_spine_cross_suites_options = (
 	options: SpineSuiteRegistrationOptions,
@@ -1910,8 +1836,9 @@ const require_declared = (
 };
 
 /**
- * Whether two option values are the same: primitives by identity, lists as
- * multisets, objects key by key. Names the keys that differ, for an object.
+ * The keys on which two option values differ: `[]` when they are the same, and `null` when
+ * they differ with no keys to name. Two lists are the same as multisets, and two objects
+ * key by key.
  */
 const differing_keys = (a: unknown, b: unknown): Array<string> | null => {
 	if (a === b) return [];
@@ -1940,11 +1867,10 @@ const differing_keys = (a: unknown, b: unknown): Array<string> | null => {
  * free key with any value, a droppable key with `undefined`, and every other
  * change throws. Other suites pass unchecked.
  *
- * @param name - the suite
  * @param patch - the override's patch, as merged over `derived`
  * @param derived - the options the handle gives
  * @throws Error - naming the key, on a fixed key moved or a key not admitted
- * @internal Used by `describe_spine_cross_suites` and its tests — not stable API.
+ * @internal
  */
 export const check_unexcludable_override = (
 	name: SuiteName,
@@ -2007,8 +1933,7 @@ const merge_suite_options = <K extends SuiteName>(
  * down (`multi_actor.setup_test`) — whether the derived setup is still there
  * or an override replaced it. Only an object directly holding a derived setup
  * is rebuilt; every other value passes through as the same instance (a `Map`,
- * a class instance, the declared surface). A setup an override adds at a key
- * the derive never filled, or deeper than one object level, isn't wrapped.
+ * a class instance, the declared surface).
  */
 const wrap_setup_slots = <T>(
 	derived: T,
@@ -2104,11 +2029,8 @@ const collect_test_paths = (task: RunnerTask, prefix: Array<string>, out: Set<st
 
 /**
  * Check every `exclude_cases` entry against the test paths each suite
- * collected — the static half of the case exclusions, which the closing test
- * `register_spine_case_exclusions` registers runs.
+ * collected.
  *
- * @param exclude_cases - the entries, by suite
- * @param collected - each run suite's collected test paths
  * @throws Error - naming every entry whose suite collected no test at its path
  * @internal
  */
@@ -2134,20 +2056,13 @@ export const check_spine_case_exclusions = (
 };
 
 /**
- * Skip the `exclude_cases` tests, and fail on an entry no collected test has.
- * `describe_spine_cross_suites` calls it after registering the suites, in the
- * same suite.
+ * Skip the `exclude_cases` tests at run time, each shown with its reason, through one
+ * `beforeEach` on the calling suite. A closing test fails on an entry no collected test has
+ * (`check_spine_case_exclusions`).
  *
- * One `beforeEach` on the calling suite: it finds the test's top-level task
- * among the ranges the suites registered, and calls `ctx.skip(reason)` when
- * that suite's entries name the test's path — so the suite files stay as they
- * are, and the test shows as skipped with its reason. A closing test holds
- * every entry to a test its suite collected (`check_spine_case_exclusions`;
- * the paths are read at collection, so a filtered run still checks them).
- * A skipped test's own `beforeEach` hooks don't run, but its `afterEach`
- * hooks and its suite's `beforeAll` still do.
+ * Call it after registering the suites, in the same suite. A skipped test's own `beforeEach`
+ * hooks don't run, but its `afterEach` hooks and its suite's `beforeAll` still do.
  *
- * @param exclude_cases - the entries, by suite
  * @param ranges - each run suite's top-level tasks in the calling suite
  * @internal
  */
@@ -2190,9 +2105,10 @@ export const register_spine_case_exclusions = (
 };
 
 /**
- * What `register_spine_suites` registers beyond `describe_spine_cross_suites`'s defaults.
+ * Which suites `register_spine_suites` runs, a wrapper for their setups, and the tables that
+ * turn on the censuses and the id seeding.
  *
- * @internal Used by fuz_app's transcript differential — not stable API.
+ * @internal
  */
 export interface SpineSuiteRegistration {
 	/**
@@ -2241,16 +2157,13 @@ export interface SpineSuiteRegistration {
 }
 
 /**
- * `register_spine_suites`' options: `describe_spine_cross_suites`' with
- * `expected_skips` and `expected_capability_skips` optional, together, since
- * a runner over a subset of the suites (fuz_app's transcript differential)
- * holds the gated skips itself. Given, they are checked as the one call
- * checks them, against the suites the registration runs. It runs no rate or id-access
- * census and no id seeding, so takes no `rate_limit_exemptions`,
- * `id_access_exemptions`, `id_access_overrides`, `id_seeders` or
- * `id_seeding_skips`.
+ * `register_spine_suites`' options: `describe_spine_cross_suites`' with `expected_skips` and
+ * `expected_capability_skips` optional, together, since a runner over a subset of the
+ * suites (fuz_app's transcript differential) holds the gated skips itself. Given, they are
+ * checked as the one call checks them, against the suites the registration runs. The
+ * census and seeding tables go in `SpineSuiteRegistration` instead.
  *
- * @internal Used by fuz_app's transcript differential — not stable API.
+ * @internal
  */
 export type SpineSuiteRegistrationOptions = Omit<
 	SpineCrossSuitesOptions,
@@ -2267,18 +2180,13 @@ export type SpineSuiteRegistrationOptions = Omit<
 };
 
 /**
- * `describe_spine_cross_suites` over a chosen set of suites, each suite's
- * `setup_test` passed through a wrapper — so another runner over the suites
- * (fuz_app's transcript differential) builds every suite's options as the
- * one call does and can't drift from it.
+ * `describe_spine_cross_suites` over the suites `registration.names` lists.
  *
  * @param handle - the backend, as `inject_backend_handle()` returns it
- * @param options - as `describe_spine_cross_suites` takes them
- * @param registration - the suites to register and the setup wrapper
- * @throws Error - as `describe_spine_cross_suites`, and on an empty, unknown
- *   or repeated name, or an `exclude`, override or `exclude_cases` entry for a
- *   suite the registration neither runs nor reads
- * @internal Used by `describe_spine_cross_suites` and fuz_app's transcript differential — not stable API.
+ * @throws Error as `describe_spine_cross_suites`, though no table is required, and when
+ *   `names` is empty, repeats a suite or lists an unknown one, or an option has an entry that
+ *   `SpineSuiteRegistration.names` refuses
+ * @internal
  */
 export const register_spine_suites = (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -2415,22 +2323,13 @@ const to_registered_names = (
 };
 
 /**
- * Run every shipped single-backend cross suite against one spawned backend —
- * see the module doc for what the options add and what stays outside.
+ * Run every shipped single-backend cross suite against one spawned backend. The module
+ * comment says how skips are stated and what stays outside.
  *
  * @param handle - the backend, as `inject_backend_handle()` returns it
- * @param options - the declared surface, plus excludes, case exclusions and overrides
- * @throws Error - on a missing `expected_skips` or `expected_capability_skips`, an exclude,
- *   `expected_skips` or `expected_capability_skips` entry with no reason, a declared
- *   capability flag the backend's capabilities hold `true`, an unknown suite name, a suite
- *   both excluded and overridden, an excluded `UNEXCLUDABLE_SPINE_SUITES` suite
- *   (or one of its cases, or an override changing the declaration it checks), an exclude,
- *   override or `exclude_cases` entry for a suite that skips itself or isn't
- *   run, a backend not declaring `SPINE_SUITES_REQUIRED_BACKDOORS` (or
- *   `_testing_db_invariants` without `setup.exclude_db_invariants.all`, or
- *   `_testing_put_fact` with `fact_serving`, `ROOM_TESTING_BACKDOOR_METHODS`
- *   with `rooms`, `PRESENCE_TESTING_BACKDOOR_METHODS` with `presence`, or
- *   `TESTING_GATE_BACKDOOR_METHODS` with either), or a suite missing an input the handle doesn't carry
+ * @throws Error at collection, naming the problem: a required table left out, an option
+ *   entry its field refuses, a backdoor the backend needs and doesn't declare, or a suite
+ *   option that neither the handle nor an override gives
  */
 export const describe_spine_cross_suites = (
 	handle: ReconstructedBootstrappedBackendHandle,
@@ -2488,7 +2387,6 @@ export const describe_spine_cross_suites = (
 /** The `describe` holding the rate census `describe_spine_cross_suites` registers. */
 export const RATE_LIMIT_CENSUS_TITLE = 'rate limit census';
 
-/** The census test's name. */
 export const RATE_LIMIT_CENSUS_TEST_NAME =
 	'every method with side effects or callable without an account has a rate class or an exemption';
 
@@ -2527,15 +2425,12 @@ const describe_rate_limit_census = (
 /** The `describe` holding the id-access census `describe_spine_cross_suites` registers. */
 export const ID_ACCESS_CENSUS_TITLE = 'id access census';
 
-/** The id-access census test's name. */
 export const ID_ACCESS_CENSUS_TEST_NAME =
 	'every id field the mounted RPC surface takes declares its access, or an exemption gives its reason';
 
 /**
- * Register the id-access census over the request-response specs of the
- * mounted RPC surface: `rpc_endpoints`, then `live_rpc_endpoints`, each
- * method once (the declared spec wins). It reads no live backend, so it
- * never skips.
+ * Register the id-access census over the mounted RPC surface (`to_mounted_rpc_specs`). It
+ * reads no live backend, so it never skips.
  */
 const describe_id_access_census = (
 	options: SpineSuiteRegistrationOptions,
@@ -2566,10 +2461,10 @@ const to_mounted_rpc_specs = (
 	);
 
 /**
- * The `actor_search` world a registration's id seeding gives the reach suite:
- * the backend's own replacement's, or none, so the suite keeps its fixed ids —
- * the spine's world grants the spine's participant role, which a backend with
- * other roles needn't register.
+ * The world of the backend's own `actor_search` seeder, which the reach suite takes its
+ * scopes from. `undefined` without one, and the suite then makes its scopes with
+ * `create_scope`. The spine's world isn't used, since it grants the spine's participant role,
+ * which a backend with other roles needn't register.
  */
 const to_actor_search_world = (
 	id_seeding: SpineSuiteRegistration['id_seeding']
@@ -2578,5 +2473,8 @@ const to_actor_search_world = (
 		? id_seeding.seeders.actor_search!.world
 		: undefined;
 
-/** The `describe` holding one skipped test per suite the call leaves out. */
+/**
+ * The `describe` holding one skipped test per suite the call leaves out, each named
+ * `{suite}: {reason}`.
+ */
 export const SPINE_SUITES_SKIPPED_TITLE = 'spine cross suites excluded on this backend';
