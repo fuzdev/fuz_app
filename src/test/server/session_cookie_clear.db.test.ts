@@ -13,10 +13,12 @@
  */
 
 import { describe, test, assert, beforeAll, afterAll } from 'vitest';
+import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import { literal, loose_object, string } from '@fuzdev/fuz_schema/schema.ts';
 
-import { define_route, type RouteSpec } from '#lib/http/route_spec.ts';
+import { create_account_route_specs } from '#lib/auth/account_routes.ts';
+import { define_route, prefix_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
 import {
 	route_fail,
 	route_ok,
@@ -27,6 +29,8 @@ import {
 import { REST_TABLE_NOT_FOUND } from '#lib/http/error_schemas.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { check_db_invariants_after_suite } from '#lib/testing/db_invariants.ts';
+import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
+import { DEFAULT_TEST_PASSWORD } from '#lib/testing/test_credentials.ts';
 
 const session_cookie_name = '__Host-test_session';
 const CLEAR = '__Host-test_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
@@ -263,5 +267,69 @@ describe('session cookie clear beside another credential', () => {
 			set_cookie: [],
 			body: 'denied'
 		});
+	});
+});
+
+describe('login with a stale cookie, behind a middleware that read `c.res`', () => {
+	let test_app: TestApp;
+
+	beforeAll(async () => {
+		test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs: (ctx) =>
+				prefix_route_specs(
+					'/api/account',
+					create_account_route_specs(ctx.deps, {
+						session_cookie_name,
+						login_ip_rate_limiter: ctx.login_ip_rate_limiter,
+						login_account_rate_limiter: ctx.login_account_rate_limiter,
+						login_success_rate_limiter: ctx.login_success_rate_limiter
+					})
+				),
+			app_options: {
+				transform_middleware: (specs) => [
+					{
+						name: 'cors',
+						path: '/api/*',
+						handler: cors({ origin: TEST_ORIGIN, credentials: true })
+					},
+					...specs
+				]
+			}
+		});
+	});
+
+	// eslint-disable-next-line no-empty-pattern
+	afterAll(async ({}, suite) => {
+		try {
+			await check_db_invariants_after_suite(suite, test_app);
+		} finally {
+			await test_app.cleanup();
+		}
+	});
+
+	test('the clear, then the new session, which authenticates', async () => {
+		const res = await test_app.app.request('/api/account/login', {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				host: 'localhost',
+				origin: TEST_ORIGIN,
+				cookie: STALE
+			},
+			body: JSON.stringify({
+				username: test_app.backend.account.username,
+				password: DEFAULT_TEST_PASSWORD
+			})
+		});
+		assert.strictEqual(res.status, 200);
+		assert.strictEqual(res.headers.get('access-control-allow-origin'), TEST_ORIGIN);
+		const set_cookie = res.headers.getSetCookie();
+		assert.strictEqual(set_cookie.length, 2);
+		assert.strictEqual(set_cookie[0], CLEAR);
+		const verify = await test_app.app.request('/api/account/status', {
+			headers: { host: 'localhost', cookie: set_cookie[1]!.split(';')[0]! }
+		});
+		assert.strictEqual(verify.status, 200);
 	});
 });

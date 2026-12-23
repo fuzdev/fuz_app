@@ -78,7 +78,7 @@ naming mirrors SAES `ActionSpec`.
 A handler takes the route context alone and returns a result — data, never
 a `Response`. The spine builds the response in two steps around the commit:
 `prepare_route_response` runs inside any wrapping transaction and checks
-everything that could fail (a bare `Response`, a result no factory made, a
+everything that could fail (a bare `Response`, a value with no result's shape, a
 body `JSON.stringify` refuses, a raw result breaking its rules), so a bad
 result throws, rolls back, and discards the post-commit effects;
 `emit_route_response` runs after the commit, through the context, so its
@@ -107,8 +107,8 @@ A spec is minted by `define_route(spec)` or `attach_route_handler(shape,
 handler)` over `define_route_shape(shape)` (the split the hono-free
 `*_route_schema.ts` shapes use). Both type the handler against the route
 (`TypedRouteHandler`): `route_ok`'s value against `output`, each `route_fail`
-against what the route allows (its `errors`, the 401/403s its `auth` derives,
-the 429 of a `rate_limit`, and the catch layers' 500 and 503). `RouteSpec`
+against what the route allows (its `errors`, the 401 and the guards' 403s of its
+`auth`, the 429 of a `rate_limit`, and the catch layers' 500 and 503). `RouteSpec`
 carries a phantom brand only these mint, so a spec literal doesn't typecheck;
 a spread keeps the brand unchecked (the DEV error check covers it).
 
@@ -158,9 +158,10 @@ that writes the spec's `response_headers` on the context:
 4. **Authorization phase** — when `auth.actor !== 'none'`, resolves the acting actor against the credential's account plus the `acting` selector (the validated query's, else the raw body's, since body validation comes later) and builds the `RequestContext`; an account-only context when only the account is declared. Refusals: 400 `actor_required` (with `available`) / `actor_not_on_account`, 500 `no_actors_on_account`, 401 when the account was removed after the credential leg read it, 503 `service_unavailable` when the in-flight budget can't hold the body it reads for `acting`. Public routes skip it.
 5. **Post-authorization guards** — `require_role` (403 `insufficient_permissions`), the one gate that reads the context step 4 built; multi-role specs admit any-of.
 6. **Input validation** — `read_json_body` + `spec.input`; 400 `invalid_json_body` or `invalid_request_body` (`issues` as `WireIssue`s, DEV only), or 503 `service_unavailable` when the server's in-flight budget can't hold the body (`http/inbound_budget.ts`; the token cap's refusal comes first). Skipped on a null input.
-7. **Handler** — in a transaction when the spec says so; its result prepared inside it and emitted after the commit. A `route_fail` in a transaction rolls it back. On a success in a non-`GET` route's transaction, the guards' `before_commit` runs last before the commit — `fuz_auth_guard_resolver` sets it on a route with `auth.actor !== 'none'`: the role snapshot reconfirm, 403 `role_revoked` (../../../docs/security.md §Authorization); skipped for a test preset context. A hand-written `AuthGuardResolver` returns `before_commit: null` for none.
-8. **Error catch** — a role snapshot refusal the dispatch throws (the reconfirm's, or a handler's `role_revoked_refusal`) is first recorded once as a `role_snapshot_refused` row on the pool (`record_role_snapshot_refusal`). A failed pool checkout, a timed-out statement, a deadlock's victim (`40P01`), or a `ServiceUnavailableError` (a capability at capacity, `http/service_unavailable.ts`) → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{error: <reason>, message?, ...data}`, the reason from `err.data.reason` or the code's name; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
+7. **Handler** — in a transaction when the spec says so; its result prepared inside it and emitted after the commit. A `route_fail` in a transaction rolls it back. On anything but a `route_fail` in a non-`GET` route's transaction, the guards' `before_commit` runs last before the commit — `fuz_auth_guard_resolver` sets it on a route with `auth.actor !== 'none'`: the role snapshot reconfirm, 403 `role_revoked` (../../../docs/security.md §Authorization); skipped for a test preset context. A hand-written `AuthGuardResolver` returns `before_commit: null` for none.
+8. **Error catch** — a role snapshot refusal the dispatch throws (the reconfirm's, or a handler's `role_revoked_refusal`) is first recorded once as a `role_snapshot_refused` row on the pool (`record_role_snapshot_refusal`). A failed pool checkout, a timed-out statement, a deadlock's victim (`40P01`), or a `ServiceUnavailableError` (a capability at capacity, `http/service_unavailable.ts`) → 503 `service_unavailable` (flat, no message); a thrown `ThrownJsonrpcError` (recognized by `to_thrown_jsonrpc_error`) → its HTTP status and the flat REST body `{...rest, error: <reason>, message?}`, the reason from a string `err.data.reason` or the code's name, and `rest` the other `data` fields; anything else → 500 `internal_error` (message in DEV only). The JSON-RPC dispatcher keeps its own envelope on the RPC mount.
 9. **DEV-only output validation** — a 2xx JSON body against `spec.output`.
+10. **Context response** — the answer of steps 7 to 9 is set on the context with its own headers kept, so a login's new cookie isn't lost when a middleware read `c.res` first, as Hono's `cors()` does (`wrap_context_response`).
 
 **Ordering: 415 → params/query → 401 → authz → 403 → 400 → handler**; from 401
 on, the RPC dispatcher's order (`actions/action_rpc.ts`) and the Rust spine's,
@@ -179,7 +180,7 @@ Duplicate `method path` pairs throw at registration.
 Inputs are validated unconditionally; outputs and errors under `DEV`
 (`esm-env`) only, each at one mount:
 
-- **Output** — `wrap_output_validation`, per route: a 2xx JSON body against `spec.output`.
+- **Output** — `wrap_output_validation`, per route: a 2xx JSON body against `spec.output`, unless that is `literal(null)`.
 - **Errors** — `create_dev_route_error_check`, mounted outermost by `create_app_server`, so it sees every layer's refusal; checks a JSON body at 400+ against the route's error map (`check_route_error`). A 500 `internal_error` and a 503 `service_unavailable` are always accepted; a JSON-RPC envelope on a `jsonrpc` route, non-JSON responses, and requests no route matches are skipped.
 - **The first `Set-Cookie`** — `create_dev_set_cookie_check`, beside it, reaching what the route system doesn't build (a consumer middleware, a raw Hono route).
 

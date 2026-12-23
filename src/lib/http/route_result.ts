@@ -9,9 +9,7 @@
  * (`prepare_route_response`, `emit_route_response`). So the response carries the
  * headers the middleware put on the context, such as the session middleware's
  * clear of a stale cookie. A header the result writes itself replaces one of the
- * same name, except `Set-Cookie`, which a success adds to. When a middleware
- * read `c.res` before the handler, the context's win instead, all but
- * `Content-Type`.
+ * same name, except `Set-Cookie`, which a success adds to.
  *
  * A result is plain data, so domain code and shared helpers fail without the
  * Hono context (`return route_fail(REST_ROW_NOT_FOUND)`), and a handler
@@ -178,8 +176,9 @@ export const route_ok = <
 
 /**
  * A failure: the route answers `{error: def.code, ...fields}` at `def.status`,
- * with the headers `def` derives from that body. An `error` among `fields` is
- * ignored.
+ * with the headers `def` derives from that body, none of which may be
+ * `Content-Length` or in `ROUTE_RAW_REFUSED_HEADERS`. An `error` among `fields`
+ * is ignored.
  *
  * In a handler, the type checker refuses a failure the route doesn't allow
  * (`RouteHandlerResult`). Allowed are a definition in the route's `errors`, a

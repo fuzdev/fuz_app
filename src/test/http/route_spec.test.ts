@@ -1360,6 +1360,42 @@ describe('error catch layer', () => {
 		assert.strictEqual(body.reason, undefined);
 	});
 
+	test('an `error` in the data never replaces the reason', async () => {
+		const app = new Hono();
+		const create_spec = (path: string, data: Record<string, unknown>): RouteSpec =>
+			define_route({
+				method: 'GET',
+				path,
+				auth: { account: 'none', actor: 'none' },
+				handler: () => {
+					throw new ThrownJsonrpcError(JSONRPC_ERROR_CODES.not_found, 'no such row', data);
+				},
+				description: 'Test',
+				input: literal(null),
+				output: literal(null)
+			});
+		apply_route_specs(
+			app,
+			[
+				create_spec('/code', { error: 'other', id: 1 }),
+				create_spec('/reason', { error: 'other', reason: 'row_not_found', id: 1 })
+			],
+			fuz_auth_guard_resolver,
+			log,
+			db,
+			{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
+		);
+
+		for (const [path, error] of [
+			['/code', 'not_found'],
+			['/reason', 'row_not_found']
+		] as const) {
+			const res = await app.request(path);
+			assert.strictEqual(res.status, 404);
+			assert.deepStrictEqual(await res.json(), { error, id: 1, message: 'no such row' });
+		}
+	});
+
 	test('a ThrownJsonrpcError from a second fuz_app copy maps by its brand', async () => {
 		// two resolved copies of fuz_app in one process: the handler's error is
 		// another class, so `instanceof` would miss it and answer 500

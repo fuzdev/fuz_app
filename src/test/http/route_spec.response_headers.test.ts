@@ -208,6 +208,7 @@ describe('RouteSpec.response_headers', () => {
 		['content-type', { 'Content-Type': 'text/plain' }],
 		['content-length', { 'content-length': '0' }],
 		['an empty value', { 'X-A': '' }],
+		['a value of only whitespace', { 'X-A': ' ' }],
 		['a value a `Headers` refuses', { 'X-A': 'a\nb' }],
 		['a name twice', { 'X-A': '1', 'x-a': '2' }],
 		['a list', { 'X-A': ['1', '2'] }],

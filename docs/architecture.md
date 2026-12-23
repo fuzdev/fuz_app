@@ -481,7 +481,7 @@ transport, while a foreign error class carrying a JSON-RPC `code` is masked
 as `internal_error`:
 
 - **REST** — `wrap_error_catch` in `http/route_spec.ts` flattens to the
-  flat REST error shape `{error: <reason>, message?, ...rest}`. `reason` comes
+  flat REST error shape `{...rest, error: <reason>, message?}`. `reason` comes
   from `err.data.reason` (handler override) or falls back to
   `jsonrpc_error_code_to_name(err.code)` (e.g. `-32600` →
   `invalid_request`). HTTP status comes from
@@ -556,8 +556,8 @@ per transport family:
 
 - **REST routes** — `wrap_output_validation` in `http/route_spec.ts` (applied
   by `apply_route_specs`) validates 2xx JSON responses against
-  `RouteSpec.output`. Error responses are checked in one place for the
-  whole app: `create_dev_route_error_check` (`http/dev_route_error_check.ts`),
+  `RouteSpec.output`, unless that is `literal(null)`. Error responses are
+  checked in one place for the whole app: `create_dev_route_error_check` (`http/dev_route_error_check.ts`),
   an outer middleware `create_app_server` mounts outermost, so a middleware's
   refusal counts as much as a handler's or the body the error catch builds
   from a thrown `ThrownJsonrpcError`. It finds the request's route (the first

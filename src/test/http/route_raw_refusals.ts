@@ -70,6 +70,10 @@ export const route_raw_refusals = (): Array<[name: string, init: unknown]> => [
 	['non_string_header', { status: 200, headers: { 'X-A': 1 } }],
 	['empty_header_value', { status: 200, headers: { 'Content-Type': '' }, body: 'x' }],
 	['empty_header_in_list', { status: 200, headers: { 'X-A': ['a', ''] } }],
+	// a `Headers` strips the whitespace around a value, so these are empty too
+	['blank_header_value', { status: 200, headers: { 'X-A': ' \t' } }],
+	['blank_content_type', { status: 200, headers: { 'Content-Type': ' ' }, body: 'x' }],
+	['blank_header_in_list', { status: 200, headers: { 'X-A': ['a', '\r\n'] } }],
 	['empty_header_list', { status: 200, headers: { 'X-A': [] } }],
 	[
 		'content_length_non_numeric',
@@ -159,6 +163,8 @@ export const route_raw_admitted = (): Array<[name: string, init: RouteRawInit]> 
 			body: new Uint8Array([1, 2, 3])
 		}
 	],
+	// not whitespace to a `Headers`, which keeps it
+	['header_value_no_break_space', { status: 200, headers: { 'X-A': '\u00a0' } }],
 	['content_length_zero', { status: 200, headers: { 'Content-Length': '0' } }],
 	[
 		'content_length_safe_integer_max',

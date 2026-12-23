@@ -34,6 +34,7 @@ import { route_raw_admitted, route_raw_refusals } from './route_raw_refusals.ts'
 import {
 	ERROR_INTERNAL_ERROR,
 	ERROR_RATE_LIMIT_EXCEEDED,
+	rest_error,
 	REST_AUTHENTICATION_REQUIRED_BOOTSTRAP,
 	REST_RATE_LIMIT_EXCEEDED,
 	REST_ROW_NOT_FOUND,
@@ -545,6 +546,18 @@ describe('prepare_route_response', () => {
 		test(`a raw ${name} is admitted`, () => {
 			const prepared = prepare(route_raw(init()));
 			assert.strictEqual(prepared.kind, 'body');
+		});
+	}
+
+	for (const name of [...ROUTE_RAW_REFUSED_HEADERS, 'content-length']) {
+		test(`a failure whose definition derives \`${name}\` is refused at the prepare`, () => {
+			const spelled = name.toUpperCase();
+			const def = rest_error(409, 'derived_header', {}, () => ({ [spelled]: 'x' }));
+			assert.throws(
+				() => prepare(route_fail(def)),
+				TypeError,
+				`GET /: a route handler returned a failure carrying \`${name}\``
+			);
 		});
 	}
 

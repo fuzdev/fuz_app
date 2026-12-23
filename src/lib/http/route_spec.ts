@@ -813,8 +813,8 @@ const is_view_out_of_bounds = (view: Uint8Array): boolean => {
  *
  * - a success — `value` as JSON, its `set_cookie` lines kept for the emit
  * - a failure — its body as JSON at its status, with the headers its
- *   definition derives (`Retry-After`); a failure carrying `set_cookie` is
- *   refused, since a refusal never sets a cookie
+ *   definition derives (`Retry-After`); one carrying `set_cookie`, or deriving
+ *   `Content-Length` or a header of `ROUTE_RAW_REFUSED_HEADERS`, is refused
  * - a raw answer — checked by the rules `route_raw` lists
  * - an SSE answer — its stream must be one `RouteContext.open_sse` opened for
  *   this request (`opened_sse`), and the route may not have asked to close the
@@ -828,7 +828,7 @@ const is_view_out_of_bounds = (view: Uint8Array): boolean => {
  * @param result - the handler's result
  * @param options - the request's label for refusals, the streams it opened, and what the route declared or asked of the response
  * @returns the prepared response
- * @throws TypeError when `result` is not a result the factories made — a `Response`, a success without a JSON value, a failure without its status or definition, a raw answer its rules refuse, a stream this request did not open, `undefined` or `null` — or conflicts with the route's `response_headers` or its `close_connection`
+ * @throws TypeError when `result` is not a result the factories made — a `Response`, a success without a JSON value, a failure without its status or definition, or whose derived headers are refused, a raw answer its rules refuse, a stream this request did not open, `undefined` or `null` — or conflicts with the route's `response_headers` or its `close_connection`
  */
 export const prepare_route_response = (
 	result: RouteResult,
@@ -902,6 +902,13 @@ const prepare_result = (
 		if ('set_cookie' in result) return refuse('a failure carrying a cookie');
 		const derived = result.def.headers?.(result.body as never);
 		const headers = check_header_record({ ...JSON_HEADERS, ...derived }, refuse);
+		for (const name of Object.keys(headers)) {
+			const lower = name.toLowerCase();
+			// the server writes the length of the body serialized here
+			if (lower === 'content-length' || ROUTE_RAW_REFUSED.has(lower)) {
+				return refuse(`a failure carrying \`${lower}\``);
+			}
+		}
 		return {
 			kind: 'body',
 			status: result.status,
@@ -985,6 +992,9 @@ const prepare_raw = (raw: RouteRaw, refuse: (reason: string) => never): Prepared
 	};
 };
 
+/** A header value a `Headers` reads as empty, stripping the whitespace around it. */
+const EMPTY_HEADER_VALUE_PATTERN = /^[\t\n\r ]*$/;
+
 /**
  * A header record copied, each name once in any case, each value one a
  * `Headers` accepts — so building the response from it cannot throw.
@@ -1005,7 +1015,7 @@ const check_header_record = (
 			return refuse(`a header \`${name}\` that is no string or list of strings`);
 		}
 		// an empty value a runtime writes its own way (Bun adds a line of its own)
-		if (values.length === 0 || values.includes('')) {
+		if (values.length === 0 || values.some((v) => EMPTY_HEADER_VALUE_PATTERN.test(v))) {
 			return refuse(`a header \`${name}\` with an empty value`);
 		}
 		try {
@@ -1348,7 +1358,7 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
  *
  * Catches a thrown JSON-RPC error — a `ThrownJsonrpcError` from any copy of
  * fuz_app, recognized by its brand (`to_thrown_jsonrpc_error`) — and maps it
- * to a flat REST error body (`{error: <reason>, message?, ...rest_data}`)
+ * to a flat REST error body (`{...rest_data, error: <reason>, message?}`)
  * at the matching HTTP status, with the headers the error derives
  * (`jsonrpc_error_http_headers`: a `rate_limited` answers `Retry-After`).
  * A failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
@@ -1365,7 +1375,7 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
  * handler, `c.json(failure.body, status)` from the dispatcher's authorization
  * phase),
  * so REST callers see one error envelope across every emit site. The
- * `<reason>` string comes from `err.data.reason` when set (consumer-supplied
+ * `<reason>` comes from `err.data.reason` when it is a string (consumer-supplied
  * canonical reason code) or from `jsonrpc_error_code_to_name(err.code)`
  * (the JSON-RPC error name — `'not_found'`, `'forbidden'`, etc.). Other
  * `data` fields flatten alongside `error` so diagnostic data is visible
@@ -1416,9 +1426,9 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
  * 1. `err.data.reason` (consumer-supplied canonical reason — overrides code-derived name)
  * 2. `jsonrpc_error_code_to_name(err.code)` (e.g. -32003 → `'not_found'`)
  *
- * Remaining `err.data` fields (everything except `reason`) flatten under
- * the body. Non-object `data` is dropped — we don't want a primitive
- * `data` to overwrite the structured shape.
+ * The other fields of an object `err.data` flatten under the body, a `reason`
+ * that is no string included. An `error` among them never replaces the reason.
+ * Any other `data` is dropped.
  */
 const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown> => {
 	let reason: string;
@@ -1441,8 +1451,38 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
 		}
 	}
 	const body: Record<string, unknown> = { error: reason, ...rest };
+	// set again, as `data` can hold an `error` of its own
+	body.error = reason;
 	if (err.message && err.message !== reason) body.message = err.message;
 	return body;
+};
+
+/**
+ * Wrap a handler so its response goes out with the headers it was built with.
+ *
+ * When a middleware read `c.res` ahead of the handler, as Hono's `cors()` does, Hono
+ * rebuilds the response it is given and lays the context's headers over it, all but
+ * `Content-Type`: a login's new cookie would be lost to the clear of a stale one. The
+ * response was built through the context and holds those headers already, so its own
+ * are put back.
+ *
+ * A request already answered, such as by a timeout, keeps its answer.
+ */
+const wrap_context_response = (handler: Handler): Handler => {
+	return async (c, next) => {
+		const response: Response = await handler(c, next);
+		if (c.finalized) return response;
+		c.res = response;
+		if (c.res !== response) {
+			const { headers } = c.res;
+			headers.delete('set-cookie');
+			for (const [name, value] of response.headers) {
+				if (name === 'set-cookie') headers.append(name, value);
+				else headers.set(name, value);
+			}
+		}
+		return c.res;
+	};
 };
 
 /**
@@ -1737,6 +1777,8 @@ export const apply_route_specs = (
 		handler = wrap_error_catch(handler, log);
 		// Step 3: output validation of a 2xx body
 		handler = wrap_output_validation(handler, spec.output, log);
+		// Step 4: the response set on the context, its headers kept
+		handler = wrap_context_response(handler);
 		app.on(
 			spec.method,
 			[spec.path],
