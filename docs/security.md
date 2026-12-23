@@ -996,7 +996,8 @@ after it commits, so every revocation is one or the other.
   a dead credential, a deleted acting actor, or a registration closed while pending — the same frame a
   socket revoked a moment later gets, so the two are indistinguishable — and
   `WS_CLOSE_INTERNAL_ERROR` (1011, reason `internal error`) when the re-read
-  itself failed. Admission **fails closed**: a credential that could not be
+  itself failed. A registration closed while pending gets the code of the close
+  that reached it (4001, 4006 or 1001). Admission **fails closed**: a credential that could not be
   re-checked is not a valid one. Nothing else is written to a refused socket,
   it evicts nothing, and its `on_socket_open` / `on_socket_close` hooks never
   run.
@@ -2411,12 +2412,13 @@ invite-gated enumeration anyway — an attacker can sign up under any
 free username to confirm a target is _not_ taken, and the conflict
 response confirms the rest.
 
-**Fallback failure audit on internal errors**: every unclassified failure —
+**Fallback failure audit on internal errors**: an unclassified failure —
 before the transaction (the settings load, the hash, a refused `BEGIN`) or
 inside it (a session-create error, a DB outage) — writes a `signup` failure
 row with `reason: 'internal_error'` before the error propagates, so an
 operator investigating "why did signup 500 for user X at time Y" has a row to
-start from.
+start from. A 503 from the hash, or from the settings load before it, writes
+none.
 
 **Case-insensitive username uniqueness**: A `LOWER()` unique index on
 `account.username` prevents case-variant duplicates (`alice` vs `Alice`).
