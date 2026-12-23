@@ -1,6 +1,6 @@
 /**
  * The test authorizers' gate: a key's split, and parking, waiting, and
- * releasing — the cases the Rust `fuz_testing::testing_gate` tests repeat.
+ * releasing.
  *
  * @module
  */
@@ -72,6 +72,40 @@ test('a release frees what is parked then, and a wait answers once one parks', a
 	gate.release_all();
 	await other;
 	assert.strictEqual(gate.parked('g2'), 0);
+});
+
+test('a wait outlasts a request released as it parks, answering for the next one', async () => {
+	const gate = new TestingGate();
+	const waited = gate.wait('g1');
+	const first = gate.park('g1');
+	assert.strictEqual(gate.release('g1'), 1);
+	await first;
+	// past every microtask the first wake queued, so an early answer would be in
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const second = gate.park('g1');
+	assert.strictEqual(await waited, 1);
+	gate.release_all();
+	await second;
+});
+
+test('a wait whose one request is gone refuses by its first deadline', async () => {
+	vi.useFakeTimers();
+	try {
+		const gate = new TestingGate();
+		const waited = gate.wait('g1').then(
+			(parked) => assert.fail(`expected a timeout, got ${parked}`),
+			(error: unknown) => error
+		);
+		await vi.advanceTimersByTimeAsync(TESTING_GATE_WAIT_TIMEOUT_MS - 1);
+		const parked = gate.park('g1');
+		gate.release('g1');
+		await parked;
+		await vi.advanceTimersByTimeAsync(1);
+		const error = (await waited) as { data?: { reason?: unknown } };
+		assert.strictEqual(error.data?.reason, ERROR_TESTING_GATE_WAIT_TIMEOUT);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 test('a wait with nothing parked refuses as a timeout', async () => {

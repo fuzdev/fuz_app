@@ -117,28 +117,31 @@ export class TestingGate {
 	 *   when none parks within `TESTING_GATE_WAIT_TIMEOUT_MS`
 	 */
 	async wait(name: string): Promise<number> {
-		if (this.parked(name) > 0) return this.parked(name);
-		const entry = this.#entry(name);
-		let wake: () => void = () => undefined;
-		const woken = new Promise<boolean>((resolve) => {
-			wake = () => resolve(true);
-			entry.waiters.push(wake);
-		});
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const timed_out = new Promise<boolean>((resolve) => {
 			timer = setTimeout(() => resolve(false), TESTING_GATE_WAIT_TIMEOUT_MS);
 		});
-		const parked = await Promise.race([woken, timed_out]);
-		clearTimeout(timer);
-		if (!parked) {
-			const current = this.#gates.get(name);
-			if (current) current.waiters = current.waiters.filter((w) => w !== wake);
-			this.#prune(name);
-			throw jsonrpc_errors.timeout(`nothing parked on gate ${name}`, {
-				reason: ERROR_TESTING_GATE_WAIT_TIMEOUT
-			});
+		try {
+			for (;;) {
+				const parked = this.parked(name);
+				if (parked > 0) return parked;
+				let wake: () => void = () => undefined;
+				const woken = new Promise<boolean>((resolve) => {
+					wake = () => resolve(true);
+					this.#entry(name).waiters.push(wake);
+				});
+				// woken by a park; loop, since that request may be released already
+				if (await Promise.race([woken, timed_out])) continue;
+				const entry = this.#gates.get(name);
+				if (entry) entry.waiters = entry.waiters.filter((w) => w !== wake);
+				this.#prune(name);
+				throw jsonrpc_errors.timeout(`nothing parked on gate ${name}`, {
+					reason: ERROR_TESTING_GATE_WAIT_TIMEOUT
+				});
+			}
+		} finally {
+			clearTimeout(timer);
 		}
-		return this.parked(name);
 	}
 
 	/**
