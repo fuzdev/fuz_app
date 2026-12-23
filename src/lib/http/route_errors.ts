@@ -1,13 +1,7 @@
 /**
- * A route's error map: every error definition it can answer with — derived
- * from its slots (`derive_route_errors`), declared by each middleware layer
- * that runs on it, and its own `errors` — and the status map they group into.
- *
- * Built once per app (`resolve_app_route_error_maps`, carried as
- * `AppSurfaceSpec.route_error_maps`) and read by every reader of a route's
- * declared errors: the surface, the DEV error check, the test helpers, error
- * coverage, and the attack-surface suite. The maps are keyed `METHOD path`
- * (`format_route_key`).
+ * The errors declared for each route, gathered into one map a route
+ * (`RouteErrorMap`). Built once per app (`resolve_app_route_error_maps`,
+ * carried as `AppSurfaceSpec.route_error_maps`).
  *
  * @module
  */
@@ -28,10 +22,11 @@ import { format_route_key } from './surface_query.ts';
 import type { RateLimitKey } from '../rate_limiter.ts';
 
 /**
- * A route's error map: every error definition the route can answer with, and
- * the status map they group into. Built by `resolve_route_error_map`, and read by
- * every reader of a route's declared errors — the surface, the DEV error
- * check, the test helpers, error coverage, and the attack-surface suite.
+ * A route's error map: every error definition declared for the route, and the
+ * status map they group into (`resolve_route_error_map`).
+ *
+ * The framework doesn't add the 500 and 503 any route can answer with
+ * (`ALWAYS_ACCEPTED_ERRORS`).
  */
 export interface RouteErrorMap {
 	/**
@@ -63,9 +58,7 @@ export interface RouteErrorMapSpec {
  * and its own `errors`. Nothing replaces anything: a definition at a status
  * another layer declares is one more branch there, and a repeat counts once.
  *
- * @param spec - the route spec
- * @param middleware_specs - the app's middleware layers, of which those that apply to the route contribute
- * @returns the route's error map
+ * @param middleware_specs - the app's middleware layers; without them the map lacks their errors
  */
 export const resolve_route_error_map = (
 	spec: RouteErrorMapSpec,
@@ -92,10 +85,6 @@ export const resolve_route_error_map = (
 /**
  * Resolve every route's error map (`resolve_route_error_map`) against one
  * middleware list, keyed by `format_route_key` (`METHOD path`).
- *
- * @param route_specs - the app's routes
- * @param middleware_specs - the app's middleware layers
- * @returns each route's error map
  */
 export const resolve_app_route_error_maps = (
 	route_specs: ReadonlyArray<RouteErrorMapSpec>,
@@ -112,12 +101,9 @@ export const resolve_app_route_error_maps = (
  * A route's error map from a map built by `resolve_app_route_error_maps`, or,
  * with no map, resolved from the route alone — without middleware.
  *
- * @param route_error_maps - the app's route error maps, if the caller has them
- * @param spec - the route spec
- * @returns the route's error map
  * @throws Error naming the route's key when a map is given with no entry for
- *   the route — a map built over other routes, which would silently drop the
- *   middleware's definitions
+ *   the route. Resolving it alone would silently drop the middleware's
+ *   definitions
  */
 export const get_route_error_map = (
 	route_error_maps: ReadonlyMap<string, RouteErrorMap> | null | undefined,

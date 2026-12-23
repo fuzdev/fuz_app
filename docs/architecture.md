@@ -431,11 +431,11 @@ status map.
 **One error map per route**: `resolve_route_error_map(spec, middleware_specs)`
 (`http/route_errors.ts`) is the union of what the framework derives from the
 route's shape, what each middleware layer on the route declares, and the
-route's own `errors` — nothing replaces anything. Every reader reads that one
+route's own `errors` — nothing replaces anything. Its readers share that one
 map (the surface, the DEV error check, `assert_response_matches_spec`, error
 coverage, the adversarial suites), so an error a route answers that its map
 doesn't declare fails each of them; a 500 `internal_error` and a 503
-`service_unavailable` are answerable on any route and declared by none. Run
+`service_unavailable` are answerable on any route without being declared. Run
 against the Rust spine over the cross-process round trip, this is REST
 error-code parity between the spines. The derivation, layer by layer, is
 `src/lib/http/CLAUDE.md` §The route error map.

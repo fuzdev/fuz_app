@@ -23,7 +23,7 @@ declarative routes and DEV-only validation is in
 - `http/auth_shape.ts` — the canonical `RouteAuth` type, `AuthAxisState`, the per-route predicates (`is_public_auth`, `is_keeper_auth`, …, `needs_actor`), `parse_acting` / `input_schema_declares_acting`, and the registration-time checks `assert_route_auth_invariants` (invariants 1, 3, 4, 5) and `assert_route_auth_acting_biconditional` (invariant 2), both run by `apply_route_specs` and `compile_action_registry` on every spec.
 - `http/error_schemas.ts` — the shared `ERROR_*` codes (some features keep theirs beside their specs), the REST error definitions (`rest_error`, `REST_*`), `derive_route_errors`, `to_error_schemas`.
 - `http/route_errors.ts` — the route error map: `RouteErrorMap`, `resolve_route_error_map`, `resolve_app_route_error_maps`, `get_route_error_map`.
-- `http/route_error_check.ts` — `check_route_error`, the rule the DEV error check and `assert_response_matches_spec` share (`ALWAYS_ACCEPTED_ERRORS`), `is_json_response`, and the hono-free route lookup the test helpers use (`find_mounted_route` and its template readers, matching as Hono's RegExpRouter does). Hono-free and `esm-env`-free.
+- `http/route_error_check.ts` — `check_route_error`, the rule the DEV error check and `assert_response_matches_spec` share (`ALWAYS_ACCEPTED_ERRORS`), `is_json_response`, and the hono-free route lookup the test helpers use (`find_mounted_route` and its template readers). Hono-free.
 - `http/dev_route_error_check.ts` — `create_dev_route_error_check`, the DEV-only outer error check (`null` outside DEV), finding the route with Hono's own router (`create_route_lookup`).
 - `http/dev_set_cookie_check.ts` — `create_dev_set_cookie_check`, the DEV-only outer check that a response leads with the `Set-Cookie` line a middleware recorded (`EXPECTED_FIRST_SET_COOKIE_KEY`). Knows nothing of sessions.
 - `http/schema_helpers.ts` — shared schema introspection (§Schema Helpers).
@@ -83,13 +83,14 @@ body `JSON.stringify` refuses, a raw result breaking its rules), so a bad
 result throws, rolls back, and discards the post-commit effects;
 `emit_route_response` runs after the commit, through the context, so its
 prepared headers — the clearing `Set-Cookie` for an invalid session cookie —
-are on every response. Nothing a handler returned reaches the wire for work
-that didn't commit, but a `route_fail`, which rolls back by design: a login
-whose commit fails answers its 500 with no cookie.
+are on every response. The module comment of `http/route_result.ts` says which
+header wins. Nothing a handler returned reaches the wire for work that didn't
+commit, but a `route_fail`, which rolls back by design: a login whose commit
+fails answers its 500 with no cookie.
 
-- `route_ok(value, {set_cookie?})` — JSON at 200; `set_cookie` lines follow the context's.
+- `route_ok(value, {set_cookie?})` — JSON at 200.
 - `route_fail(def, fields?)` — `{error: def.code, ...fields}` at `def.status`, with the headers `def` derives (`Retry-After`). A failure is plain data, so domain code fails without the context and a handler forwards one (`if (!result.ok) return result`). In a route transaction it rolls the transaction back (the handler's writes and queued post-commit effects); failure audit rows, written on the pool, stay.
-- `route_raw({status, headers?, body?})` — an answer the route spells itself (empty, text, bytes, a stream, a JSON-RPC envelope). The prepare refuses what wouldn't send as written; the rules are `route_raw`'s TSDoc. The one a caller must honor: a stream body's `cancel` releases its source, since the spine cancels a stream it doesn't send (refused, rolled back, or a `HEAD`).
+- `route_raw({status, headers?, body?})` — an answer the route spells itself (empty, text, bytes, a stream, a JSON-RPC envelope). The prepare checks it; `route_raw`'s TSDoc lists the main refusals. A stream body's `cancel` must release its source, since the spine cancels a stream it doesn't send (refused, rolled back, or a `HEAD`).
 - `route_sse(stream)` — a stream opened with `route.open_sse(options)`, so it exists before the handler admits it to a registry; one the route opened and didn't answer with is closed.
 
 **`HEAD`** runs the `GET` handler; the emit cancels a raw stream body or
@@ -230,11 +231,11 @@ definitions (`defs`) and the status map they group into (`schemas`).
 `resolve_app_route_error_maps` builds every route's map keyed `METHOD path`
 (`format_route_key`); `create_app_surface_spec` carries it as
 `AppSurfaceSpec.route_error_maps` and `create_app_server` hands the same maps
-to the DEV error check. Every reader reads that one map: the surface (an
+to the DEV error check. Its readers share that one map: the surface (an
 `anyOf` per status), the DEV error check, `assert_response_matches_spec`,
 error coverage, and the adversarial suites. An error a route answers that its
 map doesn't declare fails each of them; 500 `internal_error` and 503
-`service_unavailable` are answerable everywhere and declared by none. Run
+`service_unavailable` are answerable everywhere without being declared. Run
 against the Rust spine over the cross-process round trip, this is REST
 error-code parity between the spines. `get_route_error_map` reads a map entry
 or resolves the route alone, and throws on a map missing the route.

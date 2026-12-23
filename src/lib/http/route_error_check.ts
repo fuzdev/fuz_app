@@ -1,26 +1,13 @@
 /**
- * Whether an error response is one its route declares — the one rule the DEV
- * error check (`http/dev_route_error_check.ts`) and the test helpers
- * (`assert_response_matches_spec`) share.
+ * Whether an error response is one its route declares (`check_route_error`),
+ * the rule the DEV error check (`http/dev_route_error_check.ts`) and the test
+ * helpers share.
  *
- * A JSON body at an error status (400 and up) is declared when the route's
- * error map (`resolve_route_error_map`) has that status and the body parses
- * against it. Three exemptions: a 500 `internal_error` and a 503
- * `service_unavailable` (`ALWAYS_ACCEPTED_ERRORS`), which the catch layers
- * answer on any route and no route declares, and, on a `jsonrpc` route, a
- * JSON-RPC error envelope, which no REST error definition describes. A
- * non-JSON response, by `is_json_response`, is not checked at all.
+ * Also a route lookup for the test helpers (`to_mounted_routes`,
+ * `find_mounted_route`). The DEV check looks routes up with Hono's own router
+ * instead (`create_route_lookup`).
  *
- * Also the hono-free route lookup the test helpers run (`find_route_spec`,
- * `testing/integration_helpers.ts`): a route's Hono path template read
- * segment by segment (`split_route_template`, `parse_route_param`) and
- * compiled to a `RegExp` (`compile_route_path`), and the first route in mount
- * order matching a request, `HEAD` read as `GET` (`find_mounted_route`). The
- * DEV check, on the Hono side, looks routes up with Hono's own router
- * (`create_route_lookup`); the two are pinned against Hono and each other by
- * the route-lookup tests.
- *
- * Hono-free and `esm-env`-free.
+ * Hono-free.
  *
  * @module
  */
@@ -36,29 +23,21 @@ import { is_jsonrpc_error_response } from './jsonrpc_helpers.ts';
 import type { RouteErrorMap } from './route_errors.ts';
 
 /**
- * The errors any route can answer with and none declares: the catch layer's
- * 500 `internal_error` for a generic throw, and a failed pool checkout's 503
- * `service_unavailable`. Always accepted by `check_route_error`.
+ * The errors any route can answer with undeclared, always accepted by
+ * `check_route_error`: the 500 `internal_error` and the 503
+ * `service_unavailable`.
  */
 export const ALWAYS_ACCEPTED_ERRORS: ReadonlyArray<RestErrorDef> = [
 	REST_INTERNAL_ERROR,
 	REST_SERVICE_UNAVAILABLE
 ];
 
-/**
- * Whether a status is an error status, the ones `check_route_error` reads:
- * 400 and up.
- *
- * @param status - the HTTP status
- */
+/** Whether an HTTP status is an error status, 400 and up. */
 export const is_error_status = (status: number): boolean => status >= 400;
 
 /**
- * Whether a response is JSON by its `Content-Type`, the gate before any
- * error check: a non-JSON response (SSE, bytes, the plain-text unrouted
- * 404) is no error body to check, whatever its text looks like.
- *
- * @param response - the response
+ * Whether a response's `Content-Type` contains `application/json`, in any case.
+ * Run it before `check_route_error`, which takes a parsed JSON body.
  */
 export const is_json_response = (response: Response): boolean =>
 	response.headers.get('Content-Type')?.toLowerCase().includes('application/json') ?? false;
@@ -70,13 +49,15 @@ export type RouteErrorCheck =
 	| { ok: false; kind: 'schema_mismatch'; issues: Array<SchemaIssue> };
 
 /**
- * Check a JSON error body against its route's error map.
+ * Check a JSON error body against its route's error map: the map has the
+ * status, and the body parses against its schema there.
  *
- * @param errors - the route's error map
- * @param status - the response status, an error status (`is_error_status`)
+ * Two kinds of body pass undeclared: `ALWAYS_ACCEPTED_ERRORS`, and on a
+ * `jsonrpc` route a JSON-RPC error envelope at any status.
+ *
+ * @param status - an error status (`is_error_status`)
  * @param body - the parsed JSON body
  * @param jsonrpc - whether the route answers JSON-RPC envelopes (`RouteSpec.jsonrpc`)
- * @returns `ok`, or why not: no definition at the status, or a body off the status's schema
  */
 export const check_route_error = (
 	errors: RouteErrorMap,
@@ -97,14 +78,10 @@ export const check_route_error = (
 };
 
 /**
- * Format a failed `check_route_error` as one line: `Undeclared error status
- * (S): METHOD path` or `Error schema mismatch (S): METHOD path`. The DEV
- * check logs it, with the issues or the body as a second argument; the test
- * helpers (`assert_response_matches_spec`, `assert_error_response_declared`)
- * throw it with the issues or the body as JSON after a `: `.
+ * Format a failed `check_route_error` as one line, without the schema issues:
+ * `Undeclared error status (418): GET /path` or
+ * `Error schema mismatch (409): GET /path`.
  *
- * @param check - the failed check
- * @param status - the response status
  * @param route - what names the request, `METHOD path`
  */
 export const format_route_error_check = (
@@ -125,18 +102,21 @@ const PARAM_SEGMENT = /^:([^{}]+)(?:\{(.+)\})?$/;
 
 /** A param segment of a route template, as `parse_route_param` reads it. */
 export interface RouteParam {
-	/** The param's name, the key of its value in the route's `params`. */
+	/** The name, without the `:`, the pattern, or a trailing `?`. */
 	readonly name: string;
 	/** The `re` of `:name{re}`, or `null` for a bare `:name`. */
 	readonly pattern: string | null;
-	/** Whether the segment ends in `?`, an optional param. */
+	/** Whether the segment ends in `?`. */
 	readonly optional: boolean;
 }
 
 /**
- * Read a template segment as Hono reads a param: a whole segment `:name` or
- * `:name{re}`, either with a trailing `?`. A segment that doesn't start with
- * `:` is literal text, a `:` inside it (`files:upload`) included.
+ * Read a template segment as a param: a whole segment `:name` or `:name{re}`,
+ * either with a trailing `?`. Only a leading `:` makes a param: `files:upload`
+ * is none, and `:x-:y` is one, named `x-:y`.
+ *
+ * A trailing `?` is read as optional wherever the segment sits. Hono does so
+ * only in a template that itself ends in `?`.
  *
  * @param segment - one segment of a template split by `split_route_template`
  * @returns the param, or `null` for a segment that is not one
@@ -148,11 +128,11 @@ export const parse_route_param = (segment: string): RouteParam | null => {
 };
 
 /**
- * A template's segments, split on `/` with each `{…}` group kept whole, as
- * Hono's `splitRoutingPath` splits them; a leading `/` gives no empty first
- * segment.
+ * A template's segments, split on `/` as Hono's `splitRoutingPath` splits them.
+ * A `/` inside a `{…}` group doesn't split, and a group ends at its first `}`.
  *
- * @param template - a route's path template
+ * A leading `/` is dropped, and a trailing one gives an empty last segment (`/`
+ * alone gives `['']`).
  */
 export const split_route_template = (template: string): Array<string> => {
 	const groups: Array<[string, string]> = [];
@@ -178,8 +158,8 @@ export const split_route_template = (template: string): Array<string> => {
 /**
  * The templates an optional param expands to, as Hono's
  * `checkOptionalParameter` expands them: a template ending in `?` that holds a
- * param is one template without each optional segment and one with it.
- * `null` for a template with none.
+ * `:` is one template without each optional segment and one with it.
+ * `null` for any other template.
  */
 const expand_optional_params = (template: string): Array<string> | null => {
 	if (!template.endsWith('?') || !template.includes(':')) return null;
@@ -210,15 +190,9 @@ const to_route_param_source = (pattern: string): string => `(?:${pattern})`;
 /**
  * Compile the `re` of a `:name{re}` param to the `RegExp` a value of the param
  * must match, grouped and anchored at both ends, `^(?:re)$`, as
- * `compile_route_path` reads it inside a template. That is Hono's RegExpRouter
- * reading; its TrieRouter, which SmartRouter falls back to for some route
- * sets, anchors `^re$` and leaves a top-level alternation ungrouped, so
- * `^a|b$` takes `ab` where the grouped form refuses it. The grouped form is
- * the stricter of the two: a value it accepts both routers accept. Test it
- * against the value as the assembled server's router reads it: the raw,
- * percent-encoded segment (`get_request_path`).
- *
- * @param pattern - the param's `re` (`RouteParam.pattern`)
+ * `compile_route_path` reads it inside a template. Test it against the raw,
+ * percent-encoded value, which is what the server's router matches
+ * (`get_request_path`).
  */
 export const compile_route_param_pattern = (pattern: string): RegExp =>
 	new RegExp(`^${to_route_param_source(pattern)}$`);
@@ -252,24 +226,25 @@ const to_route_path_source = (template: string): string => {
 };
 
 /**
- * Compile a Hono path template to a `RegExp` over request paths, reading it
- * as Hono 4's routers do: the template is split on `/` with each `{…}` group
- * kept whole, and each segment is a `*`, a param — a whole segment
- * `:name` (one non-empty segment) or `:name{re}` (the pattern `re`, which may
- * span segments) — or literal text, so a `:` inside a segment (`files:upload`,
- * `:x-:y`'s second) is no param of its own; a literal segment holding a `*`
- * (`/a*`), a wildcard in Hono, throws rather than be guessed at. A template
- * ending in `?` expands
- * its optional params as Hono's `checkOptionalParameter` does. A trailing
- * `/*` matches the prefix with anything after it or nothing (so `/api/*`
- * matches `/api`), a `*` elsewhere one non-empty segment, and `*` alone every
- * path. Trailing slashes are strict, as Hono's are by default. Pinned against
- * Hono itself by the route-lookup tests.
+ * Compile a Hono path template to an anchored `RegExp` over raw request paths,
+ * reading it as Hono 4's RegExpRouter does. A segment is one of:
+ *
+ * - `:name`, one non-empty segment
+ * - `:name{re}`, the pattern `re`, which may span segments
+ * - `*`, one non-empty segment. As the last segment it is the prefix with
+ *   anything after it or nothing, so `/api/*` matches `/api`
+ * - literal text, a `:` inside it (`files:upload`) included
+ *
+ * A template of `*` alone matches every path. One ending in `?` expands its
+ * optional params as Hono's `checkOptionalParameter` does. Trailing slashes are
+ * strict.
+ *
+ * Not read right yet: a `re` with a `{n}` quantifier before a `/`
+ * (`:x{[0-9]{2}/b}`), which `split_route_template` splits.
  *
  * @param template - the route's path template (`RouteSpec.path`)
- * @returns an anchored `RegExp` over a request path
- * @throws Error on a segment holding a `*` that is not the whole segment
- *   (`/a*`), a wildcard in Hono this lookup refuses to guess at
+ * @throws Error on a literal segment holding a `*` (`/a*`), a wildcard in Hono
+ *   that this lookup doesn't read
  */
 export const compile_route_path = (template: string): RegExp => {
 	if (template === '*') return /^.*$/;
@@ -290,7 +265,7 @@ export interface MountedRoute<T> {
 }
 
 /**
- * Compile routes for `find_mounted_route`, in mount order.
+ * Compile routes for `find_mounted_route`.
  *
  * @param routes - the routes, in the order they were mounted
  * @param to_value - what to keep beside each route
@@ -310,11 +285,10 @@ export const to_mounted_routes = <
 
 /**
  * The first route in mount order that a request matches, as Hono picks the
- * handler — a `HEAD` read as a `GET`, which Hono answers it with.
+ * handler. A `HEAD` matches the `GET` routes, as in Hono.
  *
- * @param routes - the routes, compiled by `to_mounted_routes`
- * @param method - the request method
- * @param path - the request path
+ * @param method - the request method, uppercase
+ * @param path - the raw request path, percent-encoded and without the query
  * @returns the matched route's value, or `undefined` when no route matches
  */
 export const find_mounted_route = <T>(

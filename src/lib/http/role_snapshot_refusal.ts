@@ -1,14 +1,13 @@
 /**
- * A role snapshot refusal, as the dispatchers read it: the brand
- * `role_revoked_refusal` puts on its 403 `role_revoked` (the pre-commit
- * reconfirm's, or a handler's per-site re-read's), carrying the grant ids
- * found no longer standing, and the recorder each dispatcher hands it to,
- * which writes the one `role_snapshot_refused` audit row.
+ * The brand on an error that refuses a request whose authority went away
+ * before its commit (`role_revoked_refusal`). The dispatcher that catches one
+ * hands it to its `RoleSnapshotRefusalRecorder`.
  *
- * Read by brand, never by the error's `reason`, which any handler may throw:
- * only a refusal built by `role_revoked_refusal` is recorded. The brand is realm-global
- * (`Symbol.for`), so a second copy of fuz_app reads it. Twin of the Rust
- * spine's `RoleSnapshotError::Revoked`.
+ * Read by brand, never by the error's `reason`, which any handler may throw.
+ * The brand is realm-global (`Symbol.for`), so a second copy of fuz_app reads
+ * it.
+ *
+ * Twin of the Rust spine's `RoleSnapshotError::Revoked`.
  *
  * @module
  */
@@ -24,18 +23,14 @@ export interface RoleSnapshotRefusal {
 	readonly actor_id: Uuid;
 	/** Its account. */
 	readonly account_id: Uuid;
-	/** The snapshot's grant ids found revoked or expired, in id order. */
+	/**
+	 * The snapshot's grant ids found no longer standing, in id order. Empty when
+	 * the authority went with the account or the actor, not with a grant.
+	 */
 	readonly revoked_grant_ids: ReadonlyArray<Uuid>;
 }
 
-/**
- * Brand `err` as a role snapshot refusal.
- *
- * @param err - the refusal to throw
- * @param refusal - what it refused on
- * @returns `err`, branded
- * @mutates `err` - sets the brand
- */
+/** Brand `err`, the error to throw, as a role snapshot refusal, and return it. */
 export const mark_role_snapshot_refusal = <T extends object>(
 	err: T,
 	refusal: RoleSnapshotRefusal
@@ -44,12 +39,7 @@ export const mark_role_snapshot_refusal = <T extends object>(
 	return err;
 };
 
-/**
- * What a role snapshot refusal refused on, when `err` is one.
- *
- * @param err - the thrown value
- * @returns the refusal, or `null` for any other throw
- */
+/** What a role snapshot refusal refused on, or `null` when `err` is any other thrown value. */
 export const read_role_snapshot_refusal = (err: unknown): RoleSnapshotRefusal | null =>
 	typeof err === 'object' && err !== null
 		? ((err as { [ROLE_SNAPSHOT_REFUSAL]?: RoleSnapshotRefusal })[ROLE_SNAPSHOT_REFUSAL] ?? null)
@@ -62,10 +52,9 @@ export interface RoleSnapshotRefusalSite {
 }
 
 /**
- * Records a role snapshot refusal — writes the `role_snapshot_refused` audit
- * row on the pool, onto `effects.pending_effects`
- * (`create_role_snapshot_refusal_recorder`, which `create_app_server` hands
- * every dispatcher).
+ * Records a role snapshot refusal as one `role_snapshot_refused` audit row,
+ * written on the pool. The write is pushed to `effects.pending_effects`, not
+ * awaited (`create_role_snapshot_refusal_recorder`).
  */
 export type RoleSnapshotRefusalRecorder = (
 	effects: RequestEffectsContext,
