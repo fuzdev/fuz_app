@@ -196,6 +196,9 @@ export const connect_raw_ws = (options: RawWsConnectOptions): Promise<RawWsClien
 		};
 
 		socket.on('error', reject);
+		// a server may close without an error and without a whole response head; once
+		// the upgrade has settled this does nothing
+		socket.on('close', () => reject(new Error('raw ws: connection closed before the upgrade')));
 		socket.on('connect', () => {
 			const request = [
 				`GET ${path} HTTP/1.1`,
