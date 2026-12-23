@@ -10,12 +10,15 @@ import { route_raw } from '#lib/http/route_result.ts';
 import { describe, test, assert } from 'vitest';
 import {
 	array,
+	keyed_record,
 	lazy,
 	literal,
+	literals,
 	object,
 	pipe,
 	string,
 	transform,
+	union,
 	void as fuz_void,
 	type AnySchema,
 	type Schema
@@ -247,6 +250,16 @@ describe('assert_non_admin_schemas_no_admin_fields', () => {
 		);
 	});
 
+	test('reads a gate that admits another channel beside the daemon token as non-admin', () => {
+		assert.throws(
+			() =>
+				assert_non_admin_schemas_no_admin_fields(
+					with_route(AdminOnly, { ...AUTHED, credential_types: ['session', 'daemon_token'] })
+				),
+			/GET \/api\/thing: non-admin .*'created_by'/
+		);
+	});
+
 	// the blocklist matches by name, and domain RPC and WS outputs carry
 	// `created_by`/`updated_by` legitimately (cells, a member's invites)
 	test('reads route outputs only', () => {
@@ -257,6 +270,17 @@ describe('assert_non_admin_schemas_no_admin_fields', () => {
 });
 
 describe('collect_json_schema_property_names', () => {
+	test("reads a keyed record's keys (`propertyNames`)", () => {
+		assert.deepStrictEqual(
+			[...output_names(object({ m: keyed_record(literals(['password_hash', 'name']), string) }))],
+			['m', 'password_hash', 'name']
+		);
+		assert.deepStrictEqual(
+			[...output_names(keyed_record(union([literal('a'), literal('b')]), string))],
+			['a', 'b']
+		);
+	});
+
 	test('walks tuple items (`prefixItems`)', () => {
 		const names = collect_json_schema_property_names({
 			type: 'array',

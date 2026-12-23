@@ -43,7 +43,8 @@ import {
 	is_strict_object_schema,
 	schema_to_surface
 } from '../http/schema_helpers.ts';
-import { is_keeper_auth, is_public_auth, type RouteAuth } from '../http/auth_shape.ts';
+import { is_public_auth, type RouteAuth } from '../http/auth_shape.ts';
+import { CREDENTIAL_TYPE_DAEMON_TOKEN } from '../auth/credential_type_schema.ts';
 import {
 	sensitive_field_blocklist,
 	admin_only_field_blocklist,
@@ -67,10 +68,22 @@ import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
  * `prefixItems`, `contains`, `allOf`/`anyOf`/`oneOf`, `not`/`if`/`then`/`else`,
  * and the values of `$defs`/`definitions` (where a recursive or registered
  * schema's body sits behind a `$ref`) to find every declared field name at
- * any depth.
+ * any depth. The keys a `propertyNames` lists count too, which is how a
+ * `keyed_record` declares its fields.
  */
 export const collect_json_schema_property_names = (schema: unknown): Set<string> => {
 	const names = new Set<string>();
+	/** Collects the keys a `propertyNames` schema lists by `const` or `enum`. */
+	const collect_listed_keys = (s: unknown): void => {
+		if (s === null || typeof s !== 'object') return;
+		const obj = s as Record<string, unknown>;
+		for (const key of [obj.const, ...(Array.isArray(obj.enum) ? obj.enum : [])]) {
+			if (typeof key === 'string') names.add(key);
+		}
+		for (const branches of [obj.allOf, obj.anyOf, obj.oneOf]) {
+			if (Array.isArray(branches)) branches.forEach(collect_listed_keys);
+		}
+	};
 	const walk = (s: unknown): void => {
 		if (s === null || s === undefined || typeof s !== 'object') return;
 		const obj = s as Record<string, unknown>;
@@ -80,6 +93,7 @@ export const collect_json_schema_property_names = (schema: unknown): Set<string>
 				walk(prop_schema);
 			}
 		}
+		collect_listed_keys(obj.propertyNames);
 		// `items` is a schema, or an array of them in older drafts
 		for (const key of ['items', 'additionalProperties', 'contains', 'not', 'if', 'then', 'else']) {
 			const sub = obj[key];
@@ -129,8 +143,16 @@ interface OutputSchemaEntry {
 const is_elevated_roles = (roles: ReadonlyArray<string> | undefined): boolean =>
 	!!roles?.length && roles.every((r) => r === ROLE_ADMIN || r === ROLE_KEEPER);
 
+/**
+ * Whether the daemon token is the only channel the credential gate admits. A
+ * gate that admits another beside it isn't the keeper's alone.
+ */
+const requires_daemon_token = (auth: RouteAuth): boolean =>
+	!!auth.credential_types?.length &&
+	auth.credential_types.every((t) => t === CREDENTIAL_TYPE_DAEMON_TOKEN);
+
 const is_elevated_auth = (auth: RouteAuth | null): boolean =>
-	auth !== null && (is_keeper_auth(auth) || is_elevated_roles(auth.roles));
+	auth !== null && (requires_daemon_token(auth) || is_elevated_roles(auth.roles));
 
 /**
  * Whether a 2xx JSON body carries data the blocklists can check: a key besides

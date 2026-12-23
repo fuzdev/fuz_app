@@ -179,28 +179,35 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 				r.auth.credential_types.includes(CREDENTIAL_TYPE_SESSION)
 		);
 
-		if (role_only_routes.length > 0) {
+		// built first: vitest fails a `describe` that holds no test, which is
+		// what a surface whose role routes admit every role would register
+		const wrong_role_cases = role_only_routes.flatMap((route) => {
+			const required_roles = route.auth.roles ?? [];
+			return roles
+				.filter((r) => !required_roles.includes(r))
+				.map((wrong_role) => ({ route, required_roles, wrong_role }));
+		});
+
+		if (wrong_role_cases.length > 0) {
 			describe('wrong role → 403', () => {
-				for (const route of role_only_routes) {
-					const required_roles = route.auth.roles ?? [];
-					const wrong_roles = roles.filter((r) => !required_roles.includes(r));
-					for (const wrong_role of wrong_roles) {
-						test(`${route.method} ${route.path} (${wrong_role} instead of ${required_roles.join(
-							'|'
-						)})`, async () => {
-							const app = apps.by_role.get(wrong_role);
-							if (!app) throw new Error(`No test app for role '${wrong_role}'`);
-							const res = await app.request(test_path(route), probe_init(route));
-							assert.strictEqual(res.status, 403, format_route_key(route));
-							const body = await res.json();
-							assert.strictEqual(body.error, ERROR_INSUFFICIENT_PERMISSIONS);
-							assert.deepStrictEqual(body.required_roles, required_roles);
-							assert_error_schema_valid(error_schema_lookup, route, 403, body);
-						});
-					}
+				for (const { route, required_roles, wrong_role } of wrong_role_cases) {
+					test(`${route.method} ${route.path} (${wrong_role} instead of ${required_roles.join(
+						'|'
+					)})`, async () => {
+						const app = apps.by_role.get(wrong_role);
+						if (!app) throw new Error(`No test app for role '${wrong_role}'`);
+						const res = await app.request(test_path(route), probe_init(route));
+						assert.strictEqual(res.status, 403, format_route_key(route));
+						const body = await res.json();
+						assert.strictEqual(body.error, ERROR_INSUFFICIENT_PERMISSIONS);
+						assert.deepStrictEqual(body.required_roles, required_roles);
+						assert_error_schema_valid(error_schema_lookup, route, 403, body);
+					});
 				}
 			});
+		}
 
+		if (role_only_routes.length > 0) {
 			describe('authenticated without role → 403', () => {
 				for (const route of role_only_routes) {
 					test(format_route_key(route), async () => {
