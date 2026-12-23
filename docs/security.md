@@ -232,14 +232,14 @@ legitimate operator.
   never outlives a successful bootstrap. The burn unlinks the entry at the
   token path (a symlink itself, never its target; a directory is refused),
   counts a missing entry as burned, and fsyncs the parent directory so a
-  crash after the commit can't bring the file back. Deletion is what makes
-  the token single-use across databases: the lock protects this database,
-  and a leftover token would reopen bootstrap on a later empty one (a wipe, a
-  restore from a pre-bootstrap backup). An unlink removes one name, so a
-  token file with a second hard link would survive its burn: bootstrap's read
-  refuses a token file whose link count is not one, at boot and on a request,
-  as it refuses a symlink or a permissive mode. Only this read asks for it —
-  a signing key hard-linked by a snapshot tool still loads
+  crash after the commit can't bring the file back (Windows skips the fsync).
+  Deletion is what makes the token single-use across databases: the lock
+  protects this database, and a leftover token would reopen bootstrap on a later
+  empty one (a wipe, a restore from a pre-bootstrap backup). An unlink removes
+  one name, so a token file with a second hard link would survive its burn:
+  bootstrap's read refuses a token file whose link count is not one, at boot and
+  on a request, as it refuses a symlink or a permissive mode. Only this read
+  asks for it — a signing key hard-linked by a snapshot tool still loads
 - **A secret file another user owns is refused**: the secure read, on both
   spines, accepts only a file owned by the server's effective uid or root,
   read from the same descriptor, so another user who can write in the token's

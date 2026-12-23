@@ -3,13 +3,11 @@
  * handle its composition root opened.
  *
  * Every path an op takes is relative to the handle, which refuses one that
- * leaves it, so a helper working through the handle reaches the directory it
- * was given and nothing else.
+ * leaves it.
  *
  * Gro's `FsDir` (`@fuzdev/gro/fs.ts`) satisfies all three interfaces, and the
  * `FsOpenedPath` that `fs_paths.open_path` returns satisfies `DirPath`. They're
- * declared here, holding only the ops fuz_app uses, so fuz_app doesn't depend
- * on gro. `src/test/runtime/dir.test.ts` holds the two together.
+ * declared here so fuz_app doesn't depend on gro.
  *
  * @module
  */
@@ -18,7 +16,7 @@ import { generate_random_base64url } from '../crypto.ts';
 
 /** What `DirRead.stat` reports about an entry. */
 export interface DirEntryInfo {
-	/** The entry's kind, a final symlink followed to its target. */
+	/** The entry's kind. A final symlink is followed, so `'symlink'` is never reported. */
 	readonly kind: 'file' | 'directory' | 'symlink' | 'other';
 }
 
@@ -26,7 +24,7 @@ export interface DirEntryInfo {
 export interface DirRead {
 	/** The directory's absolute path, for display. It carries no authority. */
 	readonly path: string;
-	/** The entry's info, or `null` when nothing is at `path`. */
+	/** The entry's info, or `null` when nothing is at `path` or a symlink there dangles. */
 	stat(path: string): Promise<DirEntryInfo | null>;
 	/** Read a file as UTF-8. Throws when it's missing. */
 	read_text(path: string): Promise<string>;
@@ -37,7 +35,8 @@ export interface DirRead {
 /** Writes beneath one directory. */
 export interface DirWrite {
 	/**
-	 * Create a file, `mode` being its permission bits from the start.
+	 * Create a file, whose parent directory must exist. `mode` is the file's
+	 * permission bits from the start, less the umask.
 	 *
 	 * @returns `'exists'`, having written nothing, when an entry is already there
 	 */
@@ -47,9 +46,9 @@ export interface DirWrite {
 		options: { create_new: true; mode?: number }
 	): Promise<'created' | 'exists'>;
 	/**
-	 * Create a directory, with `recursive` its missing parents too. `mode` is the
-	 * permission bits of each directory the call makes, from the start, before
-	 * the umask clears any; a directory already there keeps its own.
+	 * Create a directory. With `recursive` its missing parents are created too, and
+	 * one already there is no error and keeps its mode. `mode` applies to each
+	 * directory the call creates, less the umask.
 	 */
 	mkdir(path: string, options?: { recursive?: boolean; mode?: number }): Promise<void>;
 	/** Set an entry's permission bits. */
@@ -69,9 +68,8 @@ export interface DirRemove {
 }
 
 /**
- * A place beneath a directory handle, which need not exist yet.
- *
- * @typeParam TDir - the capabilities its holder needs there
+ * A place beneath a directory handle, which need not exist yet. `TDir` is the
+ * capabilities its holder needs there.
  */
 export interface DirPath<TDir> {
 	readonly dir: TDir;
@@ -80,11 +78,9 @@ export interface DirPath<TDir> {
 }
 
 /**
- * The absolute path `at` names, for display and messages. It carries no
- * authority: an op takes `at.dir` and a relative path.
- *
- * @param at - the place
- * @param name - an entry beneath it, when given
+ * The absolute path `at` names, or that of the entry `name` beneath it, for
+ * display and messages. It carries no authority: an op takes `at.dir` and a
+ * relative path.
  */
 export const to_dir_display_path = (at: DirPath<Pick<DirRead, 'path'>>, name?: string): string => {
 	const root = at.dir.path === '/' ? '' : at.dir.path;
@@ -93,10 +89,9 @@ export const to_dir_display_path = (at: DirPath<Pick<DirRead, 'path'>>, name?: s
 };
 
 /**
- * The path of `name` beneath the directory `path` names, both relative to one handle.
- *
- * @param path - `''` for the handle's own directory; a trailing `/` is dropped
- * @param name - the entry's name
+ * The path of `name` beneath the directory `path`, relative to the same handle as
+ * `path`. A `path` of `''` is the handle's own directory, and one trailing `/` on
+ * `path` is dropped.
  */
 export const join_dir_path = (path: string, name: string): string =>
 	path === '' ? name : `${path.endsWith('/') ? path.slice(0, -1) : path}/${name}`;
@@ -104,19 +99,19 @@ export const join_dir_path = (path: string, name: string): string =>
 /**
  * Write a file atomically beneath a directory handle: a fresh temp file beside
  * it, then a rename over it, so a reader sees the old contents or the new ones
- * whole, never a partial write.
+ * whole, never a partial write. Nothing is fsynced, so a host crash can still
+ * lose or tear the file.
  *
  * The temp file is created exclusively under a random name, so `mode` holds
  * from its first byte and the published file never exists with a laxer one.
  * When a step fails, the temp file is removed if it can be.
  *
- * @param dir - the handle
+ * A symlink at `path` is replaced, its target left alone.
+ *
  * @param path - the file, whose parent must exist
- * @param data - the whole contents
- * @param options - `mode`, the permission bits; the umask's default when omitted
- * @mutates filesystem - creates the temp file, then renames it to `path`
- * @throws Error when `path` names a directory (`''`, or ending in `/`, `.`, or
- * `..`), or when the write or the rename fails
+ * @param options - `mode`, the permission bits, less the umask. Without it the
+ * file gets the umask's default, not the mode of the file it replaces
+ * @throws Error when `path` names a directory, or when the write or the rename fails
  */
 export const write_dir_file_atomic = async (
 	dir: Pick<DirWrite, 'write' | 'rename'> & DirRemove,

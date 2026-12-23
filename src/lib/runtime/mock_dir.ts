@@ -1,9 +1,6 @@
 /**
  * An in-memory directory handle for tests, satisfying `DirRead`, `DirWrite`,
- * and `DirRemove` (`runtime/dir.ts`).
- *
- * `src/test/runtime/mock_dir.test.ts` runs the same cases over it and a real
- * gro handle, so the two keep answering alike. It models no symlinks.
+ * and `DirRemove` (`runtime/dir.ts`). It models no symlinks.
  *
  * @module
  */
@@ -14,7 +11,7 @@ import type { DirRead, DirRemove, DirWrite } from './dir.ts';
 
 /* eslint-disable @typescript-eslint/require-await */
 
-/** Why a `MockDir` op failed, the names of gro's `FsErrorKind`. */
+/** Why a `MockDir` op failed, named as in gro's `FsErrorKind`. */
 export type MockDirErrorKind =
 	| 'not_found'
 	| 'already_exists'
@@ -24,7 +21,10 @@ export type MockDirErrorKind =
 	| 'outside_root'
 	| 'io_error';
 
-/** What a `MockDir` op throws, its `message` `kind: path` as a gro `FsError`'s is. */
+/**
+ * What a `MockDir` op throws when the file system refuses it. Match on `kind`:
+ * the path in `message` isn't written as gro's `FsError` writes it.
+ */
 export class MockDirError extends Error {
 	override name = 'MockDirError';
 	readonly kind: MockDirErrorKind;
@@ -40,9 +40,8 @@ export interface MockDir extends DirRead, DirWrite, DirRemove {
 	/** File contents by path relative to the handle, with no leading `./`. */
 	readonly mock_files: Map<string, string>;
 	/**
-	 * Permission bits by path, as requested: no umask applies, where a real
-	 * handle's `write` and `mkdir` modes have the umask's bits cleared. A file
-	 * or directory with no entry was given none.
+	 * Permission bits by path, with no umask applied. A path with no entry was
+	 * given none.
 	 */
 	readonly mock_modes: Map<string, number>;
 	/** Directories by path, the handle's own (`''`) always present. */

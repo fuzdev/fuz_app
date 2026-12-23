@@ -1,13 +1,3 @@
-/**
- * Mock `RuntimeDeps` for testing.
- *
- * Provides a fully controllable runtime implementation for unit tests.
- * Consumer projects can extend `MockRuntime` with project-specific helpers
- * that stay local.
- *
- * @module
- */
-
 import type {
 	ProcessProbe,
 	Program,
@@ -26,18 +16,18 @@ import { assert_process_id } from './process_id.ts';
 
 /* eslint-disable @typescript-eslint/require-await */
 
-/** The effective uid the mock reads as, the owner of every file it writes. */
+/** The effective uid the mock reads as, and the owner of a file with no `mock_fs_owners` entry. */
 export const MOCK_READER_UID = 1000;
 
-/**
- * Mock `RuntimeDeps` with observable state for assertions.
- */
+/** Mock `RuntimeDeps` with observable state for assertions. */
 export interface MockRuntime extends RuntimeDeps {
-	/** Mock environment variables. */
 	mock_env: Map<string, string>;
-	/** Mock file system (path -> content). */
+	/**
+	 * Text files, content by path. A test that seeds a file sets it here or in
+	 * `mock_fs_bytes`, not in both.
+	 */
 	mock_fs: Map<string, string>;
-	/** Mock binary file system (path -> bytes). */
+	/** Binary files, bytes by path. */
 	mock_fs_bytes: Map<string, Uint8Array>;
 	/**
 	 * POSIX modes by path. `write_text_file`'s `mode` option records one when the
@@ -46,18 +36,19 @@ export interface MockRuntime extends RuntimeDeps {
 	 */
 	mock_fs_modes: Map<string, number>;
 	/**
-	 * Recorded link counts (path -> count) for a file with other hard links;
-	 * a file with no entry has one, as a file the mock writes does. What
-	 * `read_secure_file`'s `require_single_link` reads.
+	 * Link counts by path, which `read_secure_file` checks with
+	 * `require_single_link`. A file with no entry has one link.
 	 */
 	mock_fs_links: Map<string, number>;
 	/**
-	 * Recorded owner uids (path -> uid) for a file another user owns; a file
-	 * with no entry is the reader's, `MOCK_READER_UID`, as a file the mock
-	 * writes is. What `read_secure_file`'s owner check reads.
+	 * Owner uids by path, which `read_secure_file` checks. A file with no entry is
+	 * the reader's, `MOCK_READER_UID`.
 	 */
 	mock_fs_owners: Map<string, number>;
-	/** Mock directories that exist. */
+	/**
+	 * Directories by path. Only `mkdir` or a test adds one, so the parent of a
+	 * written file has no entry and `stat` answers `null` for it.
+	 */
 	mock_dirs: Set<string>;
 	/** Exit calls recorded (exit codes). */
 	exit_calls: Array<number>;
@@ -66,9 +57,11 @@ export interface MockRuntime extends RuntimeDeps {
 	 * `'not_found'`.
 	 */
 	mock_processes: Map<number, Exclude<ProcessProbe, 'not_found'>>;
-	/** Fetch calls recorded. */
 	fetch_calls: Array<{ input: string | URL | Request; init?: RequestInit }>;
-	/** Mock fetch responses (URL substring -> Response). */
+	/**
+	 * Fetch responses by a substring of the URL. The first match in insertion order
+	 * answers, with a clone.
+	 */
 	mock_fetch_responses: Map<string, Response>;
 }
 
@@ -92,9 +85,14 @@ const delete_under_prefix = (
  *
  * The mock `exit` records the code on `exit_calls` and throws `MockExitError`
  * (so the never-returning contract holds in tests). `fetch` throws `TypeError`
- * when no `mock_fetch_responses` pattern matches the request URL.
+ * when no `mock_fetch_responses` pattern matches the request URL. `warn` discards
+ * its arguments.
  *
- * @returns `MockRuntime` with controllable state
+ * The file system is looser than a disk, so a test can pass where a real runtime
+ * throws. A write needs no parent directory, `mkdir` accepts a directory that
+ * exists, and `remove` and `rename` accept a missing path. `remove` takes a
+ * directory without `recursive` and leaves what is beneath it. Renaming a
+ * directory does nothing.
  *
  * @example
  * ```ts
@@ -102,7 +100,8 @@ const delete_under_prefix = (
  * runtime.mock_env.set('HOME', '/home/test');
  * runtime.mock_fs.set('/home/test/.app/config.json', '{}');
  *
- * await some_function(runtime);
+ * // `some_function` ends with `runtime.exit(0)`
+ * await assert_rejects(() => some_function(runtime), /exit\(0\)/);
  *
  * assert.deepStrictEqual(runtime.exit_calls, [0]);
  * ```
@@ -210,8 +209,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 				error.code = 'ENOENT';
 				throw error;
 			}
-			// A file with no recorded mode reads as 0o644, so the mode check refuses
-			// it. The modes are simulated, so there is no platform gate.
+			// the modes are simulated, so there is no platform gate
 			assert_secure_owner(path, mock_fs_owners.get(path) ?? MOCK_READER_UID, MOCK_READER_UID);
 			assert_secure_mode(path, mock_fs_modes.get(path) ?? 0o644);
 			if (options?.require_single_link) {
@@ -250,8 +248,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 				error.code = 'ENOENT';
 				throw error;
 			}
-			// Single-chunk stream — the mock buffers in memory (fine for tests);
-			// real runtimes stream incrementally.
 			const data = bytes;
 			return new ReadableStream<Uint8Array>({
 				start(controller) {
@@ -324,8 +320,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			mock_fs.delete(path);
 		},
 		write_file_stream: async (path, data) => {
-			// Drain the stream into one buffer (the mock has no real disk;
-			// real runtimes write incrementally with backpressure).
+			// drain the stream into one buffer
 			const chunks: Array<Uint8Array> = [];
 			let total = 0;
 			const reader = data.getReader();
@@ -346,8 +341,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			mock_fs_bytes.set(path, merged);
 			mock_fs.delete(path);
 		},
-		// The mock models no real disk, so durability is a no-op (mirrors how it
-		// omits `mtime_ms`). The fact disk CAS sweep + fsync stay deps-based.
 		fsync: async () => {},
 		rename: async (old_path, new_path) => {
 			if (old_path === new_path) return;
@@ -430,11 +423,7 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	return runtime;
 };
 
-/**
- * Reset a mock runtime to initial state.
- *
- * @mutates runtime - clears all mock state (env, fs, modes, link counts, dirs, processes, exit/fetch call records, fetch responses)
- */
+/** Clear every map and recorded call of a mock runtime. `args` is kept. */
 export const reset_mock_runtime = (runtime: MockRuntime): void => {
 	runtime.mock_env.clear();
 	runtime.mock_fs.clear();
@@ -461,9 +450,6 @@ export interface MockProgram extends Program {
  * Each call is recorded on `calls`, then answered by `respond`; with no
  * `respond`, every call exits 0 with empty output. `respond` may throw, as a
  * program that can't start does.
- *
- * @param respond - the output for a call's arguments
- * @returns the fake program
  *
  * @example
  * ```ts
@@ -500,8 +486,7 @@ export interface MockProgramFactory extends ProgramFactory {
  * Create a fake `ProgramFactory` for testing a helper that makes its program
  * with extra environment: every call records its `env` and returns `program`.
  *
- * @param program - the program to hand out, `null` for one that isn't installed
- * @returns the fake factory
+ * @param program - `null` for one that isn't installed
  *
  * @example
  * ```ts
@@ -522,13 +507,7 @@ export const create_mock_program_factory = (
 	return Object.assign(factory, { envs, program });
 };
 
-/**
- * A program output that exited with `code`.
- *
- * @param code - the exit code
- * @param stderr - what the program wrote to stderr
- * @param stdout - what the program wrote to stdout
- */
+/** A program output that exited with `code`. */
 export const mock_program_exit = (code: number, stderr = '', stdout = ''): ProgramOutput => ({
 	kind: 'exited',
 	code,
@@ -536,11 +515,7 @@ export const mock_program_exit = (code: number, stderr = '', stdout = ''): Progr
 	stderr
 });
 
-/**
- * Error thrown when mock `runtime.exit()` is called.
- *
- * Tests can catch this to verify exit behavior.
- */
+/** What the mock runtime's `exit` throws, carrying the exit code. */
 export class MockExitError extends Error {
 	readonly code: number;
 

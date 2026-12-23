@@ -1,19 +1,13 @@
-/**
- * File system utilities.
- *
- * @module
- */
-
 import process from 'node:process';
 
 import type { FsRemoveDeps, FsWriteDeps } from './deps.ts';
 
-/** Options for `write_file_atomic`. */
 export interface WriteFileAtomicOptions {
 	/**
-	 * POSIX mode for the written file (e.g. `0o600` for secrets). Applied at
-	 * temp-file creation, so the published file never exists with a laxer
-	 * mode. Omitted = the runtime default (umask).
+	 * POSIX mode of the written file (e.g. `0o600` for secrets), less the umask. It
+	 * applies as the temp file is created, so the published file never exists with
+	 * a laxer one. Without it the file gets the umask's default, not the mode of
+	 * the file it replaces.
 	 */
 	mode?: number;
 }
@@ -22,23 +16,18 @@ export interface WriteFileAtomicOptions {
 let temp_file_counter = 0;
 
 /**
- * Write a file atomically via temp file + rename.
+ * Write a file atomically: a temp file beside it, then a rename over it, so a
+ * reader sees the old contents or the new ones whole, never a partial write.
+ * Nothing is fsynced, so a host crash can still lose or tear the file. A symlink
+ * at `path` is replaced, its target left alone.
  *
- * Writes to a unique `.{name}.tmp.{pid}.{counter}` sibling with exclusive
- * create (`O_EXCL`), then renames over `path` so readers either see the old
- * contents or the full new contents — never a partial write. The unique name
- * + exclusive create are load-bearing for secret files: a fixed temp name
- * would let a crash-leftover temp be reopened `O_TRUNC` with its old
- * (possibly permissive) mode — `mode` only applies at creation — and the
- * rename would publish that stale inode. Twin of the Rust spine's
- * `fuz_sys::secure_file::write_secure_file` naming scheme.
+ * The temp file is `.{name}.tmp.{pid}.{counter}`, created exclusively, so
+ * one left by a crash is never reused with its old mode
+ * (`WriteFileOptions.exclusive`). The naming is that of the Rust `write_secure_file`
+ * (`fuz_sys/src/secure_file.rs`), which also fsyncs and refuses a symlink.
  *
- * @param deps - write capabilities; pass `remove` too for best-effort temp cleanup on failure
- * @param path - destination path
- * @param content - full file content
- * @param options - optional `mode` applied at creation
- * @mutates filesystem - creates the unique temp file then renames it to `path`
- * @throws Error if `write_text_file` or `rename` rejects (permissions, disk full, cross-device rename, etc.)
+ * @param deps - write capabilities, with `remove` to clean up the temp file when a step fails
+ * @throws Error when the write or the rename fails
  */
 export const write_file_atomic = async (
 	deps: Pick<FsWriteDeps, 'write_text_file' | 'rename'> & Partial<FsRemoveDeps>,

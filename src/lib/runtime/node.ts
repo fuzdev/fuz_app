@@ -1,13 +1,3 @@
-/**
- * Node.js implementation of `RuntimeDeps`.
- *
- * Backed by Node.js APIs. Used for running servers on Node and Bun (which
- * implements the `node:*` surface this module touches) and for tests (vitest
- * runs in Node).
- *
- * @module
- */
-
 import { Buffer } from 'node:buffer';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { stat, mkdir, readFile, readdir, writeFile, rename, rm, open } from 'node:fs/promises';
@@ -20,12 +10,7 @@ import type { RuntimeDeps, StatResult } from './deps.ts';
 import { burn_secure_file_node, load_secure_file_node } from './secure_file.ts';
 import { assert_process_id } from './process_id.ts';
 
-/**
- * Create a `RuntimeDeps` backed by Node.js APIs.
- *
- * @param args - CLI arguments (typically `process.argv.slice(2)`)
- * @returns `RuntimeDeps` implementation using Node.js runtime
- */
+/** Create a `RuntimeDeps` backed by Node.js APIs. It also runs on Bun. */
 export const create_node_runtime = (
 	args: ReadonlyArray<string> = process.argv.slice(2)
 ): RuntimeDeps => ({
@@ -118,8 +103,8 @@ export const create_node_runtime = (
 	write_file: (path, data) => writeFile(path, data),
 	rename: (old_path, new_path) => rename(old_path, new_path),
 	fsync: async (path) => {
-		// fsync flushes the inode's dirty pages regardless of the fd's open mode,
-		// so a read handle is enough (and needs no write permission).
+		// On POSIX, fsync flushes the inode's dirty pages regardless of the fd's
+		// open mode, so a read handle is enough (and needs no write permission).
 		const handle = await open(path, 'r');
 		try {
 			await handle.sync();
