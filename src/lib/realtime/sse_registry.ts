@@ -204,8 +204,13 @@ export class SseRegistry<T> {
 	// closed (class doc, "Shutdown")
 	#closing = false;
 
+	/** @throws Error when `max_per_scope` is neither `null` nor a positive integer */
 	constructor(options?: SseRegistryOptions) {
-		this.#max_per_scope = options?.max_per_scope ?? null;
+		const max = options?.max_per_scope ?? null;
+		if (max !== null && (!Number.isInteger(max) || max < 1)) {
+			throw new Error(`SseRegistry: max_per_scope must be a positive integer or null, got ${max}`);
+		}
+		this.#max_per_scope = max;
 		this.#log = options?.log === undefined ? new Logger('[sse]') : options.log;
 	}
 

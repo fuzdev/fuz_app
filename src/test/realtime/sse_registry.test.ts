@@ -352,6 +352,16 @@ describe('SseRegistry born-closed registrations', () => {
 });
 
 describe('SseRegistry max_per_scope', () => {
+	test('refuses a cap that is neither null nor a positive integer', () => {
+		for (const max_per_scope of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			assert.throws(
+				() => new SseRegistry({ max_per_scope }),
+				/max_per_scope must be a positive integer or null/,
+				String(max_per_scope)
+			);
+		}
+	});
+
 	test('closes oldest subscriber when scope cap is reached', () => {
 		const registry: SseRegistry<string> = new SseRegistry({ max_per_scope: 5 });
 		const streams: Array<ReturnType<typeof create_mock_stream<string>>> = [];

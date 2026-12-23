@@ -11,7 +11,7 @@
 import { describe, assert, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
-import { object, string } from '@fuzdev/fuz_schema/schema.ts';
+import { object, pipe, string, transform } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
 	create_validated_broadcaster,
@@ -65,6 +65,24 @@ describe('create_sse_stream', () => {
 		const response = await app.request('/sse');
 		const text = await response.text();
 		assert.strictEqual(text, `${C}data: {"msg":"hello"}\n\n`);
+	});
+
+	test('stream.send writes no frame for a value with no JSON text, and logs it', async () => {
+		expect_logged_error('send failed to serialize data:');
+		const app = new Hono();
+
+		app.get('/sse', (c) => {
+			const { response, stream } = open_sse_response(c, log);
+			stream.send(undefined);
+			stream.send(() => 'a function');
+			stream.send(Symbol('a symbol'));
+			stream.send('after');
+			stream.close();
+			return response;
+		});
+
+		const response = await app.request('/sse');
+		assert.strictEqual(await response.text(), `${C}data: "after"\n\n`);
 	});
 
 	test('stream.send is a no-op after close', async () => {
@@ -585,6 +603,30 @@ describe('create_validated_broadcaster', () => {
 		validated.broadcast('runs', { method: 'unknown', params: {} });
 		assert.strictEqual(calls.length, 1);
 		warn.mockRestore();
+	});
+
+	test('warns and still broadcasts when a params schema throws', () => {
+		const { warn_log, warns } = create_warn_log();
+		const inner = { broadcast: vi.fn() };
+		const boom = new Error('boom');
+		const throwing = transform((): never => {
+			throw boom;
+		});
+		const validated = create_validated_broadcaster(
+			inner,
+			[
+				{
+					method: 'run_done',
+					params: pipe(object({ run_id: string }), throwing),
+					description: 'A run finished'
+				}
+			],
+			warn_log
+		);
+
+		validated.broadcast('runs', { method: 'run_done', params: { run_id: '1' } });
+		assert.deepStrictEqual(warns, [["Params mismatch for 'run_done':", boom]]);
+		assert.strictEqual(inner.broadcast.mock.calls.length, 1);
 	});
 
 	test('empty event_specs list still works', () => {

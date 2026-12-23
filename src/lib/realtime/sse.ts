@@ -57,7 +57,8 @@ export interface SseStream<T = unknown> {
 	/**
 	 * Send data to the client as a JSON SSE event. Never waits: a frame the
 	 * stream's outbound budget does not fit ends the stream instead (module doc,
-	 * "Outbound bound").
+	 * "Outbound bound"). On a stream `create_sse_stream` opened, data that has no
+	 * JSON text is not sent, and an error is logged.
 	 */
 	send: (data: T) => void;
 	/** Close the stream. */
@@ -223,16 +224,21 @@ export const create_sse_stream = <T = unknown>(
 	const stream: SseStream<T> = {
 		send(data: T) {
 			if (resolved || hono_stream.aborted) return;
-			let frame: string;
+			let json: unknown;
 			try {
-				// JSON.stringify (no space arg) never produces literal newlines,
-				// so single-line `data:` framing is safe per the SSE spec.
-				frame = `data: ${JSON.stringify(data)}\n\n`;
+				json = JSON.stringify(data);
 			} catch (e) {
 				log.error('send failed to serialize data:', e);
 				return;
 			}
-			write(frame);
+			// `JSON.stringify` gives `undefined` for `undefined`, a function, or a symbol
+			if (typeof json !== 'string') {
+				log.error('send failed to serialize data:', `${typeof data} has no JSON text`);
+				return;
+			}
+			// JSON.stringify (no space arg) never produces literal newlines,
+			// so single-line `data:` framing is safe per the SSE spec.
+			write(`data: ${json}\n\n`);
 		},
 		close: do_close,
 		on_close(fn: () => void) {
@@ -307,9 +313,14 @@ export const create_validated_broadcaster = <T extends SseNotification>(
 			if (!spec) {
 				log.warn(`Unknown event method: '${data.method}'`);
 			} else {
-				const result = parse(spec.params, data.params);
-				if (!result.ok) {
-					log.warn(`Params mismatch for '${data.method}':`, result.issues);
+				try {
+					const result = parse(spec.params, data.params);
+					if (!result.ok) {
+						log.warn(`Params mismatch for '${data.method}':`, result.issues);
+					}
+				} catch (error) {
+					// the schema itself threw, such as from a `transform`
+					log.warn(`Params mismatch for '${data.method}':`, error);
 				}
 			}
 			broadcaster.broadcast(channel, data);
