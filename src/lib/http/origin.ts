@@ -4,10 +4,11 @@
  * Verifies requests carry an `Origin` the server allows, or none. The origin
  * check is one of three CSRF layers, beside `SameSite: strict` session
  * cookies (`auth/session_middleware.ts`) and the JSON-only `POST` refusal
- * (`http/simple_request.ts`): `SameSite` alone admits same-site pages, which
- * include every other port on the same host, and the origin check refuses an
- * untrusted page's request before any handler runs. It is the only one of the
- * three that guards the WebSocket upgrade, which is never preflighted.
+ * (`http/simple_request.ts`). `SameSite` alone admits same-site pages, which
+ * include every other port on the same host. The origin check refuses a
+ * request that carries an untrusted page's `Origin` before any handler runs,
+ * and it is the only one of the three that stops a same-site page's WebSocket
+ * upgrade, which is never preflighted. See `docs/security.md` §CSRF Protection.
  *
  * The allowlist grammar is shared with the Rust spine entry for entry:
  * `parse_allowed_origins` accepts and refuses the same entries, naming each
@@ -30,8 +31,7 @@ import { read_origin } from './request_headers.ts';
 import { middleware_applies } from './schema_helpers.ts';
 
 /**
- * Why one allowlist entry was refused, a `@fuzdev/fuz_schema` `literals` whose
- * `def` is the names. The wire names both spines emit — the Rust spine's
+ * Why one allowlist entry was refused. The Rust spine's
  * `OriginPatternError::kind` returns the same strings.
  */
 export const OriginPatternErrorKind = literals([
@@ -56,7 +56,7 @@ export type OriginPatternErrorKind = Infer<typeof OriginPatternErrorKind>;
 
 /**
  * Why an allowlist value was refused: `no_origins` (a blank value) or an
- * entry's kind. A `literals` whose `def` is the names.
+ * entry's kind.
  */
 export const AllowedOriginsErrorKind = literals(['no_origins', ...OriginPatternErrorKind.def]);
 export type AllowedOriginsErrorKind = Infer<typeof AllowedOriginsErrorKind>;
@@ -101,13 +101,9 @@ export interface AllowedOriginsError {
 const ENTRY_EXCERPT_MAX = 200;
 
 /**
- * Render one refusal for a boot error — the entry in double quotes with every
- * character but visible ASCII and the space escaped as `\uXXXX` (and `"` and
- * `\` backslash-escaped), so an env value can't put a control, bidi, or other
- * non-printing character in a log, nor close the quotes it is shown in.
- *
- * @param error - one of `parse_allowed_origins`'s errors
- * @returns the reason as one line
+ * Render one refusal as a line for a boot error, the entry quoted by
+ * `quote_ascii` so an env value can't put a control, bidi, or other
+ * non-printing character in a log.
  */
 export const format_allowed_origins_error = (error: AllowedOriginsError): string => {
 	const reason = ALLOWED_ORIGINS_ERROR_MESSAGES[error.kind];
@@ -124,10 +120,8 @@ const NEEDS_ASCII_ESCAPE = /[^\x20-\x7e]|["\\]/g;
 /**
  * `value` in double quotes, ASCII-only: `"` and `\` backslash-escaped, every
  * other UTF-16 code unit outside `\x20-\x7e` as `\uXXXX` — for a client- or
- * env-written value shown in a log line. Twin of the Rust `fuz_sys::text::quoted`.
- *
- * @param value - the text to quote
- * @returns the quoted text
+ * env-written value shown in a log line. The Rust spine uses
+ * `fuz_sys::text::quoted` there, whose escapes differ.
  */
 export const quote_ascii = (value: string): string =>
 	'"' +
@@ -146,9 +140,7 @@ const trim_ascii_whitespace = (value: string): string => value.replace(ASCII_WHI
 
 /**
  * Parses an allowlist value (conventionally the `FUZ_ALLOWED_ORIGINS` env var)
- * into regex matchers for request source verification.
- * Origin allowlisting for locally-running services — not the CSRF layer
- * (that's `SameSite: strict` on session cookies plus `http/simple_request.ts`).
+ * into regex matchers for `verify_request_source`.
  *
  * Entries are comma-separated and trimmed of ASCII whitespace. Each is written
  * the way a browser writes an `Origin` — `scheme://host[:port]` — where a whole
@@ -160,14 +152,11 @@ const trim_ascii_whitespace = (value: string): string => value.replace(ASCII_WHI
  * - IPv6 addresses: `http://[::1]:3000`, `https://[2001:db8::1]` (exact)
  * - Combined: `https://*.fuz.dev:*`
  *
- * Refused, nothing normalized: anything but printable ASCII (punycode an
- * international hostname), a scheme other than http or https (`null`,
- * `file://`, `chrome-extension://`), a path, query, fragment or trailing
- * slash, userinfo, a character no hostname holds, a partial wildcard, an IPv4
- * address not written as four canonical decimal numbers (`127.1`), an IPv6
- * address not in the form a browser sends, a port outside `1..=65535` or with
- * leading zeros, the scheme's default port, and an empty entry. Every refused
- * entry is reported, not just the first.
+ * Nothing is normalized to fit: an entry such as `https://a.dev/`,
+ * `https://a.dev:443`, `https://127.1`, or an international hostname not in
+ * punycode is refused (`OriginPatternErrorKind`, each with its reason in
+ * `ALLOWED_ORIGINS_ERROR_MESSAGES`). Every refused entry is reported, not just
+ * the first.
  *
  * @param raw - the comma-separated allowlist value
  * @returns the matchers and the patterns they were parsed from, or every refusal —
@@ -230,11 +219,8 @@ export interface OriginPattern {
 const ORIGIN_PATTERN_BRAND: unique symbol = Symbol.for('@fuzdev/fuz_app/OriginPattern');
 
 /**
- * The pattern `regexp` was parsed from, when `parse_allowed_origins` (of any
- * fuz_app copy) built it.
- *
- * @param regexp - a matcher from an allowlist
- * @returns its `OriginPattern`, or `undefined` for a matcher built another way
+ * The pattern `regexp` was parsed from, or `undefined` for a matcher that
+ * `parse_allowed_origins` (of any fuz_app copy) didn't build.
  */
 export const origin_pattern_of = (regexp: RegExp): OriginPattern | undefined => {
 	const pattern = (regexp as { [ORIGIN_PATTERN_BRAND]?: unknown })[ORIGIN_PATTERN_BRAND];
@@ -252,34 +238,26 @@ export const should_allow_origin = (
 ): boolean => VISIBLE_ASCII.test(origin) && allowed_patterns.some((p) => p.test(origin));
 
 /**
- * Middleware that verifies the request source against an allowlist.
+ * Middleware that checks a request's `Origin` against an allowlist, and refuses
+ * with 403 `forbidden_origin`. One of three CSRF layers (`docs/security.md`
+ * §CSRF Protection).
  *
- * Origin allowlisting (not the CSRF layer — that's `SameSite: strict` cookies
- * plus `http/simple_request.ts`):
- * - Checks the one `Origin` line (if present) against the allowlist
- * - Allows requests without an `Origin` header (direct access, curl, etc.)
- * - Refuses a malformed `Origin` (`read_origin` of `http/request_headers.ts`):
- *   an empty line, a second line, a byte that isn't visible ASCII — read from
- *   the lines the client sent (`get_header_lines`), so a runtime's own view of
- *   a repeated or empty line (`@hono/node-server` rebuilds a WebSocket
- *   upgrade's from Node's deduplicated one) decides nothing
+ * - No `Origin` passes (curl, a CLI, many browser `GET`s).
+ * - One well-formed `Origin` passes when `should_allow_origin` admits it.
+ * - A malformed one (`read_origin`), a repeated or empty line included, is
+ *   refused.
  *
- * Origin-only by design — Fetch spec mandates `Origin` on every unsafe
- * method (POST / PUT / DELETE / PATCH) regardless of `Referrer-Policy`,
- * so every real browser request on the state-changing surface carries it.
- * Non-browser clients (curl, server-to-server, CLI) don't ship auto-
- * attached session cookies, so CSRF isn't the relevant threat there —
- * auth (bearer / daemon token) is the actual control. A Referer fallback
- * would only widen the accepted-shape envelope without closing a real
- * CSRF hole. The Rust spine's `origin_layer` is the twin.
+ * It reads `Origin` only, never `Referer`. The Fetch spec sends `Origin` with
+ * every method but `GET` and `HEAD`, whatever the `Referrer-Policy`, so a
+ * browser's state-changing request carries one. Under `no-referrer` a form post
+ * carries `Origin: null`, which no allowlist entry matches. A non-browser client
+ * has no auto-attached session cookie, so its control is token auth.
  *
- * `create_app_server` mounts it on every path (`ORIGIN_MIDDLEWARE_PATH`); a
- * request whose path a `carve_outs` entry matches passes unchecked — the named,
- * explicit exception, each with its reason, as the Rust stack's
- * `origin_carve_out` is.
+ * `create_app_server` mounts it on every path (`ORIGIN_MIDDLEWARE_PATH`). Twin of
+ * the Rust `fuz_http` `origin_layer`.
  *
- * @param allowed_patterns - compiled regex patterns from `parse_allowed_origins`
- * @param carve_outs - paths the check skips, matched like a middleware path (`middleware_applies`)
+ * @param allowed_patterns - matchers from `parse_allowed_origins`
+ * @param carve_outs - paths that pass unchecked, matched by `middleware_applies`
  */
 export const verify_request_source =
 	(
@@ -395,9 +373,9 @@ const is_ipv6_origin_form = (inner: string): boolean => {
 
 /**
  * False when `host` (no brackets, wildcard labels allowed) is one a browser
- * reads as an IPv4 address and then writes differently. A browser takes any
- * host whose last label is a number — decimal or `0x` hex, one trailing dot
- * aside — for an IPv4 address and sends it as four decimal numbers.
+ * reads as an IPv4 address and then writes differently or refuses. A browser takes
+ * any host whose last label is a number — decimal or `0x` hex, one trailing dot
+ * aside — for an IPv4 address.
  */
 const is_canonical_ipv4_or_name = (host: string): boolean => {
 	const name = host.endsWith('.') ? host.slice(0, -1) : host;

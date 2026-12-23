@@ -17,55 +17,48 @@ import { canonicalize_ip, IP_LITERAL_CHARS } from './ip_canonical.ts';
 import { CONNECTION_IP_KEY } from '../hono_context.ts';
 
 /**
- * Normalize an IP address for consistent matching and storage.
- *
- * Delegates to `canonicalize_ip` from `http/ip_canonical.ts` — collapses
- * RFC 5952-equivalent IPv6 forms (`::1`, `::0001`, `0:0:0:0:0:0:0:1`)
- * into a single key, emits IPv4-mapped IPv6 in dotted form, and
- * strips the `::ffff:` prefix from dotted IPv4-mapped values so the
- * bucket collapses to plain IPv4.
- *
- * - Lowercases for case-insensitive IPv6 comparison.
- * - Idempotent: calling twice produces the same result.
- * - Safe on non-IP strings: `normalize_ip('unknown')` returns `'unknown'`.
- *   Malformed inputs (`'attacker:controlled'`, `'::1\n'`,
- *   `'203.0.113.1:8080'`) pass through unchanged so downstream
- *   `validate_ip_strict` can still reject them — canonicalization
- *   never erases the malformed-form signal.
+ * Normalize an IP address for matching and storage: IPv6 in RFC 5952 form, an
+ * IPv4-mapped address as plain IPv4 (`canonicalize_ip`). A malformed input comes
+ * back lowercased and otherwise as given, so `validate_ip_strict` still refuses it.
  */
 export const normalize_ip = (ip: string): string => canonicalize_ip(ip);
 
-/**
- * Configuration for trusted proxy resolution.
- */
 export interface ProxyOptions {
 	/** Trusted proxy IPs or CIDR ranges (e.g. `'127.0.0.1'`, `'10.0.0.0/8'`, `'::1'`). */
 	trusted_proxies: Array<string>;
-	/** Extract the raw TCP connection IP from the Hono context. */
+	/**
+	 * Extract the raw TCP connection IP from the Hono context. When it answers
+	 * `undefined`, `client_ip` is `'unknown'`.
+	 */
 	get_connection_ip: (c: Context) => string | undefined;
-	/** Optional logger for proxy resolution diagnostics. */
+	/**
+	 * Warned when there is no connection IP, and when every forwarded entry is a
+	 * trusted proxy. An `X-Forwarded-For` from an untrusted connection logs at
+	 * debug. One discarded for a malformed entry logs nothing.
+	 */
 	log?: Logger;
 }
 
 /**
- * A parsed proxy entry — either an exact IP or a CIDR range.
+ * A parsed proxy entry, from `parse_proxy_entry`. One built by hand needs an
+ * `address` in `normalize_ip`'s form, or it matches nothing.
  */
 export type ParsedProxy =
 	| { type: 'ip'; address: string }
 	| { type: 'cidr'; network: bigint; prefix: number; address_type: 'IPv4' | 'IPv6' };
 
 /**
- * Parse a trusted proxy entry string into a structured form.
+ * Parse a trusted proxy entry: a plain IP (`'127.0.0.1'`, `'::1'`), which is
+ * normalized, or a CIDR range (`'10.0.0.0/8'`, `'fe80::/10'`).
  *
- * Accepts plain IPs (`'127.0.0.1'`, `'::1'`) and CIDR notation (`'10.0.0.0/8'`, `'fe80::/10'`).
- * Plain IPs are normalized (lowercase, IPv4-mapped IPv6 stripped) and validated.
- * An entry with a port, brackets, or a zone is refused, and so is a range of
- * IPv4-mapped addresses (`::ffff:10.0.0.0/104`): write it as IPv4.
- * CIDR prefixes are validated against address family bounds. A `/0` prefix is
- * refused for either family: it trusts every client as a proxy, so the client's
- * own `X-Forwarded-For` would choose the IP every per-IP limiter keys on.
+ * Anything else is refused, a port, brackets, or a zone included, and so are
+ * three kinds of range:
  *
- * @param entry - IP address or CIDR notation
+ * - one with host bits set (`10.0.0.5/8`)
+ * - one of IPv4-mapped addresses (`::ffff:10.0.0.0/104`): write it as IPv4
+ * - a `/0` of either family. It trusts every client as a proxy, so the client's
+ *   own `X-Forwarded-For` would choose the IP every per-IP limiter keys on
+ *
  * @throws Error naming the entry, when it is refused
  */
 export const parse_proxy_entry = (entry: string): ParsedProxy => {
@@ -122,11 +115,6 @@ export const parse_proxy_entry = (entry: string): ParsedProxy => {
 	return { type: 'cidr', network, prefix, address_type };
 };
 
-/**
- * Check whether an IP falls within a CIDR range.
- *
- * Compares the top `prefix` bits by right-shifting both values.
- */
 const cidr_contains = (
 	ip_binary: bigint,
 	network: bigint,
@@ -138,32 +126,17 @@ const cidr_contains = (
 };
 
 /**
- * Strict IP validity check.
+ * The address family of a bare IP address, or `undefined` for anything else: a
+ * port, brackets, a zone, whitespace. An IPv4-mapped address is `'IPv6'` unless
+ * `normalize_ip` ran first.
  *
- * Defense in depth around Hono's `hono/utils/ipaddr` helpers, which are
- * lax in two ways:
- *
- * 1. `distinctRemoteAddr` classifies anything-with-a-colon as `'IPv6'`,
- *    including `'host:port'`, `'attacker:controlled'`, `'203.0.113.1:8080'`.
- * 2. `convertIPv6ToBinary` silently accepts malformed forms like
- *    `'[::1]:8080'` and `'::1\n'`, parsing them as inconsistent binary
- *    values that would still serve as distinct rate-limit keys for an
- *    attacker rotating the suffix.
- *
- * Strict validation here is two-layered: a character-set pre-filter
- * (`IP_LITERAL_CHARS`), then a round-trip through `convertIPv*ToBinary`
- * to confirm the input parses cleanly. Either layer alone has holes;
- * together they reject every input form we've seen Hono mis-handle.
- *
- * Used as the security primitive for any code path that takes an IP
- * string from an untrusted source (XFF, query params) and uses it as a
- * key (rate limiting, audit subject) or compares it against trusted
- * proxies via CIDR (where the latent throw would otherwise bubble out).
- *
- * @returns the address family on success, `undefined` if the string is
- *          not a strictly-valid IP
+ * Check an IP string from an untrusted source with it before using the string
+ * as a key (rate limiting, audit rows) or passing it to Hono's
+ * `convertIPv4ToBinary` or `convertIPv6ToBinary`, which can throw on a malformed one.
  */
 export const validate_ip_strict = (ip: string): 'IPv4' | 'IPv6' | undefined => {
+	// both checks are needed: this one refuses a zone, which the conversion accepts
+	// on a link-local address, and the conversion refuses text such as `dead:beef`
 	if (!IP_LITERAL_CHARS.test(ip)) return undefined;
 	const type = distinctRemoteAddr(ip);
 	if (!type) return undefined;
@@ -177,13 +150,8 @@ export const validate_ip_strict = (ip: string): 'IPv4' | 'IPv6' | undefined => {
 };
 
 /**
- * Check whether `ip` matches any entry in the trusted proxy list.
- *
- * Normalizes `ip` before matching (lowercase, IPv4-mapped IPv6 stripped).
- * Uses `validate_ip_strict` to reject malformed input — without strict
- * validation, Hono's lax `distinctRemoteAddr` would let an entry like
- * `'203.0.113.1:8080'` (false-positive `'IPv6'`) reach
- * `convertIPv6ToBinary` in the CIDR-match branch and throw.
+ * Whether `ip`, normalized, matches any entry in the trusted proxy list.
+ * A malformed `ip` matches nothing.
  */
 export const is_trusted_ip = (ip: string, proxies: Array<ParsedProxy>): boolean => {
 	const normalized = normalize_ip(ip);
@@ -211,30 +179,20 @@ export const is_trusted_ip = (ip: string, proxies: Array<ParsedProxy>): boolean 
 /**
  * Resolve the real client IP from an `X-Forwarded-For` header value.
  *
- * Walks right-to-left, skipping trusted proxy entries. The first untrusted
- * entry is the client IP. The walk **stops** at the first entry that fails
- * strict IP validation (`validate_ip_strict`) and returns `undefined`, so the
- * middleware falls back to the connection IP: an entry is only as
- * trustworthy as the hop that wrote it, and everything left of a malformed
- * one was written before any trusted hop vouched for it. If every entry is
- * trusted, returns the leftmost one (likely-misconfigured all-trusted case).
- * Empty entries are dropped before the walk. All entries are normalized
- * before matching and in the returned value.
+ * Walks right-to-left past trusted proxies, and returns the first untrusted
+ * entry, normalized. If every entry is trusted, returns the leftmost one, which
+ * is likely a misconfiguration. Empty entries are dropped first.
  *
- * Stopping, not skipping, is the rate-limit-key rule. Returning a malformed
- * entry would let an attacker rotate arbitrary strings (incl.
- * `'attacker:controlled'`, which Hono's lax `distinctRemoteAddr`
- * misclassifies as IPv6) into fresh per-IP rate-limit buckets; skipping it
- * and walking on would hand the key to the entry the client wrote whenever a
- * trusted hop appends a non-bare-IP token (`ip:port`, `[v6]:port`,
- * `unknown`, `unix:`). Tradeoff: behind such a proxy every client collapses
- * to the proxy's connection IP in rate limiting (one bucket for everyone
- * behind it). Standard proxies (nginx's `$remote_addr`, cloud LBs) append
- * bare IPs.
+ * The walk **stops** at a malformed entry (`validate_ip_strict`), such as
+ * `ip:port` or `unknown`: no trusted hop vouched for what is left of it, so
+ * skipping it could let a client pick its own rate-limit key. The clients behind
+ * a trusted proxy that appends such an entry then share one bucket, the
+ * connection IP's, so have the proxy append a bare IP (`docs/security.md`
+ * §Trusted Proxy / Client IP).
  *
  * @param forwarded_for - the `X-Forwarded-For` header value
  * @param proxies - parsed trusted proxy entries
- * @returns the normalized client IP, or `undefined` if the header is empty or the walk met a malformed entry
+ * @returns the client IP, or `undefined` if the header holds no entry or the walk met a malformed one
  */
 export const resolve_client_ip = (
 	forwarded_for: string,
@@ -247,9 +205,6 @@ export const resolve_client_ip = (
 	}
 	if (entries.length === 0) return undefined;
 
-	// Walk from right to left, skipping trusted proxies; stop at a malformed
-	// entry. Everything left of it is client-written, so neither it nor any
-	// entry past it may pick the per-IP rate-limit key.
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i]!;
 		if (!validate_ip_strict(entry)) return undefined;
@@ -265,21 +220,17 @@ export const resolve_client_ip = (
 /**
  * Create a Hono middleware that resolves the client IP from trusted proxies.
  *
- * Sets `client_ip` on the Hono context for downstream use by `get_client_ip`.
- * All client IPs are normalized (lowercase, IPv4-mapped IPv6 stripped).
+ * Sets `client_ip` on the Hono context, normalized, for `get_client_ip`:
  *
- * Resolution logic:
- * 1. No `X-Forwarded-For` → use connection IP directly.
- * 2. `X-Forwarded-For` present but connection is untrusted → ignore header
- *    (spoofed by a direct attacker), use connection IP.
- * 3. `X-Forwarded-For` present and connection is trusted → walk header
- *    right-to-left, strip trusted entries, use first untrusted entry; a
- *    malformed entry stops the walk and the connection IP is used.
+ * 1. No `X-Forwarded-For`: the connection IP.
+ * 2. The connection is not from a trusted proxy: the connection IP. The header
+ *    is ignored, since a direct client can write anything in it.
+ * 3. The connection is from a trusted proxy: what `resolve_client_ip` reads from
+ *    the header, or the connection IP when it reads none.
  *
- * @param options - trusted proxy configuration
  * @mutates `c.var.client_ip` - set to the resolved (or `'unknown'`) client IP per request
  * @mutates `c.var.connection_ip` - set to the connection's peer address, `null` when the runtime gave none (`CONNECTION_IP_KEY`)
- * @throws Error if any entry in `options.trusted_proxies` is invalid (parsed eagerly via `parse_proxy_entry`)
+ * @throws Error if any entry in `options.trusted_proxies` is invalid (`parse_proxy_entry`), when the middleware is created
  */
 export const create_proxy_middleware = (options: ProxyOptions): MiddlewareHandler => {
 	const parsed_proxies = options.trusted_proxies.map(parse_proxy_entry);
@@ -326,11 +277,11 @@ export const create_proxy_middleware = (options: ProxyOptions): MiddlewareHandle
 };
 
 /**
- * Create a middleware spec for trusted proxy resolution.
+ * Create a middleware spec for trusted proxy resolution, on every path.
  *
  * Apply before auth middleware so `client_ip` is available for rate limiting.
  *
- * @param options - trusted proxy configuration
+ * @throws Error if any entry in `options.trusted_proxies` is invalid (`parse_proxy_entry`)
  */
 export const create_proxy_middleware_spec = (options: ProxyOptions): MiddlewareSpec => ({
 	name: 'trusted_proxy',

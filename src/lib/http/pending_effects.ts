@@ -1,53 +1,29 @@
 /**
  * Two-queue side-effect machinery for request handlers.
  *
- * Handlers register fire-and-forget work in one of two queues, distinguished
- * by their timing contract:
+ * `RouteContext` (HTTP routes) and `ActionContext` (RPC and WS actions) carry
+ * both queues, which differ in when the work runs and what a throw does to it:
  *
- * - `pending_effects: Array<Promise<void>>` — eager. Producers push pool
- *   writes that are already in flight (failure audit rows, api-token usage
- *   tracking). The pool write is rollback-resilient by
- *   virtue of running outside the request transaction; pushing the
- *   in-flight handle lets test mode (`await_pending_effects: true`) await
- *   it.
- * - `post_commit_effects: Array<() => void | Promise<void>>` — deferred.
- *   Producers go through `emit_after_commit(ctx, fn)`; the flush
- *   middleware is the only site that ever invokes the thunk, and it does
- *   so after the request handler (and its wrapping `db.transaction`)
- *   returns. Used for WS sends, a revocation's connection closes, a success
- *   audit row's listener fan-out, and any work that must observe a committed
- *   transaction.
+ * - `pending_effects: Array<Promise<void>>` is **eager**: "wait for this work
+ *   that's already started". It holds pool writes in flight outside the
+ *   request's transaction (failure audit rows, api-token usage tracking), so
+ *   they **survive** a rollback. The promise is pushed so that shutdown, and a
+ *   test with `await_pending_effects: true`, can wait for it.
+ * - `post_commit_effects: Array<() => void | Promise<void>>` is **deferred**:
+ *   "run this after the handler returns". It holds work that must not announce
+ *   uncommitted state: WS sends, a success audit row's listener fan-out, a
+ *   revocation's connection closes. Queue through `emit_after_commit`, or
+ *   `emit_revocation` for a revocation.
  *
- * **Discard on rollback.** A `post_commit_effects` thunk is discarded if the
- * handler's transaction rolls back (a thrown handler) — it must not announce
- * state that never committed. Both dispatch sites enforce this by wrapping
- * their handler in `dispatch_with_post_commit_rollback` (see its TSDoc below
- * for the full two-sided contract and the Rust-twin parity note). Effects run
- * iff the transaction committed; revocations — a revocation's connection
- * closes (`queue_connection_close`), a room eviction (`queue_room_evict`),
- * a presence eviction or withdrawal (`queue_presence_evict`,
- * `queue_presence_withdraw`) —
- * also run when the commit step itself fails (`TransactionCommitError`),
- * since that commit may have landed. The eager
- * `pending_effects` queue is the deliberate opposite: its pool writes run
- * outside the transaction and intentionally **survive** rollback (attempt
- * audits).
+ * Every transport runs both through `flush_request_effects` once the handler,
+ * and the transaction wrapping it, is over.
  *
- * The split exists because the two shapes encode different contracts:
- * eager pushers are saying "wait for this work that's already started";
- * thunk pushers are saying "run this after the handler returns." Burying
- * both behind one `Array<PendingEffect>` made `c.var.pending_effects.push(x)`
- * ambiguous at the call site. With separate queues, the field name is
- * the contract.
- *
- * A handler that opens its own transaction (a `transaction: false` route)
- * runs it through `transaction_with_post_commit_rollback`, which discards
- * what that transaction queued when it rolls back, even when the handler
- * catches the failure and answers normally.
- *
- * Both `RouteContext` (HTTP routes) and `ActionContext` (RPC + WS
- * actions) carry both queues by convention, so this module stays in
- * `http/` (every transport depends on it).
+ * **Discard on a failure.** The dispatch drops the deferred effects when the
+ * handler throws or its wrapping transaction rolls back, which a route's returned
+ * `route_fail` does too (`dispatch_with_post_commit_rollback`). Revocations are
+ * kept when it was the commit step that failed, since that commit may have
+ * landed. A handler that opens its own transaction (a `transaction: false` route)
+ * runs it through `transaction_with_post_commit_rollback`.
  *
  * @module
  */
@@ -56,9 +32,7 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { is_transaction_commit_error, type Db } from '../db/db.ts';
 
-/**
- * Context passed to `on_effect_error` when an eager pending effect rejects.
- */
+/** Context passed to `on_effect_error` when an eager pending effect rejects. */
 export interface EffectErrorContext {
 	/** The transport whose request spawned the effect. */
 	transport: 'http' | 'ws';
@@ -69,10 +43,8 @@ export interface EffectErrorContext {
 }
 
 /**
- * Minimal structural context required by `emit_after_commit` — just the
- * deferred queue. Both `RouteContext` and `ActionContext` satisfy this.
- * (No `log` here: the flush middleware owns the per-thunk `try/catch` +
- * `log.error`, with a logger of its own.)
+ * The deferred queue, all that `emit_after_commit` needs of a request.
+ * `RouteContext` and `ActionContext` satisfy it.
  */
 export interface EmitAfterCommitContext {
 	post_commit_effects: Array<() => void | Promise<void>>;
@@ -81,28 +53,24 @@ export interface EmitAfterCommitContext {
 /**
  * Defer a side effect until after the handler's transaction commits.
  *
- * Pushes a raw thunk onto `ctx.post_commit_effects` — the flush
- * middleware (in `server/app_server.ts` and the per-message WS dispatcher)
- * is the only site that ever invokes `fn`. This is load-bearing: a
- * previous implementation queued `Promise.resolve().then(fn)`, which
- * JS's microtask scheduler drains before the wrapping
- * `await db.query('COMMIT')` resumes — `fn` fired mid-transaction and a
- * rollback would leak a notification for state that never landed.
+ * The flush runs `fn` after the handler has returned and any wrapping transaction
+ * has committed, and logs a throw or a rejection. `fn` is dropped unrun when:
  *
- * The thunk shape closes that gap by deferring the work to flush time.
- * The flush owns the per-thunk `try/catch` + `log.error` so any
- * directly-pushed thunk (tests included) cannot escape the safety net.
+ * - the handler throws, even after a transaction of its own committed
+ * - the wrapping transaction rolls back or its commit step fails. A route's
+ *   returned `route_fail` rolls it back; with `transaction: false` there is none,
+ *   and `fn` runs
+ * - it was queued inside a `transaction_with_post_commit_rollback` that fails
  *
- * Deferral is only half the contract: a queued thunk is also **discarded if
- * the handler's transaction rolls back** — via `dispatch_with_post_commit_rollback`
- * (see its TSDoc). So `fn` runs iff the wrapping transaction commits, never for
- * state that rolled back. Rollback-resilient writes (attempt audits that must
- * land even when the handler fails) belong on the eager `pending_effects` queue
- * instead.
+ * A write that must land even when the handler fails (a failure audit row)
+ * belongs on the eager `pending_effects` queue instead.
  *
- * @param ctx - context carrying the `post_commit_effects` queue
- * @param fn - side effect to run after commit; may return `void` or `Promise<void>`
- * @mutates `ctx.post_commit_effects` - appends `fn` verbatim
+ * Never schedule the work with `Promise.resolve().then(fn)`: that microtask runs
+ * before the wrapping `COMMIT` resumes, and announces state that may roll back.
+ *
+ * @param fn - an effect it queues in turn runs only if queued before `fn`'s
+ *   first `await`; a later one never runs, with no error
+ * @mutates `ctx.post_commit_effects` - appends `fn`
  */
 export const emit_after_commit = (
 	ctx: EmitAfterCommitContext,
@@ -111,27 +79,17 @@ export const emit_after_commit = (
 	ctx.post_commit_effects.push(fn);
 };
 
-/**
- * The thunks queued by `emit_revocation` — the ones a failed commit step
- * keeps.
- */
+/** The thunks queued by `emit_revocation` — the ones a failed commit step keeps. */
 const revocations: WeakSet<() => void | Promise<void>> = new WeakSet();
 
-/**
- * The queues whose request's handler is over, so a fence acquired for one now
- * could outlive the flush (`is_post_commit_effects_sealed`): flushed, left
- * with nothing to flush, or discarded by the request's own dispatch with
- * nothing left to run.
- */
+/** The queues `seal_post_commit_effects` sealed. */
 const sealed: WeakSet<ReadonlyArray<() => void | Promise<void>>> = new WeakSet();
 
 /**
- * Seal a request's deferred queue: its request's handler is over, so a fence
- * acquired for it now could outlive the flush (`is_post_commit_effects_sealed`).
+ * Seal a request's deferred queue (`is_post_commit_effects_sealed`).
  * `flush_post_commit_effects` calls it before running anything; a transport
  * that skips the flush for an empty queue calls it in the flush's place.
  *
- * @param post_commit_effects - a request's deferred queue
  * @mutates the module's sealed set - adds `post_commit_effects`
  */
 export const seal_post_commit_effects = (
@@ -141,57 +99,45 @@ export const seal_post_commit_effects = (
 };
 
 /**
- * Whether `post_commit_effects` is sealed: its request's handler is over, so a
- * fence acquired now could outlive the flush — flushed
- * (`flush_post_commit_effects`), left with nothing to flush
- * (`seal_post_commit_effects`), or discarded by its dispatch with nothing to
- * run (`dispatch_with_post_commit_rollback`). `queue_presence_evict` checks it
- * once its fences are held and, when an unawaited call outlived its request,
- * evicts at once and releases them rather than queue onto a dead queue.
- *
- * @param post_commit_effects - a request's deferred queue
- * @returns whether the request's queue is sealed
+ * Whether `post_commit_effects` is sealed: its request's handler is over, so
+ * what is queued now may never run, and a fence acquired now could outlive the
+ * flush. Its flush has started or was skipped as empty, or its dispatch threw
+ * and kept nothing the handler queued. `queue_presence_evict` checks it once
+ * its fences are held, for an unawaited call that outlived its request.
  */
 export const is_post_commit_effects_sealed = (
 	post_commit_effects: ReadonlyArray<() => void | Promise<void>>
 ): boolean => sealed.has(post_commit_effects);
 
-/**
- * The discard of each revocation queued with one: what a rollback runs in
- * place of the revocation, as a Rust revocation's captures drop with it.
- */
+/** The `on_discard` of each revocation queued with one (`emit_revocation`). */
 const discards: WeakMap<() => void | Promise<void>, () => void> = new WeakMap();
 
 /**
  * Defer a revocation until after the handler's transaction commits —
  * `emit_after_commit` for the effects that also run when the commit step
- * itself fails (`TransactionCommitError`). A commit whose outcome is unknown
- * may have landed the revocation, and whatever holds the revoked authority in
- * memory never rechecks it — a connection open on a revoked credential, a
- * room seat or watch admitted under a removed membership — while one that
- * over-fires only drops what reconnects or rejoins on authority still good,
- * read afresh.
+ * itself fails (`TransactionCommitError`).
  *
- * Its callers are `queue_connection_close` (a close), `queue_room_evict` (a
- * room eviction), and `queue_presence_evict` and `queue_presence_withdraw`
- * (a presence eviction or withdrawal); a
- * revocation queued as a plain `emit_after_commit` thunk is discarded with the rest when the commit fails. Never queue an
- * announcement here: a broadcast must not tell of rows that may not exist.
- * `fn` is sync, so the flush runs it to the end. Twin of the Rust
- * `PostCommitEffects::push_revocation`.
+ * A commit whose outcome is unknown may have landed the revocation, and whatever
+ * holds the revoked authority in memory never rechecks it: a connection open on
+ * a revoked credential, a room seat or watch admitted under a removed
+ * membership. Running for a commit that didn't land only drops what reconnects
+ * or rejoins on authority still good. Never queue an announcement here: a
+ * broadcast must not tell of rows that may not exist.
  *
- * `on_discard` runs instead when the dispatch discards the revocation (a
- * handler throw, a rolled-back transaction of the handler's own), releasing
- * what `fn` would have released after its work: `queue_presence_evict`'s
- * publish fences. The Rust twin needs none, since its revocation's captures
- * drop with it. Only the two rollback helpers here run it, so a revocation
- * queued where neither wraps the dispatch (a bare harness that never flushes)
- * runs neither.
+ * Any other failure drops it, as `emit_after_commit` says. So in a
+ * `transaction: false` handler, revoke directly once the commit has landed or
+ * its commit step has failed (`close_connections_after_commit` for a close): a
+ * later throw would drop the queued revocation of a change that landed.
  *
- * @param ctx - context carrying the `post_commit_effects` queue
- * @param fn - the revocation
- * @param on_discard - run in `fn`'s place when the revocation is discarded unrun
- * @mutates `ctx.post_commit_effects` - appends `fn` verbatim
+ * `queue_connection_close`, `queue_room_evict`, `queue_presence_evict`, and
+ * `queue_presence_withdraw` queue through this; call one of them for what it
+ * covers. Twin of the Rust `PostCommitEffects::push_revocation`, which needs no
+ * `on_discard`, since a dropped revocation's captures drop with it.
+ *
+ * @param fn - the revocation, sync so that the flush runs it to the end
+ * @param on_discard - run in `fn`'s place when the revocation is dropped unrun,
+ *   to release what `fn` would have released (`queue_presence_evict`'s fences)
+ * @mutates `ctx.post_commit_effects` - appends `fn`
  */
 export const emit_revocation = (
 	ctx: EmitAfterCommitContext,
@@ -203,9 +149,11 @@ export const emit_revocation = (
 	ctx.post_commit_effects.push(fn);
 };
 
-/** Options for `dispatch_with_post_commit_rollback`. */
 export interface DispatchWithPostCommitRollbackOptions {
-	/** Warned when a failed commit step keeps the revocations. */
+	/**
+	 * Warned when a failed commit step keeps the revocations. A throwing
+	 * `on_discard` logs an error.
+	 */
 	log: Logger;
 	/** The method or route the dispatch runs, named in the warning. */
 	label: string;
@@ -213,45 +161,27 @@ export interface DispatchWithPostCommitRollbackOptions {
 
 /**
  * Run a handler dispatch (the handler plus its wrapping `db.transaction`),
- * discarding any `post_commit_effects` it queued via `emit_after_commit` if it
- * throws. A thrown handler rolls back its transaction, so firing those deferred
- * effects would announce state that never committed. On any throw the queue is
- * truncated back to its pre-dispatch depth — **not** cleared, so entries a
- * surrounding scope pre-seeded survive — and the error re-thrown unchanged.
+ * dropping the `post_commit_effects` it queued if it throws. A thrown handler
+ * rolls back its transaction, so those effects would announce state that never
+ * committed. The error is rethrown unchanged.
  *
- * **Revocations survive a failed commit step.** When the throw is a
- * `TransactionCommitError` — the callback returned and the commit itself
- * failed, refused or unanswered — the revocations the dispatch queued
- * (`emit_revocation`, through `queue_connection_close`, `queue_room_evict`,
- * `queue_presence_evict`, or `queue_presence_withdraw`)
- * stay queued for the flush, and only they: every other effect is still
- * discarded. A handler throw, a refused statement, and a refused audit row
- * revoke nothing. So effects run iff committed, and revocations also run when
- * the commit step fails. A close or eviction made through a raw
- * `emit_after_commit` thunk is not covered; use the helpers. Twin of the Rust
- * spine's commit-failed settle arm. Each revocation discarded unrun has its
- * `on_discard` run (`emit_revocation`), as a Rust revocation's captures drop:
- * a fenced presence eviction's fences are released.
+ * - On a throw the queue is truncated to its depth before the dispatch, so
+ *   entries queued earlier stay.
+ * - When the throw is a `TransactionCommitError` (the callback returned and the
+ *   commit itself failed, refused or unanswered), the revocations the dispatch
+ *   queued (`emit_revocation`) stay for the flush, with a warning.
+ * - Each revocation dropped has its `on_discard` run.
+ * - The eager `pending_effects` queue is never touched.
  *
- * The eager `pending_effects` queue is deliberately never touched here: its
- * pool writes run outside the transaction and intentionally survive rollback
- * (attempt audits). `emit_after_commit` thus reads as "run iff the wrapping
- * transaction commits."
+ * With no wrapping transaction the rule is the same: effects run when the
+ * dispatch returns, and a throw drops them, whatever had already committed.
  *
- * Both dispatch sites — the REST route wrapper (`http/route_spec.ts`) and the
- * action dispatcher (`actions/perform_action.ts`, the RPC + WS path) — wrap
- * their handler call in this so the discard contract lives in one place, and a
- * handler that opens its own transaction runs it through
- * `transaction_with_post_commit_rollback`, the same truncation around just
- * that transaction. The Rust `fuz_actions` spine pins the same contract.
+ * The Rust `fuz_actions` spine holds the same contract.
  *
- * `post_commit_effects` is `undefined` when a handler runs without the
- * app-server pending-effects middleware (bare route / dispatch harnesses):
- * absent ⇒ nothing queued ⇒ nothing to discard.
- *
- * @param post_commit_effects - the deferred queue to truncate on throw, or `undefined`
+ * @param post_commit_effects - the deferred queue, or `undefined` where the
+ *   app server's effects middleware isn't mounted, which leaves nothing to drop
  * @param dispatch - invokes the handler (and any wrapping transaction)
- * @param options - where a failed commit that keeps closes is warned
+ * @param options - without it, neither the warning nor a throwing `on_discard` is logged
  * @mutates `post_commit_effects` - truncated to its pre-dispatch depth on
  *   throw, keeping only the revocations when the commit step failed
  */
@@ -262,9 +192,10 @@ export const dispatch_with_post_commit_rollback = <T>(
 ): Promise<Awaited<T>> => rollback_on_throw(post_commit_effects, dispatch, options, true);
 
 /**
- * `dispatch_with_post_commit_rollback`'s body; `seal` seals the queue once a
- * throw leaves it with nothing to run, which only the request's own dispatch
- * does, never a handler's inner transaction, after which the request goes on.
+ * `dispatch_with_post_commit_rollback`'s body. `seal` seals the queue once a
+ * throw leaves none of the dispatch's own effects to run, which only the
+ * request's own dispatch asks for, never a handler's inner transaction, after
+ * which the request goes on.
  */
 const rollback_on_throw = async <T>(
 	post_commit_effects: Array<() => void | Promise<void>> | undefined,
@@ -296,7 +227,7 @@ const rollback_on_throw = async <T>(
 					options?.log.error('revocation discard failed:', discard_err);
 				}
 			}
-			// the request is over and its queue holds nothing to run: whatever
+			// the request is over and nothing it queued is left to run: whatever
 			// arrives after (an unawaited fence) must not wait on a flush that
 			// already happened or never will
 			if (seal && kept.length === 0) seal_post_commit_effects(post_commit_effects);
@@ -307,10 +238,10 @@ const rollback_on_throw = async <T>(
 
 /**
  * A request's `db` and its two side-effect queues — what a handler that opens
- * its own transaction hands `transaction_with_post_commit_rollback`, and what
- * that transaction's callback gets back with `db` swapped for the transaction.
- * `RouteContext` and `ActionContext` satisfy it, and so does the callback's
- * context, so either can be passed to `AuditEmitter.emit`.
+ * its own transaction hands `transaction_with_post_commit_rollback`.
+ * `RouteContext` and `ActionContext` satisfy it. That transaction's callback gets
+ * one too, with `db` the transaction and no `before_commit`, and either can be
+ * passed to `AuditEmitter.emit`.
  */
 export interface RequestEffectsContext extends EmitAfterCommitContext {
 	db: Db;
@@ -326,30 +257,28 @@ export interface RequestEffectsContext extends EmitAfterCommitContext {
 /**
  * Run `fn` in a transaction a handler opens on its own `db` (a route with
  * `transaction: false`, which keeps its rate-limit waits and Argon2 work off a
- * connection), discarding the `post_commit_effects` `fn` queued when that
+ * connection), dropping the `post_commit_effects` `fn` queued when that
  * transaction rolls back.
  *
- * `dispatch_with_post_commit_rollback` discards them only when the handler
- * throws; a handler that catches its own transaction's failure and answers a
- * refusal (signup's classified conflicts, bootstrap's undeletable token file)
- * would otherwise leave a queued fan-out — a success row's announcement — to
- * fire for writes that rolled back. The truncation is the same: back to the
- * depth before the transaction, the error rethrown unchanged, and a failed
- * commit step keeps the revocation closes the transaction queued. That arm
- * warns nowhere; a dispatch the error reaches warns.
+ * `dispatch_with_post_commit_rollback` drops them only when the handler
+ * throws. A handler that catches its transaction's failure and answers a
+ * refusal (signup's classified conflicts) would otherwise announce writes that
+ * rolled back. Its rule applies here to this transaction alone, and the error is
+ * rethrown unchanged.
  *
- * A route context's `before_commit` (the guards' role snapshot reconfirm, set
- * on a `transaction: false` mutation) runs on the transaction after `fn`
- * returns, last before the commit, so a write made here is held to the
- * authority the route was admitted on as a route transaction's is; its
- * refusal rolls the transaction back. It runs on whatever `fn` returns; the
- * helper can't tell a refusal, so a `fn` that answers one by returning it
- * rather than throwing still runs it, and commits.
+ * After a failed commit step the revocations stay queued, with no warning from
+ * here. Let that error propagate as it is: wrapped in another, it makes the
+ * dispatch drop them.
+ *
+ * `ctx.before_commit` runs after `fn` returns, whatever it returned: a `fn` that
+ * answers a refusal by returning it, not throwing, still commits.
  *
  * @param ctx - the request's `db` and queues; `ctx.db` must not already be a transaction
- * @param fn - the transaction's work, given `ctx` with `db` the transaction
+ * @param fn - the transaction's work, given the transaction as `db` and `ctx`'s
+ *   two queues, and nothing else of `ctx`
  * @returns what `fn` returns, once the transaction has committed
- * @mutates `ctx.post_commit_effects` - truncated to its pre-transaction depth on rollback
+ * @mutates `ctx.post_commit_effects` - truncated to its pre-transaction depth on
+ *   a throw, keeping only the revocations when the commit step failed
  */
 export const transaction_with_post_commit_rollback = <T>(
 	ctx: RequestEffectsContext,
@@ -372,16 +301,8 @@ export const transaction_with_post_commit_rollback = <T>(
 	);
 
 /**
- * Drain an eager `pending_effects` queue: `Promise.allSettled` the
- * in-flight handles, route every rejection through `log.error`, and
- * fan out to `on_rejection` when supplied (production wires this to
- * `on_effect_error` for monitoring).
- *
- * Returned promise resolves once every effect has settled. Never
- * rejects. No-op when `effects` is empty (common on read-only
- * requests).
- *
- * Symmetric with `flush_post_commit_effects` for the deferred queue.
+ * Wait for every promise in an eager `pending_effects` queue to settle. Each
+ * rejection is logged and passed to `on_rejection`. Never rejects.
  */
 export const flush_pending_effects = async (
 	effects: ReadonlyArray<Promise<void>>,
@@ -407,14 +328,11 @@ export const flush_pending_effects = async (
 };
 
 /**
- * Drain a `post_commit_effects` queue: invoke each thunk under
- * `try/catch`, collect any returned promises, and `Promise.allSettled`
- * them. Synchronous throws and async rejections are routed through
- * `log.error` so one failing effect cannot starve siblings.
+ * Run each thunk of a `post_commit_effects` queue, in queue order, and wait for
+ * all to finish. An async thunk isn't awaited before the next starts. A throw or
+ * a rejection is logged and stops no sibling. Never rejects.
  *
- * Returned promise resolves once every thunk has finished. Never
- * rejects. Seals the queue first (`is_post_commit_effects_sealed`): its
- * request is over.
+ * Seals the queue first (`is_post_commit_effects_sealed`).
  */
 export const flush_post_commit_effects = async (
 	effects: ReadonlyArray<() => void | Promise<void>>,
@@ -447,17 +365,16 @@ export const flush_post_commit_effects = async (
  *
  * The deferred thunks are invoked before the eager writes are awaited, so a
  * revocation's connection close never sits behind a slow audit INSERT; a thunk
- * that needs a write awaits it itself. Eager rejections are logged and passed
- * to `on_rejection` (the server's `on_effect_error`). The caller picks whether
- * to await the returned promise — HTTP awaits it in test mode only, WS awaits
- * it per frame after the reply is sent — and hands it to its request's
- * `AcceptedRequest.finish` either way, so `AppServer.close` waits for it.
- * Never rejects.
+ * that needs a write awaits it itself. This flush never sees an eager write a
+ * thunk pushes after its first `await`, so a rejection the thunk doesn't handle
+ * is unhandled.
  *
- * @param pending_effects - the eager queue of in-flight pool writes
- * @param post_commit_effects - the deferred thunks queued by `emit_after_commit`
+ * Hand the returned promise to the request's `AcceptedRequest.finish`, awaited or
+ * not, so `AppServer.close` waits for it. Never rejects.
+ *
  * @param log - receives every rejection and thunk failure
- * @param on_rejection - optional fan-out for each eager rejection
+ * @param on_rejection - called with each eager rejection's reason (the server's
+ *   `on_effect_error`), never with a thunk's failure
  */
 export const flush_request_effects = async (
 	pending_effects: ReadonlyArray<Promise<void>>,
@@ -483,11 +400,6 @@ export const flush_request_effects = async (
  * held the same way whichever transport accepted it. Its `drain_inflight` /
  * `inflight_count` match `AuditEmitter`'s, the other set the shutdown drain
  * waits on.
- *
- * The flushes are held apart as well, for a drain that must not wait on a
- * running handler — `_testing_drain_effects`, whose own request is one: a
- * flush is tracked only once its handler has returned, so a drain waiting on
- * flushes never waits on itself.
  */
 export interface RequestTracker {
 	/**
@@ -510,15 +422,16 @@ export interface RequestTracker {
 	 * a request accepted while waiting is awaited too. Never rejects.
 	 *
 	 * Never call it from inside a request: the caller is held, so it waits on
-	 * itself forever. A request awaits `drain_flushes` instead.
+	 * itself forever. A handler awaits `drain_flushes` instead.
 	 */
 	drain_inflight: () => Promise<void>;
 	/** How many requests are held: a handler still running, or a flush. */
 	inflight_count: () => number;
 	/**
 	 * Wait until no flush is running — not for a snapshot, and never for a
-	 * handler still running. Never rejects. The one drain a request may await:
-	 * its own flush starts only after its handler returns.
+	 * handler still running. Never rejects. The one drain a handler may await,
+	 * since its own flush starts only after it returns. An effect may not: it
+	 * runs in that flush, and can wait on itself forever.
 	 */
 	drain_flushes: () => Promise<void>;
 	/** How many flushes are running — of requests whose handler has returned. */
@@ -595,8 +508,6 @@ export const create_request_tracker = (): RequestTracker => {
  * requests this view accepted. One server's admission over its backend's tracker —
  * `AppServer.close` closes its view, so the backend's tracker stays open for
  * a server assembled on it later.
- *
- * @param parent - the tracker requests are held on
  */
 export const create_request_tracker_view = (parent: RequestTracker): RequestTracker => {
 	let closed = false;

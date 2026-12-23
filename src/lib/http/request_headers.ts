@@ -19,12 +19,9 @@
  *
  * **Join-invariance.** A runtime without a per-line view (Bun, an in-process
  * `app.request`) hands the spine one line holding the repeated lines joined
- * with `, `. No origin, host or media type holds a comma, so each reader
- * refuses one anywhere in its value: the join of a repeat is then refused as
- * the repeat itself is, and every reading is the same over the lines and over
- * their join.
- *
- * Hono-free: lines in, a reading out.
+ * with `, `. So each reader refuses a comma anywhere in its value: the join of
+ * a repeat is then refused as the repeat itself is, and every reading is the
+ * same over the lines and over their join.
  *
  * @module
  */
@@ -43,7 +40,7 @@ export type HeaderRead<T> =
 const ABSENT: HeaderRead<never> = Object.freeze({ kind: 'absent' });
 const REFUSED: HeaderRead<never> = Object.freeze({ kind: 'refused' });
 
-/** Printable ASCII without the space or a comma — every byte of an origin or a host. */
+/** Printable ASCII without the space or a comma — what an `Origin` or `Host` value may hold. */
 const ORIGIN_OR_HOST_TEXT = /^[\x21-\x2b\x2d-\x7e]+$/;
 
 /** Visible ASCII, the space and a tab, without a comma — what a `Content-Type` value may hold. */
@@ -59,8 +56,6 @@ const MEDIA_TYPE_ESSENCE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A
  *
  * The opaque origin `null` reads `one`: it is a value a browser sends, and the
  * allowlist refuses it.
- *
- * @param origin_lines - the `Origin` header's lines
  */
 export const read_origin = (origin_lines: ReadonlyArray<string>): HeaderRead<string> =>
 	read_origin_or_host(origin_lines);
@@ -69,8 +64,6 @@ export const read_origin = (origin_lines: ReadonlyArray<string>): HeaderRead<str
  * Read the `Host` lines, by `read_origin`'s rule: `absent`, `one` well-formed
  * line, or `refused` — an empty `Host` names nothing, and more than one is
  * refused (RFC 9112 §3.2).
- *
- * @param host_lines - the `Host` header's lines
  */
 export const read_host = (host_lines: ReadonlyArray<string>): HeaderRead<string> =>
 	read_origin_or_host(host_lines);
@@ -92,8 +85,6 @@ const read_origin_or_host = (lines: ReadonlyArray<string>): HeaderRead<string> =
  * joined repeat whose first line carries a parameter
  * (`application/json; charset=utf-8, text/plain`) has a well-formed essence,
  * and only refusing the comma reads it as the repeat it is.
- *
- * @param content_type_lines - the `Content-Type` header's lines
  */
 export const read_content_type = (
 	content_type_lines: ReadonlyArray<string>
@@ -112,18 +103,10 @@ export const read_content_type = (
  * `Referer` line, an empty or repeated one included. A presence test: a
  * malformed browser signal is still a browser signal.
  *
- * The bearer (`auth/bearer_auth.ts`) and daemon-token
- * (`auth/daemon_token_middleware.ts`) legs discard their credential when this
- * is true, and the request continues without it: a stolen bearer token can't
- * be replayed from a cross-origin page, and the loopback daemon token never
- * legitimately carries an `Origin`. It is not a proof that the caller is no
- * browser — a same-origin `GET` sends no `Origin`, and with
- * `referrerPolicy: 'no-referrer'` no `Referer` either. Distinct from the
- * origin check (`verify_request_source`), which gates a browser request
- * against the allowlist.
- *
- * @param origin_lines - the `Origin` header's lines
- * @param referer_lines - the `Referer` header's lines
+ * False is not a proof that the caller is no browser — a same-origin `GET` sends
+ * no `Origin`, and with `referrerPolicy: 'no-referrer'` no `Referer` either.
+ * Distinct from the origin check (`verify_request_source`), which gates a browser
+ * request against the allowlist.
  */
 export const is_browser_context = (
 	origin_lines: ReadonlyArray<string>,

@@ -23,7 +23,6 @@
 import type { Context } from 'hono';
 import type { Result } from '@fuzdev/fuz_util/result.ts';
 
-/** Why a query string or a path segment doesn't decode. */
 export const PERCENT_DECODE_ERRORS = ['malformed_escape', 'invalid_utf8'] as const;
 
 /**
@@ -190,34 +189,26 @@ export const split_request_url = (url: string): { path: string; query: string | 
  */
 export const get_request_path = (request: Request): string => split_request_url(request.url).path;
 
-/**
- * Read a request's query string strictly (`read_query_pairs`) — the one read
- * of the query in the spine: the route context's `query_pairs`, a route's
- * query schema, and the WebSocket upgrade's `acting`.
- *
- * @param c - the Hono context
- */
+/** Read a request's query string strictly (`read_query_pairs`). */
 export const read_request_query_pairs = (c: Context): QueryPairsRead =>
 	read_query_pairs(split_request_url(c.req.url).query);
 
 /**
  * Read the matched route's path params, every escape in the request path
- * decoded strictly first — the one read of the path params in the spine.
+ * decoded strictly first.
  *
- * The whole path is read rather than each param's own segments: the router
- * matches the raw path (`get_request_path`), so a literal segment matches
- * only as the template spells it — no escape at all — and on a matched route
- * every escape is inside a param. Once every segment decodes, Hono's own
- * reading of each param — the raw matched text by `decodeURIComponent` — is
- * exactly its strict decoding, so the values are taken from Hono's match,
- * which knows which segments each param spans.
- *
- * @param c - the Hono context
  * @returns the params by name, or why the path doesn't decode
  */
 export const read_request_route_params = (
 	c: Context
 ): Result<{ readonly value: Record<string, string> }, { readonly error: PercentDecodeError }> => {
+	// The whole path is read rather than each param's own segments: the router
+	// matches the raw path (`get_request_path`), so a literal segment matches
+	// only as the template spells it — no escape at all — and on a matched route
+	// every escape is inside a param. Once every segment decodes, Hono's own
+	// reading of each param — the raw matched text by `decodeURIComponent` — is
+	// exactly its strict decoding, so the values are taken from Hono's match,
+	// which knows which segments each param spans.
 	for (const segment of split_request_url(c.req.url).path.split('/')) {
 		const read = read_path_segment(segment);
 		if (!read.ok) return read;

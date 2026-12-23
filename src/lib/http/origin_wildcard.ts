@@ -1,8 +1,9 @@
 /**
  * Wildcard allowlist entries — refused at server assembly unless the operator
- * opts in (`FUZ_ALLOW_ORIGIN_WILDCARDS=true`), and said aloud on every boot
- * that admits them. Twin of the Rust `fuz_http::origin_wildcard`, word for
- * word.
+ * opts in (`FUZ_ALLOW_ORIGIN_WILDCARDS=true`). `admit_origin_wildcards` decides
+ * and returns the texts; `create_app_server` throws the refusal, or warns of
+ * each admitted entry on every boot. Twin of the Rust
+ * `fuz_http::origin_wildcard`, whose wildcard texts are the same word for word.
  *
  * Wildcards are origin syntax an operator may want, but each one admits pages
  * the server does not serve, and the server trusts them all. The forms, as
@@ -41,18 +42,13 @@ export type HostWildcard =
 	/** No label is fixed (`*`, `*.*`): every host of `labels` labels. */
 	| { kind: 'whole'; labels: number };
 
-/** The wildcards an `OriginPattern` holds — `origin_wildcard_kind`. */
+/** The wildcards an `OriginPattern` holds (`origin_wildcard_kind`). */
 export type OriginWildcard =
 	| { kind: 'port' }
 	| { kind: 'host'; host: HostWildcard }
 	| { kind: 'host_and_port'; host: HostWildcard };
 
-/**
- * Which wildcards `pattern` holds, `null` for an exact entry.
- *
- * @param pattern - a parsed allowlist entry
- * @returns its wildcard shape, or `null`
- */
+/** Which wildcards `pattern` holds, `null` for an exact entry. */
 export const origin_wildcard_kind = (pattern: OriginPattern): OriginWildcard | null => {
 	let host: HostWildcard | null = null;
 	if (pattern.host_labels !== null) {
@@ -70,14 +66,13 @@ export const origin_wildcard_kind = (pattern: OriginPattern): OriginWildcard | n
 };
 
 /**
- * What the server adds to a wildcard entry's text. The TS spine adds no
- * note of its own, so only the host gate shapes it — the Rust
- * `OriginWildcardOptions` without its notes.
+ * What shapes a wildcard entry's text. The Rust `OriginWildcardOptions` also
+ * carries the server's own notes.
  */
 export interface OriginWildcardOptions {
 	/**
 	 * The server mounts the `Host` check (`http/host.ts`), which the same
-	 * entries widen. On by default, as the gate is.
+	 * entries widen.
 	 */
 	readonly host_gate: boolean;
 }
@@ -87,12 +82,8 @@ export const ORIGIN_WILDCARD_OPTIONS_DEFAULT: OriginWildcardOptions = { host_gat
 
 /**
  * What a wildcard in `pattern` admits — the text `admit_origin_wildcards`
- * warns or refuses with; `null` for an exact entry. The Rust
+ * returns or refuses with; `null` for an exact entry. The Rust
  * `origin_wildcard_warning` text word for word, with no notes.
- *
- * @param pattern - a parsed allowlist entry
- * @param options - whether the server mounts the host gate
- * @returns the text, or `null`
  */
 export const origin_wildcard_warning = (
 	pattern: OriginPattern,
@@ -149,22 +140,16 @@ export interface OriginWildcardEntry {
 }
 
 /**
- * Admit `origins`' wildcard entries when `allowed`, returning what each admits
- * for the caller to warn with; an exact list passes either way with none.
- * Classifies the matchers `parse_allowed_origins` built (`origin_pattern_of`,
- * read through a realm-global brand, so a second fuz_app copy's matchers
- * classify too). A matcher built any other way can't be classified, so it is
- * refused whatever `allowed` says — build the list with
- * `parse_allowed_origins`.
+ * Decide whether an allowlist's wildcard entries may boot. When `allowed`, they
+ * are returned with what each admits, for the caller to log. Otherwise any
+ * wildcard refuses the list. A list with no wildcard passes either way.
  *
- * @param origins - the allowlist's matchers
+ * A matcher `parse_allowed_origins` didn't build can't be classified, so it is
+ * refused whatever `allowed` says.
+ *
  * @param allowed - whether the operator opted in (`FUZ_ALLOW_ORIGIN_WILDCARDS=true`)
  * @param origins_var - what the list is called in the refusal: the env var it
  *   was read from, or the option that carried it
- * @param options - whether the server mounts the host gate, which the text names
- * @returns the wildcard entries admitted, or the refusal — naming each
- *   unclassifiable matcher, or else each wildcard entry, what it admits, and
- *   the flag (the Rust spine's boot error, word for word)
  */
 export const admit_origin_wildcards = (
 	origins: ReadonlyArray<RegExp>,

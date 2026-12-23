@@ -16,7 +16,11 @@ import type { RestErrorDef } from './error_schemas.ts';
  * exception to a layer that covers every path by default (the origin check).
  */
 export interface MiddlewareCarveOut {
-	/** Hono-style pattern (`/hooks/*`, `/health`), matched like `MiddlewareSpec.path`. */
+	/**
+	 * `*`, an exact path, or a `/prefix/*`, which matches `/prefix` too
+	 * (`middleware_applies`). Any other pattern matches only as literal text, so
+	 * `/x/:id` carves nothing out for `/x/1`.
+	 */
 	readonly path: string;
 	/** Why these paths are safe without the layer — required, so a carve-out is an argument, not an omission. */
 	readonly reason: string;
@@ -25,6 +29,11 @@ export interface MiddlewareCarveOut {
 /** A named middleware layer. */
 export interface MiddlewareSpec {
 	name: string;
+	/**
+	 * The Hono path the layer is mounted on. Use `*`, an exact path, or a
+	 * `/prefix/*`: the route error maps read any other pattern as literal text
+	 * (`middleware_applies`), so they could miss the layer.
+	 */
 	path: string;
 	handler: MiddlewareHandler;
 	/**
