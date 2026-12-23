@@ -138,6 +138,18 @@ describe('merge_frontend_action_handlers', () => {
 		assert.strictEqual(merged.compute?.execute, execute);
 	});
 
+	test('a method named like an object prototype member keeps its handlers', async () => {
+		for (const method of ['constructor', 'toString', '__proto__']) {
+			const ran: Array<string> = [];
+			const to_map = (name: string): Record<string, { receive: () => void }> =>
+				Object.fromEntries([[method, { receive: () => void ran.push(name) }]]);
+			const merged = merge_frontend_action_handlers(to_map('a'), to_map('b'));
+			assert.deepEqual(Object.keys(merged), [method]);
+			await lookup_frontend_action_handler(merged, method, 'receive')!({});
+			assert.deepEqual(ran, ['a', 'b']);
+		}
+	});
+
 	test('no maps merge to an empty one', () => {
 		assert.deepEqual(merge_frontend_action_handlers<PingHandlers>(), {});
 	});

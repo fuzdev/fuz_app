@@ -133,17 +133,20 @@ const RESULT_READ_PHASES: ReadonlySet<ActionEventPhase> = new Set([
 export const merge_frontend_action_handlers = <T extends ActionHandlerMap<T>>(
 	...handler_maps: Array<T>
 ): T => {
-	const merged: Record<string, Partial<Record<ActionEventPhase, Array<PhaseHandler>>>> = {};
+	// a `Map` and `Object.fromEntries`, so a method named like an `Object.prototype`
+	// member is an entry like any other
+	const merged: Map<string, Partial<Record<ActionEventPhase, Array<PhaseHandler>>>> = new Map();
 	for (const handlers of handler_maps) {
 		for (const [method, phases] of Object.entries(handlers as LooseActionHandlers)) {
-			const target = (merged[method] ??= {});
+			let target = merged.get(method);
+			if (!target) merged.set(method, (target = {}));
 			for (const [phase, handler] of Object.entries(phases ?? {})) {
 				if (handler) (target[phase as ActionEventPhase] ??= []).push(handler);
 			}
 		}
 	}
-	const result: Record<string, Partial<Record<ActionEventPhase, PhaseHandler>>> = {};
-	for (const [method, phases] of Object.entries(merged)) {
+	const result: Array<[string, Partial<Record<ActionEventPhase, PhaseHandler>>]> = [];
+	for (const [method, phases] of merged) {
 		const entry: Partial<Record<ActionEventPhase, PhaseHandler>> = {};
 		for (const [phase, list] of Object.entries(phases) as Array<
 			[ActionEventPhase, Array<PhaseHandler>]
@@ -169,9 +172,9 @@ export const merge_frontend_action_handlers = <T extends ActionHandlerMap<T>>(
 							if (failure) throw failure.error;
 						};
 		}
-		result[method] = entry;
+		result.push([method, entry]);
 	}
-	return result as T;
+	return Object.fromEntries(result) as T;
 };
 
 /** Options for `create_frontend_rpc_client`. */
