@@ -8,14 +8,11 @@ import type { BenchScenario, BenchScenarioContext } from './scenario.ts';
 
 /**
  * Drive identical wire scenarios across several spawned backends and time each
- * round trip, so a TS impl and a Rust impl can be compared apples-to-apples
- * (both cross-process over real HTTP). The reusable cross-impl measurement
- * primitive.
+ * round trip, so a TS impl and a Rust impl can be compared, both in a process of
+ * their own over real HTTP.
  *
- * fuz_util's benchmark library is the engine — `Benchmark` runs each scenario
- * as a task and `BenchmarkResult.stats` carries the percentiles; this module
- * is the thin scenario→task→tagged-result adapter. Reporting (markdown,
- * TS-vs-Rust verdict, JSON artifact) lives in `testing/cross_backend/bench/bench_report.ts`.
+ * fuz_util's `Benchmark` measures. `testing/cross_backend/bench/bench_report.ts`
+ * has the reports.
  *
  * @module
  */
@@ -29,7 +26,7 @@ export interface CrossImplBenchEntry {
 
 /** Full sweep across the supplied backends and scenarios. */
 export interface CrossImplBenchResult {
-	/** Backend names, in the order they were run. */
+	/** Every handle's backend name, in the order they were run, even one that skipped every scenario. */
 	readonly backends: ReadonlyArray<string>;
 	/** Scenario names that ran on at least one backend. */
 	readonly scenarios: ReadonlyArray<string>;
@@ -37,20 +34,15 @@ export interface CrossImplBenchResult {
 }
 
 export interface RunCrossImplBenchOptions {
-	/**
-	 * Already-bootstrapped backends to benchmark. Each one's `keeper_transport`
-	 * is the pre-authed transport scenarios fire against — bootstrap once, then
-	 * hammer; no per-iteration reset.
-	 */
+	/** Backends to benchmark, already bootstrapped. */
 	readonly handles: ReadonlyArray<BootstrappedBackendHandle>;
 	readonly scenarios: ReadonlyArray<BenchScenario>;
-	/** Overrides merged over the network-tuned defaults below. */
+	/** Overrides for the defaults, which warm up longer and take more samples than `Benchmark`'s own. */
 	readonly config?: Partial<BenchmarkConfig>;
 }
 
 /**
- * Network-tuned defaults — fuz_util's micro-benchmark defaults (warmup 10,
- * min 30, duration 1000ms) are sized for sub-microsecond functions. RPC round
+ * Above fuz_util's own defaults (warmup 10, min 30, duration 1000ms). RPC round
  * trips are millisecond-scale and IO-bound, so warm the connection more and
  * collect a higher sample floor for stable tail percentiles.
  */
@@ -61,6 +53,12 @@ const DEFAULT_BENCH_CONFIG: BenchmarkConfig = {
 	cooldown_ms: 100
 };
 
+/**
+ * Time every scenario on every backend, one backend after another. A scenario is
+ * skipped on a backend its `requires` refuses.
+ *
+ * @throws Error the one a scenario threw, which ends the run and loses every result so far
+ */
 export const run_cross_impl_bench = async (
 	options: RunCrossImplBenchOptions
 ): Promise<CrossImplBenchResult> => {

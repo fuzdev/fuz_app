@@ -23,9 +23,6 @@
  * Inbound signals are handled one at a time, in the order they arrive. A
  * caller that delivers them over a channel that can reorder (concurrently
  * dispatched requests) serializes its sends per peer, as `RtcMesh` does.
- * Since no signal is handled while another's remote answer is being applied,
- * the standard pattern's "setting a remote answer" flag would never read true
- * here, and there is none.
  *
  * Once `close` is called, nothing more reaches the connection, and a failure
  * of work in flight at the close is expected and not recorded.
@@ -33,9 +30,7 @@
  * ## Fixed transceiver slots
  *
  * The media a peer carries is a fixed list of slots (`RtcSlot`), each one
- * `sendrecv` transceiver of one kind: `RTC_VOICE_SLOTS` is the microphone's
- * audio; camera, screen, and screen audio are further slots of the same shape,
- * added to the list when they land. Every slot exists from the start, so
+ * `sendrecv` transceiver of one kind. Every slot exists from the start, so
  * turning a source on or off is `set_track` — a `replaceTrack` on the slot's
  * sender, with no renegotiation — and a slot with no track sends nothing.
  *
@@ -54,10 +49,6 @@
  * slots, their order, or their kinds) bumps `RTC_SIGNAL_VERSION`
  * (`rtc/rtc_signal.ts`), so mismatched ends refuse each other's signals
  * instead of degrading.
- *
- * Remote media is `remote_tracks`, by slot name: the receiver's track for each
- * slot once the far end's description reaches it (muted while the far end
- * sends nothing on it).
  *
  * ## ICE restart
  *
@@ -95,11 +86,8 @@ export const RTC_ICE_DISCONNECTED_RESTART_MS = 5_000;
 
 /**
  * Whether the local end is the polite one of a pair: the lower member id is
- * polite. Both ends compute it alike, so they always disagree on who yields.
- *
- * @param local_member_id - this end's member id
- * @param remote_member_id - the far end's
- * @returns whether this end yields when offers cross
+ * polite, and yields when offers cross. Each end computes it from the same two
+ * ids, so exactly one of them is polite.
  */
 export const rtc_peer_is_polite = (
 	local_member_id: MemberId,
@@ -126,13 +114,15 @@ export const create_rtc_peer_deps = (log?: Logger | null): RtcPeerDeps => ({
 	log
 });
 
-/** Options for `RtcPeer`. */
 export interface RtcPeerOptions {
-	/** The far end's member id. */
 	remote_member_id: MemberId;
 	/** Whether this end yields when offers cross — `rtc_peer_is_polite`. */
 	polite: boolean;
-	/** The media slots, the same list on both ends. */
+	/**
+	 * The media slots, the same list on both ends.
+	 *
+	 * @default RTC_VOICE_SLOTS
+	 */
 	slots?: ReadonlyArray<RtcSlot>;
 	/** The ICE servers (STUN, TURN); none, host candidates only. */
 	ice_servers?: ReadonlyArray<RTCIceServer>;
@@ -150,7 +140,10 @@ export interface RtcPeerOptions {
 	ice_disconnected_restart_ms?: number | null;
 }
 
-/** One connection to one remote member. See the module doc. */
+/**
+ * One WebRTC connection to one remote member. It never closes itself, and
+ * restarts ICE when it fails: call `close` when done. See the module doc.
+ */
 export class RtcPeer {
 	readonly remote_member_id: MemberId;
 	readonly polite: boolean;
@@ -162,11 +155,15 @@ export class RtcPeer {
 	ice_connection_state: RTCIceConnectionState = $state.raw('new');
 	/** The connection's `signalingState`. */
 	signaling_state: RTCSignalingState = $state.raw('stable');
-	/** The far end's track for each slot, by slot name, `null` until its description reaches it. */
+	/**
+	 * The far end's track for each slot, by slot name: `null` until the far end's
+	 * description brings it, and after `close`. A track being there doesn't mean the
+	 * far end is sending on it.
+	 */
 	remote_tracks: Readonly<Record<string, MediaStreamTrack | null>> = $state.raw({});
 	/** Whether `close` was called. */
 	closed: boolean = $state.raw(false);
-	/** The last negotiation failure, for diagnostics. */
+	/** The last negotiation failure, as `stage: message`, for diagnostics. It isn't cleared by a later success. */
 	last_error: string | null = $state.raw(null);
 
 	readonly #deps: RtcPeerDeps;
@@ -187,6 +184,10 @@ export class RtcPeer {
 	#inbound: Promise<void> = Promise.resolve();
 	#disconnected_timer: unknown = null;
 
+	/**
+	 * @throws Error when the connection or its slots can't be made, such as for a
+	 *   malformed ICE server. No connection is left open.
+	 */
 	constructor(deps: RtcPeerDeps, options: RtcPeerOptions) {
 		this.#deps = deps;
 		this.remote_member_id = options.remote_member_id;
@@ -247,11 +248,11 @@ export class RtcPeer {
 	/**
 	 * Send `track` in `slot` (`null` sends nothing) — a `replaceTrack`, never a
 	 * renegotiation. On the polite end before the first offer, the track is
-	 * kept and sent once the slot's transceiver arrives.
+	 * kept and sent once the slot's transceiver arrives, and a failure then goes
+	 * to `last_error`. A closed peer ignores the track.
 	 *
-	 * @param slot - the slot's name
 	 * @param track - the track, of the slot's kind, or `null`
-	 * @throws Error when no slot has that name
+	 * @throws Error when no slot has that name, or when `replaceTrack` refuses the track
 	 */
 	async set_track(slot: string, track: MediaStreamTrack | null): Promise<void> {
 		const index = this.slots.findIndex((s) => s.name === slot);
@@ -262,7 +263,7 @@ export class RtcPeer {
 		await transceiver.sender.replaceTrack(track);
 	}
 
-	/** Restart ICE: a renegotiation with new credentials. */
+	/** Restart ICE: a renegotiation with new credentials. A closed peer ignores it. */
 	restart_ice(): void {
 		if (this.closed) return;
 		this.#clear_disconnected_timer();
@@ -274,7 +275,7 @@ export class RtcPeer {
 	 * Close the connection. Idempotent; local tracks are the caller's and stay
 	 * live.
 	 *
-	 * @mutates this - sets `closed`, clears `remote_tracks`
+	 * @mutates this - sets `closed` and the connection states, clears `remote_tracks`
 	 */
 	close(): void {
 		if (this.closed) return;
@@ -314,6 +315,8 @@ export class RtcPeer {
 		try {
 			if ('description' in signal) {
 				const { description } = signal;
+				// signals are handled one at a time, so the standard pattern's "setting a
+				// remote answer" flag would never read true here
 				const ready_for_offer = !this.#making_offer && pc.signalingState === 'stable';
 				const collision = description.type === 'offer' && !ready_for_offer;
 				this.#ignore_offer = !this.polite && collision;

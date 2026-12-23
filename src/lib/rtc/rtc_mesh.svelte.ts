@@ -7,20 +7,12 @@
  * The room is any `RtcMeshRoom` — `RoomClient`'s `RoomState` is one. The mesh
  * follows its seat: when a seat is taken it connects to each member the join
  * answered, then to each member who joins after; a member who leaves has its
- * peer closed; when the seat ends (left, lost, or the socket closed) every
- * peer closes, and a seat taken again (a rejoin after a reconnect, with a new
- * member id) connects afresh. The local tracks outlive the seats: each new
- * peer starts with them.
+ * peer closed; when the seat ends, for any reason, every peer closes, and a
+ * seat taken again (a rejoin after a reconnect, with a new member id) connects
+ * afresh. The local tracks outlive the seats: each new peer starts with them.
  *
- * Only the `mesh` topology is connected: a seat whose join answers another
- * one sets `error` and connects nothing, since an SFU member needs a
- * different client. A peer that can't be made (`new RTCPeerConnection`
- * refusing a malformed ICE server, say) sets `error` too, and the mesh
- * carries on without it.
- *
- * A connection serving several actors hears each room message once, whoever
- * it is for, so a message addressed to another member is not this mesh's
- * and is dropped.
+ * Only the `mesh` topology is connected, since an SFU member needs a different
+ * client.
  *
  * ## Sends, one at a time per peer
  *
@@ -28,12 +20,6 @@
  * requests can relay out of order — a candidate ahead of the offer it belongs
  * to. Each peer's signals therefore go through one chain: a send waits for the
  * previous one's answer. Peers don't wait on each other.
- *
- * ## ICE servers
- *
- * `ice_servers` is a list, or a function of the seat, so servers the join
- * answer carries in its `extra` (short-lived TURN credentials, minted per
- * join) can be read there.
  *
  * @module
  */
@@ -66,7 +52,6 @@ export interface RtcMeshRoom {
 	send: (to: MemberId, payload: string) => Promise<WsRpcResult<null>>;
 }
 
-/** Options for `RtcMesh`. */
 export interface RtcMeshOptions {
 	room: RtcMeshRoom;
 	/**
@@ -75,13 +60,20 @@ export interface RtcMeshOptions {
 	 * @default RTC_VOICE_SLOTS
 	 */
 	slots?: ReadonlyArray<RtcSlot>;
-	/** The ICE servers, or a function of the seat that reads them (from its `extra`, say). */
+	/**
+	 * The ICE servers, or a function called with each seat taken, which can read
+	 * them from its `extra` (short-lived TURN credentials, minted per join). When
+	 * the function throws, that seat connects nothing and `RtcMesh.error` says why.
+	 */
 	ice_servers?: ReadonlyArray<RTCIceServer> | ((seat: RoomSeat) => ReadonlyArray<RTCIceServer>);
-	/** See `RtcPeerOptions.ice_disconnected_restart_ms`. */
+	/** Each peer's `RtcPeerOptions.ice_disconnected_restart_ms`. */
 	ice_disconnected_restart_ms?: number | null;
 }
 
-/** The peers of a full-mesh call over one room. See the module doc. */
+/**
+ * The peers of a full-mesh call over one room, following the caller's seat from
+ * construction until `close`. See the module doc.
+ */
 export class RtcMesh {
 	readonly slots: ReadonlyArray<RtcSlot>;
 
@@ -90,8 +82,9 @@ export class RtcMesh {
 	/** The seat's member id while connected, else `null`. */
 	local_member_id: MemberId | null = $state.raw(null);
 	/**
-	 * Why the mesh connects nothing (an unsupported topology), or the last peer
-	 * that couldn't be made, else `null`; cleared by the next seat.
+	 * Why the mesh connects nothing (an unsupported topology, or an `ice_servers`
+	 * function that threw), or the last peer that couldn't be made, else `null`.
+	 * Each new seat clears it.
 	 */
 	error: string | null = $state.raw(null);
 	/** Whether `close` was called. */
@@ -127,8 +120,8 @@ export class RtcMesh {
 	/**
 	 * Send `track` in `slot` to every peer, and to each peer made later; `null`
 	 * sends nothing there. No renegotiation: each peer replaces its slot's track.
+	 * A peer that refuses the track is logged and doesn't reject the call.
 	 *
-	 * @param slot - the slot's name
 	 * @param track - the track, of the slot's kind, or `null`
 	 * @throws Error when no slot has that name
 	 */
@@ -260,7 +253,8 @@ export class RtcMesh {
 
 	#receive(message: RoomMessageParams): void {
 		if (this.local_member_id === null) return;
-		// another actor's seat on the same connection
+		// a connection serving several actors hears each message once, so this one
+		// may be for another's seat
 		if (message.to !== null && message.to !== this.local_member_id) return;
 		const decoded = decode_rtc_signal(message.payload);
 		if (!decoded.ok) {

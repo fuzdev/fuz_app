@@ -18,8 +18,7 @@
  * sent: trickle works without it. The `rtc` key also tells a signal apart from
  * the room's other payloads (a room's text, say): `decode_rtc_signal` answers
  * `not_rtc_signal` for any payload without it, so a room's other listeners can
- * read their own. A newer envelope bumps the version, and an older client
- * refuses it as `unsupported_version` rather than misreading it.
+ * read their own.
  *
  * @module
  */
@@ -40,7 +39,10 @@ import {
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
 
-/** The envelope's version, its `rtc` key. */
+/**
+ * The envelope's version, its `rtc` key. Bump it when the envelope changes shape,
+ * or the slots do (`rtc/rtc_peer.svelte.ts`).
+ */
 export const RTC_SIGNAL_VERSION = 1;
 
 /** A session description as a signal carries it: an offer or an answer. */
@@ -79,12 +81,7 @@ const RtcSignalCandidateEnvelope = object({
  */
 export type RtcSignalDecodeError = 'not_rtc_signal' | 'unsupported_version' | 'invalid';
 
-/**
- * Encode a signal as a room payload.
- *
- * @param signal - the signal
- * @returns its envelope's JSON text
- */
+/** Encode a signal as a room payload, its envelope's JSON text. */
 export const encode_rtc_signal = (signal: RtcSignal): string =>
 	JSON.stringify(
 		'description' in signal
@@ -92,12 +89,7 @@ export const encode_rtc_signal = (signal: RtcSignal): string =>
 			: { rtc: RTC_SIGNAL_VERSION, candidate: signal.candidate }
 	);
 
-/**
- * Decode a room payload as a signal.
- *
- * @param payload - a `room_message` payload
- * @returns the signal, or why the payload is none
- */
+/** Decode a room payload (`room_message`'s) as a signal, or say why it is none. */
 export const decode_rtc_signal = (
 	payload: string
 ): Result<{ value: RtcSignal }, { reason: RtcSignalDecodeError }> => {

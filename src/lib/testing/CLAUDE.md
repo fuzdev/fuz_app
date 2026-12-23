@@ -2350,9 +2350,9 @@ no-DB reconciliation test `spine_method_coverage.test.ts`, which enumerates
 ### cross_backend/bench/ — cross-impl measurement
 
 Generic primitive for cross-impl **measurement**: drive identical wire
-scenarios across several spawned backends and time each round trip so a
-TS impl and a Rust impl compare apples-to-apples (both cross-process over
-real HTTP). A thin
+scenarios across several spawned backends and time each round trip, so a
+TS impl and a Rust impl can be compared, both in a process of their own over
+real HTTP. A thin
 scenario→task→report adapter over `@fuzdev/fuz_util`'s benchmark library
 (`Benchmark`, `benchmark_stats_compare`, `benchmark_format_markdown`) —
 no stats engine reinvented. fuz_app ships the primitive; consumers wire
@@ -2361,9 +2361,10 @@ fuz_app's own run: ../../test/CLAUDE.md §Cross-backend self-tests.
 - `bench/scenario.ts` — `BenchScenario` (`{name, requires?, run}`) +
   `BenchScenarioContext` (pre-authed `transport`, `rpc_path`,
   `capabilities`). The `run` body is the timed task; it `throw`s on a
-  non-success envelope so the benchmark records a failed iteration.
+  non-success envelope, which ends the whole run.
   `default_bench_scenarios` are read-only spine-surface calls
-  (`account_verify` dispatch floor, `account_session_list`,
+  (`account_verify`, dispatch and auth with one account read,
+  `account_session_list`,
   `audit_log_list`) — idempotent, so safe to repeat against one
   bootstrapped keeper without a per-iteration `_testing_reset`. `login`
   is omitted on purpose (test binaries use a fast hasher, so it'd measure

@@ -1,10 +1,6 @@
 /**
  * Generic environment loading from `@fuzdev/fuz_schema` object schemas.
  *
- * Provides `load_env`, which reads each key of an object schema with a
- * getter and validates the values. Apps handle error messages themselves
- * (they're always app-specific).
- *
  * @module
  */
 
@@ -18,12 +14,11 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 /**
- * Error thrown when environment validation fails.
- *
- * Contains structured information for apps to format their own error messages.
+ * Thrown by `load_env` when validation fails, with what an app needs to write
+ * its own message.
  */
 export class EnvValidationError extends Error {
-	/** The raw env values that were read, every key of the schema, unset ones as `undefined`. */
+	/** The raw env values that were read, secrets included: every key of the schema, unset ones as `undefined`. */
 	readonly raw: Record<string, string | undefined>;
 	/** The validation issues, which hold no env value, only the keys in their paths. */
 	readonly issues: Array<SchemaIssue>;
@@ -37,25 +32,18 @@ export class EnvValidationError extends Error {
 		this.all_undefined = Object.values(raw).every((v) => v === undefined);
 	}
 
-	/**
-	 * Format the validation issues as human-readable strings.
-	 *
-	 * @returns array of formatted issue strings like `"PORT: expected decimal digits, received string"`
-	 */
+	/** Each issue as text, like `"PORT: expected decimal digits, received string"`. */
 	format_issues(): Array<string> {
 		return this.issues.map(format_issue);
 	}
 }
 
 /**
- * Log formatted env validation issues to stderr.
+ * Log an env validation error to stderr, a line for each issue. When
+ * `error.all_undefined`, it logs one line saying no environment is configured,
+ * and no issues: an app with its own "getting started" text checks that first.
  *
- * Handles the common case: labels each issue with an optional prefix.
- * Callers who want app-specific "getting started" instructions should check
- * `error.all_undefined` before calling this.
- *
- * @param error - the env validation error
- * @param label - optional prefix for log lines (e.g., 'server', 'env')
+ * @param label - put in brackets before each line, such as `server`
  */
 export const log_env_validation_error = (error: EnvValidationError, label?: string): void => {
 	const prefix = label ? `[${label}] ` : '';
@@ -73,14 +61,10 @@ export const log_env_validation_error = (error: EnvValidationError, label?: stri
  * Load and validate env vars against a `@fuzdev/fuz_schema` object schema.
  *
  * Reads every key of the schema's entries with `get_env`. An unset var is
- * left out of the object parsed, not given as `undefined`, so it reads as a
- * missing key: a `pipe` that starts with an `optional` runs none of its
- * steps for it, as it would for an absent key of any object. `raw` still
- * lists it, as `undefined`.
+ * left out of the object parsed, not given as `undefined`, so a `pipe` that
+ * starts with an `optional` runs none of its steps for it.
  *
  * @param schema - an object schema (`object`, `strip_object`, ..., under any wrappers) of the expected env vars
- * @param get_env - function to read an env var by key
- * @returns validated env object
  * @throws TypeError if `schema` is not an object schema
  * @throws EnvValidationError if validation fails
  */

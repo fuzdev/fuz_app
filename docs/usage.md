@@ -1704,9 +1704,9 @@ The database helpers connect where the app connects: to the server
 (`template1` when the database is `postgres` itself), so host, port, role,
 and query parameters come from the URL, and `--no-password` keeps it from
 prompting. `postgres://localhost/app` reaches `localhost` over TCP; write
-`postgres:///app` for the default Unix socket. A URL's password reaches the
-program as `PGPASSWORD` in its environment, never its argv, where the process
-list would show it — the factory's `env`, which wins over a host `PGPASSWORD`
+`postgres:///app` to leave the host to libpq (`PGHOST`, else the default Unix
+socket). A URL's password reaches the program as `PGPASSWORD` in its
+environment — the factory's `env`, which wins over a host `PGPASSWORD`
 forwarded to it. A URL with no password leaves the program to libpq's
 other sources: a `PGPASSWORD` passed through, or `~/.pgpass` (gro's spawn
 passes `HOME`). `find_postgres_programs` forwards the libpq variables (`PG*`)

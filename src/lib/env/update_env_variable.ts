@@ -1,10 +1,9 @@
 /**
- * Write updates to `.env` files while preserving formatting.
+ * Updating one variable in a `.env` file and leaving the other lines alone.
  *
- * `update_env_content` is the one env-file writer: a pure line rebuild that
- * `update_env_variable` (read, update, write) and `dev/setup.ts`'s
- * `setup_env_file` both build on, so every value lands quoted and escaped the
- * same way and round-trips through `parse_dotenv`.
+ * `update_env_content` is the one env-file writer, which `update_env_variable`
+ * and `setup_env_file` (`dev/setup.ts`) both write through, so every value is
+ * quoted and escaped the same way and reads back through `parse_dotenv`.
  *
  * @module
  */
@@ -17,25 +16,23 @@ import {
 } from '../runtime/dir.ts';
 
 /**
- * Set `key` to `value` in dotenv `content`, returning the new content.
- * Preserves existing formatting, comments, and other variables.
+ * Set `key` to `value` in dotenv `content`, returning the new content. Every
+ * other line is kept as it is.
  *
- * Behavior:
- * - **Duplicate keys**: updates the LAST occurrence (matches dotenv behavior)
- * - **Inline comments**: preserved after the value (e.g., `KEY=value # comment`)
- * - **Quote style**: a quoted value stays quoted; an unquoted one stays bare
- *   unless the new value would not read back bare (surrounding whitespace, a
- *   `#` comment marker, a leading quote, a line break), which is quoted
- * - **`export ` prefix**: preserved when updating an `export KEY=…` line
- * - **Absent key**: appended as a quoted assignment
- *
- * The line is rebuilt from its parts, so no character of `value` (`$&`, `` $` ``,
- * `$'`, `\`) is interpreted.
+ * - **Duplicate keys**: the last assignment is updated, the one `parse_dotenv` reads.
+ * - **Inline comments**: kept after the value (`KEY=value # comment`).
+ * - **Quotes**: a quoted value stays quoted, though the quote character can
+ *   change. An unquoted one stays bare unless the new value would not read back
+ *   bare (surrounding whitespace, a `#` comment marker, a leading quote, a line
+ *   break).
+ * - **`export ` prefix**: kept.
+ * - **Spacing**: the updated line loses its indentation, the spaces around `=`,
+ *   and, unless its value was only a comment (`KEY=#c`), the `\r` of a CRLF line
+ *   end.
+ * - **Absent key**: appended as a quoted assignment.
  *
  * @param content - dotenv file content (`''` for a new file)
- * @param key - the environment variable name
- * @param value - the new value
- * @returns the updated content
+ * @param key - the variable's name, written as given
  */
 export const update_env_content = (content: string, key: string, value: string): string => {
 	// TODO CRLF: split on `/\r?\n/` + remember per-line delimiter (pinned by edge_cases.test.ts)
@@ -62,6 +59,7 @@ export const update_env_content = (content: string, key: string, value: string):
 			const trimmed_value = value_part.trim();
 			const written =
 				is_quoted_value(trimmed_value) || !reads_back_bare(value) ? quote_value(value) : value;
+			// built from its parts, since `String.replace` would expand a `$&` in the value
 			return `${export_prefix}${key}=${written}${inline_comment}`;
 		}
 		return line;
@@ -75,19 +73,13 @@ export const update_env_content = (content: string, key: string, value: string):
 };
 
 /**
- * Updates or adds an environment variable in an env file — read,
- * `update_env_content`, then an atomic replace at mode `0o600` (an env file
- * holds secrets, so the fresh owner-only inode also tightens a permissive
- * hand-made one). A missing file is created.
+ * Update or add a variable in an env file (`update_env_content`), creating the
+ * file when it's missing.
  *
- * A read-modify-write: a concurrent writer's update can be lost (the last
- * replace wins), though the file is never left half-written.
+ * The file is replaced atomically at mode `0o600`, whatever mode it had, since it
+ * holds secrets. A concurrent writer's update can be lost: the last replace wins.
  *
- * @param dir - the directory holding the env file
  * @param env_path - the env file, relative to `dir`
- * @param key - the environment variable name (e.g., `'SOME_CONFIGURATION_KEY'`)
- * @param value - the new value for the environment variable
- * @mutates filesystem - atomically replaces `env_path` at mode `0o600`
  * @throws Error if the read or the write fails
  */
 export const update_env_variable = async (
@@ -102,8 +94,12 @@ export const update_env_variable = async (
 	});
 };
 
-// Keep this tokenization aligned with `parse_dotenv` in `env/dotenv.ts`:
-// trim, skip empties/comments, strip a leading `export `, split on the first `=`.
+/**
+ * The index of the last line that assigns `key`, or -1.
+ *
+ * Keep this tokenization aligned with `parse_dotenv` in `env/dotenv.ts`: trim, skip
+ * empties and comments, strip a leading `export `, split on the first `=`.
+ */
 const find_last_key_line_index = (lines: Array<string>, key: string): number => {
 	if (!key) return -1;
 	let last_match_idx = -1;
@@ -179,6 +175,7 @@ const is_quote_escaped = (str: string, quote_pos: number): boolean => {
 
 const QUOTE_CHARS = ['"', "'"] as const;
 
+/** Whether `value` starts with a quote, closed or not. */
 const is_quoted_value = (value: string): boolean =>
 	QUOTE_CHARS.some((char) => value.startsWith(char));
 

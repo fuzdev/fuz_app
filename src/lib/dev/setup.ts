@@ -5,10 +5,8 @@
  * reset tasks. Files come through directory handles (`runtime/dir.ts`) the task
  * root opens, so a helper reaches the directories it was handed and no others;
  * gro's `fs.project` and `fs_paths.open_path` make them. Nothing here reads the
- * environment. The Postgres client programs the database helpers run come
- * through `PostgresProgramDeps`, each a factory the task root makes over its
- * spawn (with gro, `find_postgres_programs(spawn)`), so the root decides which
- * binary runs and which environment it sees.
+ * environment. The Postgres client programs come through `PostgresProgramDeps`,
+ * so the root decides which binaries run.
  *
  * @module
  */
@@ -48,12 +46,7 @@ import {
 import { BUILTIN_ROLES } from '../auth/role_schema.ts';
 import { assert_username_not_email_shaped } from '../primitive_schemas.ts';
 
-/**
- * Optional logger for setup helpers.
- *
- * Functions that accept a logger use it for status messages.
- * When omitted, a default bracket-format logger writes to console.
- */
+/** Where the setup helpers report status, `default_setup_logger` when a helper is given none. */
 export interface SetupLogger {
 	ok: (msg: string) => void;
 	skip: (msg: string) => void;
@@ -62,7 +55,7 @@ export interface SetupLogger {
 	error: (msg: string) => void;
 }
 
-/** Default logger using bracket format. */
+/** Writes bracketed lines to the console, `ok` and `skip` to stdout, `warn` and `error` to stderr. */
 export const default_setup_logger: SetupLogger = {
 	ok: (msg) => console.log(`  [ok] ${msg}`),
 	skip: (msg) => console.log(`  [skip] ${msg}`),
@@ -71,14 +64,9 @@ export const default_setup_logger: SetupLogger = {
 };
 
 /**
- * A `SetupLogger` that also prints plain lines, the sink of a consumer's
- * setup flow.
- *
- * The helpers here take a `SetupLogger` and only print bracketed status
- * lines. A flow composing them (a dev setup or reset task, a db-status
- * report) also prints headings, blank lines, and next steps, so it takes
- * this wider sink and passes the same object to the helpers, keeping the
- * flow's output in order wherever it goes.
+ * A `SetupLogger` that also prints plain lines, for a setup or reset task's
+ * headings and next steps. Pass the same object to the helpers, which keeps the
+ * output in order.
  */
 export interface SetupFlowLogger extends SetupLogger {
 	/** Prints `msg` as it is to stdout; `''` prints a blank line. */
@@ -87,24 +75,22 @@ export interface SetupFlowLogger extends SetupLogger {
 	print_error: (msg: string) => void;
 }
 
-/** Default flow logger: `default_setup_logger`'s bracket format plus plain `console` lines. */
+/** `default_setup_logger` plus plain `console` lines. */
 export const default_setup_flow_logger: SetupFlowLogger = {
 	...default_setup_logger,
 	print: (msg) => console.log(msg),
 	print_error: (msg) => console.error(msg)
 };
 
-/** Result of `setup_env_file`. */
 export interface SetupEnvResult {
 	/** Whether a new file was created (vs updating existing). */
 	created: boolean;
-	/** Whether any values were generated/replaced. */
+	/** Whether the file was written: `false` only for an existing file with nothing to fill. */
 	updated: boolean;
 	/** The env file, relative to the directory it was set up in. */
 	path: string;
 }
 
-/** Result of `setup_bootstrap_token`. */
 export interface SetupTokenResult {
 	/** Whether a new token was created (false if already existed). */
 	created: boolean;
@@ -119,68 +105,61 @@ export interface SetupTokenResult {
  */
 export type SetupDbType = 'postgres' | 'pglite' | 'memory' | 'none';
 
-/** Result of `create_database`. */
 export type CreateDatabaseResult =
 	/** `createdb` created the database. */
 	| { kind: 'created'; database: string }
 	/** The database already existed. */
 	| { kind: 'exists'; database: string }
-	/** Nothing to create: a URL that isn't Postgres, or no `createdb` installed. */
+	/** `createdb` wasn't run: the URL isn't Postgres, or no `createdb` is installed. */
 	| { kind: 'skipped'; db_type: SetupDbType; message: string }
 	/** The database was not created; `message` is what was logged. */
 	| { kind: 'failed'; message: string };
 
-/** Result of `reset_database`. */
 export interface ResetDbResult {
-	/** Whether the database was actually reset. */
+	/**
+	 * Whether the reset finished. When `reset` and `skipped` are both `false`, it
+	 * failed and the log says why.
+	 */
 	reset: boolean;
-	/** Whether there was nothing to reset (no URL, an in-memory URL, PGlite with no data dir). */
+	/** Whether there was nothing to reset (`reset_database`). */
 	skipped: boolean;
 	/** What type of database the URL names. */
 	db_type: SetupDbType;
 }
 
-/** Options for `setup_env_file`. */
 export interface SetupEnvOptions {
 	/**
-	 * Extra env var replacements beyond the default `SECRET_FUZ_COOKIE_KEYS`.
+	 * A generator for each env var to fill, by name. `SECRET_FUZ_COOKIE_KEYS` has
+	 * one by default, which an entry of that name replaces.
 	 *
-	 * Keys are env var names, values are async generators. Each fills a key
-	 * the env file assigns an empty value (`KEY=`, `KEY=""`), written through
-	 * `update_env_content` (quoted when the value needs it, never interpreted);
-	 * a key the file doesn't assign is left out.
+	 * Each fills a key the env file assigns an empty value (`KEY=`, `KEY=""`). A
+	 * key the file doesn't assign is not added.
 	 */
 	replacements?: Record<string, () => Promise<string>>;
 	log?: SetupLogger;
 }
 
-/** Options for `setup_bootstrap_token`. */
 export interface SetupBootstrapTokenOptions {
 	log?: SetupLogger;
 }
 
-/** Options for `create_database`. */
 export interface CreateDatabaseOptions {
 	log?: SetupLogger;
 }
 
-/** Options for `reset_database`. */
 export interface ResetDatabaseOptions {
 	log?: SetupLogger;
 }
 
 /**
  * The Postgres client programs the database helpers run, each as a factory
- * that makes the program with extra environment, `null` when it isn't
- * installed. A helper calls each factory once per run with the environment
- * that carries `DATABASE_URL`'s password (`{PGPASSWORD}`, or `{}` for a URL
- * with none), so the password reaches the program the way libpq reads it and
- * never its argv. A gro task root makes both with `find_postgres_programs`.
+ * that makes the program with extra environment. A helper passes the factory
+ * `DATABASE_URL`'s password as `{PGPASSWORD}`, or `{}` for a URL with none. A
+ * gro task root makes both with `find_postgres_programs`.
  *
  * Each program connects to the server `DATABASE_URL` names: host, port, role,
  * and query parameters (`sslmode`, a socket `host`) all come from the URL,
- * through `--maintenance-db` (`to_maintenance_database_url`). With no host,
- * as in `postgres:///app`, libpq uses its default socket.
+ * through `--maintenance-db` (`to_maintenance_database_url`).
  */
 export interface PostgresProgramDeps {
 	/** Makes `createdb`, or `null` when it isn't installed. */
@@ -197,7 +176,6 @@ export interface PostgresProgramDeps {
  *
  * @param spawn - gro's `spawn`, unnarrowed, since a narrowed root takes no
  *   `PG*` glob; anything whose `find` lets `env` win over `pass_env` will do
- * @returns the factories, each making `null` when its program isn't installed
  */
 export const find_postgres_programs = (spawn: {
 	find: (
@@ -209,15 +187,15 @@ export const find_postgres_programs = (spawn: {
 	dropdb: (env) => spawn.find('dropdb', { pass_env: ['PG*'], env })
 });
 
-/** Capabilities for `reset_database`. */
 export interface ResetDatabaseDeps extends PostgresProgramDeps {
 	/**
 	 * Removes the PGlite data directory, for a `file://` URL, or `null` for an
-	 * app with none, whose `file://` reset is skipped. The task root writes it
-	 * over a remover that refuses the project, the working directory, and
-	 * `$HOME`, with gro `fs_paths.remove_path(data_dir, {recursive: true,
-	 * missing_ok: true})`, and names the directory itself, never deriving it
-	 * from the URL, so a mistyped `DATABASE_URL` can't aim a recursive remove.
+	 * app with none, whose `file://` reset is skipped.
+	 *
+	 * The task root names the directory itself, never deriving it from the URL, so a
+	 * mistyped `DATABASE_URL` can't aim a recursive remove. With gro, call
+	 * `fs_paths.remove_path(data_dir, {recursive: true, missing_ok: true})`, which
+	 * refuses the project, the working directory, and `$HOME`.
 	 */
 	remove_pglite_data_dir: (() => Promise<void>) | null;
 }
@@ -281,33 +259,22 @@ const read_password_env = (
 const generate_secret_hex = (): string => to_hex(crypto.getRandomValues(new Uint8Array(32)));
 
 /**
- * Generate a cookie signing key in-process: 32 random bytes, hex-encoded.
+ * Generate a cookie signing key: 32 random bytes as 64 lowercase hex characters.
  *
  * Hex, not base64url: `SECRET_FUZ_COOKIE_KEYS` separates rotated keys with
  * `__`, which base64url's alphabet can produce inside one key.
- *
- * @returns a 64-character lowercase hex key
  */
 export const generate_cookie_key = (): string => generate_secret_hex();
 
 // === File helpers ===
 
 /**
- * Read the named variables from a dotenv-style file, in one read, so every
- * value comes from the same version of the file, and only the ones asked for
- * come back.
+ * Read the named variables from a dotenv file (`parse_dotenv`), in one read, so
+ * every value comes from the same version of the file.
  *
- * Parses with `parse_dotenv`, so each value is tokenized exactly like every
- * other dotenv read — surrounding quotes, inline comments, and escapes are
- * handled, and a leading `export ` is tolerated. A name the file doesn't
- * assign, or every name when the file is absent, is left out; a read error
- * other than the file not existing (permission denied, I/O failure) propagates
- * rather than being masked as "not found".
- *
- * @param dir - the directory holding the env file
  * @param env_path - the env file, relative to `dir`
- * @param names - the variables to read
- * @returns each name the file assigns, with its value (`''` for `KEY=`)
+ * @returns each name the file assigns, with its value (`''` for `KEY=`). A name it
+ *   doesn't assign is left out, as is every name when the file doesn't exist
  * @throws Error if reading fails for any reason but the file not existing
  */
 export const read_env_vars = async <TName extends string>(
@@ -348,19 +315,15 @@ const fill_empty_env_values = async (
 };
 
 /**
- * Create an env file from its example template, auto-generating `SECRET_FUZ_COOKIE_KEYS`.
+ * Create an env file from its example template, or take the one that exists, and
+ * fill each empty value that has a generator: `SECRET_FUZ_COOKIE_KEYS`, and those
+ * in `options.replacements`. A value already set is kept.
  *
- * If the file already exists, backfills any empty values that have generators.
- * Idempotent — safe to re-run. Values are written through `update_env_content`,
- * the one env-file writer.
- *
- * @param dir - the directory holding both files, usually the project's; a path
- * that leaves it, a symlink's target included, is refused by the handle
+ * @param dir - the directory holding both files, usually the project's
  * @param env_path - the env file, relative to `dir` (e.g. `.env.development`)
  * @param example_path - the example template, relative to `dir`
- * @param options - extra replacements, logger
- * @returns result indicating whether the file was created or updated
- * @mutates filesystem - writes `env_path` atomically at mode `0o600` (creating from `example_path` if missing)
+ * @throws Error when neither file exists, or a read or the write fails
+ * @mutates filesystem - writes `env_path` atomically at mode `0o600`, unless it exists with nothing to fill
  */
 export const setup_env_file = async (
 	dir: Pick<DirRead, 'read_text' | 'read_text_if_exists'> &
@@ -386,9 +349,8 @@ export const setup_env_file = async (
 		const changed = filled.generated.length > 0;
 
 		if (changed) {
-			// Atomic replace at 0600 — the backfill just wrote secrets into the
-			// file, so publishing a fresh owner-only inode also repairs a
-			// hand-made permissive .env in the same step the old chmod covered.
+			// 0600, since the file now holds secrets. The replace also repairs a
+			// permissive hand-made one.
 			await write_dir_file_atomic(dir, env_path, filled.content, { mode: 0o600 });
 		} else {
 			log.skip(`${env_path} already configured`);
@@ -415,12 +377,8 @@ const BOOTSTRAP_TOKEN_NAME = 'secret_bootstrap_token';
  * `openssl rand -hex 32` writes. Stored as `secret_bootstrap_token` in the
  * state directory, which the task root names, like `~/.{app_name}`.
  *
- * @param state_dir - the state directory, created when missing; at a gro task
- * root, `await fs_paths.open_path(path)`, whose handle for a path outside the
- * project is on its nearest existing ancestor, usually `$HOME`, so the helper
- * holds writes and removals there
- * @param options - logger
- * @returns result indicating whether a token was created
+ * @param state_dir - the state directory, created when missing. With gro,
+ *   `await fs_paths.open_path(path)`
  * @mutates filesystem - creates the state directory (`0o700`) and writes the token file atomically at `0o600`
  */
 export const setup_bootstrap_token = async (
@@ -451,11 +409,6 @@ export const setup_bootstrap_token = async (
 /**
  * Remove an existing bootstrap token and create a new one, in the state
  * directory `setup_bootstrap_token` uses.
- *
- * @param state_dir - the state directory
- * @param options - logger
- * @returns result from creating the new token
- * @mutates filesystem - removes the existing token file (if any) then writes a fresh one
  */
 export const reset_bootstrap_token = async (
 	state_dir: DirPath<Pick<DirRead, 'path' | 'stat'> & DirWrite & DirRemove>,
@@ -478,24 +431,14 @@ export const reset_bootstrap_token = async (
  * Create the PostgreSQL database `database_url` names, on the server it
  * names, when it's missing.
  *
- * Runs `createdb --no-password --maintenance-db=<maintenance URL> -- <name>`
- * (`to_createdb_args`) through the program `deps.createdb` makes, with the
- * URL's password in its environment (see `PostgresProgramDeps`). A URL that
- * isn't Postgres (`file://`, `memory://`) has nothing to create and is
- * skipped, as is a missing `createdb`. Does not throw on a failed `createdb` —
- * the result says what happened, and the log says why; a `createdb` that
- * can't start throws.
+ * Runs the program `deps.createdb` makes (`PostgresProgramDeps`) with
+ * `to_createdb_args`. A Postgres URL it can't use, such as one that names no
+ * database, and a `createdb` that fails, are `failed` results, not throws.
  *
  * On a server whose `lc_messages` isn't English, an existing database is
  * reported as `failed`, since only Postgres's English refusal is recognized.
- * A capped (truncated) output is read as it came: a clean exit is still
- * success, and a cut stderr is still searched for the refusal.
  *
- * @param deps - the `createdb` factory
- * @param database_url - the `DATABASE_URL` value
- * @param options - logger
- * @returns what happened
- * @mutates external database - creates the database on the server `database_url` names
+ * @throws Error when `createdb` can't start
  */
 export const create_database = async (
 	deps: Pick<PostgresProgramDeps, 'createdb'>,
@@ -552,19 +495,16 @@ export const create_database = async (
 /**
  * Reset a database to a clean slate.
  *
- * For PostgreSQL: drops and recreates the database `database_url` names, on
- * the server it names, through the programs `deps.dropdb` and `deps.createdb`
- * make (see `PostgresProgramDeps`; argv from `to_dropdb_args` /
- * `to_createdb_args`). For PGlite (`file://`): runs
- * `deps.remove_pglite_data_dir` when there is one. For an in-memory (`memory://`),
- * empty, or missing URL: skips. An unsupported URL is an error, never dropped.
+ * - `postgres://`, `postgresql://`: drops the database `database_url` names, on the
+ *   server it names, and creates it again (`PostgresProgramDeps`). When the drop
+ *   succeeds and the create fails, the database is gone.
+ * - `file://` (PGlite): runs `deps.remove_pglite_data_dir`, or skips when it is `null`.
+ * - `memory://`, or an empty URL: skips.
  *
- * @param deps - the Postgres program factories and the PGlite data directory's remover
- * @param database_url - the `DATABASE_URL` value
- * @param options - logger
- * @returns result describing what happened
- * @mutates external database - drops and recreates the PostgreSQL database on the server `database_url` names
- * @mutates filesystem - through `deps.remove_pglite_data_dir`, for `file://` URLs
+ * A URL it can't use, a missing program, and a program that fails are logged and
+ * returned as neither `reset` nor `skipped`, not thrown.
+ *
+ * @throws Error when a program can't start, or `deps.remove_pglite_data_dir` throws
  */
 export const reset_database = async (
 	deps: ResetDatabaseDeps,
@@ -646,21 +586,19 @@ export const reset_database = async (
 
 // === Dev account helpers ===
 
-/** Input to `seed_dev_account`. */
 export interface SeedDevAccountInput {
 	/**
 	 * Account username, stored lowercased, as the `account_username_lowercase`
 	 * CHECK requires. Its length and grammar (`Username`) are not checked, but
-	 * one holding `@` is refused (`assert_username_not_email_shaped`).
+	 * one holding `@` is refused.
 	 */
 	username: string;
 	/** Account password, hashed as given — the password policy is bypassed. */
 	password: string;
-	/** Roles to grant via role_grant (idempotent). */
+	/** Roles to grant to the account's actor, at the global scope. One it already holds is left as it is. */
 	roles?: ReadonlyArray<string>;
 }
 
-/** Result of `seed_dev_account`. */
 export interface SeedDevAccountResult {
 	account_id: string;
 	actor_id: string;
@@ -668,37 +606,32 @@ export interface SeedDevAccountResult {
 	created: boolean;
 }
 
-/** Dependencies for `seed_dev_account`. */
 export interface SeedDevAccountDeps extends QueryDeps {
 	/** Password hasher (e.g., `argon2_password_deps.hash_password`). */
 	hash_password: (password: string) => Promise<string>;
 }
 
 /**
- * Seed a development test account, bypassing the username and password
- * policy: the username is stored lowercased, for the account and its actor's
- * `name`, its length and grammar unchecked but for `@`, which it refuses, and
- * the password is hashed as given.
+ * Seed a development account, bypassing the username and password policy
+ * (`SeedDevAccountInput`). Its actor's `name` is the lowercased username.
  *
- * Idempotent by username, compared case-insensitively — if an account with
- * the given username already exists, reuses it and only reconciles the
- * requested role grants. Never updates an existing password (rerun would
- * silently rotate it).
+ * When an account with the username exists, compared case-insensitively, it is
+ * reused: the requested roles it lacks are granted, and its password is left
+ * as it is. A soft-deleted account keeps its username, so it is reused too, and
+ * still can't log in.
  *
- * Flips `bootstrap_lock` in the same transaction as its writes, as a real
- * bootstrap and `bootstrap_test_keeper` do: a database holding an account
- * never reads as open for bootstrap, so the lock stays the single signal
- * production trusts. Seed after bootstrapping, or seed the keeper itself — a
- * keeper seeded while a server runs reaches its daemon-token leg after a
- * restart, which resolves the keeper once at startup. A seed that leaves the
- * database with no live keeper or no live admin logs a `warn`: bootstrap is
- * closed, so nothing will grant either, until an account is seeded with the
- * missing role or the database is reset.
+ * Closes bootstrap: it sets `bootstrap_lock` in the same transaction as its
+ * writes, as a real bootstrap does. Seed after bootstrapping, or seed the keeper
+ * itself. When no live account holds the keeper role, or none the admin role, it
+ * logs a `warn`: nothing will grant that role until an account is seeded with it
+ * or the database is reset.
+ *
+ * A running server looks up its daemon token's keeper once, at startup, so
+ * restart it after seeding the first keeper.
  *
  * Intended for a dev setup task — do not call in production.
  *
- * @mutates database - inserts an account/actor pair when missing, grants any requested role role_grants, and flips `bootstrap_lock.bootstrapped`
- * @throws Error if the username contains `@` (it could equal another account's email, which the login lookup matches too)
+ * @throws Error if the username contains `@` (`assert_username_not_email_shaped`)
  * @throws Error if an existing account is found without an associated actor row
  */
 export const seed_dev_account = async (

@@ -5,17 +5,14 @@ import type { FetchTransport } from '../../transports/fetch_transport.ts';
 import type { BackendCapabilities } from '../capabilities.ts';
 
 /**
- * Context handed to a `BenchScenario.run`. Carries a ready, pre-authed
- * transport (the bootstrapped keeper's, by default) plus the resolved RPC
- * path and the backend's declared capabilities. A scenario fires one round
- * trip (or a small fixed *idempotent* sequence) against it — no per-call
- * `_testing_reset`, which is the correctness-test model and would dominate
- * the timing.
+ * What `run_cross_impl_bench` times: the `BenchScenario` type, and a starter set.
  *
  * @module
  */
+
+/** What a `BenchScenario.run` sends its requests with, for one backend. */
 export interface BenchScenarioContext {
-	/** Pre-authed transport — the bootstrapped keeper's session cookie jar. */
+	/** Transport that authenticates as the bootstrapped keeper, by its session cookie. */
 	readonly transport: FetchTransport;
 	/** RPC endpoint path, e.g. `'/api/rpc'`. */
 	readonly rpc_path: string;
@@ -24,23 +21,25 @@ export interface BenchScenarioContext {
 }
 
 /**
- * One benchmarkable wire scenario. The `run` body is the `Benchmark` task fn:
- * it must `throw` on a non-success response so the benchmark records a failed
- * iteration rather than timing an error path as if it succeeded.
+ * One benchmarkable wire scenario.
  *
- * Scenarios should be **idempotent** — they run thousands of times against a
- * single bootstrapped backend with no reset between iterations. Prefer reads;
- * a mutating scenario must not accumulate unbounded state.
+ * It should be idempotent, since it runs many times against one bootstrapped
+ * backend with no `_testing_reset` between iterations, which would dominate the
+ * timing. Prefer reads; a mutating scenario must not accumulate unbounded state.
  */
 export interface BenchScenario {
-	/** Scenario name (groups the per-backend results in the report). */
+	/** Scenario name, unique in a run, since the reports group results by it. */
 	readonly name: string;
 	/**
 	 * Optional capability gate — return `false` to skip this scenario on a
 	 * backend that can't serve it (e.g. a WS scenario needs `capabilities.ws`).
 	 */
 	readonly requires?: (capabilities: BackendCapabilities) => boolean;
-	/** The timed body. Throws on a non-success response. */
+	/**
+	 * The timed body: one round trip, or a small fixed sequence. It must throw on a
+	 * non-success response, or the error path is timed as a success. A throw ends
+	 * the whole `run_cross_impl_bench` call.
+	 */
 	readonly run: (ctx: BenchScenarioContext) => Promise<void>;
 }
 
@@ -57,18 +56,15 @@ const rpc_scenario =
 	};
 
 /**
- * Starter cross-impl scenarios — all on the standard spine surface, so they
- * run on every backend (TS Hono, Rust spine), and all reads, so they're safe
- * to repeat against one bootstrapped keeper without state accumulation.
+ * Starter cross-impl scenarios, for a backend that mounts the standard RPC
+ * actions. All are reads.
  *
- * - `account_verify` — the dispatch + auth-resolve floor (no real query work).
+ * - `account_verify` — dispatch and auth, with one account read.
  * - `account_session_list` — an authed DB read.
  * - `audit_log_list` — an admin paginated read (the keeper holds `ROLE_ADMIN`).
  *
- * `login` is deliberately omitted: the cross-process test binaries wire a
- * fast `TestingArgon2idHasher`, so a login scenario would measure dispatch
- * rather than real Argon2 cost — misleading without its own clearly-labeled
- * tier.
+ * `login` is left out: the test binaries use a fast Argon2 hasher, so it would
+ * measure dispatch rather than real Argon2 cost.
  */
 export const default_bench_scenarios: ReadonlyArray<BenchScenario> = [
 	{ name: 'account_verify', run: rpc_scenario('account_verify') },

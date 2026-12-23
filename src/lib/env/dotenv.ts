@@ -1,35 +1,27 @@
 /**
  * Dotenv file parsing and loading.
  *
- * Provides `parse_dotenv` for parsing dotenv-format strings
- * and `load_env_file` for reading and parsing env files from disk.
- *
  * @module
  */
 
 import type { FsReadDeps } from '../runtime/deps.ts';
 
 /**
- * Parse a dotenv-format string into a record.
+ * Parse a dotenv-format string into a record. The last assignment of a key wins.
  *
- * Values wrapped in `"..."` have `\\` → `\`, `\"` → `"`, `\n` → newline,
- * and `\r` → carriage-return decoded (symmetric with the writer,
- * `update_env_content`). Values wrapped in `'...'` are taken literally —
- * no escape processing. Unquoted values are unchanged.
+ * How a value reads depends on its quotes:
  *
- * Inline comments are stripped after a closing quote (e.g. `KEY="v" # c` → `v`)
- * and after whitespace on unquoted values (e.g. `KEY=v # c` → `v`). Unquoted
- * values keep `#` literal when no whitespace precedes it so URL fragments
- * like `KEY=https://x.com#frag` round-trip unchanged.
+ * - **`"..."`**: `\\`, `\"`, `\n`, and `\r` are decoded, the escapes
+ *   `update_env_content` writes. Any other backslash is kept.
+ * - **`'...'`**: literal, with no escapes.
+ * - **Unquoted**: trimmed, and cut at a `#` that starts it or follows whitespace.
+ *   `KEY=v # c` reads as `v`, and `KEY=https://x.com#frag` keeps its fragment.
  *
- * A leading `export ` on a line is ignored, so a shell-sourceable `.env`
- * (`export KEY=value`) parses identically to a plain `KEY=value`.
+ * A `#` comment may follow a closing quote (`KEY="v" # c` reads as `v`). When any
+ * other text follows it, or the quote never closes, the value is the raw text,
+ * quotes included. A value ends at its line, even inside quotes.
  *
- * Trailing whitespace on unquoted values is lost (the raw value is trimmed);
- * wrap the value in `"..."` or `'...'` to preserve surrounding spacing.
- *
- * @param content - dotenv file content
- * @returns parsed key-value pairs
+ * A leading `export ` on a line is ignored, and a line without `=` is skipped.
  */
 // Line tokenization (trim, skip empties/comments, strip a leading `export `,
 // split on first `=`) is mirrored in `update_env_variable.ts`'s
@@ -39,8 +31,6 @@ export const parse_dotenv = (content: string): Record<string, string> => {
 	for (const line of content.split('\n')) {
 		const trimmed = line.trim();
 		if (!trimmed || trimmed.startsWith('#')) continue;
-		// tolerate a leading `export ` so shell-sourceable `.env` files parse
-		// the same as plain `KEY=value` ones
 		const assignment = trimmed.startsWith('export ') ? trimmed.slice(7) : trimmed;
 		const eq_index = assignment.indexOf('=');
 		if (eq_index === -1) continue;
@@ -58,12 +48,8 @@ export const parse_dotenv = (content: string): Record<string, string> => {
 				value = value.slice(1, close);
 			}
 		} else if (value.startsWith('#')) {
-			// Leading `#` on an unquoted value means the value is empty and the
-			// rest is a comment (`KEY=#c` or `KEY= # c` → `''`).
 			value = '';
 		} else {
-			// Unquoted: strip trailing `\s+#...` so `KEY=v # c` → `v` while
-			// `KEY=https://x.com#frag` (no whitespace before `#`) stays literal.
 			const comment_idx = value.search(/\s+#/);
 			if (comment_idx !== -1) value = value.slice(0, comment_idx).trimEnd();
 		}
@@ -74,8 +60,8 @@ export const parse_dotenv = (content: string): Record<string, string> => {
 };
 
 /**
- * Find the index of the unescaped closing `"` in a `"..."`-wrapped value.
- * Returns -1 if no closing quote is found. Caller guarantees `value[0] === '"'`.
+ * The index of the unescaped closing `"` in a value that starts with one, or -1
+ * when it never closes.
  */
 const find_closing_double_quote = (value: string): number => {
 	let i = 1;
@@ -92,20 +78,18 @@ const find_closing_double_quote = (value: string): number => {
 };
 
 /**
- * Returns true if everything after `pos` (the closing quote) is whitespace
- * or a `# ...` inline comment. Used to decide whether the line is a clean
- * `KEY="value" [# comment]` assignment vs. something we should leave raw.
+ * Whether everything after `pos` (the closing quote) is whitespace or a
+ * `# ...` comment. When it isn't, the value is left raw.
  */
 const is_comment_or_empty_after = (value: string, pos: number): boolean =>
 	/^\s*(#.*)?$/s.test(value.slice(pos + 1));
 
 /**
- * Single-pass unescape for the inside of a `"..."` dotenv value.
+ * Decode the inside of a `"..."` value: `\\`, `\"`, `\n`, and `\r`, with any
+ * other backslash kept.
  *
- * Recognizes `\\` → `\`, `\"` → `"`, `\n` → newline, `\r` → CR. Any other
- * backslash is emitted literally. A chained `.replace(/\\\\/g, '\\').replace(...)`
- * would mishandle real-backslash followed by escaped-quote (`\\"` on disk
- * = `[\][\]["]` would collapse to `"` instead of `\"`).
+ * One pass, since chained `replace` calls would decode an escaped backslash and
+ * then read it as the start of another escape: `\\n` would become a newline.
  */
 const unescape_double_quoted = (s: string): string => {
 	let result = '';
@@ -137,15 +121,8 @@ const unescape_double_quoted = (s: string): string => {
 };
 
 /**
- * Load and parse an env file.
+ * Load and parse an env file (`parse_dotenv`), `null` when it doesn't exist.
  *
- * Returns null only when the file does not exist. Other read errors
- * (permission denied, I/O failure, etc.) are re-thrown so callers can
- * distinguish "no file" from "couldn't read".
- *
- * @param runtime - runtime with `read_text_file` capability
- * @param path - path to env file
- * @returns parsed env record, or `null` if file doesn't exist
  * @throws Error if reading fails for any reason other than `ENOENT`
  */
 export const load_env_file = async (

@@ -9,9 +9,8 @@ import {
 import type { CrossImplBenchResult } from './run_cross_impl_bench.ts';
 
 /**
- * Reporting adapters over a `CrossImplBenchResult` — all built on fuz_util's
- * formatters + Welch comparison. Markdown for human eyeballs, a per-scenario
- * TS-vs-reference significance verdict, and a self-describing JSON artifact.
+ * Reports over a `CrossImplBenchResult`: markdown tables, a significance verdict
+ * for each backend against a reference one, and a JSON artifact.
  *
  * @module
  */
@@ -36,14 +35,18 @@ export interface CrossImplComparisonEntry {
 }
 
 export interface CompareCrossImplOptions {
-	/** Backend to compare every other backend against. Defaults to `result.backends[0]`. */
+	/**
+	 * Name of the backend to compare every other one against.
+	 *
+	 * @default result.backends[0]
+	 */
 	readonly reference?: string;
 }
 
 /**
  * Welch-test verdict for every non-reference backend vs the reference, per
- * scenario. With node + bun + rust and `reference: 'node'` you get
- * `bun vs node` and `rust vs node` for each scenario.
+ * scenario. A scenario the reference didn't run is left out, so a `reference`
+ * that names no backend gives `[]`.
  */
 export const compare_cross_impl = (
 	result: CrossImplBenchResult,
@@ -71,10 +74,8 @@ export const compare_cross_impl = (
 };
 
 /**
- * Render the comparison entries as one line each. The prefix lists the
- * reference first to match `benchmark_stats_compare`'s "First" (= the `a`
- * arg = reference) / "Second" (= the `b` arg = backend) in the
- * recommendation text — `compare_cross_impl` passes `(reference, backend)`.
+ * Render the comparison entries as one line each. Each line names the reference,
+ * then the backend, which are the "First" and "Second" of its recommendation.
  */
 export const format_cross_impl_comparison = (
 	entries: ReadonlyArray<CrossImplComparisonEntry>
@@ -84,10 +85,9 @@ export const format_cross_impl_comparison = (
 		.join('\n');
 
 /**
- * Self-describing JSON artifact: one entry per backend × scenario with the
- * percentiles (raw-sample tail), the resolved budget, and iteration count.
- * Diffable and reviewable without a TS runtime; the seed for the deferred
- * static-docs comparison surface.
+ * The result as JSON text, stamped with the time of the call: an entry per
+ * backend and scenario with its main stats, the budget it ran under, and its
+ * iteration count.
  */
 export const format_cross_impl_json = (result: CrossImplBenchResult): string =>
 	JSON.stringify(

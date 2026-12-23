@@ -1,8 +1,5 @@
 /**
- * Environment value display formatting with secret masking.
- *
- * Provides utilities for safely displaying env values in logs
- * and startup summaries, masking secrets with a placeholder.
+ * Formatting env values for logs and startup summaries, with secrets masked.
  *
  * @module
  */
@@ -11,11 +8,8 @@
 export const MASKED_VALUE = '***';
 
 /**
- * Format an env value for display, masking secrets.
- *
- * @param value - the env value to format
- * @param secret - whether the value is secret and should be masked
- * @returns display string — masked placeholder for secrets, string values as-is, non-strings JSON-stringified
+ * An env value for display: a string as it is, `undefined` as `undefined`, and
+ * anything else as JSON. A secret is always `MASKED_VALUE`, even when unset.
  */
 export const format_env_display_value = (value: unknown, secret: boolean): string => {
 	if (secret) return MASKED_VALUE;
