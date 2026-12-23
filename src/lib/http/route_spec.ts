@@ -1,18 +1,15 @@
 /**
- * Introspectable route spec system for Hono apps.
+ * Route specs for Hono apps. A route is data (its method, path, auth, schemas, and
+ * handler), which `apply_route_specs` registers and `generate_app_surface` describes. A raw
+ * Hono route isn't in the surface.
  *
- * Routes are defined as data (method, path, auth, input/output schemas, handler),
- * then applied to Hono. The attack surface is generated from the specs —
- * always accurate, always complete. A handler returns a result
- * (`http/route_result.ts`) and `apply_route_specs` builds the response; a spec
- * is made by `define_route` (or `define_route_shape` + `attach_route_handler`),
- * which checks the handler's results against the route.
+ * A spec is made by `define_route`, or by `define_route_shape` and `attach_route_handler`.
+ * Both type the handler against the route. The handler takes a `RouteContext`, never the
+ * Hono context, and returns a result (`http/route_result.ts`), which `apply_route_specs`
+ * turns into the response.
  *
- * Input/output schemas align with SAES `ActionSpec` conventions, and each is
- * a `@fuzdev/fuz_schema` schema (`AnySchema`):
- * - `input`: the request body schema (`literal(null)` for no body)
- * - `output`: the success response body schema
- * - a strict object for inputs (reject unknown keys): `object`
+ * Every schema is a `@fuzdev/fuz_schema` schema. A request body's should be a strict
+ * `object`, which refuses unknown keys, or `literal(null)` for no body.
  *
  * @module
  */
@@ -100,93 +97,61 @@ import { CONNECTION_IP_KEY, has_test_context_preset, RESOLVED_AUTH_KEY } from '.
 import type { RequestContext, RequestContextForAuth } from '../auth/request_context.ts';
 import type { ResolvedAuth } from '../auth/resolved_auth.ts';
 
-/**
- * Two-phase auth guard set returned by `AuthGuardResolver`.
- *
- * `pre_authorization` runs before the authorization phase — the 401 check,
- * the credential-type gate and the rule-3 token-scope refusal live here, each
- * reading only what the auth middleware set, so a caller they turn away never
- * reaches the actor resolution or the route's body.
- * `post_authorization` runs after the authorization phase has populated
- * `RequestContext` — the role check lives here because it reads
- * `c.var.request_context.role_grants`.
- *
- * Both phases run ahead of body validation, which is why neither is named
- * for it: route-shape information stays behind every authority gate. The
- * names say which side of the authorization phase a guard sits on, the only
- * axis that still distinguishes them.
- */
+/** A route's guards, split by which side of the authorization phase they run on. */
 export interface AuthGuards {
+	/**
+	 * Run before the authorization phase, so they read only what the auth middleware set,
+	 * and a caller they refuse costs no actor resolution.
+	 */
 	pre_authorization: Array<MiddlewareHandler>;
+	/**
+	 * Run after the authorization phase, so they can read `c.var.request_context`, such as
+	 * its `role_grants`.
+	 */
 	post_authorization: Array<MiddlewareHandler>;
 	/**
-	 * Runs in a transactional mutation's transaction after its handler returns
-	 * a success, last before the commit, over the request context the route
-	 * was authorized on; a throw rolls the route back and answers as any
-	 * handler throw does. Where the authority a request was admitted on is
-	 * reconfirmed under lock (`confirm_role_grants_active`). Never run on a
-	 * `GET`, a `route_fail` (which rolls the transaction back), a test
-	 * harness's preset context, or outside a transaction. `null` for none.
+	 * Reconfirms, under lock, the authority a mutation was admitted on
+	 * (`confirm_role_grants_active`). `null` for none.
+	 *
+	 * Runs in the route's transaction, last before the commit, whatever the handler
+	 * returned but a `route_fail`. A throw rolls the route back and answers as a handler's
+	 * throw does. On a route with `transaction: false`, the handler gets it as
+	 * `RouteContext.before_commit` instead.
+	 *
+	 * Never run on a `GET`, nor on a test harness's preset context.
 	 */
 	before_commit: ((db: Db, auth: RequestContext | null) => Promise<void>) | null;
 }
 
 /**
- * Resolves a `RouteAuth` to middleware guard handlers.
- *
- * Injected into `apply_route_specs` to decouple route registration
- * from auth-specific middleware. See `fuz_auth_guard_resolver` in
- * `auth/auth_guard_resolver.ts` for the standard implementation.
+ * Maps a route's `auth` to its guards. `apply_route_specs` calls it once per route, at
+ * registration. `fuz_auth_guard_resolver` is the standard one.
  */
 export type AuthGuardResolver = (auth: RouteAuth) => AuthGuards;
 
 /**
- * Per-route authorization phase. Runs after the pre-authorization auth guards
- * and before input validation; resolves the acting actor (when `auth.actor !==
- * 'none'`) from the `acting` selector — `c.var.validated_query.acting`, else
- * read off the raw body when the route has an input — and sets the request
- * context on the Hono context. Per-route order in `apply_route_specs`: content
- * type (415) → params → query → pre-authorization auth (401 + rule-3 scope) →
- * authorization phase →
- * post-authorization auth (403) → input validation (400) → handler.
+ * The authorization phase of a route: resolves the acting actor and sets the request
+ * context, which the post-authorization guards and the handler read.
+ * `create_fuz_authorization_handler` makes the standard one.
  *
- * Returns a `Response` to short-circuit, or `void` to continue. The http
- * framework stays auth-agnostic — fuz_app provides the implementation via
- * `create_fuz_authorization_handler` in `auth/request_context.ts`.
+ * Called on public routes too. It runs ahead of body validation, so an `acting` declared on
+ * `input` has to be read off the raw body.
+ *
+ * @returns the response to refuse with, or nothing to continue
  */
 export type AuthorizationHandler = (c: Context, spec: RouteSpec) => Promise<Response | void>;
 
-/** HTTP methods supported by route specs. */
+/** The methods a route spec can have. A `GET` route answers `HEAD` too. */
 export type RouteMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
 /**
- * Everything a route handler receives: the request as the pipeline resolved
- * and validated it, the per-request deps, and the few effects a handler may
- * ask of the response. A handler takes nothing else — never the Hono
- * context — and returns a result (`http/route_result.ts`), so nothing it does
- * can write on the response the spine builds after the commit.
+ * Everything a route handler receives: the request as the pipeline validated it, the
+ * per-request deps, and the few effects a handler may ask of the response.
  *
- * The fields it shares with `ActionContext` (`auth`, `client_ip`, `signal`,
- * `db`, `pending_effects`, `post_commit_effects`) carry the same names and
- * types there, so a helper typed against one of the narrow slices
- * (`QueryDeps`, `EmitAfterCommitContext`, `AuditEmitterContext`) takes
- * either.
- *
- * Audit writes run through `AppDeps.audit.emit(route, input)` (see
- * `auth/audit_emitter.ts`). A success row is written in the transaction of
- * the change it reports — a refused INSERT fails the change, and with no
- * transaction open `emit` throws — and a failure row on the pool it closes
- * over, so a refused attempt's row survives the rollback.
- *
- * Routes whose body opens its own transaction around just its writes
- * (`/login`, `/password`, signup, bootstrap) declare `transaction: false`
- * on the spec, which makes `route.db` the pool, and run that transaction
- * through `transaction_with_post_commit_rollback`.
- *
- * @typeParam TAuth - `auth`, narrowed per route by `RequestContextForAuth`
- * @typeParam TInput - the validated body
- * @typeParam TParams - the validated path params, `undefined` without a `params` schema
- * @typeParam TQuery - the validated query, `undefined` without a `query` schema
+ * The fields it shares with `ActionContext` (`auth`, `client_ip`, `signal`, `db`,
+ * `pending_effects`, `post_commit_effects`) have the same names and types there, so a
+ * helper typed against a narrow slice, such as `QueryDeps`, `EmitAfterCommitContext`, or
+ * `AuditEmitterContext`, takes either.
  */
 export interface RouteContext<
 	TAuth extends RequestContext | null = RequestContext | null,
@@ -195,31 +160,29 @@ export interface RouteContext<
 	TQuery = unknown
 > {
 	/**
-	 * The request context the authorization phase built: the account, the
-	 * acting actor, and its role grants; `null` on a route whose auth reads
-	 * none. A handler of a route that requires an account or an actor gets
-	 * it non-null by type (`RequestContextForAuth`), and the spec's handler
-	 * throws rather than run without it (`define_route`).
+	 * The request context the authorization phase built: the account, and the acting actor
+	 * with its role grants. Its `actor` is `null` when none was resolved. The whole context is
+	 * `null` on a public route, and for an anonymous caller where the account is optional.
+	 *
+	 * A handler of a route that requires an account or an actor gets it non-null
+	 * (`RequestContextForAuth`).
 	 */
 	auth: TAuth;
 	/**
-	 * The credential the auth middleware resolved, `null` for an anonymous
-	 * caller. A `reads_credential` route — one that answers anonymous callers
-	 * itself — reads the account it may act on through
-	 * `get_public_account(route)` (`auth/request_context.ts`), never from
-	 * here: a scope-narrowed API token is the anonymous caller there, and only
-	 * that function applies the rule.
+	 * The credential the auth middleware resolved, `null` for an anonymous caller. A
+	 * `reads_credential` route reads its account through `get_public_account`, not from here,
+	 * so that a scope-narrowed API token gets the anonymous answer.
 	 */
 	credential: ResolvedAuth | null;
 	/** The client IP the trusted-proxy middleware resolved, `'unknown'` without one. */
 	client_ip: string;
 	/**
 	 * The connection's peer address as the trusted-proxy middleware read it
-	 * (`ProxyOptions.get_connection_ip`) — the socket's, never a forwarded
-	 * one — `null` when the middleware is not mounted or the runtime gave
-	 * none. For a route that admits loopback callers only. As the runtime
-	 * spells it, not normalized — an IPv4-mapped `::ffff:127.0.0.1` stays
-	 * that — unlike `client_ip`.
+	 * (`ProxyOptions.get_connection_ip`), never a forwarded one. `null` without that
+	 * middleware, or when the runtime gave none. For a route that admits only loopback
+	 * callers.
+	 *
+	 * It isn't normalized, unlike `client_ip`: an IPv4-mapped `::ffff:127.0.0.1` stays that.
 	 */
 	connection_ip: string | null;
 	/** Aborts when the client disconnects. */
@@ -238,22 +201,16 @@ export interface RouteContext<
 	 */
 	has_test_context_preset: boolean;
 	/**
-	 * The raw request, for what the pipeline neither validates nor reads: a
-	 * `raw_body` route's body stream, the undecoded URL. Its body can be read
-	 * once: the pipeline already read it on a route with a JSON input, and
-	 * `read_json_body` reads it, so a handler that reads it there finds it
-	 * used. Its `headers.get(name)` answers `null` for an absent header, where
-	 * `header_lines(name)` answers an empty list.
+	 * The raw request, for what the pipeline neither validates nor reads, such as a
+	 * `raw_body` route's body stream or the undecoded URL. Its body is already used on a route
+	 * with a JSON input, and after `read_json_body`.
 	 */
 	request: Request;
 	/**
-	 * The query string decoded strictly (`read_query_pairs`,
-	 * `http/request_target.ts`) — every pair in order, or the refusal when
-	 * any escape in it doesn't decode — for a route reading a parameter its
-	 * `query` schema does not declare. Read a key with `query_first`; on a
-	 * refusal answer `REST_INVALID_QUERY_PARAMS` (or the transport's own
-	 * refusal), at the point the route reads the query, as the Rust spine's
-	 * `read_query_pairs` callers do.
+	 * The query string decoded strictly (`read_query_pairs`): every pair in order, or the
+	 * refusal when any escape in it doesn't decode. For a parameter the `query` schema
+	 * doesn't declare. Read a key with `query_first`, and answer a refusal with
+	 * `REST_INVALID_QUERY_PARAMS`.
 	 */
 	query_pairs: QueryPairsRead;
 	/**
@@ -262,66 +219,63 @@ export interface RouteContext<
 	 * route that parses its own body.
 	 */
 	read_json_body: () => Promise<JsonBodyResult>;
-	/** A request header as the lines the client sent (`get_header_lines`). */
+	/**
+	 * A request header as the lines the client sent, `[]` when absent. A runtime that keeps
+	 * no lines, such as Bun, gives one line with the repeats joined (`get_header_lines`).
+	 */
 	header_lines: (name: string) => Array<string>;
 	/**
-	 * Answer with `Connection: close`, whatever the result — the error catch's
-	 * answer included — so the runtime drops the connection rather than read
-	 * a request body nothing will read (an upload refused before its end).
-	 * A raw result may not carry the header itself.
+	 * Answer with `Connection: close`, so the runtime drops the connection rather than read
+	 * a request body nothing will read, such as an upload refused before its end.
+	 *
+	 * It holds for any later answer, the 500 of a throw included. An SSE stream can't be
+	 * answered after it: that result is refused with a 500.
 	 */
 	close_connection: () => void;
 	/**
 	 * Open the SSE stream this request answers with (`route_sse(stream)`).
-	 * The stream exists — `send`, `close`, and `on_close` work — from the
-	 * moment this returns, so the handler can register it before it answers.
-	 * Nothing is written on the context: the response is built only when the
-	 * route answers with the stream, after any commit, through the context
-	 * (so it carries what the middleware put there) and with
-	 * `SSE_RESPONSE_HEADERS`. A stream the handler opens and does not answer
-	 * with — it answers something else, or throws — is closed and its body
-	 * cancelled, and the answer carries none of the stream's headers.
+	 *
+	 * The stream works from the moment this returns, so the handler can register it before
+	 * it answers. A stream the handler opens and doesn't answer with is closed, whether it
+	 * answers something else or throws.
 	 *
 	 * @throws Error when `apply_route_specs` was given no `open_sse`
 	 */
 	open_sse: <T = unknown>(options?: RouteOpenSseOptions) => SseStream<T>;
 	/**
-	 * Transaction-scoped when `RouteSpec.transaction` is true (the default
-	 * for non-GET); pool-level otherwise.
+	 * The route's transaction, or the pool on a route that runs in none
+	 * (`RouteSpec.transaction`). There, a handler opens its own around its writes with
+	 * `transaction_with_post_commit_rollback`.
 	 */
 	db: Db;
 	/**
-	 * The guards' pre-commit check (`AuthGuards.before_commit` — the role
-	 * snapshot reconfirm) for a transaction the handler opens itself: set on a
-	 * mutation with `transaction: false` whose guards declare one, `null`
-	 * otherwise (the route's own transaction runs it, a `GET` writes nothing,
-	 * a test preset has no rows to reconfirm). `transaction_with_post_commit_rollback`
-	 * runs it last before that transaction's commit.
+	 * The guards' pre-commit check (`AuthGuards.before_commit`), for a transaction the
+	 * handler opens itself. `transaction_with_post_commit_rollback` runs it. A handler that
+	 * opens one any other way has to call it last before the commit.
+	 *
+	 * Set on a mutation with `transaction: false` whose guards declare one, and `null`
+	 * otherwise. It is `null` under a test preset too.
 	 */
 	before_commit: ((db: Db) => Promise<void>) | null;
 	/**
-	 * Eager fire-and-forget queue — push the in-flight `Promise<void>` for
-	 * pool writes already running (failure audit rows, api-token usage
-	 * tracking). The flush middleware drains via
-	 * `flush_pending_effects` after the handler returns.
+	 * Pool writes already started, such as a failure audit row, pushed so that shutdown can
+	 * wait for them. A rollback doesn't undo them (`http/pending_effects.ts`).
 	 */
 	pending_effects: Array<Promise<void>>;
 	/**
-	 * Deferred post-commit thunks — do not push directly; reach for
-	 * `emit_after_commit(ctx, fn)` from `http/pending_effects.ts`. The flush
-	 * middleware invokes each thunk after the handler (and any wrapping
-	 * `db.transaction`) returns, closing the microtask-ordering window
-	 * that an eager `Promise.resolve().then(fn)` leaves open inside the
-	 * transaction.
+	 * Work to run after the commit, dropped when the handler throws or its transaction
+	 * rolls back. A revocation still runs when the commit step itself failed. Never push to
+	 * it directly: queue through `emit_after_commit`, or `emit_revocation` for a revocation.
 	 */
 	post_commit_effects: Array<() => void | Promise<void>>;
 }
 
-/** Options for `RouteContext.open_sse`. */
 export interface RouteOpenSseOptions extends SseStreamOptions {
 	/**
 	 * Logger for the stream's serialization and `on_close` listener errors and
-	 * its outbound-overflow warning. Default: the `log` given `apply_route_specs`.
+	 * its outbound-overflow warning.
+	 *
+	 * @default the `log` given `apply_route_specs`
 	 */
 	log?: Logger;
 }
@@ -352,66 +306,54 @@ export type RouteHandler = (route: RouteContext) => RouteResult | Promise<RouteR
 /** Marks a `RouteSpec` made by `define_route` or `attach_route_handler`; no runtime property. */
 declare const ROUTE_SPEC_BRAND: unique symbol;
 
-/**
- * A single route definition — the unit of the surface map.
- *
- * `input` and `output` schemas align with SAES `ActionSpec` naming. Every
- * schema field takes a `@fuzdev/fuz_schema` schema, validated through
- * `parse`. Use `literal(null)` for routes with no request body (a DELETE
- * without one). A `GET` carries none, so its `input` must be `literal(null)`
- * — `apply_route_specs` refuses any other — and its fields go on `query`.
- */
+/** A single route definition, made by `define_route` or `attach_route_handler`. */
 export interface RouteSpec {
 	method: RouteMethod;
 	path: string;
 	auth: RouteAuth;
-	/** Returns a result the framework answers with; see `RouteHandler`. */
 	handler: RouteHandler;
 	description: string;
 	/**
-	 * URL path parameter schema. Use an `object` with string fields matching
-	 * `:param` segments. It must be an object schema under any wrappers
-	 * (`get_schema_entries`);
-	 * `apply_route_specs` throws on one that isn't.
-	 *
-	 * REST-only — actions dispatch through a single JSON-RPC endpoint and encode
-	 * everything in `input`, so `params` doesn't appear on `ActionSpec`.
+	 * URL path params schema: an `object` with a string field for each `:param` segment.
+	 * One that isn't an object schema under its wrappers throws at registration
+	 * (`get_schema_entries`).
 	 */
 	params?: AnySchema;
 	/**
-	 * URL query parameter schema. Use an `object` with string fields; it must
-	 * be an object schema, as for `params`.
+	 * URL query schema: an `object` with string fields, held to the same rule as `params`.
+	 * A repeated name is read as its first value.
 	 */
 	query?: AnySchema;
-	/** Request body schema. Use `literal(null)` for routes with no body. */
+	/**
+	 * Request body schema, `literal(null)` for no body. A `GET` takes only `literal(null)`,
+	 * and its fields go on `query`. Anything but a JSON object is refused before the schema
+	 * runs, so an array schema never matches.
+	 */
 	input: AnySchema;
-	/** Success response body schema. */
+	/**
+	 * Success response body schema. A mismatch is at most logged, in DEV, and the value is
+	 * sent as given, undeclared keys included.
+	 */
 	output: AnySchema;
 	/**
-	 * Marks a route whose request and/or response carries **raw bytes or a
-	 * streaming protocol** rather than JSON — git smart-HTTP, file-store
-	 * binary uploads/downloads, raw internal callbacks. Disambiguates the
-	 * overloaded `input: literal(null)`, which otherwise can't distinguish "no
-	 * body" (`GET /health`) from "raw bytes" (a binary upload).
+	 * Marks a route whose request or response is raw bytes or a streaming protocol rather
+	 * than JSON, such as a binary upload or git over HTTP. It tells a `literal(null)` input
+	 * that means raw bytes from one that means no body, for the surface (`AppSurfaceRoute`)
+	 * and for the round-trip test suite, which skips these routes.
 	 *
-	 * A `raw_body` `POST` takes any `Content-Type` a browser can't send
-	 * cross-origin without a preflight; every other `POST` route requires
-	 * `application/json`, bodyless or not (415 `unsupported_content_type`
-	 * otherwise — see `http/simple_request.ts`). The schema-driven round-trip
-	 * test suite auto-skips `raw_body` routes (it can neither synthesize a
-	 * meaningful body nor assert a JSON output shape), so consumers don't
-	 * hand-maintain a `skip_routes` entry per binary route. Also surfaces in
-	 * `AppSurfaceRoute` so generated docs render "raw" instead of a
-	 * misleading `null` body.
+	 * It also changes which `Content-Type` a `POST` takes: any well-formed one that a
+	 * browser can't send cross-origin without a preflight. Every other `POST` route
+	 * requires `application/json`, bodyless or not. A refused type gets a 415
+	 * (`http/simple_request.ts`).
 	 */
 	raw_body?: boolean;
 	/**
-	 * The route answers JSON-RPC 2.0 envelopes, its refusals included, not REST
-	 * bodies — the pair `create_rpc_endpoint` builds. A JSON-RPC error envelope
-	 * it answers is left out of the DEV error check and
-	 * `assert_response_matches_spec`: no REST error definition describes one,
-	 * and the dispatch core checks its own outputs. On any other route an
-	 * envelope-shaped body is checked like any error body.
+	 * The handler answers JSON-RPC 2.0 envelopes, its refusals included, not REST bodies,
+	 * as the routes of `create_rpc_endpoint` do. What the pipeline answers around the
+	 * handler, such as the 415, is still a REST body.
+	 *
+	 * The DEV error check and `assert_response_matches_spec` pass over a JSON-RPC error
+	 * envelope from such a route. On any other route they check one like any error body.
 	 */
 	jsonrpc?: boolean;
 	/**
@@ -425,73 +367,56 @@ export interface RouteSpec {
 	 */
 	mints_credential?: boolean;
 	/**
-	 * Marks a route that reads the resolved credential in its handler while
-	 * declaring no auth gate — it answers an anonymous caller itself instead
-	 * of taking the dispatcher's `401` (account status, the cell-scoped fact
-	 * read, the JSON-RPC endpoint whose dispatcher gates each action).
-	 * Outside the auth middleware's scope no session or bearer parsing runs
-	 * and it would see every caller as anonymous, so assembly refuses it
-	 * there (`assert_credential_routes_in_auth_scope`), as it does a route
-	 * whose `auth.account` is not `'none'`.
+	 * Marks a route that reads the resolved credential in its handler while declaring no
+	 * auth gate. It answers an anonymous caller itself instead of getting the 401, as the
+	 * account status route does.
 	 *
-	 * The handler owns the token-scope rule a gate would otherwise apply: a
-	 * scope-narrowed API token reaches no non-RPC surface that reads account
-	 * data, and `auth.required_scope` is refused on a route that admits
-	 * anonymous callers. Read the credential through `get_public_account`
-	 * (`auth/request_context.ts`), not `get_resolved_auth`, so a narrowed token is
-	 * answered as the anonymous caller. The RPC endpoint is the exception — its
-	 * dispatcher gates each method against the scope.
+	 * Outside the auth middleware's scope every caller would look anonymous, so assembly
+	 * refuses the route there (`assert_credential_routes_in_auth_scope`), as it does one
+	 * whose `auth.account` isn't `'none'`.
+	 *
+	 * The handler has to apply the token-scope rule a gate would: read the account through
+	 * `get_public_account`, which answers a scope-narrowed API token as the anonymous
+	 * caller.
 	 */
 	reads_credential?: boolean;
 	/**
-	 * Rate limit key type — declares what this route's rate limiter is keyed on.
-	 *
-	 * When set, 429 `rate_limit_exceeded` is derived (`derive_route_errors`).
-	 * The actual `RateLimiter` instance is still wired imperatively in the handler —
-	 * this field is metadata for surface introspection and policy invariants.
+	 * What this route's rate limiter is keyed on. It derives the 429 `rate_limit_exceeded`
+	 * and shows on the surface, but limits nothing: the handler has to call its own
+	 * `RateLimiter`.
 	 */
 	rate_limit?: RateLimitKey;
 	/**
-	 * The handler's error definitions (`rest_error`), one per code it answers
-	 * with (a 404 for not-found, a 409 for a conflict).
+	 * The handler's own error definitions (`rest_error`), one per code it answers with,
+	 * such as a 404 for a missing row.
 	 *
-	 * What the framework's own middleware answers (the input 400s, auth
-	 * 401/403, rate limit 429) is derived from `method`, `auth`, the input
-	 * slots, and `rate_limit` (`derive_route_errors`), and the middleware
-	 * layers declare their own. The route's error map
-	 * (`resolve_route_error_map`) is the union of all three: a definition here at
-	 * a status another layer declares adds a branch there and replaces nothing.
+	 * What the framework answers is derived (`derive_route_errors`), and middleware
+	 * declares its own. The route's error map is the union of all three
+	 * (`resolve_route_error_map`), so a definition here replaces none of theirs.
 	 */
 	errors?: ReadonlyArray<RestErrorDef>;
 	/**
-	 * Headers every answer of the route carries, once a request reaches it:
-	 * its own validation and gate refusals, the handler's result of any kind,
-	 * and the error catch's 500 or 503 (a refusal by middleware ahead of the
-	 * route, such as the origin check, carries none). For a header true of
-	 * every answer — `Cache-Control: no-store` on a per-caller read — not one
-	 * of a success alone, which the result carries.
+	 * Headers every answer of the route carries: its validation and gate refusals, the
+	 * handler's result, and the 500 or 503 of a throw. A refusal by middleware ahead of the
+	 * route, such as the origin check, has none. For a header true of every answer, such as
+	 * `Cache-Control: no-store` on a per-caller read. One of a single answer goes on the
+	 * result.
 	 *
-	 * One value per name, a name once in any case, a value a `Headers`
-	 * accepts and not empty; none of `ROUTE_RAW_REFUSED_HEADERS`, and neither
-	 * `Content-Type` nor `Content-Length`, which belong to a body. A result
-	 * whose own headers name one of these is refused when it is prepared —
-	 * the declared value is the route's for every answer, so a second one is
-	 * a conflict, not an override. `apply_route_specs` throws naming the
-	 * route on a record off these rules.
+	 * A handler's result that sets one of these names itself is refused with a 500, not
+	 * merged. A thrown `rate_limited` error's `Retry-After` replaces a declared one.
+	 *
+	 * Registration throws on an empty or invalid value, a name repeated in another case,
+	 * and a name in `ROUTE_RAW_REFUSED_HEADERS`, `Content-Type`, or `Content-Length`.
 	 */
 	response_headers?: Readonly<Record<string, string>>;
 	/**
-	 * Whether to wrap the handler in a database transaction.
+	 * Whether the handler runs in a database transaction. `false` for a route that opens
+	 * its own, such as signup.
 	 *
-	 * When omitted, defaults are derived from the HTTP method:
-	 * - `GET` → `false` (read-only, no transaction)
-	 * - All others (`POST`, `PUT`, `DELETE`, `PATCH`) → `true`
+	 * It commits on a `route_ok`, `route_raw`, or `route_sse`, and rolls back on a
+	 * `route_fail` or a throw.
 	 *
-	 * Set explicitly to override the default (e.g., `false` for a POST
-	 * that manages its own transaction like signup).
-	 *
-	 * The transaction commits on a `route_ok`, `route_raw` or `route_sse`, and
-	 * rolls back on a `route_fail` or a throw.
+	 * @default false for a GET, true for any other method
 	 */
 	transaction?: boolean;
 	/**
@@ -506,10 +431,11 @@ export interface RouteSpec {
 export type RouteAlwaysErrors = typeof REST_INTERNAL_ERROR | typeof REST_SERVICE_UNAVAILABLE;
 
 /**
- * The derived definitions a handler may itself answer with, read off its
- * route's `auth` and `rate_limit` types: the 401 and the auth 403s (a handler
- * that re-checks admission) and the 429 of a rate-limited route. The input
- * 400s, the actor codes, and the 415 are the pipeline's alone, and left out.
+ * The derived definitions a handler may answer with itself, read off its route's `auth` and
+ * `rate_limit` types: the 401 and the guards' 403s (token scope, credential type, role), for
+ * a handler that re-checks admission, and the 429 of a rate-limited route. The others
+ * `derive_route_errors` lists, such as the input 400s, the 415, and `role_revoked`, are left
+ * out.
  */
 export type RouteHandlerDerivedErrors<TAuth extends RouteAuth, TRateLimit> =
 	| (TAuth['account'] extends 'required'
@@ -623,22 +549,15 @@ export type KnownRouteErrors<TErrors extends ReadonlyArray<RestErrorDef>> =
 	string extends TErrors[number]['code'] ? ReadonlyArray<never> : TErrors;
 
 /**
- * Define a route: its handler is checked against the route's `output`,
- * `errors`, `auth`, and `rate_limit` (`TypedRouteHandler`), and the spec is
- * returned as it is, typed as a `RouteSpec`.
+ * Define a route, its handler typed against the route's schemas, `errors`, `auth`, and
+ * `rate_limit` (`TypedRouteContext`, `RouteHandlerResult`).
  *
- * A literal `errors` list is read as given; a list typed
- * `Array<RestErrorDef>` is refused (`KnownRouteErrors`).
+ * A list typed `Array<RestErrorDef>` is a type error as `errors`, since it would allow any
+ * failure (`KnownRouteErrors`).
  *
- * The handler's `route` is typed from the spec (`TypedRouteContext`). Where
- * that types `route.auth` non-null — the route requires an account or an
- * actor — the stored handler checks it before it runs and throws when it is
- * missing anyway (a spread of the spec whose `auth` was rewritten, a harness
- * that skipped the gate), which the error catch answers 500: a handler never
- * runs on a request context its type promised and the request lacks.
- *
- * @param spec - the route, its handler returning `route_ok`, `route_fail`, `route_raw`, or `route_sse`
- * @returns `spec`, its handler behind that check where the route requires one
+ * On a route that requires an account or an actor, the stored handler throws, for a 500,
+ * when the request context lacks one, such as after a spread of the spec rewrote its
+ * `auth`, or in a harness that skipped the gate.
  */
 // @__NO_SIDE_EFFECTS__
 export const define_route = <
@@ -662,11 +581,9 @@ export const define_route = <
 };
 
 /**
- * Define a route minus its handler, keeping the types `attach_route_handler`
- * checks its handler against.
- *
- * @param shape - the route without `handler`
- * @returns `shape`
+ * Define a route minus its handler, for a module that must not import the handler's
+ * dependencies, such as one a test builds its surface from. `attach_route_handler` adds the
+ * handler, checked against the shape.
  */
 // @__NO_SIDE_EFFECTS__
 export const define_route_shape = <
@@ -684,12 +601,8 @@ export const define_route_shape = <
 ): RouteShape<TErrors, TOutput, TAuth, TRateLimit, TInput, TParams, TQuery> => shape;
 
 /**
- * Attach a handler to a route shape (`define_route_shape`), checked and
- * guarded as `define_route` checks and guards one.
- *
- * @param shape - the route without `handler`
- * @param handler - the handler, returning `route_ok`, `route_fail`, `route_raw`, or `route_sse`
- * @returns a new spec, `shape` with `handler`
+ * Attach a handler to a route shape (`define_route_shape`), in a new spec. The handler is
+ * checked and guarded as `define_route` does.
  */
 // @__NO_SIDE_EFFECTS__
 export const attach_route_handler = <
@@ -712,10 +625,8 @@ export const attach_route_handler = <
 	}) as unknown as RouteSpec;
 
 /**
- * The handler behind the check its `route.auth` type promises: a route that
- * requires an actor gets a request context with one, a route that requires
- * an account a request context — else the call throws, naming what was
- * missing. Any other route's handler is returned as it is.
+ * Wraps a handler to throw when the request context its route requires is missing
+ * (`define_route`). Any other route's handler is returned as it is.
  */
 const guard_route_auth = (auth: RouteAuth, handler: RouteHandler): RouteHandler => {
 	const requires_actor = auth.actor === 'required';
@@ -739,7 +650,10 @@ const guard_route_auth = (auth: RouteAuth, handler: RouteHandler): RouteHandler 
 export type PreparedRouteResponse =
 	| {
 			readonly kind: 'body';
-			/** `undefined` for a success, which answers the context's status (200), as `c.json` does. */
+			/**
+			 * `undefined` for a success, which answers the context's status: 200 unless a
+			 * middleware set one.
+			 */
 			readonly status: number | undefined;
 			readonly body: RouteRawBody;
 			/** Absent for a raw answer with no headers. */
@@ -753,7 +667,10 @@ export type PreparedRouteResponse =
 			readonly body: ReadableStream<Uint8Array>;
 	  };
 
-/** `SSE_RESPONSE_HEADERS` less the `Connection` that keeps a stream open, for a `HEAD`. */
+/**
+ * `SSE_RESPONSE_HEADERS` without `Connection: keep-alive`, for a `HEAD`. With no stream to
+ * hold open, that header would keep the connection past a client's `Connection: close`.
+ */
 const SSE_HEAD_RESPONSE_HEADERS: Readonly<Record<string, string>> = Object.freeze(
 	Object.fromEntries(
 		Object.entries(SSE_RESPONSE_HEADERS).filter(([name]) => name.toLowerCase() !== 'connection')
@@ -803,39 +720,31 @@ const is_view_out_of_bounds = (view: Uint8Array): boolean => {
 };
 
 /**
- * Prepare the response for a handler's result, checking everything it can see
- * that would keep it from being built or framed as declared, so
- * `emit_route_response` fails only on a stream disturbed past what a check
- * can see (`route_raw`). Runs inside
- * the route's transaction: a result it refuses throws, the transaction rolls
- * back, and the post-commit effects are discarded. Serializes a success's or
- * a failure's JSON body here for the same reason. Writes nothing.
+ * Prepare the response for a handler's result. Every check that can refuse the result is
+ * here, inside any transaction the route runs in, so a refusal rolls back and its
+ * post-commit effects are discarded. JSON bodies are serialized here for the same reason.
+ * Nothing is written on the response.
  *
- * - a success — `value` as JSON, its `set_cookie` lines kept for the emit
- * - a failure — its body as JSON at its status, with the headers its
- *   definition derives (`Retry-After`); one carrying `set_cookie`, or deriving
- *   `Content-Length` or a header of `ROUTE_RAW_REFUSED_HEADERS`, is refused
- * - a raw answer — checked by the rules `route_raw` lists
- * - an SSE answer — its stream must be one `RouteContext.open_sse` opened for
- *   this request (`opened_sse`), and the route may not have asked to close the
- *   connection (`SSE_RESPONSE_HEADERS` keep it alive)
+ * What it refuses, beyond a value that has no result's shape (`undefined` or a `Response`, say):
  *
- * A raw or failure result whose headers name one of the route's
- * `response_headers`, or an SSE answer on a route declaring one of
- * `SSE_RESPONSE_HEADERS`, is refused: the declared header is the route's on
- * every answer.
+ * - a success whose value has no JSON text, or with a `set_cookie` line a `Headers` refuses
+ * - a failure that carries `set_cookie`, whose status is outside 200 to 599, or whose
+ *   definition derives `Content-Length`, a header of `ROUTE_RAW_REFUSED_HEADERS`, or a
+ *   header `check_header_record` refuses
+ * - a raw answer that breaks the rules of `prepare_raw`
+ * - an SSE stream this request didn't open, or any after `close_connection`
+ * - a header the route declares in `response_headers`, set by a failure, a raw answer, or
+ *   `SSE_RESPONSE_HEADERS`
  *
- * @param result - the handler's result
- * @param options - the request's label for refusals, the streams it opened, and what the route declared or asked of the response
- * @returns the prepared response
- * @throws TypeError when `result` is not a result the factories made — a `Response`, a success without a JSON value, a failure without its status or definition, or whose derived headers are refused, a raw answer its rules refuse, a stream this request did not open, `undefined` or `null` — or conflicts with the route's `response_headers` or its `close_connection`
+ * @throws TypeError naming the request and what was refused. What `JSON.stringify` throws
+ *   on a value, or a definition's `headers` on a body, passes through.
  */
 export const prepare_route_response = (
 	result: RouteResult,
 	options: {
 		/** Names the request in a refusal, `METHOD path`. */
 		label: string;
-		/** The streams `open_sse` opened for this request, each with its response. */
+		/** The streams `open_sse` opened for this request, each with its body. */
 		opened_sse: ReadonlyMap<SseStream<never>, ReadableStream<Uint8Array>>;
 		/** The route's `response_headers` names, lowercase. Default none. */
 		response_header_names?: ReadonlySet<string>;
@@ -880,9 +789,6 @@ const prepare_result = (
 	opened_sse: ReadonlyMap<SseStream<never>, ReadableStream<Uint8Array>>,
 	refuse: (reason: string) => never
 ): PreparedRouteResponse => {
-	// each branch checks the fields it reads, so a malformed or nullish result
-	// falls through to the refusal — a `Response` has its own `ok` and
-	// `status`, but no `value`, `def`, `headers` record, or `stream`
 	if (result instanceof Response) return refuse('a Response');
 	if (result?.ok === true) {
 		// a function, symbol, or `undefined` is no JSON value: `JSON.stringify`
@@ -996,8 +902,9 @@ const prepare_raw = (raw: RouteRaw, refuse: (reason: string) => never): Prepared
 const EMPTY_HEADER_VALUE_PATTERN = /^[\t\n\r ]*$/;
 
 /**
- * A header record copied, each name once in any case, each value one a
- * `Headers` accepts — so building the response from it cannot throw.
+ * A copy of a header record. Refuses a name given twice in any case, a name or value a
+ * `Headers` refuses, and a value that is blank, an empty list, or no string or list of
+ * strings.
  */
 const check_header_record = (
 	record: Readonly<Record<string, unknown>>,
@@ -1014,7 +921,6 @@ const check_header_record = (
 		if (!Array.isArray(values) || !values.every((v) => typeof v === 'string')) {
 			return refuse(`a header \`${name}\` that is no string or list of strings`);
 		}
-		// an empty value a runtime writes its own way (Bun adds a line of its own)
 		if (values.length === 0 || values.some((v) => EMPTY_HEADER_VALUE_PATTERN.test(v))) {
 			return refuse(`a header \`${name}\` with an empty value`);
 		}
@@ -1028,7 +934,7 @@ const check_header_record = (
 	return copy;
 };
 
-// a success's `Set-Cookie` lines, each a string a `Headers` accepts
+/** A success's `set_cookie` lines, each checked to be a string a `Headers` accepts. */
 const check_header_lines = (lines: unknown, label: string): ReadonlyArray<string> => {
 	if (!Array.isArray(lines)) {
 		throw new TypeError(`${label}: a route success whose \`set_cookie\` is no list`);
@@ -1050,36 +956,19 @@ const check_header_lines = (lines: unknown, label: string): ReadonlyArray<string
 };
 
 /**
- * Build the response `prepare_route_response` prepared — the one place a route
- * result becomes a `Response`, and only once the route's transaction has
- * committed, so nothing a handler returned reaches the wire for writes that
- * rolled back. Built through the Hono context (`c.body`), so the headers the
- * middleware put on the context — the session middleware's clear of a stale
- * cookie — lead, and a success's `Set-Cookie` lines follow them in order.
- * A success is written as `c.json` writes it, a failure as
- * `c.json(body, status, headers)` does, and an SSE stream with
- * `SSE_RESPONSE_HEADERS`.
+ * Build the response from what `prepare_route_response` prepared. Call it only once the
+ * route's transaction has ended, so that a commit that fails sends nothing the handler
+ * returned.
  *
- * The prepare checked everything it can see. What it can't — a stream body
- * read and released, unlocked yet disturbed — makes the `Response` constructor
- * throw here, after the commit; `apply_route_specs` rethrows that as an error
- * naming the route and the commit, which the error catch logs and answers 500.
+ * It is built through the Hono context, so it carries the headers the middleware put there.
+ * A success's `Set-Cookie` lines follow the middleware's.
  *
- * A `HEAD` request — which Hono answers by running the `GET` route and
- * dropping the body unread, never cancelling it — gets a stream's status and
- * headers alone, and the stream released here: an SSE stream is closed, so
- * its `on_close` listeners run and a registry drops it, and a raw stream body
- * is cancelled, which releases its source (`route_raw`). An SSE answer to a
- * `HEAD` leaves out `SSE_RESPONSE_HEADERS`' `Connection: keep-alive`, which
- * keeps a stream's connection open and would hold one with no stream on it
- * past a client's `Connection: close` (`@hono/node-server` honors it). Text and bytes are
- * built as for a `GET` — Hono drops them, and an outer layer that reads the
- * answer (the DEV error check) still sees its body.
+ * A `HEAD` gets the status and headers of the `GET`, but an SSE answer's without
+ * `Connection`. Hono drops a `HEAD` body without cancelling it, so a stream is released
+ * here: an SSE stream is closed, and a raw stream body is cancelled.
  *
- * @param c - the Hono context
- * @param prepared - what `prepare_route_response` returned
- * @returns the response
- * @throws TypeError when the runtime refuses to build a response from a prepared body
+ * @throws TypeError when the runtime refuses the body, which the prepare doesn't always
+ *   see, such as a stream that was read from and released, on some runtimes
  */
 export const emit_route_response = (c: Context, prepared: PreparedRouteResponse): Response => {
 	const head = c.req.method === 'HEAD';
@@ -1119,9 +1008,10 @@ const RESPONSE_HEADERS_REFUSED: ReadonlySet<string> = new Set([
 	'content-length'
 ]);
 
-// throws unless `response_headers` holds a header a response can carry on
-// every answer: by the raw rules (`check_header_record`), one string per name,
-// and no name `RESPONSE_HEADERS_REFUSED` lists
+/**
+ * Throws unless every answer can carry `response_headers`: the rules of
+ * `check_header_record`, one string per name, and no name in `RESPONSE_HEADERS_REFUSED`.
+ */
 const assert_response_headers = (
 	record: Readonly<Record<string, string>> | undefined,
 	route_key: string
@@ -1143,10 +1033,9 @@ const assert_response_headers = (
 };
 
 /**
- * The route's first stage: write its `response_headers` on the context, ahead
- * of everything else on the route, so every answer built through the context
- * from here — a refusal, the handler's result, the error catch's — carries
- * them. Empty when the route declares none.
+ * The stage that writes a route's `response_headers` on the context. It runs ahead of every
+ * stage that can answer, so each answer built through the context carries them. Empty when
+ * the route declares none.
  */
 const create_response_headers_entry = (
 	record: Readonly<Record<string, string>> | undefined
@@ -1162,14 +1051,10 @@ const create_response_headers_entry = (
 };
 
 /**
- * Create the content-type check for a route spec: a `POST` whose
- * `Content-Type` the route refuses (`is_post_content_type_refused` — anything
- * but JSON, or for a `raw_body` route anything a browser sends cross-origin
- * without a preflight) gets 415 before anything else on the route runs. The
- * Rust spine's JSON handlers check the same, first thing after the origin.
+ * The content-type check of a `POST` route: a 415 when `is_post_content_type_refused`,
+ * ahead of every other stage that can answer.
  *
- * Returns an empty array for other methods, which are never CORS-simple and
- * so always preflighted.
+ * Empty for other methods (`http/simple_request.ts`).
  */
 const create_content_type_check = (spec: RouteSpec): Array<MiddlewareHandler> => {
 	if (spec.method !== 'POST') return [];
@@ -1186,21 +1071,18 @@ const create_content_type_check = (spec: RouteSpec): Array<MiddlewareHandler> =>
 };
 
 /**
- * Create input validation middleware for a route spec.
+ * The input validation of a route: reads the JSON body and parses it with `input_schema`.
+ * Empty for a null input, which every `GET` has.
  *
- * Returns an empty array for null-input routes (no body expected; every
- * `GET`, as `apply_route_specs` refuses a `GET` with an input). For other
- * routes with input
- * schemas, returns a middleware that parses and validates the JSON body,
- * storing the result on the context as `validated_input`. A body that parses
- * but holds U+0000 in a string or key is `invalid_request_body` ahead of the
- * schema (`scan_json_value`), since Postgres refuses it. Input validation
- * runs after the authorization phase and the post-authorization guards, so a
- * caller they refuse never sees a parse failure; the authorization phase reads
- * `acting` off the raw body itself (`read_route_acting` in
- * `auth/request_context.ts`), treating a malformed body as no selector.
+ * It refuses with:
  *
- * @mutates `c.var.validated_input` - set to the parsed and validated body on success
+ * - 503 `service_unavailable` when the server's in-flight budget can't hold the body
+ * - 400 `invalid_json_body` when `read_json_body` refuses the body any other way
+ *   (`JsonTextRefusal`), or when it is JSON but no object
+ * - 400 `invalid_request_body` when it holds U+0000 in a string or key, which Postgres
+ *   refuses to store, or fails the schema
+ *
+ * @mutates `c.var.validated_input` - set to the parsed body on success
  */
 const create_input_validation = (input_schema: AnySchema): Array<MiddlewareHandler> => {
 	if (is_null_schema(input_schema)) return [];
@@ -1216,8 +1098,8 @@ const create_input_validation = (input_schema: AnySchema): Array<MiddlewareHandl
 		if (typeof body !== 'object' || body === null || Array.isArray(body)) {
 			return c.json({ error: ERROR_INVALID_JSON_BODY }, 400);
 		}
-		// U+0000 in any string or key, which Postgres refuses to store, ahead of
-		// the schema, flat as the Rust spine's `parse_json_body` answers it
+		// ahead of the schema and without `issues`, as the Rust spine's `parse_json_body`
+		// answers it
 		if (scan_json_value(body).nul) return c.json({ error: ERROR_INVALID_REQUEST_BODY }, 400);
 		const result = parse(input_schema, body);
 		if (!result.ok) {
@@ -1236,14 +1118,9 @@ const create_input_validation = (input_schema: AnySchema): Array<MiddlewareHandl
 };
 
 /**
- * Create params validation middleware for a route spec.
- *
- * Returns an empty array when no params schema is defined.
- * For routes with params schemas, returns a middleware that reads the params
- * strictly (`read_request_route_params`) and validates them against the
- * schema, storing the result on the context as `validated_params`. A path
- * holding an escape that doesn't decode is refused whatever the schema, so a
- * free-text param never receives an undecodable escape as text.
+ * The path params validation of a route, empty without a schema. It refuses with 400
+ * `invalid_route_params` when the schema fails, or when an escape in the path doesn't
+ * decode, whatever the schema.
  *
  * @mutates `c.var.validated_params` - set to the parsed and validated path params on success
  */
@@ -1270,14 +1147,9 @@ const create_params_validation = (params_schema?: AnySchema): Array<MiddlewareHa
 };
 
 /**
- * Create query params validation middleware for a route spec.
- *
- * Returns an empty array when no query schema is defined.
- * For routes with query schemas, returns a middleware that reads the query
- * strictly (`read_request_query_pairs`) and validates its record
- * (`to_query_record` — each name's first value) against the schema, storing
- * the result on the context as `validated_query`. A query holding an escape
- * that doesn't decode, in any key or value, is refused before the schema.
+ * The query validation of a route, empty without a schema. It parses each name's first
+ * value (`to_query_record`). It refuses with 400 `invalid_query_params` when the schema
+ * fails, or when any escape in the query doesn't decode.
  *
  * @mutates `c.var.validated_query` - set to the parsed and validated query params on success
  */
@@ -1304,16 +1176,9 @@ const create_query_validation = (query_schema?: AnySchema): Array<MiddlewareHand
 };
 
 /**
- * Wrap a handler with DEV-only output validation.
- *
- * In development, validates 2xx JSON responses against the output schema,
- * logging an error on a mismatch and returning the response unchanged — it
- * never throws. Non-2xx responses are the DEV error check's
- * (`create_dev_route_error_check`), which `create_app_server` mounts
- * outermost so it sees what every layer answers. Non-JSON responses (SSE,
- * binary) are skipped. The schema is parsed with `parse`; the log carries
- * its issues. In production,
- * returns the handler unchanged.
+ * Wrap a handler to check its 2xx JSON responses against the output schema, in DEV only. A
+ * mismatch is logged, and the response is returned unchanged. A `literal(null)` output isn't
+ * checked. Error responses are checked by `create_dev_route_error_check`.
  */
 const wrap_output_validation = (
 	handler: Handler,
@@ -1334,6 +1199,8 @@ const wrap_output_validation = (
 			// clone() or json() failed on a response claiming application/json
 			return response;
 		}
+		// TODO a schema that throws, such as from a `transform`, escapes the error catch to the
+		// app's `onError`, for work that has committed
 		const result = parse(output_schema, body);
 		if (!result.ok) {
 			log.error(`Output schema mismatch: ${c.req.method} ${c.req.path}`, result.issues);
@@ -1343,9 +1210,8 @@ const wrap_output_validation = (
 };
 
 /**
- * Apply named middleware specs to a Hono app.
- *
- * @mutates `app`
+ * Mount middleware specs, in order. One mounted after a route doesn't run on that route, so
+ * call it ahead of `apply_route_specs`.
  */
 export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>): void => {
 	for (const spec of specs) {
@@ -1354,47 +1220,22 @@ export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>):
 };
 
 /**
- * Wrap a handler with error catch logic.
+ * Wrap a handler so a throw becomes a flat REST error body:
  *
- * Catches a thrown JSON-RPC error — a `ThrownJsonrpcError` from any copy of
- * fuz_app, recognized by its brand (`to_thrown_jsonrpc_error`) — and maps it
- * to a flat REST error body (`{...rest_data, error: <reason>, message?}`)
- * at the matching HTTP status, with the headers the error derives
- * (`jsonrpc_error_http_headers`: a `rate_limited` answers `Retry-After`).
- * A failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
- * (`is_service_unavailable_error`) answers the flat 503
- * `{error: 'service_unavailable'}` with no `message`, byte for byte the Rust
- * spine's `db_unavailable_response`.
- * Catches anything else, a foreign error class carrying a JSON-RPC `code`
- * included, and maps to `{error: 'internal_error', message?}`
- * at 500 (`message` populated only in DEV). A handler's returned result is
- * unaffected — the catch layer only activates when something is thrown.
- *
- * The flat shape matches what middleware and handler failures produce
- * (`c.json({error: ERROR_FOO}, status)` in a middleware, `route_fail(def)` in a
- * handler, `c.json(failure.body, status)` from the dispatcher's authorization
- * phase),
- * so REST callers see one error envelope across every emit site. The
- * `<reason>` comes from `err.data.reason` when it is a string (consumer-supplied
- * canonical reason code) or from `jsonrpc_error_code_to_name(err.code)`
- * (the JSON-RPC error name — `'not_found'`, `'forbidden'`, etc.). Other
- * `data` fields flatten alongside `error` so diagnostic data is visible
- * to clients without descending an envelope.
- *
- * The JSON-RPC code is intentionally **not** carried on the REST body —
- * REST callers key on HTTP status + `error` reason, and the JSON-RPC code
- * is recoverable via `http_status_to_jsonrpc_error_code(status)` on the
- * rare consumer that wants it. Keeping the shape transport-shaped (REST
- * emits the flat body; JSON-RPC dispatcher emits the JSON-RPC envelope) avoids
- * a hybrid envelope that has to be normalized on the way out.
+ * - The server can't serve the request for now (`is_service_unavailable_error`): 503
+ *   `{error: 'service_unavailable'}`, with no `message`. Logged. The Rust spine's
+ *   `db_unavailable_response` answers the same.
+ * - A thrown JSON-RPC error (`to_thrown_jsonrpc_error`): the body of
+ *   `build_rest_error_body` at the code's HTTP status, with the headers the error derives.
+ *   The JSON-RPC code itself isn't sent, and nothing is logged.
+ * - Anything else: 500 `{error: 'internal_error'}`, logged, with the error's `message` in
+ *   DEV only.
  */
 const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 	return async (c, next) => {
 		try {
 			return await handler(c, next);
 		} catch (err) {
-			// the database unavailable, or a capability at capacity: the flat
-			// 503 the Rust spine's `db_unavailable_response` answers, no message
 			if (is_service_unavailable_error(err)) {
 				log_service_unavailable(log, err);
 				return c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503);
@@ -1405,9 +1246,7 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 				const status = jsonrpc_error_code_to_http_status(thrown.code);
 				return c.json(build_rest_error_body(thrown), status, jsonrpc_error_http_headers(thrown));
 			}
-			// generic error — internal_error. Raw exception messages can leak
-			// internals; surface them only in development (same gate as the
-			// validation-issue redaction), production gets the bare error code.
+			// a raw exception message can leak internals, so only DEV sends it
 			log.error('Unhandled handler error', err);
 			const body: Record<string, unknown> = {
 				error: ERROR_INTERNAL_ERROR,
@@ -1419,16 +1258,13 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 };
 
 /**
- * Build the REST body for a thrown JSON-RPC error. Splits out
- * for unit-test directness and keeps the catch handler readable.
+ * The REST body of a thrown JSON-RPC error. `error` is `data.reason` when that is a string,
+ * and otherwise the code's name (`jsonrpc_error_code_to_name`).
  *
- * Reason resolution order:
- * 1. `err.data.reason` (consumer-supplied canonical reason — overrides code-derived name)
- * 2. `jsonrpc_error_code_to_name(err.code)` (e.g. -32003 → `'not_found'`)
- *
- * The other fields of an object `err.data` flatten under the body, a `reason`
- * that is no string included. An `error` among them never replaces the reason.
- * Any other `data` is dropped.
+ * The other fields of an object `data` are spread beside it, a `reason` that isn't a string
+ * included. An `error` among them never replaces the reason. Any other `data` is dropped.
+ * The error's `message` is added, replacing one in `data`, unless it is empty or repeats
+ * the reason.
  */
 const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown> => {
 	let reason: string;
@@ -1466,7 +1302,8 @@ const build_rest_error_body = (err: JsonrpcErrorObject): Record<string, unknown>
  * response was built through the context and holds those headers already, so its own
  * are put back.
  *
- * A request already answered, such as by a timeout, keeps its answer.
+ * It wraps every other handler wrapper, since the error catch's answer needs it too. A request
+ * already answered, such as by a timeout, keeps its answer.
  */
 const wrap_context_response = (handler: Handler): Handler => {
 	return async (c, next) => {
@@ -1486,66 +1323,37 @@ const wrap_context_response = (handler: Handler): Handler => {
 };
 
 /**
- * Apply route specs to a Hono app.
+ * Register route specs on a Hono app. A request to a route runs these stages, and the first
+ * to refuse answers:
  *
- * For each spec: resolves auth to guards via the provided resolver,
- * adds input validation middleware (for routes with non-null input schemas),
- * runs the optional authorization phase to resolve the acting actor + build
- * the request context, wraps handler with DEV-only output
- * validation, builds each response from its handler's result
- * (`prepare_route_response` inside the transaction, `emit_route_response`
- * after it), wraps with error catch layer (a thrown JSON-RPC error,
- * recognized via `to_thrown_jsonrpc_error`, maps to its status; any other
- * throw to a 500), and registers the route.
+ * 1. The content type, on a `POST`: 415.
+ * 2. `params`, then `query`: 400. They run ahead of the guards since they address the route,
+ *    and the authorization phase can read `acting` off the query.
+ * 3. The pre-authorization guards. With `fuz_auth_guard_resolver`: 401, then 403 for the
+ *    credential type and the token scope.
+ * 4. The authorization phase, `options.authorize`, which can refuse the acting actor.
+ * 5. The post-authorization guards. With `fuz_auth_guard_resolver`: 403 for the role.
+ * 6. `input`: 400, or 503 when the in-flight budget can't hold the body. It runs last so
+ *    that a caller refused earlier learns nothing of the body's shape.
+ * 7. The handler, in a transaction when `RouteSpec.transaction` says so.
  *
- * Per-route middleware order: content type (415, `POST` only) → params →
- * query → pre-authorization auth guards (401 + rule-3 scope) →
- * authorization phase → post-authorization auth guards (403) → input
- * validation (400) → handler. The content type goes first because it says
- * almost nothing about the route, and a forged request should be refused
- * before any credential is read. Body
- * validation runs behind every authority gate, so a caller
- * any of them refuse never sees route-shape information from a parse
- * failure — a 400 there would confirm the route exists and describe how
- * to call it. Params and query still validate first (they address the
- * route rather than carry its payload, and the authorization phase reads
- * an `acting` declared on the query).
+ * What the handler throws is answered as a REST error:
  *
- * Each handler receives a `RouteContext` and nothing else: built from the
- * Hono context once every stage before the handler has run, with `db`
- * transaction-scoped when `RouteSpec.transaction` is true and the pool
- * otherwise, and `open_sse` opening through `options.open_sse`.
+ * - A thrown JSON-RPC error: its status, with a string `data.reason`, or else its code's
+ *   name, as `error`. Its message and the other fields of `data` are sent beside it, with
+ *   the exceptions `build_rest_error_body` gives.
+ * - A database or capability unavailable for now: 503.
+ * - Anything else: 500.
  *
- * A route's `response_headers` are written on the context by its first
- * stage, ahead of the content-type check, so every answer the route gives
- * carries them; a record off their rules throws at registration.
+ * What an earlier stage throws goes to the app's `onError`.
  *
- * Also enforces the auth shape's registry-time invariants: the cross-axis
- * invariants 1, 3, 4, and 5 (`assert_route_auth_invariants`), and invariant 2:
- * `auth.actor !== 'none' ⟺ input or query declares acting?: ActingActor`.
- * REST is bi-located (a route declares `acting` on `query` or on
- * `input`), so the check passes both slots; the action-dispatcher
- * registries (`compile_action_registry`) share the same helper with
- * `input` only — `ActionSpec` has no `query` shape.
+ * In DEV, a 2xx JSON body that doesn't match the route's `output` is logged and still sent.
+ * A `literal(null)` output isn't checked.
  *
- * Every schema slot (`params`, `query`, `input`, `output`) must hold a
- * `@fuzdev/fuz_schema` schema (`assert_validation_schema`), and every
- * `errors` entry an error definition (`rest_error`): anything else throws
- * naming the route and the slot. A `params` or `query`
- * must be an object schema (`get_schema_entries`), as the path params and
- * query string are an object: one that isn't throws naming the route. A
- * `GET` carries no body, so its `input` must be a null schema
- * (`is_null_schema`): any other throws naming the route.
- *
- * In DEV each handler's 2xx JSON responses are checked against its `output`.
- * Error responses are checked by the DEV error check
- * (`create_dev_route_error_check`), which `create_app_server` mounts outermost.
- *
- * @param resolve_auth_guards - maps `RouteAuth` to middleware — use `fuz_auth_guard_resolver` from `auth/auth_guard_resolver.ts`
- * @param db - used for transaction wrapping and `RouteContext`
- * @param options - the server's in-flight budget, the authorization phase, and the SSE opener
- * @mutates `app`
- * @throws Error if two specs share the same `method` + `path` (each combination must be unique), if a schema slot holds a value that is no schema or an `errors` entry is not a definition, if a `GET` declares an `input` other than `literal(null)`, if any spec violates a cross-axis auth invariant or the actor-acting biconditional, if a non-`GET` declares identity-optional auth (`account: 'optional', actor: 'optional'`), if a `params` or `query` is not an object schema, or if `response_headers` is off its rules
+ * @param db - the pool, which the routes' transactions open on
+ * @throws Error when two specs share a method and path, or when a spec breaks a rule of its
+ *   fields (`RouteSpec`) or of its auth (`RouteAuth`), such as an account and actor both
+ *   `'optional'` on a method other than `GET`
  */
 export const apply_route_specs = (
 	app: Hono,
@@ -1607,20 +1415,10 @@ export const apply_route_specs = (
 					}
 				]
 			: [];
-		// Step 1: adapt RouteHandler → Handler (construct RouteContext, call
+		// adapt RouteHandler → Handler (construct RouteContext, call
 		// spec.handler, build the response from its result)
 		const use_transaction = spec.transaction ?? spec.method !== 'GET';
 		const inner = spec.handler;
-		// Discard post-commit effects a handler queued (`emit_after_commit`) if it
-		// throws — a thrown handler rolls back its wrapping transaction, so firing
-		// those effects would announce state that never committed. The eager
-		// `pending_effects` queue (attempt audits, run outside the transaction) is
-		// untouched. Shared with the action dispatcher (actions/perform_action.ts)
-		// via `dispatch_with_post_commit_rollback`. The response is prepared
-		// inside the dispatch, so a result that can't become one throws before
-		// the commit and rolls back; it is built after the dispatch returns, so a
-		// commit that fails answers the error catch's 500 and nothing the handler
-		// returned — no cookie for a session that rolled back.
 		const response_header_names: ReadonlySet<string> = new Set(
 			Object.keys(spec.response_headers ?? {}).map((name) => name.toLowerCase())
 		);
@@ -1685,19 +1483,12 @@ export const apply_route_specs = (
 					response_header_names,
 					close_requested
 				});
-				// a refusal in a transaction rolls it back, answering as it is: the
-				// throw carries the prepared failure out past the rollback (and the
-				// discard of the post-commit effects), as a handler's `Err` rolls
-				// back the Rust dispatcher's transaction
 				if (use_transaction && returned?.ok === false) {
 					// eslint-disable-next-line @typescript-eslint/only-throw-error
 					throw new RouteFailRollback(prepared);
 				}
-				// the guards' pre-commit check, last before a mutation's commit (the
-				// role snapshot reconfirmed) — a throw rolls the handler's writes
-				// back; a `GET` writes nothing (its transaction bounds its reads),
-				// and a test harness's preset context (`TEST_CONTEXT_PRESET_KEY`)
-				// names grants no row backs, so neither is reconfirmed
+				// a `GET` writes nothing, and a test preset's grants have no rows behind
+				// them, so neither is reconfirmed
 				if (
 					before_commit &&
 					use_transaction &&
@@ -1773,11 +1564,11 @@ export const apply_route_specs = (
 				if (raw_body && raw_body !== answered_body) cancel_unread(raw_body);
 			}
 		};
-		// Step 2: error catch layer — a thrown error becomes its REST body here
+		// error catch layer — a thrown error becomes its REST body here
 		handler = wrap_error_catch(handler, log);
-		// Step 3: output validation of a 2xx body
+		// output validation of a 2xx body
 		handler = wrap_output_validation(handler, spec.output, log);
-		// Step 4: the response set on the context, its headers kept
+		// the response set on the context, its headers kept
 		handler = wrap_context_response(handler);
 		app.on(
 			spec.method,
@@ -1807,30 +1598,30 @@ class RouteFailRollback {
 	}
 }
 
-// a handler result's raw stream body, if it is one
+/** The stream body of a raw result, or `null` for any other result. */
 const raw_stream_body = (result: unknown): ReadableStream | null => {
 	if (typeof result !== 'object' || result === null) return null;
 	const { ok, body } = result as { ok?: unknown; body?: unknown };
 	return ok === 'raw' && body instanceof ReadableStream ? body : null;
 };
 
-// cancel a body nothing reads; a locked one is its reader's to end
+/** Cancel a body nothing reads. A locked one is its reader's to end. */
 const cancel_unread = (body: ReadableStream): void => {
 	if (body.locked) return;
 	body.cancel().catch(() => {});
 };
 
-/** Options for `apply_route_specs`. */
 export interface ApplyRouteSpecsOptions {
 	/**
-	 * Records a role snapshot refusal a route's dispatch throws — the guards'
-	 * pre-commit reconfirm's (`AuthGuards.before_commit`), or a handler's own
-	 * (`role_revoked_refusal`) — as the `role_snapshot_refused` audit row.
-	 * `create_app_server` passes the audit emitter's
-	 * (`create_role_snapshot_refusal_recorder`); `null` records nothing.
+	 * Writes the `role_snapshot_refused` audit row when a route throws a role snapshot
+	 * refusal, from `AuthGuards.before_commit` or from its handler (`role_revoked_refusal`).
+	 * `create_role_snapshot_refusal_recorder` makes the standard one. `null` records nothing.
 	 */
 	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
-	/** The authorization phase; runs after the pre-authorization guards and before the post-authorization guards. */
+	/**
+	 * The authorization phase. Without it nothing here sets the request context, so a route
+	 * that requires an account or an actor fails unless a harness set one.
+	 */
 	authorize?: AuthorizationHandler;
 	/**
 	 * What `RouteContext.open_sse` opens a stream with — `create_sse_stream`
@@ -1838,19 +1629,20 @@ export interface ApplyRouteSpecsOptions {
 	 */
 	open_sse?: RouteSseOpener;
 	/**
-	 * The server's in-flight budget on inbound JSON (`http/inbound_budget.ts`),
-	 * which every request's body and `GET /rpc` `?params=` are charged to
-	 * between their token scan and their parse (`bind_inbound_json_budget`),
-	 * until the response is produced. Required, with no default: one budget per
-	 * server, so a call that built its own would multiply the process's cap.
-	 * `create_app_server` passes `AppServerContext.inbound_budget`, shared with
-	 * its WebSocket endpoints; a hand mount passes its server's one budget.
+	 * The server's in-flight budget on inbound JSON (`http/inbound_budget.ts`). Each JSON
+	 * text the spine reads off a request, its body or the `?params=` of a `GET /rpc`, is
+	 * charged to it before the parse and credited once the response is produced.
+	 *
+	 * One per server, since each further one adds to the process's cap. `create_app_server`
+	 * passes `AppServerContext.inbound_budget`, and a hand mount beside it passes the same one.
 	 */
 	inbound_budget: InboundBytesBudget;
 }
 
-// throws unless every schema slot holds a fuz_schema schema and every
-// `errors` entry is a definition; `params` and `query` may be absent
+/**
+ * Throws unless every schema slot holds a schema and every `errors` entry has one. `params`
+ * and `query` may be absent.
+ */
 const assert_schema_slots = (spec: RouteSpec, route_key: string): void => {
 	const label = `Route "${route_key}"`;
 	if (spec.params !== undefined) assert_validation_schema(spec.params, `${label}: params`);
@@ -1869,9 +1661,10 @@ const assert_schema_slots = (spec: RouteSpec, route_key: string): void => {
 	}
 };
 
-// throws when a `GET` declares an input: a `GET` carries no body, so nothing
-// would validate it, and the handler's `input` and the surface's
-// `input_schema` would both describe a value that never arrives
+/**
+ * Throws when a `GET` declares an input: nothing would validate it, while the handler's
+ * `input` and the surface would describe a value that never arrives.
+ */
 const assert_get_has_no_input = (spec: RouteSpec, route_key: string): void => {
 	if (spec.method !== 'GET' || is_null_schema(spec.input)) return;
 	throw new Error(
@@ -1879,10 +1672,11 @@ const assert_get_has_no_input = (spec: RouteSpec, route_key: string): void => {
 	);
 };
 
-// throws when an identity-optional auth (an actor resolved when a credential
-// is present, none required) guards a mutation — a non-`GET`: an anonymous
-// caller would reach the write. The twin of the action registry's check
-// against the same auth with `side_effects: true`.
+/**
+ * Throws when a method other than `GET` has an account and actor both `'optional'`, since
+ * an anonymous caller would reach the write. The twin of `compile_action_registry`'s check
+ * on an action with `side_effects: true`.
+ */
 const assert_identity_optional_is_read = (spec: RouteSpec, route_key: string): void => {
 	if (spec.method === 'GET' || spec.auth.account !== 'optional' || spec.auth.actor !== 'optional') {
 		return;
@@ -1892,7 +1686,10 @@ const assert_identity_optional_is_read = (spec: RouteSpec, route_key: string): v
 	);
 };
 
-// throws unless a `params` / `query` is an object schema under any wrappers
+/**
+ * Throws unless a `params` or `query` is an object schema under any wrappers
+ * (`get_schema_entries`).
+ */
 const assert_object_slot = (
 	schema: AnySchema | undefined,
 	slot: 'params' | 'query',
@@ -1905,10 +1702,10 @@ const assert_object_slot = (
 };
 
 /**
- * Prepend a prefix to all route spec paths.
+ * Prepend a prefix to every spec's path, in new specs. A path of `/` becomes the prefix
+ * alone.
  *
- * @param prefix - the path prefix (e.g. `/api/account`)
- * @returns a new array — the input specs are not mutated
+ * @param prefix - such as `/api/account`, with no trailing slash
  */
 export const prefix_route_specs = (prefix: string, specs: Array<RouteSpec>): Array<RouteSpec> => {
 	return specs.map((spec) => ({
