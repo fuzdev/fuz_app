@@ -1,41 +1,20 @@
 /**
- * Cell-member RPC handlers.
+ * Handlers for the cell-member RPC actions of `auth/cell_member_action_specs.ts`.
  *
- * Four `request_response` actions bound to the specs in
- * `auth/cell_member_action_specs.ts`:
+ * Insert, move and remove each need edit on the list. Each one that changes a row
+ * moves the list's `revision`, under the list's row lock (`lock_editable_cell`), and
+ * writes an audit row (`auth/cell_member_audit_metadata.ts`).
  *
- * - `cell_member_insert` — admin / owner / editor-grant on the list may
- *   insert; the member cell must be view-admitted, read under the list's row lock
- *   (`require_link_end_viewable`). Returns
- *   `cell_member_position_taken` on `(list_id, position)` unique
- *   violation; client refreshes bracket and retries.
- * - `cell_member_move` — admin / owner / editor-grant on the list. Same
- *   collision-error shape as insert. Reaches only the slots the forward
- *   list shows the caller: a slot whose member cell is hidden from the caller or
- *   tombstoned answers as an empty slot (404 `cell_member`), decided inside
- *   the move's one statement so a taken `new_position` can't tell them apart.
- * - `cell_member_remove` — admin / owner / editor-grant on the list.
- *   Idempotent: `removed: false` when no row matched. Answers by slot, not
- *   member cell: a slot holding a member cell the caller can't view removes as
- *   `removed: true`, so an editor can clear edges to hidden or tombstoned
- *   member cells. The member cell itself is untouched.
- * - `cell_member_list` — bidirectional, a keyset page (`db/list_page.ts`) of
- *   up to `limit` members whose other end the caller may view (filtered in SQL,
- *   before the limit), with each far end's cell once on `with_cells`.
- *   Forward (pass `list_id`) is gated on view of the list and
- *   pages the members whose member cell is viewable (strict target-visibility).
- *   Reverse (pass `member_id`) has 2-layer authz: gate on
- *   view of the member cell, then page the members whose list is viewable.
+ * To those three, a list the caller can't edit answers as a missing one, and so does a
+ * member cell they can't view, with two exceptions that tell an editor a slot is
+ * occupied:
  *
- * IDOR-mask 404s on cell-miss / cell-unviewable, mirroring the existence-
- * leak guards in `auth/cell_actions.ts`.
+ * - `cell_member_remove` removes a slot whose member cell is deleted or hidden from
+ *   the caller, and answers `removed: true`, so an editor can clear it.
+ * - Inserting at such a slot, or moving onto it, is refused
+ *   `cell_member_position_taken`.
  *
- * An insert, a move, and a remove that removes a row are content writes to
- * the list (the cell whose member list changes): each moves the list's
- * `revision`, under the list's row lock (`lock_editable_cell`).
- *
- * Audit events `cell_member_insert` / `cell_member_move` / `cell_member_remove`
- * carry IDs only — see `auth/cell_member_audit_metadata.ts`.
+ * Moving a member out of such a slot is refused as moving from an empty one is.
  *
  * @module
  */
@@ -107,10 +86,8 @@ import type {
 
 export const to_cell_member_json = (row: CellMemberRow): CellMemberJson => ({
 	list_id: row.list_id,
-	// `cell.position` is a DB-shape string; brand at the wire boundary so
-	// consumers can round-trip it without casting (the DB CHECK constraint
-	// is the runtime validator on egress, the `CellMemberPosition` schema is the validator
-	// on ingress).
+	// unchecked: the column has no CHECK, so this trusts that every writer took
+	// a validated `CellMemberPosition`
 	position: row.position as CellMemberPosition,
 	member_id: row.member_id,
 	created_at: row.created_at
@@ -215,7 +192,7 @@ export const create_cell_member_actions = (deps: ActionFactoryDeps): Array<RpcAc
 				reason: ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER
 			});
 		}
-		// a cells answer is one cell read's worth at most, as an `ids` batch is
+		// no more cells than one `cell_list` answers
 		if (
 			input.with_cells === true &&
 			input.limit !== undefined &&
@@ -242,7 +219,6 @@ export const create_cell_member_actions = (deps: ActionFactoryDeps): Array<RpcAc
 				reason: ERROR_CURSOR_INVALID
 			});
 		}
-		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
 		const caller = cell_caller_from_auth(auth);
 		let page: ListPage<CellMemberJson>;

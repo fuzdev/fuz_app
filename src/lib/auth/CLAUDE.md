@@ -654,7 +654,7 @@ a call. Caps and limits are on the spec modules.
 `auth/cleanup.ts`, twin of the Rust `fuz_auth::auth_cleanup`:
 `run_auth_cleanup(deps, {audit_retention})` (one pass — the session sweep,
 which closes the swept sessions' connections, then the offer-expiry sweep,
-audited exactly once, then the audit retention sweep,
+which audits no expiry twice, then the audit retention sweep,
 `cleanup_expired_audit_log`) and `start_auth_cleanup` (scheduled on
 `start_periodic`, `periodic.ts`). The retention sweep deletes each outcome's
 rows past its own `AuditRetention` days (`default_audit_retention`: failures

@@ -398,10 +398,10 @@ Twin of the Rust `fuz_realtime::ConnectionRegistry`, same method names. Not a
 
 ## Connection closer (`actions/connection_closer.ts`)
 
-A WebSocket and an SSE stream are authorized once, at open, so a revocation
-takes effect on an open connection only when something closes it.
-`ConnectionCloser` is that capability — the twin of the Rust spine's
-`ConnectionCloser`:
+A WebSocket's or an SSE stream's credential is checked as it opens and not
+again, so a revocation takes effect on an open connection only when something
+closes it. `ConnectionCloser` is that capability — the twin of the Rust
+spine's `ConnectionCloser`:
 
 ```ts
 interface ConnectionCloser {

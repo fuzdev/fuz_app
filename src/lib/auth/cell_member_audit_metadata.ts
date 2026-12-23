@@ -1,8 +1,7 @@
 /**
- * Audit-log metadata schemas for `cell_member_insert` / `_move` / `_remove`.
- *
- * IDs only (positions are opaque text, not user-derived; safe to log).
- * Apps register these via `extra_events:` on `create_audit_log_config`.
+ * Audit-log metadata schemas for `cell_member_insert`, `cell_member_move` and
+ * `cell_member_remove`: ids and positions. A client chooses its positions, within
+ * the grammar of `CellMemberPosition`.
  *
  * @module
  */
@@ -11,7 +10,6 @@ import { loose_object, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
 
-/** Metadata envelope for `cell_member_insert`. */
 export const CellMemberInsertAuditMetadata = loose_object({
 	list_id: Uuid,
 	position: string,
@@ -20,9 +18,8 @@ export const CellMemberInsertAuditMetadata = loose_object({
 export type CellMemberInsertAuditMetadata = Infer<typeof CellMemberInsertAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_member_move`. Carries both old and new
- * position so the audit trail shows the reorder without a join back to
- * the live row.
+ * Metadata envelope for `cell_member_move`. It has no `member_id`, so the audit
+ * timeline of the member's cell doesn't show the move, only the list's does.
  */
 export const CellMemberMoveAuditMetadata = loose_object({
 	list_id: Uuid,

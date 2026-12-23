@@ -6,17 +6,12 @@
  * One spelling per credential, the Rust spine's `fuz_auth::credential_headers`
  * reading the same one: a value either reads exactly, or it is not that
  * credential. Nothing is decoded, unquoted, or repaired — a lenient side
- * would authenticate a request the other refuses. The shared table
- * `testing/cross_backend/credential_conformance.json` holds both to the same
- * rows.
+ * would authenticate a request the other refuses.
  *
  * Each reader takes the header's lines — one field value per header line, in
  * the order sent, outer SP and HTAB already stripped (`get_header_lines` of
  * `http/header_lines.ts` on a request) — so "sent twice" is something a reader
  * can see and decide on.
- *
- * Hono-free: the middleware legs call these, and so does the
- * `_testing_credential_read` action.
  *
  * @module
  */
@@ -31,19 +26,15 @@ const BEARER_PREFIX = 'bearer ';
 /**
  * Read the session cookie's value out of the request's `Cookie` lines.
  *
- * Several `Cookie` lines read as one value joined with `; ` — what Node and
- * Bun hand a handler, and RFC 9113's rule for HTTP/2 cookie crumbs. The value
- * is split on `;`, each pair is stripped of SP and HTAB at both ends (no other
- * byte — not the U+00A0 a `0xA0` arrives as), and the first pair that begins
- * with exactly `<cookie_name>=` wins. Its value is the rest of the pair,
- * verbatim: not percent-decoded, not unquoted, whitespace after the `=` kept.
- * A first pair that will not verify is not skipped for a later one.
+ * Several `Cookie` lines read as one value joined with `; `. The value is split
+ * on `;`, each pair is stripped of SP and HTAB at both ends, and the first pair
+ * that begins with exactly `<cookie_name>=` wins, whether or not its value will
+ * verify. The result is the rest of the pair, verbatim: not percent-decoded, not
+ * unquoted, whitespace after the `=` kept.
  *
  * A pair with an empty value (`name=`) is present, and reads `''` — an
  * invalid cookie to whatever verifies it, not an absent one.
  *
- * @param cookie_lines - the `Cookie` header's lines
- * @param cookie_name - the session cookie's name
  * @returns the cookie's value as sent, or `null` when no pair names it
  */
 export const read_session_cookie_value = (
@@ -66,17 +57,12 @@ export const read_session_cookie_value = (
  * Read the API token out of the request's `Authorization` lines.
  *
  * The header must be exactly one line: the scheme `Bearer` in any ASCII case,
- * one SP, and a value `is_api_token_shaped` accepts — nothing before, between,
- * or after. A header sent twice is discarded whatever its lines hold, never
- * resolved to one of them.
+ * one SP, and a value `is_api_token_shaped` accepts. A header sent twice is
+ * discarded, never resolved to one of its lines. A runtime with no per-line view
+ * (`get_header_lines`) hands repeated lines over joined with `, `, which is
+ * discarded too, since no token holds a comma.
  *
- * A runtime that shows no per-line view (`get_header_lines`) hands repeated
- * lines over as one, joined with `, `. No token holds a comma, so the join
- * fails the shape and is discarded as the repeat it is; a lone line that
- * happens to hold `, ` reads the same on both spines.
- *
- * @param authorization_lines - the `Authorization` header's lines
- * @returns the token to look up, or `null` when the header carries none
+ * @returns the token to look up, or `null` for anything else, an absent header included
  */
 export const read_bearer_token = (authorization_lines: ReadonlyArray<string>): string | null => {
 	if (authorization_lines.length !== 1) return null;
@@ -94,8 +80,7 @@ export const read_bearer_token = (authorization_lines: ReadonlyArray<string>): s
  * empty second line included — and, as for `read_bearer_token`, a join with
  * `, ` fails the shape.
  *
- * @param daemon_token_lines - the `X-Daemon-Token` header's lines
- * @returns the token to compare, or `null` when the header carries none
+ * @returns the token to compare, or `null` for anything else, an absent header included
  */
 export const read_daemon_token = (daemon_token_lines: ReadonlyArray<string>): string | null => {
 	if (daemon_token_lines.length !== 1) return null;

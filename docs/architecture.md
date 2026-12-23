@@ -240,8 +240,8 @@ plus two serving routes: the admin-only `GET /api/facts/:hash`
 `GET /api/cells/:cell_id/facts/:hash` (`create_serve_cell_fact_route_spec`),
 which authorizes through the referencing cell (the caller views it AND the
 cell references the hash). The cell verbs admit a new ref only for a fact the
-writer holds (security.md §"Fact Access Control"). See usage.md §"Fact
-store".
+writer holds, or from a global admin (security.md §"Fact Access Control"). See
+usage.md §"Fact store".
 
 Cells and facts are both TS + Rust twin-impl: the Rust `testing_spine_stub`
 migrates the `fuz_cell` and `fuz_facts` namespaces and serves facts, gated by

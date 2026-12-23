@@ -477,11 +477,12 @@ Each step is in the `AppServer.close` TSDoc (`server/app_server.ts`).
 
 The auth schema needs upkeep, and nothing does it unless the
 server schedules it: expired session rows are deleted and the WebSockets and
-audit streams they opened are closed, each expired role_grant offer gets
-its `role_grant_offer_expire` audit row, and audit rows past their retention
-are deleted (./security.md §Audit Logging). `auth_cleanup` on `create_app_server`
-— an `AuthCleanupSchedule`, twin of the Rust `fuz_auth::AuthCleanupSchedule` —
-schedules every sweep, a pass as assembly finishes, then one per interval:
+audit streams they opened are closed, each role_grant offer still pending past
+its expiry gets one `role_grant_offer_expire` audit row, and audit rows past
+their retention are deleted (./security.md §Audit Logging). `auth_cleanup` on
+`create_app_server` — an `AuthCleanupSchedule`, twin of the Rust
+`fuz_auth::AuthCleanupSchedule` — schedules every sweep, a pass as assembly
+finishes, then one per interval:
 
 ```typescript
 import {
@@ -616,13 +617,13 @@ A subscription with `channels` receives only broadcasts to those channels
 (omit them for all). `scope` (one capped identity, typically the session
 hash) and `groups` (uncapped, typically `[account_id]`) are what a
 revocation's `close_by_identity` matches. A stream is authorized once, at
-open, and from then on only a revocation's close ends it, which is why the
-handler registers in two phases: `subscribe_pending` before the credential
-re-read, `admit` after it. A route that gates on a role re-reads the role
-there too (`refresh_role_grants`), as the audit-log stream does.
+open, so a revocation ends it only by closing it, which is why the handler
+registers in two phases: `subscribe_pending` before the credential re-read,
+`admit` after it. A route that gates on a role re-reads the role there too
+(`refresh_role_grants`), as the audit-log stream does.
 `registry.subscribe(stream, options)` is the one-step form, for a stream with
-no revocable credential behind it. The rules are ./security.md §SSE
-Connection Security and §Connection Admission.
+no revocable credential behind it. The rules are ./security.md §SSE Connection
+Security and §Connection Admission.
 
 The audit-log stream is factory-managed on `create_app_server`:
 
@@ -1477,7 +1478,8 @@ reverse oldest edge first (`v1.member_ca.<micros>.<list_id>.<position>`,
 `v1.field_ca.<micros>.<source_id>.<name>`, since an edge has no id of its
 own); a cursor of the other direction is refused. A page holds only edges
 whose far end the caller may view, and `with_cells: true` adds the far
-ends' `cells`, each once, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
+ends' `cells`, each once, less any deleted or hidden since the edges were
+read, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
 `cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and members
 the caller may view; `fields_truncated` / `members_truncated` say more such
 edges exist, and a hidden edge neither takes a slot nor counts.

@@ -1,13 +1,12 @@
 /**
- * Cell-member RPC specs — declarative contract for the four list-member
- * verbs (`insert` / `move` / `remove` / `list`).
+ * RPC specs for a list cell's members: `cell_member_insert`, `cell_member_move`,
+ * `cell_member_remove` and `cell_member_list`.
  *
- * `(list_id, position) → member_id` rows: a list cell holds its members in
- * `position` order, and the `(list_id, position)` key is the slot. Removing a
- * member leaves the member cell untouched. `position` is opaque text
- * (fractional-indexing key); the wire validates the alphabet
- * (`^[0-9A-Za-z]+$`) and length, the lex-ordering invariant is the
- * client's contract.
+ * A member is a `(list_id, position) → member_id` row, and the
+ * `(list_id, position)` key is its slot. A list's order is its positions compared
+ * bytewise. The client generates each position
+ * (`@fuzdev/fuz_util/fractional_index.ts`): the server checks its grammar, and
+ * that the slot is free.
  *
  * @module
  */
@@ -45,26 +44,23 @@ export const ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER =
 	'cell_member_list_requires_list_or_member' as const;
 
 /**
- * Error reason — `(list_id, position)` collision on `cell_member_insert`
- * or `cell_member_move`. Surfaces when two clients computed the same
- * fractional-indexing key (rare given helper-side jitter, which is on by
- * default; the safety net for the residual race). A client that opts out
- * with `{jitter: false}` gets bare deterministic mids, so two of them
- * racing the same bracket collide every time and this stops being rare —
- * that mode is for reproducible callers (seeders, fixtures), not concurrent
- * ones. Client refreshes its bracket and retries.
+ * Error reason — the `(list_id, position)` slot of a `cell_member_insert`, or the
+ * new one of a `cell_member_move`, is taken. The later of two clients that computed
+ * the same position gets here, and so does a write onto a slot held by a member the
+ * caller's list doesn't show, whose cell is deleted or hidden from the caller.
+ *
+ * The client reads the list again, computes a new position, and retries. Keep the
+ * generator's jitter on: with `{jitter: false}` the same neighbors give the same
+ * position every time.
  */
 export const ERROR_CELL_MEMBER_POSITION_TAKEN = 'cell_member_position_taken' as const;
 
 // -- Shared schemas ---------------------------------------------------------
 
 /**
- * Position grammar — base62 fractional-indexing key. Wire enforces
- * non-empty, alphabet only, and the helper's `FRACTIONAL_INDEX_LENGTH_MAX`
- * cap (well above realistic lengths even for hundreds of consecutive
- * front-inserts; set high to avoid arbitrary cliffs). Lex ordering is the
- * contract; the no-trailing-`'0'` invariant lives in the helper, not the
- * wire.
+ * The grammar of a member's position: base62, from 1 to
+ * `FRACTIONAL_INDEX_LENGTH_MAX` characters. It allows a trailing `'0'`, which the
+ * fuz_util generators never emit, since no position fits between `x` and `x0`.
  */
 export const CellMemberPosition = brand(
 	pipe(bounded_string({ min: 1, max: FRACTIONAL_INDEX_LENGTH_MAX }), regex(FRACTIONAL_INDEX_REGEX)),
@@ -72,16 +68,6 @@ export const CellMemberPosition = brand(
 );
 export type CellMemberPosition = Infer<typeof CellMemberPosition>;
 
-/**
- * Wire-format for a `cell_member` row.
- *
- * `position` is branded `CellMemberPosition` so consumers that round-trip
- * the value back into a `position` input field don't need a cast at every
- * call site. Wire ingress is validated by the `CellMemberPosition` schema
- * (alphabet + length); `cell_member.position` carries no CHECK, so egress
- * trusts the writers, every one of which takes a validated position, and
- * the server-side `to_cell_member_json` casts a raw string from `CellMemberRow`.
- */
 export const CellMemberJson = object({
 	list_id: Uuid,
 	position: CellMemberPosition,
@@ -92,12 +78,7 @@ export type CellMemberJson = Infer<typeof CellMemberJson>;
 
 // -- cell_member_insert -------------------------------------------------------
 
-/**
- * Input for `cell_member_insert`. Caller computes `position` via
- * `fractional_index_between(prev, next)` (`@fuzdev/fuz_util/fractional_index.ts`)
- * client-side. Returns `cell_member_position_taken` on `(list_id,
- * position)` unique violation; client refreshes bracket and retries.
- */
+/** Input for `cell_member_insert`. One cell can be a member at several positions. */
 export const CellMemberInsertInput = object({
 	list_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'The list to insert into.' }),
 	member_id: meta(Uuid, {
@@ -117,8 +98,10 @@ export type CellMemberInsertOutput = Infer<typeof CellMemberInsertOutput>;
 // -- cell_member_move ---------------------------------------------------------
 
 /**
- * Input for `cell_member_move`. Move within the same list (moves between
- * lists are a future extension).
+ * Input for `cell_member_move`, a move within one list. A `position` that shows the
+ * caller no member is refused `ERROR_CELL_NOT_FOUND`, and a taken `new_position`
+ * `ERROR_CELL_MEMBER_POSITION_TAKEN`. Moving a member onto its own position succeeds,
+ * and is a write like any other.
  */
 export const CellMemberMoveInput = object({
 	list_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'The list.' }),
@@ -133,10 +116,6 @@ export type CellMemberMoveOutput = Infer<typeof CellMemberMoveOutput>;
 
 // -- cell_member_remove -------------------------------------------------------
 
-/**
- * Input for `cell_member_remove`. Idempotent on the slot key; the member cell
- * is untouched.
- */
 export const CellMemberRemoveInput = object({
 	list_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'The list.' }),
 	position: meta(CellMemberPosition, { description: 'Position of the member to remove.' }),
@@ -153,9 +132,9 @@ export type CellMemberRemoveOutput = Infer<typeof CellMemberRemoveOutput>;
 // -- cell_member_list ---------------------------------------------------------
 
 /**
- * The forward `cell_member_list` cursor grammar (`db/list_page.ts`): a list's
- * members in `position` order, bytewise, `v1.member_pa.<position>`. Twin of the
- * Rust `CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR`.
+ * The cursor grammar of a forward `cell_member_list` (`db/list_page.ts`), a list's
+ * members in `position` order: `v1.member_pa.<position>`. Twin of the Rust
+ * `CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR`.
  */
 export const CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR: ListPageCursorGrammar = {
 	tags: ['member_pa'],
@@ -164,10 +143,10 @@ export const CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR: ListPageCursorGrammar = {
 };
 
 /**
- * The reverse `cell_member_list` cursor grammar: the members naming a cell,
- * oldest first — the member's `created_at`, then its list's id, then its
- * position — `v1.member_ca.<micros>.<list_id>.<position>`, since a member has
- * no id of its own. Twin of the Rust `CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR`.
+ * The cursor grammar of a reverse `cell_member_list`, the members naming a cell,
+ * oldest first: `v1.member_ca.<micros>.<list_id>.<position>`. A member has no id of
+ * its own, so its list's id and its position break ties on `created_at`. Twin of the
+ * Rust `CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR`.
  */
 export const CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
 	tags: ['member_ca'],
@@ -175,11 +154,7 @@ export const CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
 	natural_kind: 'position'
 };
 
-/**
- * A `cell_member_list` cursor on the wire, either direction's, refused at
- * params validation when malformed. The handler refuses one of the other
- * direction than the request's.
- */
+/** A `cell_member_list` cursor of either direction. */
 export const CellMemberListCursor = list_page_cursor_schema([
 	CELL_MEMBER_LIST_FORWARD_CURSOR_GRAMMAR,
 	CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR
@@ -187,20 +162,19 @@ export const CellMemberListCursor = list_page_cursor_schema([
 export type CellMemberListCursor = Infer<typeof CellMemberListCursor>;
 
 /**
- * Input for `cell_member_list`. Pass `list_id` for a list's members or
- * `member_id` for the lists holding a cell — exactly one; both or neither is
- * `invalid_params` with `ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER`, from
- * the handler (the schema leaves both optional). Reverse listing has 2-layer
- * authz (the member cell's view-check gates the call; per-list view-check
- * filters the rows).
+ * Input for `cell_member_list`: `list_id` for a list's members, or `member_id` for
+ * the lists holding a cell. Both or neither is refused
+ * `ERROR_CELL_MEMBER_LIST_REQUIRES_LIST_OR_MEMBER`.
  *
- * Either direction returns a keyset page (`db/list_page.ts`) of up to `limit`
- * members (default `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the
- * caller can view — the view check runs before the limit, so a member whose
- * far end is hidden is neither listed nor counted. Forward lists a list's
- * members in `position` order, compared bytewise; reverse lists the members
- * naming a cell oldest first. A cursor of one direction is refused in the
- * other (`cursor_invalid`). `with_cells` adds each listed far end's cell.
+ * A cell the caller can't view is refused `ERROR_CELL_NOT_FOUND`. Either direction
+ * answers a keyset page (`db/list_page.ts`) of up to `limit` members, by default
+ * `CELL_RELATION_LIST_LIMIT_DEFAULT`, whose other end the caller can view. One whose
+ * other end is hidden or deleted is neither listed nor counted. Forward is in
+ * `position` order, compared bytewise, and reverse is oldest member first.
+ *
+ * A cursor that is malformed or of the other direction is refused
+ * `ERROR_CURSOR_INVALID`, and a `limit` past `CELL_LIST_LIMIT_MAX` beside `with_cells`
+ * `ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT`.
  */
 export const CellMemberListInput = meta(
 	object({
@@ -228,11 +202,10 @@ export const CellMemberListInput = meta(
 export type CellMemberListInput = Infer<typeof CellMemberListInput>;
 
 /**
- * Output for `cell_member_list`: a keyset page of members under the page key
- * `items`, with `cells` beside it when the input asked `with_cells` — each
- * distinct far end of the page's members once (the member cell forward, the
- * list reverse), in the order the members first name it, as the caller may see
- * it.
+ * Output for `cell_member_list`. `cells` is there when the input asked `with_cells`:
+ * each distinct far end of the page once (the member cell forward, the list
+ * reverse), in the order the members first name it. A cell deleted or hidden from the
+ * caller since the members were read is missing from it.
  */
 export const CellMemberListOutput = object({
 	items: array(CellMemberJson),

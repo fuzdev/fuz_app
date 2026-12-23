@@ -7,10 +7,10 @@
  * (`derive_cell_refs`). Without this gate anyone who can write a cell could
  * name any hash they had seen (in a URL, a header, an audit row) and serve its
  * bytes through their own cell — to the world, if the cell is public — and
- * read a fact's existence off the serve answer. So a write may introduce only
- * refs to facts its acting actor **holds**: a `fact_holder` row, recorded on
- * every put that names the actor, identical bytes put by a second actor
- * included.
+ * read a fact's existence off the serve answer. So a write by anyone but a
+ * global admin may introduce only refs to facts its acting actor **holds**: a
+ * `fact_holder` row, recorded on every put that names the actor, identical
+ * bytes put by a second actor included.
  *
  * Twin of the Rust `fuz_cell_actions` `cell_ref_admission` module.
  *
@@ -32,48 +32,33 @@ import { has_scoped_role, type RequestActorContext } from './request_context.ts'
 import { ROLE_ADMIN } from './role_schema.ts';
 import { ERROR_CELL_REF_NOT_HELD } from './cell_action_specs.ts';
 
-/** The refusal message — byte-identical with the Rust spine's. */
+/** The refusal message, the same text as the Rust spine's. */
 export const CELL_REF_NOT_HELD_MESSAGE = 'cell data references a fact the caller does not hold';
 
 /**
  * Refuse a write whose `data` introduces a fact ref the caller does not hold.
  *
- * `new_refs = derive_cell_refs(data) \ base`, where `base` is what the write
- * already carries — `null` on `cell_create`, the cell's current refs on
- * `cell_update`, the source row's refs on each row `cell_clone` writes — so
- * keeping refs someone else introduced, or cloning a viewable cell's refs, is
- * admitted (the bytes were already readable through that cell). The check runs
- * on the write's transaction, only when `new_refs` is non-empty — a table
- * probe, the lock below, then one holder lookup for every new ref at once —
- * and answers from holder rows only: an unheld hash reads the same whether or
- * not a fact is stored under it. A global admin is not gated, but takes the
- * lock; a scoped admin is gated.
+ * A ref is new when `base` doesn't carry it, so a write keeps the refs someone else
+ * introduced, and cloning a viewable cell keeps its refs: the bytes were already
+ * readable through that cell. The answer comes from holder rows alone, so an unheld
+ * hash reads the same whether or not a fact is stored under it.
  *
- * A database without the fact chain (a consumer that mounts the cell verbs but
- * no fact store) has no holders, so every new ref is refused there too —
- * checked first, since naming a missing table would abort the transaction.
+ * A global admin is not gated, and a scoped admin is. A database without the fact
+ * chain (a consumer that mounts the cell verbs but no fact store) has no holders, so
+ * every new ref from anyone but a global admin is refused there.
  *
- * Each new ref's `fact` row, where one exists, is taken `FOR KEY SHARE` in hash
- * order (`query_fact_lock_key_share`) before possession is read, and held to
- * the write's commit. The admin orphan sweep (`query_orphan_facts_delete`)
- * takes its candidates `FOR UPDATE SKIP LOCKED` and rechecks references after,
- * so a write that locks a fact first keeps it (the sweep skips it, or reads the
- * committed ref), and a write that reaches a fact the sweep holds waits, then
- * reads possession in a fresh statement: the delete cascaded the holder rows
- * away, and the ref is refused. Without the lock, a write could admit a ref to
- * a fact the sweep was deleting and commit it after. The lock is the weakest
- * that conflicts with the delete, so writes naming one fact don't wait on each
- * other. A ref the write already carried isn't locked: on `cell_update` the
- * cell's own committed row keeps the fact referenced, and on `cell_clone` a
- * source deleted and swept mid-clone is left open.
+ * Run it last before the row is written: after the 404 masks, the per-kind
+ * validator, and the create authorizer.
  *
- * Runs as the last gate before the row is written: after the 404 masks, the
- * per-kind validator, and the create authorizer.
+ * Each new ref's `fact` row, where one exists, is locked before possession is read
+ * and until the write commits, for a global admin too. Without the lock, a write
+ * could admit a ref to a fact the orphan sweep was deleting
+ * (`query_orphan_facts_delete` has the protocol). A ref in `base` isn't locked: on
+ * `cell_update` the cell's own committed row keeps the fact referenced, and on
+ * `cell_clone` a source deleted and swept mid-clone is left open.
  *
  * @param deps - query deps on the write's transaction
- * @param auth - the acting caller
- * @param base - the refs the write already carries, `null` for none
- * @param data - the `data` the write stores
+ * @param base - the refs the write already carries: `null` on `cell_create`, the cell's current refs on `cell_update`, the source row's on each row `cell_clone` writes
  * @throws ThrownJsonrpcError 403 `forbidden` with reason `cell_ref_not_held` when a new ref is unheld
  */
 export const require_new_refs_held = async (
@@ -104,6 +89,7 @@ const admit_new_refs = async (
 	if (refs === null) return;
 	const new_refs = base === null ? refs : refs.filter((r) => !base.includes(r));
 	if (new_refs.length === 0) return;
+	// first, since naming a missing table would abort the transaction
 	if (!(await query_fact_holder_table_exists(deps))) {
 		if (holder === null) return;
 		throw not_held();

@@ -2,11 +2,11 @@
  * The credential deadline — the moment a resolved credential stops
  * authenticating, which a long-lived connection opened on it must not outlive.
  *
- * A WebSocket or an SSE stream is authorized once, at open, and closed on
- * revocation by identity. Expiry has no revocation event: nothing is written
- * when a session or token passes its `expires_at`. So the auth middleware
- * computes the deadline once (`ResolvedAuth.credential_deadline`) and the
- * transport closes the connection when it arrives
+ * A connection's credential is checked as it opens and not again, and a
+ * revocation closes the connection by identity. Expiry has no revocation event:
+ * nothing is written when a session or token passes its `expires_at`. So the
+ * auth middleware computes the deadline once (`ResolvedAuth.credential_deadline`)
+ * and the transport closes the connection when it arrives
  * (`schedule_credential_deadline`).
  *
  * The deadline is the earliest of what the credential carries:
@@ -24,7 +24,7 @@
  * server's moves no deadline. The cookie's expiry is a wall-clock second this
  * server signed, read against the same wall clock the cookie check reads.
  *
- * The monotonic clock stops while the host is suspended, so a deadline on it
+ * The monotonic clock can stop while the host is suspended, so a deadline on it
  * alone would hold a connection past its credential by the time asleep. The
  * wait (`schedule_credential_deadline`) therefore also carries the deadline on
  * the wall clock (`Date.now()`), which keeps running through a suspend, and
@@ -49,24 +49,20 @@
 export const EXPIRES_IN_MS_SQL = '(EXTRACT(EPOCH FROM (expires_at - NOW())) * 1000)::float8';
 
 /**
- * The longest single timer the deadline wait sets — one hour, far inside
- * `setTimeout`'s ceiling (2^31 - 1 ms, about 24.8 days, past which a timer
- * fires at once) and the Rust twin's tokio ceiling, and short enough that a
- * resume from suspend is noticed within it. A longer deadline is reached
- * through several.
+ * The longest single timer the deadline wait sets, an hour: a longer deadline is
+ * reached through several. It bounds how late a resume from suspend is noticed, and
+ * is far inside `setTimeout`'s ceiling (2^31 - 1 ms, about 24.8 days), past which a
+ * timer fires at once. The Rust `fuz_realtime` wait uses the same cap.
  */
 export const CREDENTIAL_DEADLINE_TIMER_CAP_MS = 3_600_000;
 
 /**
  * The deadline `now` plus the shortest of `remaining_ms`, as a monotonic
- * `performance.now()` timestamp, or `null` when no entry carries one.
+ * `performance.now()` timestamp, or `null` when every entry is `null`. A negative or
+ * `NaN` entry counts as zero.
  *
- * A negative or `NaN` entry — a row its own `expires_at > NOW()` check
- * already refused, read at the boundary — counts as zero.
- *
- * @param remaining_ms - each source's remaining lifetime in ms, `null` for none
+ * @param remaining_ms - each source's remaining lifetime in ms, `null` for one that never expires
  * @param now - the monotonic clock reading to anchor to
- * @returns the deadline, or `null` for a credential with no expiry
  */
 export const credential_deadline_after = (
 	remaining_ms: ReadonlyArray<number | null>,
@@ -82,12 +78,9 @@ export const credential_deadline_after = (
 };
 
 /**
- * The next timer toward `deadline` from `now`: what remains, capped at
- * `CREDENTIAL_DEADLINE_TIMER_CAP_MS`, or `null` once the deadline is reached.
- *
- * @param deadline - the monotonic deadline
- * @param now - the monotonic clock reading
- * @returns the next delay in ms, or `null` when the deadline has passed
+ * The next timer toward `deadline` from `now`, in ms: what remains, capped at
+ * `CREDENTIAL_DEADLINE_TIMER_CAP_MS`, or `null` once the deadline is reached. Both
+ * are monotonic `performance.now()` readings.
  */
 export const next_credential_deadline_delay = (deadline: number, now: number): number | null => {
 	const remaining = deadline - now;
@@ -96,19 +89,16 @@ export const next_credential_deadline_delay = (deadline: number, now: number): n
 };
 
 /**
- * Call `on_expire` once `deadline` has passed, waiting in timers of at most
- * `CREDENTIAL_DEADLINE_TIMER_CAP_MS`, each re-reading the clock against the
- * absolute deadline — so a session's 30 days (past `setTimeout`'s ceiling)
- * does not fire at once. Each wake-up also checks the same deadline on the
- * wall clock, so a host suspend, which stops the monotonic clock, delays the
- * close by at most one timer after the resume (module doc).
+ * Call `on_expire` once, after `deadline` passes on the monotonic clock or the wall
+ * clock (module doc). The wall clock is read only as each timer ends, so a resume from
+ * suspend is noticed up to `CREDENTIAL_DEADLINE_TIMER_CAP_MS` late. A deadline already
+ * passed calls it before this returns. A `null` deadline schedules nothing.
  *
- * A `null` deadline schedules nothing. The returned function cancels the wait
- * and is safe to call more than once, before or after it fires.
+ * The timers are unref'd where the runtime allows it, so a pending deadline doesn't
+ * hold the process open.
  *
  * @param deadline - the monotonic deadline (`ResolvedAuth.credential_deadline`)
- * @param on_expire - run once, when the deadline passes
- * @returns a cancel function
+ * @returns cancels the wait; safe to call more than once, before or after it fires
  */
 export const schedule_credential_deadline = (
 	deadline: number | null,
@@ -129,7 +119,6 @@ export const schedule_credential_deadline = (
 			return;
 		}
 		timer = setTimeout(step, delay);
-		// a pending deadline never holds the process open on its own
 		if (typeof timer === 'object' && 'unref' in timer) timer.unref();
 	};
 	step();

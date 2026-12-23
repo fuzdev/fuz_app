@@ -948,17 +948,17 @@ each implementation decides for itself:
 
 ## Connection Admission
 
-A WebSocket and an SSE stream are authorized once, at open, and from then on
-only a revocation's _close_ ends them: per-message WebSocket dispatch re-reads
-role grants, never the session or token, and a one-way stream re-reads
-nothing. Closes reach connections by identity, so they reach only connections
-that are _registered_. That leaves the moment of opening: the credential is
-read by the auth middleware, and the connection is registered later — for a
-WebSocket, after the `101`, the upgrade, and the adapter's open event. A
-revocation landing in between (session revoke, logout, password change, token
-revoke, account delete) would close nothing, and the connection would then
-open on the dead credential and keep it. On a WebSocket it could also evict a
-live socket of the same account past the connection cap.
+A WebSocket's or an SSE stream's credential is checked as it opens and not
+again, so a revocation ends the connection only by _closing_ it: per-message
+WebSocket dispatch re-reads role grants, never the session or token, and a
+one-way stream re-reads nothing. Closes reach connections by identity, so they
+reach only connections that are _registered_. That leaves the moment of
+opening: the credential is read by the auth middleware, and the connection is
+registered later — for a WebSocket, after the `101`, the upgrade, and the
+adapter's open event. A revocation landing in between (session revoke, logout,
+password change, token revoke, account delete) would close nothing, and the
+connection would then open on the dead credential and keep it. On a WebSocket
+it could also evict a live socket of the same account past the connection cap.
 
 Both transports close that window the same way, the twin of the Rust spine's
 admission:
@@ -1037,8 +1037,7 @@ revocation the re-read sees.
 
 **What remains.**
 
-- The re-read is one read at open, not a per-message check. From admission on,
-  a connection ends only when a revocation closes it.
+- The re-read is one read at open, not a per-message check.
 - A close reaches only the connections registered in the process that ran the
   revocation. The closer is in-memory (see
   [Single-Process Architecture](#single-process-architecture)): a second
@@ -1084,9 +1083,9 @@ revocation the re-read sees.
 
 ## Closing on Revocation
 
-A WebSocket and an SSE stream are authorized once, at open, so revoking the
-credential behind one does nothing to it unless something closes it. Every
-revocation handler in fuz_app does, and each close runs **after the
+A WebSocket's or an SSE stream's credential is checked as it opens and not
+again, so revoking it does nothing to the connection unless something closes
+it. Every revocation handler in fuz_app does, and each close runs **after the
 revocation's transaction commits** — never before it, and never for a
 revocation that rolled back. When the commit step itself fails, the
 handler's close runs anyway, since a commit with no answer may have landed
@@ -2235,7 +2234,8 @@ validator and the create authorizer (`auth/cell_ref_admission.ts`).
 - **Holding is per actor**, and cascades with the actor and the fact.
 - **A system put holds nothing**: seeded facts are referenced by cells an
   admin or a trusted writer outside the cell verbs creates. A schema without
-  the fact chain has no holders, so every new ref is refused there.
+  the fact chain has no holders, so every new ref from anyone but a global
+  admin is refused there.
 
 **Reads are a snapshot of the edges.** A serve checks the edge as it is at
 read time. Revoking someone's access to a cell stops their reads through that
