@@ -613,9 +613,9 @@ them as `EventSpec`s for a consumer broadcasting them over SSE of its own.
 spreads the admin, role-grant-offer and account factories into one
 `Array<RpcAction>`; the frontend mirror is `all_standard_action_specs`
 (`auth/standard_action_specs.ts`). Option routing: `roles` → admin and
-role-grant-offer; `default_ttl_ms`, `authorize` and
-`reauthorize` → role-grant-offer;
-`login_account_rate_limiter` (required) → admin; `max_tokens` → account.
+role-grant-offer; `default_ttl_ms`, `authorize` and `reauthorize` →
+role-grant-offer; `login_account_rate_limiter` (required) → admin;
+`max_tokens` → account.
 `deps.connection_closer` reaches all three.
 
 Mount it through `create_app_server`'s `rpc_endpoints` factory form

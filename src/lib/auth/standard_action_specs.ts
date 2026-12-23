@@ -1,21 +1,10 @@
 /**
- * Aggregate spec list mirroring `create_standard_rpc_actions` on the backend.
+ * The specs of the standard RPC surface (`auth/standard_rpc_actions.ts`), for a
+ * frontend whose backend mounts it.
  *
- * `create_standard_rpc_actions` (in `auth/standard_rpc_actions.ts`) bundles three
- * action registries into one mounted RPC surface: admin + role_grant_offer +
- * account. Frontends mounting that surface need the matching spec list to
- * feed `create_rpc_client` so the typed Proxy knows about every standard
- * method.
- *
- * Without this aggregate, every consumer spreads three (or four with
- * self-service roles) `all_*_action_specs` imports at the typed-client
- * site, the codegen-sources table, and any other registry construction —
- * a triplicate that drifts silently on either side.
- *
- * Self-service role specs are **not** included — they're opt-in (require
- * `eligible_roles` configuration) and not bundled into
- * `create_standard_rpc_actions`. Consumers that mount them spread
- * `all_self_service_role_action_specs` separately.
+ * Opt-in actions, such as the self-service role toggle, are in neither module. A
+ * consumer that mounts them spreads their specs too
+ * (`all_self_service_role_action_specs`).
  *
  * @module
  */
@@ -26,11 +15,8 @@ import { all_role_grant_offer_action_specs } from './role_grant_offer_action_spe
 import { all_account_action_specs } from './account_action_specs.ts';
 
 /**
- * Combined spec registry for the standard RPC surface (admin +
- * role_grant_offer + account). Symmetric with `create_standard_rpc_actions`.
- *
- * Spec count is the sum of the three sub-registries. Adding a method to
- * any sub-registry surfaces here automatically.
+ * The specs of the actions `create_standard_rpc_actions` builds (admin,
+ * role-grant-offer, and account), for the `specs` of `create_frontend_rpc_client`.
  */
 export const all_standard_action_specs: ReadonlyArray<RequestResponseActionSpec> = [
 	...all_admin_action_specs,

@@ -1,21 +1,12 @@
 /**
  * API token lifetime — the temporal axis of a minted credential.
  *
- * `lifetime` is **required** on `account_token_create`, mirroring `scope`:
- * there is deliberately no default. A caller who wants a never-expiring token
- * spells `{kind: 'eternal'}`, and the request records that they did — an
- * omitted lifetime is a validation error upstream, not an eternal token.
- * `expires_at IS NULL` therefore means "deliberately eternal", never "minted
- * before the policy existed".
+ * `lifetime` is **required** on `account_token_create`, as `scope` is, so no
+ * caller of that action gets a never-expiring token by omission. One who wants
+ * it spells `{kind: 'eternal'}`.
  *
- * Lifetime is deliberately **not** part of the scope document — `TokenScope`
- * is strict on both spines and sits on the hot resolve path. The expiry lives
- * in the indexed `api_token.expires_at` column where the SQL validation gate
- * already enforces it (`expires_at IS NULL OR expires_at > NOW()`).
- *
- * A framework-level ceiling (`max_token_ttl_days`) is deferred until `fuzf`
- * has an expiry story (an expiry-aware read + a 401 hint); see
- * `docs/security.md` §API Token Security.
+ * A lifetime is stored as `api_token.expires_at`, which the queries that
+ * authenticate a token check against the database clock.
  *
  * @module
  */
@@ -57,11 +48,8 @@ export const TokenLifetimeInput = tagged_union('kind', [
 export type TokenLifetimeInput = Infer<typeof TokenLifetimeInput>;
 
 /**
- * Resolve a lifetime input to the `expires_at` value the mint query stores.
- *
- * @param lifetime - the validated lifetime input
- * @param now - mint time (injectable for tests; defaults to the current time)
- * @returns the expiry `Date`, or `null` for an eternal token
+ * Resolve a lifetime input to the `expires_at` the mint query stores: `null` for
+ * an eternal token, else `days` of 24 hours after `now`, the mint time.
  */
 export const token_lifetime_to_expires_at = (
 	lifetime: TokenLifetimeInput,
