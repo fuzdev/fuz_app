@@ -422,7 +422,8 @@ minted under the old one stop working at the relay once it drops the old secret.
 - **One line, exact shape**: `Authorization` must be a single line — `Bearer`
   in any case, one space, the prefix and 43 base64url characters. Anything
   else is no credential and costs no database lookup
-- **Blake3-hashed server-side**: Raw token is never stored — only the hash
+- **Blake3-hashed server-side**: Raw token is never stored — only the hash and the
+  public id, which is `tok_` and the first 12 characters of the token's body
 - **Required lifetime at mint**: `account_token_create` takes a required
   `lifetime` union — `{kind:'eternal'}` or `{kind:'ttl', days}` — with
   deliberately no default, so a request without one is refused
@@ -1649,9 +1650,9 @@ hierarchy checks in a custom grant guard.
 **Account-removal target guards**: `account_delete` (soft) and `account_purge`
 (hard) refuse two target classes regardless of caller privilege, each writing
 a failure row before any mutation. `ERROR_CANNOT_DELETE_KEEPER` (403) blocks
-any account holding an active keeper grant — auth and daemon-token resolution
-pivot on it, so removing it would brick keeper auth with no recovery; keeper
-removal stays out-of-band. `ERROR_CANNOT_DELETE_LAST_ADMIN` (403) blocks the
+any account holding an active keeper grant — daemon-token resolution pivots on
+it, so removing it would brick keeper auth with no recovery; keeper removal
+stays out-of-band. `ERROR_CANNOT_DELETE_LAST_ADMIN` (403) blocks the
 sole remaining _active_ admin; the count locks the rows it counted, so two
 removals racing for the last two admins serialize and the second is refused
 (§Row Locks).
@@ -1746,9 +1747,9 @@ id.** The id seeding runner (`testing/cross_backend/id_seeding.ts`, in
 `describe_spine_cross_suites` with its `id_seeders` and `id_seeding_skips`
 options) checks the handler keeps each masked declaration (`view`, `edit`,
 `manage`, `member`, `own`, `self_or_admin`, and `bound` to one of those). Per
-method it seeds two worlds through the public verbs and, as the first world's
-owner, sends each masked field once naming the second world's row and once
-naming the nil id: the two answers must match exactly — status, body, every
+method it seeds two worlds, through the public verbs where it can, and, as the
+first world's owner, sends each masked field once naming the second world's row
+and once naming the nil id: the two answers must match exactly — status, body, every
 response header but the framing ones (`connection`, `content-length`, `date`,
 `keep-alive`, `transfer-encoding`), and every `Set-Cookie` line — so a header
 can't tell a real row from a missing one either.

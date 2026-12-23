@@ -5,13 +5,11 @@ import '../assert_dev_env.ts';
  * the handler checks the caller's access to it (`id_access`, `id_access.ts`),
  * or is named in an exemption table with its reason.
  *
- * Runs over request-response specs, not a live backend: the TS spine reads
- * each input schema (`find_id_access_fields`), so it runs in-process (fuz_app's
- * own unit test over the spine's spec registries, a consumer's over its own
- * declared specs) and inside `describe_spine_cross_suites` over the mounted
- * RPC surface (`rpc_endpoints` and `live_rpc_endpoints`). A live backend's column is the action-manifest parity gates' job:
- * the manifest carries each spec's declarations, and the Rust spine's census
- * checks its own declarations with the shared lines identical.
+ * It reads the input schemas of request-response specs
+ * (`find_id_access_fields`), not a live backend. A live backend's declarations
+ * are the action-manifest parity gates' job, since the manifest carries them.
+ * Twin of the Rust `fuz_testing/src/id_access_census.rs`, which checks that
+ * spine's own declarations and emits the shared lines identically.
  *
  * The rules, per id field (`{method}.{path}`):
  *
@@ -21,10 +19,12 @@ import '../assert_dev_env.ts';
  * - `admin:role` needs an admin-gated method — at least one role, every one
  *   `admin` or `keeper` (gates are any-of, so a mixed list admits
  *   non-admins) — and `admin:field` is refused on one;
- * - `bound` names another field of the method whose kind isn't `bound`;
+ * - `bound` names another field of the method that declares a kind, isn't
+ *   exempted, and isn't `bound` itself;
  * - a `delegated` field needs an override restating the concrete kind the
  *   mounting's injected predicate gives it. An override replaces the declared
- *   kind for these checks only; it never enters the manifest.
+ *   kind here and in the seeded-foreign runner
+ *   (`testing/cross_backend/id_seeding.ts`), never in the manifest.
  *
  * A `_testing_*` method and a protocol method are out of scope. Tables are
  * held as the rate census holds its: a reason is required, an entry naming no
@@ -83,7 +83,6 @@ export const DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES: Readonly<
 /** The spec fields the census reads. */
 export type IdAccessCensusSpec = Pick<RequestResponseActionSpec, 'method' | 'input' | 'auth'>;
 
-/** Options for `check_id_access_census`. */
 export interface IdAccessCensusOptions {
 	/** `method.field` → non-empty reason; `{}` declares none. */
 	readonly exemptions: Readonly<Record<string, string>>;
@@ -95,14 +94,16 @@ export interface IdAccessCensusOptions {
 	readonly overrides: Readonly<Record<string, IdAccessOverride>>;
 	/**
 	 * Exemptions inherited from the spine, held loosely: an entry whose method
-	 * isn't mounted is not stale. Default `SPINE_ID_ACCESS_EXEMPTIONS`.
+	 * isn't mounted is not stale.
+	 *
+	 * @default SPINE_ID_ACCESS_EXEMPTIONS
 	 */
 	readonly inherited_exemptions?: Readonly<Record<string, string>>;
 }
 
 const compare_strings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** A `method.field` key split on its first `.`, or `null` when either side is empty. */
+/** A `method.field` key split on its first `.`, or `null` without one or when either side is empty. */
 const split_key = (key: string): { method: string; path: string } | null => {
 	const dot = key.indexOf('.');
 	if (dot <= 0 || dot === key.length - 1) return null;
@@ -122,13 +123,12 @@ interface FieldLine {
 }
 
 /**
- * The census's pure half — one line per offense, every offense listed, in a
- * deterministic order: table lines in table order, field lines sorted by key
- * (byte order) then rule, stale lines in table order.
+ * Checks the id-access rules (module comment) over `specs`. One line per
+ * problem, `[]` when there is none, in a deterministic order: table lines in
+ * table order, then field lines sorted by key and rule, then stale lines in table
+ * order.
  *
  * @param specs - the request-response specs the backend declares
- * @param options - its exemptions and overrides
- * @returns one line per problem, `[]` when the census passes
  */
 export const check_id_access_census = (
 	specs: ReadonlyArray<IdAccessCensusSpec>,
@@ -237,8 +237,6 @@ export const check_id_access_census = (
 			);
 		}
 
-		// gates are any-of, so a mixed list admits non-admins: admin-gated only
-		// when every role is admin or keeper
 		const roles = spec.auth.roles ?? [];
 		const admin_gated =
 			roles.length > 0 && roles.every((role) => role === ROLE_ADMIN || role === ROLE_KEEPER);
@@ -281,7 +279,8 @@ export const check_id_access_census = (
 		mounted.get(method)?.get(path)?.detected != null;
 	const stale = (key: string, noun: string, inherited: boolean): void => {
 		const split = split_key(key);
-		if (split === null) return; // the malformed-key line names it
+		// an own key has its malformed-key line; an inherited one gets no line
+		if (split === null) return;
 		const { method, path } = split;
 		if (!mounted.has(method)) {
 			if (!inherited) problems.push(`stale ${noun}: ${key} — no such method is mounted`);
@@ -299,11 +298,9 @@ export const check_id_access_census = (
 };
 
 /**
- * Throw listing every offense of the id-access census — see the module doc.
+ * Throws when `check_id_access_census` finds a problem.
  *
- * @param specs - the request-response specs the backend declares
- * @param options - its exemptions and overrides
- * @throws Error - `id access census failed:` and one line per offense
+ * @throws Error `id access census failed:` and one line per offense
  */
 export const assert_id_access_census = (
 	specs: ReadonlyArray<IdAccessCensusSpec>,
@@ -315,13 +312,12 @@ export const assert_id_access_census = (
 	}
 };
 
-/** Options for `assert_rpc_surface_id_access_census`. */
 export interface RpcSurfaceIdAccessCensusOptions extends IdAccessCensusOptions {
 	/** The declared RPC surface, as the suites take it. */
 	readonly rpc_endpoints: RpcEndpointsSuiteOption;
 	/** The cookie name a factory is resolved with; the resolved specs don't depend on it. */
 	readonly session_cookie_name: string;
-	/** The methods mounted beside the declared surface, each method once after it. */
+	/** The backend's live mount, checked for the methods `rpc_endpoints` leaves out. */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
 	/**
 	 * Specs served beside the RPC surface, which a census over its endpoints
@@ -331,14 +327,12 @@ export interface RpcSurfaceIdAccessCensusOptions extends IdAccessCensusOptions {
 }
 
 /**
- * The id-access census over a backend's declared RPC surface, with no
- * backend: the request-response specs of `rpc_endpoints` (then
- * `live_rpc_endpoints`), each method once (`to_rpc_surface_specs`), then
- * `extra_specs` — so a consumer runs in `gro check` what
- * `describe_spine_cross_suites` runs over the same surface.
+ * The id-access census over a backend's declared RPC surface, with no backend:
+ * what `describe_spine_cross_suites` runs over the same surface, for a unit
+ * test. A method on more than one of the lists is checked once, by its first
+ * spec: `rpc_endpoints`, then `live_rpc_endpoints`, then `extra_specs`.
  *
- * @param options - the surface, and its exemptions and overrides
- * @throws Error - `id access census failed:` and one line per offense
+ * @throws Error `id access census failed:` and one line per offense
  */
 export const assert_rpc_surface_id_access_census = (
 	options: RpcSurfaceIdAccessCensusOptions

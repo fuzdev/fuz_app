@@ -1,60 +1,38 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend fact-serving parity suite — the per-reference (cell-scoped)
- * read model over real HTTP.
+ * Cross-backend fact-serving parity suite: the per-reference (cell-scoped) read
+ * model of `docs/security.md` §Fact Access Control over real HTTP, for
+ * `server/serve_fact_route.ts` and its Rust twin, the `fuz_fact_serving`
+ * routers.
  *
- * Re-proves the fact-access cases (`docs/security.md` § Fact Access Control)
- * against each backend's real auth resolution, twinning fuz_app's
- * `server/serve_fact_route.ts` and the Rust `fuz_fact_serving` routers:
+ * What it holds a backend to:
  *
- * - **cell-scoped admit** — anon reads a fact through a viewable (public)
- *   referencing cell → 200 + bytes;
- * - **cross-owner dedup does not leak** — A's *private* reference to bytes that
- *   B *also* publishes from a *public* cell stays 404 for everyone but A, even
- *   though the identical bytes are world-readable via B's cell (one deduped
- *   `fact` row; authz lives on the `(cell, hash)` edge, never unioned);
- * - **404-mask** — a missing cell and a viewable cell that doesn't reference
- *   the hash both 404 (never 403, never "exists elsewhere"), and every masked
- *   404 is bodyless, so its shape names no branch;
- * - **unviewable cell hides its refs** — for a private cell the caller can't
- *   view, a hash it references and one it doesn't answer the same masked 404
- *   (the view check runs first, so the work done is the same too — each
- *   spine's own suite pins that order);
- * - **hardening headers** — a served fact carries `X-Content-Type-Options:
- *   nosniff`, the `default-src 'none'; sandbox` CSP, and `Cache-Control:
- *   private, max-age=300`, whatever its content type;
- * - **bare-hash admin-only** — `GET /api/facts/:hash` is admin (keeper) only:
- *   non-admin → 403, anonymous → 401 (gated on `fact_serving_admin_hash` too);
- * - **URL bound to hash** — a row whose `external_url` is a well-formed
- *   `file:` URL naming another hash's file is a masked 404 on both routes,
- *   refused before any disk read (each spine's unit suite proves the bytes
- *   behind such a URL never serve);
- * - **missing disk file** — a row whose `file:` URL addresses its own hash but
- *   whose file isn't on disk is a masked 404 (opened before any 200 commits;
- *   needs a backend serving external facts from disk, not by X-Accel);
- * - **multi-actor fallthrough** — a multi-actor caller resolves to a null
- *   (anonymous) context on the (`acting`-less) cell-scoped route, so it can't
- *   read its own *private* fact there (admitted only by public cells). Opt-in
- *   (needs the multi-actor setup); every spine resolves the acting actor at the
- *   dispatcher's authorization phase from account-grain credentials, so the
- *   multi-actor account is drivable on TS and Rust alike;
- * - **narrowed-token downgrade** — a scope-narrowed API token on the
- *   cell-scoped route is anonymous, not refused: its owner's private fact 404s
- *   exactly as for an anonymous caller, while a public cell still serves.
+ * - **cell-scoped admit** — anon reads a fact through a public referencing
+ *   cell;
+ * - **no leak through dedup** — A's private reference to bytes that B also
+ *   publishes stays 404 for B and for anon. The two share one `fact` row, and
+ *   access is decided on the `(cell, hash)` edge, never unioned;
+ * - **masked 404** — a missing cell, a cell the caller can't view, a viewable
+ *   cell without the hash, a hash with no row, and a row whose file is missing
+ *   all answer a 404 with no body and no content type;
+ * - **hardening headers** — a served fact carries `nosniff`, the sandboxing CSP
+ *   and the private cache policy, whatever its content type;
+ * - **bare hash** — `GET /api/facts/:hash` is admin only: non-admin → 403,
+ *   anonymous → 401;
+ * - **URL bound to hash** — a row whose `external_url` is a well-formed `file:`
+ *   URL naming another hash's file is a masked 404 on both routes;
+ * - **anonymous downgrade** — on the cell-scoped route a multi-actor account
+ *   (the route has no `acting`) and a scope-narrowed API token read what an
+ *   anonymous caller reads, and are not refused.
  *
- * Facts are seeded **embedded** via `_testing_put_fact` (the cross-process
- * driver has no DB handle), or as a bare external row through its
- * `external_url`; the referencing cell via the `cell_create` RPC
- * (the hash, a whole string value in `data`, is derived into `cell.refs`). A
- * non-admin owner's cell may reference only a fact it holds, so a fact a
- * non-admin references is put with that owner as its `holder` (the keeper is
- * a global admin, whom ref admission doesn't gate). Gated
- * on `capabilities.fact_serving` (the cell-gated route + the seeder), the
- * bare-hash cases on `capabilities.fact_serving_admin_hash` as well, so a
- * backend serving only the cell-gated route runs the rest; runs under every
- * `cross_backend_*` project — the TS spine binary and the Rust
- * `testing_spine_stub` both mount both routes + the seeder.
+ * A non-admin's cell may reference only a fact its actor holds, so a fact one
+ * references is put with that actor as its `holder`. The keeper is a global
+ * admin, whom ref admission doesn't gate.
+ *
+ * Gated on `capabilities.fact_serving`, the bare-hash cases on
+ * `fact_serving_admin_hash` as well. The missing-file case needs a backend that
+ * serves external facts from disk, not by X-Accel.
  *
  * @module
  */
@@ -77,28 +55,17 @@ import { mint_narrowed_api_token } from './narrowed_api_token.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, SetupTest, TestFixture } from './setup.ts';
 
-/**
- * The fact suite adds one optional knob to the shared cell options: a setup
- * variant whose keeper carries a **second actor**. Only the multi-actor case
- * needs it; the rest of the suite runs single-actor, so wiring it is opt-in.
- * Omit it and the multi-actor case silently skips.
- */
 export interface FactServingCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
+	/** A setup whose keeper has a second actor. Without it the multi-actor case is skipped. */
 	readonly setup_test_multi_actor?: SetupTest;
 }
 
-/** A blake3 hash that is a valid form but references no seeded fact. */
+/** A well-formed hash no case seeds a fact for. */
 const UNRELATED_HASH = `blake3:${'0'.repeat(64)}`;
 /** Nil UUID — a valid `Uuid` param that resolves to no cell. */
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
-/**
- * `_testing_put_fact`'s output envelope. Parsing the seeder's `result` against
- * it extends the cell suite's wire-shape parity gate (every RPC `result` is
- * schema-checked) to the one fact-suite RPC that previously cast its output —
- * a TS↔Rust drift in the seeder's envelope (extra field, non-`blake3:` hash)
- * fails here rather than silently downstream.
- */
+/** `_testing_put_fact`'s output, strict, so a backend answering an extra field or a malformed hash fails. */
 const TestingPutFactOutput = object({ hash: FactHashSchema });
 
 /** Input for `cross_put_fact` — `_testing_put_fact`'s params. */
@@ -115,14 +82,12 @@ export interface CrossPutFactInput {
 }
 
 /**
- * Seed an embedded fact over the daemon channel via `_testing_put_fact`;
- * returns its `blake3:` hash. A `holder` is recorded in `fact_holder` (a
- * deduplicated put included), as a real upload records its uploader.
+ * Seeds a fact with `_testing_put_fact`, as the daemon token: an embedded one,
+ * or a bare external row when `external_url` is given. Content already stored
+ * keeps its first `content_type` and `external_url`, and a `holder` is recorded
+ * all the same.
  *
- * @param fixture - the test fixture (its daemon token drives the backdoor)
- * @param rpc_path - the backend's RPC path
- * @param input - the content, optional content type, and optional holder
- * @returns the fact hash
+ * @returns the `blake3:` hash of `content`
  */
 export const cross_put_fact = async (
 	fixture: Pick<TestFixture, 'fresh_transport' | 'create_daemon_token_headers'>,
@@ -143,7 +108,6 @@ export const cross_put_fact = async (
 		TestingPutFactOutput
 	).hash;
 
-/** GET a fact over a cross-process `FetchTransport`; returns `{status, content_type, text, headers}`. */
 const fact_get = async (
 	transport: FetchTransport,
 	path: string,
@@ -158,12 +122,7 @@ const fact_get = async (
 	};
 };
 
-/**
- * Assert a served fact carries the hardening headers — `nosniff`, the
- * sandboxing CSP — and the private cache policy. A spine that dropped either
- * hardening header would serve a user-typed `content_type` (or a sniffable
- * octet-stream) as executable HTML.
- */
+/** Asserts a served fact carries `nosniff`, the sandboxing CSP and the private cache policy. */
 const assert_fact_headers = (headers: Headers, label: string): void => {
 	assert.strictEqual(
 		headers.get('x-content-type-options'),
@@ -197,7 +156,7 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
 
-	/** Seed an embedded system-put fact; returns its `blake3:` hash. */
+	/** Seeds an embedded fact with no holder, so only an admin's cell may reference it. */
 	const put_fact = (fixture: Fixture, content: string, content_type?: string): Promise<string> =>
 		cross_put_fact(
 			fixture,
@@ -206,10 +165,8 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 		);
 
 	/**
-	 * Create a cell referencing `hash` (`extract_refs` lifts it into `cell.refs`).
-	 * Pass `acting` when the caller's account holds more than one actor —
-	 * `cell_create` is `actor: 'required'`, so a multi-actor account must
-	 * disambiguate or the authorization phase rejects with `actor_required`.
+	 * Creates a cell whose `data` names `hash`, which makes it one of the cell's
+	 * refs. An account with more than one actor has to pass `acting`.
 	 */
 	const create_cell_with_ref = async (
 		transport: FetchTransport,
@@ -367,7 +324,8 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 
 				// A viewable (keeper-owned, public) cell that references a DIFFERENT
 				// hash → 404 (missing cell→fact edge), even though the caller can view
-				// the cell. `path` is admin-only and the keeper is admin.
+				// the cell. The keeper is an admin, so its cell may name a hash that
+				// was never stored.
 				const unrelated_cell = await create_cell_with_ref(
 					t,
 					admin_headers,
@@ -480,8 +438,8 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 			async () => {
 				const fixture = await setup_test();
 				const non_admin = await fixture.create_account({ username: 'fact_non_admin' });
-				// stored as `text/html` — the type a dropped hardening header would let
-				// execute in the admin's session
+				// stored as `text/html`, the type the hardening headers keep from
+				// executing in the admin's session
 				const hash = await put_fact(fixture, 'bare-hash-bytes', 'text/html');
 				const t = fixture.fresh_transport();
 
@@ -555,13 +513,8 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 			}
 		);
 
-		// The cell-scoped route is pure-public — no `acting?` slot — so the handler
-		// can't disambiguate a multi-actor account and resolves it to a null
-		// (anonymous) context. This pins that fallthrough: a multi-actor caller is
-		// admitted ONLY by public cells, never via owner / grant / admin — so it
-		// can't read its own PRIVATE fact through this route. (Contrast the
-		// single-actor owner in the cross-owner case above, who reads its own
-		// private fact → 200.) Gated on the opt-in multi-actor setup.
+		// The single-actor owner in the cross-owner case reads its own private fact.
+		// A multi-actor one can't, since the route has no `acting`.
 		test_if(
 			requires(capabilities, ['fact_serving'], setup_test_multi_actor !== undefined),
 			'multi-actor caller is treated as anonymous (public-only) on the cell-scoped route',
@@ -573,22 +526,13 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 				const keeper = fixture.create_session_headers();
 				const acting = fixture.actor.id; // the keeper's bootstrap actor
 
-				// Seed a multi-actor account over the wire: the daemon-token put +
-				// the actor-required cell creates (disambiguated via `acting`) drive
-				// the keeper's two actors. Every spine resolves the acting actor at
-				// the dispatcher's authorization phase from account-grain credentials,
-				// so this runs on TS and Rust alike.
 				const hash = await put_fact(fixture, 'multi-actor-bytes');
 				const private_cell = await create_cell_with_ref(t, keeper, hash, 'private', acting);
 				const public_cell = await create_cell_with_ref(t, keeper, hash, 'public', acting);
 
-				// Owns a PRIVATE cell, yet reading its own fact back resolves to a null
-				// (anonymous) context → 404. The owner path never runs.
 				const own_private = await fact_get(t, cell_fact_path(private_cell, hash), keeper);
 				assert_masked_404(own_private, "multi-actor owner's private read");
 
-				// A PUBLIC cell still admits the anonymous-treated caller → 200, proving
-				// the 404 above is the multi-actor fallthrough, not a blanket block.
 				const via_public = await fact_get(t, cell_fact_path(public_cell, hash), keeper);
 				assert.strictEqual(via_public.status, 200, 'multi-actor caller blocked from a public cell');
 				assert.strictEqual(via_public.text, 'multi-actor-bytes');
