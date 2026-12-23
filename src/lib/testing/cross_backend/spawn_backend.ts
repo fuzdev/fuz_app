@@ -263,14 +263,18 @@ const format_exit = (code: number | null, signal: NodeJS.Signals | null): string
  * signal). Bounded by `attempt_count` so a binary that never writes the
  * file surfaces as a clean error rather than hanging.
  *
- * @throws Error if the file never becomes readable within the retry
- *   window, or if the parsed contents don't match `{token: string}`.
+ * @throws Error if the file never becomes readable as `{token: string}` within
+ *   the retry window, or if the child has exited, whatever the file holds
  */
-const read_daemon_token = async (path: string): Promise<string> => {
+const read_daemon_token = async (
+	path: string,
+	exit_status: () => string | null
+): Promise<string> => {
 	const attempt_count = 50; // 50 × 20ms = 1s window
 	const attempt_interval_ms = 20;
 	let last_error: unknown;
 	for (let i = 0; i < attempt_count; i++) {
+		let token: string | null = null;
 		try {
 			const raw = (await readFile(path, 'utf-8')).trim();
 			if (raw.length > 0) {
@@ -283,11 +287,17 @@ const read_daemon_token = async (path: string): Promise<string> => {
 				) {
 					throw new Error(`expected {token: string}, got ${raw}`);
 				}
-				return (parsed as { token: string }).token;
+				token = parsed.token;
 			}
 		} catch (err) {
 			last_error = err;
 		}
+		// after the read, so a token never hides an exit that came before it
+		const exited = exit_status();
+		if (exited !== null) {
+			throw new Error(`backend process ${exited} before its daemon token was read`);
+		}
+		if (token !== null) return token;
 		await wait(attempt_interval_ms);
 	}
 	throw new Error(
@@ -305,9 +315,9 @@ const read_daemon_token = async (path: string): Promise<string> => {
  * caller never sees a half-started backend.
  *
  * @throws Error when `config.base_url`'s port already accepts connections,
- *   before anything is spawned; when the child exits before it is healthy
- *   (with its exit code or signal and stderr tail); or when the health probe
- *   or the daemon-token read times out
+ *   before anything is spawned; when the child exits before it is healthy and
+ *   its daemon token is read (with its exit code or signal and stderr tail); or
+ *   when the health probe or the daemon-token read times out
  */
 export const spawn_backend = async (config: BackendConfig): Promise<BackendHandle> => {
 	if (config.start_command.length === 0) {
@@ -602,7 +612,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 			config.startup_timeout_ms,
 			exit_status
 		);
-		const daemon_token = await read_daemon_token(config.bootstrap.daemon_token_path);
+		const daemon_token = await read_daemon_token(config.bootstrap.daemon_token_path, exit_status);
 		started = true;
 		console.log(
 			`spawn_backend(${config.name}): healthy in ${Math.round(performance.now() - spawned_at)}ms`

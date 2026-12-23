@@ -33,6 +33,8 @@ import { free_port, is_process_running } from './process_test_helpers.ts';
  * - `silent` — accepts TCP connections and never answers
  * - `healthy_late_token` — answers every request 200, writes the token 300 ms after listening
  * - `healthy_then_exit` — answers 200, writes the token, then exits 7 with a stderr marker
+ * - `exit_before_token` — answers one request 200, writes its pid to `CHILD_PID_PATH`, then
+ *   exits 0 without writing the token
  * - `healthy` — answers 200 and writes the token at once
  * - `ignore_sigterm` — `healthy`, but ignores SIGTERM, so only the SIGKILL escalation ends it
  * - `no_sigterm_handler` — `healthy`, with no SIGTERM handler, so it dies by the signal
@@ -43,10 +45,10 @@ import { free_port, is_process_running } from './process_test_helpers.ts';
  *   and exits 5 without listening once the grandchild is ready: the grandchild writes its pid
  *   to `GRANDCHILD_PID_PATH`, and on SIGTERM writes `GRANDCHILD_SIGTERM_PATH` and exits
  *
- * Every listening mode but `ignore_sigterm` and `no_sigterm_handler` exits on SIGTERM with
- * `SIGTERM_EXIT_CODE` (default `0`), writing a stderr marker first, and `SHUTDOWN_LOG_LINE`
- * to stdout when set. The `healthy` modes write each `[stream, line]` of `LOG_LINES` (JSON)
- * before the token.
+ * `healthy`, `healthy_late_token`, `healthy_then_exit` and `stubborn_grandchild` exit on
+ * SIGTERM with `SIGTERM_EXIT_CODE` (default `0`), writing a stderr marker first, and
+ * `SHUTDOWN_LOG_LINE` to stdout when set. The `healthy` modes write each `[stream, line]` of
+ * `LOG_LINES` (JSON) before the token.
  */
 
 /**
@@ -85,6 +87,17 @@ if (MODE === 'exit_early') {
 	const tick = new Int32Array(new SharedArrayBuffer(4));
 	while (!fs.existsSync(GRANDCHILD_PID_PATH)) Atomics.wait(tick, 0, 0, 10);
 	process.exit(5);
+} else if (MODE === 'exit_before_token') {
+	const server = http.createServer((req, res) => {
+		res.on('close', () => {
+			fs.writeFileSync(process.env.CHILD_PID_PATH, String(process.pid));
+			process.stderr.write('before-token-marker');
+			setTimeout(() => process.exit(0), 50);
+		});
+		res.setHeader('connection', 'close');
+		res.end('ok');
+	});
+	server.listen(Number(PORT), '127.0.0.1');
 } else if (MODE === 'silent') {
 	net.createServer(() => {}).listen(Number(PORT), '127.0.0.1');
 } else {
@@ -161,6 +174,7 @@ const make_config = async (
 			MODE: mode,
 			PORT: String(port),
 			TOKEN_PATH: daemon_token_path,
+			CHILD_PID_PATH: join(root, 'child_pid'),
 			GRANDCHILD_PID_PATH: join(root, 'grandchild_pid'),
 			GRANDCHILD_SIGTERM_PATH: join(root, 'grandchild_sigterm')
 		},
@@ -228,6 +242,28 @@ describe('spawn_backend', () => {
 		assert.include(error.message, 'early-exit-marker');
 		// the rejection is the report; the after-startup exit log stays silent
 		assert.strictEqual(error_log.mock.calls.length, 0);
+	});
+
+	test('fails startup when the child exits after it is healthy and before its token is read', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const config = await make_config(await free_port(), 'exit_before_token');
+		const spawned = spawn_backend(config).then(
+			() => null,
+			(err: unknown) => err as Error
+		);
+		await vi.waitFor(
+			async () => {
+				const pid = Number(await readFile(config.env.CHILD_PID_PATH!, 'utf-8'));
+				assert.ok(pid > 0 && !is_process_running(pid), 'the child has exited');
+			},
+			{ timeout: 3_000 }
+		);
+		// a token to read, so a startup that ignores the exit would return a handle
+		await writeFile(config.bootstrap.daemon_token_path, JSON.stringify({ token: 'dead_token' }));
+		const error = await spawned;
+		assert.ok(error, 'no handle on a backend that already exited');
+		assert.include(error.message, 'exited (code=0)');
+		assert.include(error.message, 'before-token-marker');
 	});
 
 	test('a listener that accepts and never answers fails at the startup deadline', async () => {
