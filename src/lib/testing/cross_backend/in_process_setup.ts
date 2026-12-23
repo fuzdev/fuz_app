@@ -1,18 +1,14 @@
 import '../assert_dev_env.ts';
 
 /**
- * In-process fixture producers for the cross-backend suite protocol.
+ * In-process fixture producers of the cross-backend suite protocol
+ * (`testing/cross_backend/setup.ts`): `default_in_process_setup` makes a
+ * `SetupTest` over `create_test_app`, and `default_in_process_suite_options`
+ * the whole options bag a standard suite takes.
  *
- * `default_in_process_setup(options)` wraps `create_test_app` into the
- * `SetupTest` contract; `default_in_process_suite_options(options)` emits the
- * full in-process suite bundle (`{setup_test, surface_source, capabilities}`
- * plus factory-input pass-through). Both reach the in-process Hono app, so
- * this module transitively imports `hono` — it lives apart from
- * `setup.ts` (the shared fixture protocol + the cross-process producer) so a
- * Rust-only consumer driving a spawned backend can import the cross-process
- * helpers without the `hono` peer. The cross-process sibling
- * (`default_cross_process_setup`) implements the same contract by spawning a
- * binary and bootstrapping over real HTTP.
+ * Kept out of `testing/cross_backend/setup.ts` (`default_cross_process_setup`,
+ * the same contract over a spawned backend) because it loads `hono`, an optional
+ * peer that a consumer testing only a spawned backend may not install.
  *
  * @module
  */
@@ -76,11 +72,9 @@ import {
 } from './setup.ts';
 
 /**
- * Wrap a Hono-style app into a `FetchTransport`-shaped object so the
- * shared `TestFixture.transport` type holds for both in-process and
- * cross-process setups. In-process has no real cookie jar — the no-op
- * `cookies()` returns `[]`; in-process tests build cookies via
- * `fixture.create_session_headers()` instead.
+ * A Hono-style app as a `FetchTransport`. It holds no cookie jar, so
+ * `cookies()` is always `[]`, and it adds no `Origin`: a request carries only
+ * the headers passed to it.
  */
 const in_process_fetch_transport = (app: Parameters<typeof http_transport>[0]): FetchTransport => {
 	const call = http_transport(app);
@@ -88,26 +82,14 @@ const in_process_fetch_transport = (app: Parameters<typeof http_transport>[0]): 
 	return Object.assign(transport, { cookies: (): ReadonlyArray<string> => [] });
 };
 
-/**
- * Options for `default_in_process_setup`. Extends `CreateTestAppOptions`
- * with the same `extra_accounts` slot the cross-process variant accepts
- * — both transports observe the same bootstrap-time secondary set so
- * suite bodies can read `fixture.extra_accounts[username]` uniformly.
- */
 export interface InProcessSetupOptions extends CreateTestAppOptions {
 	/**
-	 * Additional accounts seeded at this transport's bootstrap-equivalent
-	 * step. See `ExtraAccountSpec` for the cradle-only-bypass rationale.
-	 * Most suites pass `undefined` / `[]`; the `ROLE_KEEPER` probe (in
-	 * `describe_standard_admin_integration_tests`) is the primary user.
+	 * Accounts seeded beside the keeper by direct insert, keyed by username on
+	 * `fixture.extra_accounts`. For roles no offer can grant, such as
+	 * `ROLE_KEEPER` (`ExtraAccountSpec`).
 	 */
 	readonly extra_accounts?: ReadonlyArray<ExtraAccountSpec>;
-	/**
-	 * Additional actor names to seed on the bootstrapped keeper — exposed on
-	 * `fixture.extra_actors`. See `CrossProcessSetupOptions.extra_actors` /
-	 * `TestFixture.extra_actors`. Seeded directly against the live backend
-	 * DB (in-process has no wire hop).
-	 */
+	/** Names of additional actors to seed on the keeper, exposed on `fixture.extra_actors`. */
 	readonly extra_actors?: ReadonlyArray<string>;
 	/**
 	 * Refuse undeclared audit metadata keys in the fixture's audit reads — see
@@ -144,46 +126,23 @@ const backdate_account_credentials = async (
 };
 
 /**
- * Build a `SetupTest` that creates a fresh `TestApp` per call via
- * `create_test_app` and projects it into the `TestFixture` shape.
+ * A `SetupTest` that builds a fresh `TestApp` per call (`create_test_app`) and
+ * hands it out as a `TestFixture`.
  *
- * Same factory inputs `create_test_app` already takes — this helper
- * is a projection layer, not a new lifecycle. fuz_app's own `src/test/`
- * and consumer suites pass `default_in_process_setup({...factory_inputs})`
- * in place of the old per-suite factory-input bundle. The `extra_accounts`
- * slot (see `InProcessSetupOptions`) seeds bootstrap-time secondaries
- * directly via `create_test_account_with_credentials` against the same
- * DB the keeper just landed on — mirrors the cross-process
- * `_testing_reset` cradle so suite bodies read
- * `fixture.extra_accounts[username]` uniformly regardless of transport.
+ * Each call gets a database of its own unless `options.db` is given. That one
+ * is not emptied between calls: the caller truncates its auth tables
+ * (`auth_integration_truncate_tables`), or the next keeper bootstrap fails.
  *
- * The keeper holds `options.roles`, or `create_test_app`'s default when
- * omitted (`DEFAULT_TEST_KEEPER_ROLES` — keeper and admin, as a production
- * bootstrap and the cross-process reset seed it). The database invariant
- * check is the test app's: registered when the fixture is built inside a
- * test, less `options.exclude_db_invariants`, and run on demand by
- * `fixture.assert_db_invariants`. The exclusions are validated here, before
- * any test runs.
- *
- * The describe-level `auth_integration_truncate_tables` / WASM database
- * cache lifecycle stays in `create_default_db_factory` (`testing/db.ts`) /
- * `create_describe_db` (`testing/describe_db.ts`) — `default_in_process_setup` doesn't manage db state
- * beyond what `create_test_app` already does.
+ * The keeper holds `options.roles`, `DEFAULT_TEST_KEEPER_ROLES` when omitted.
+ * A fixture built inside a test has its database invariants checked when the
+ * test finishes, less `options.exclude_db_invariants`, which is validated here
+ * rather than when a test runs.
  */
 export const default_in_process_setup = (options: InProcessSetupOptions): SetupTest => {
 	validate_db_invariant_exclusions(options.exclude_db_invariants, 'default_in_process_setup');
 	return async () => {
-		// Per-test fresh db. When `options.migration_namespaces` is set,
-		// `create_test_app` provisions an auth+extras database (e.g. the cell
-		// layer); otherwise the auth-only default. Either way each `create`
-		// returns a fresh database, so the per-test keeper bootstrap below
-		// lands on a clean DB.
 		const test_app = await create_test_app(options);
 
-		// Seed bootstrap-time secondaries against the same DB the keeper
-		// just landed on. Direct-insert is the only path for roles whose
-		// `grant_paths` excludes `'admin'` (e.g. `ROLE_KEEPER`) — see
-		// `ExtraAccountSpec` for why this bypass is bootstrap-cradle-only.
 		const extra_accounts: Record<string, TestAccount> = {};
 		const cookie_name = options.session_cookie_name;
 		// where `account_verify` is mounted, for the liveness checks of the
@@ -212,11 +171,8 @@ export const default_in_process_setup = (options: InProcessSetupOptions): SetupT
 			extra_accounts[spec.username] = to_test_account(seeded, cookie_name);
 		}
 
-		// Seed additional keeper actors directly against the same DB. Mirrors
-		// the cross-process `_testing_reset` `extra_actors` path; no production
-		// wire mints a second actor, so this bootstrap-cradle insert is the
-		// only way into a multi-actor keeper state. Seeded at the wall clock,
-		// like the reset, so they sort after the bootstrap actor.
+		// a direct insert, since no production wire mints a second actor; stamped
+		// at the wall clock, like the reset's, so they sort after the bootstrap actor
 		const extra_actors: Array<{ id: Uuid; name: string }> = [];
 		for (const name of options.extra_actors ?? []) {
 			const seeded_actor = await create_test_extra_actor(
@@ -259,9 +215,7 @@ export const default_in_process_setup = (options: InProcessSetupOptions): SetupT
 
 		const fixture: TestFixture = {
 			transport: in_process_fetch_transport(test_app.app),
-			// In-process the wrapper is stateless and never auto-adds Origin —
-			// `options` is accepted for API symmetry with cross-process but
-			// has no observable effect.
+			// `options` is dropped: there is no `Origin` to replace or suppress
 			fresh_transport: () => in_process_fetch_transport(test_app.app),
 			account: test_app.backend.account,
 			actor: test_app.backend.actor,
@@ -343,47 +297,30 @@ export const default_in_process_setup = (options: InProcessSetupOptions): SetupT
 	};
 };
 
-/**
- * Consumer-facing options for `default_in_process_suite_options` — the
- * minimal factory inputs both `default_in_process_setup` and
- * `create_test_app_surface_spec` consume to produce the
- * `{setup_test, surface_source, capabilities}` bundle.
- */
 export interface DefaultInProcessSuiteOptions {
 	session_cookie_name: string;
 	create_route_specs: (ctx: AppServerContext) => Array<RouteSpec>;
 	rpc_endpoints?: RpcEndpointsSuiteOption;
 	/**
-	 * Bootstrap config — top-level slot, single source of truth for both
-	 * surface generation and live dispatch. Same precedent as
-	 * `rpc_endpoints`. Discriminated by `mode`; omit for the default (no
-	 * bootstrap route mounted).
+	 * Bootstrap config, read by both the default surface and the live app. No
+	 * bootstrap route is mounted when omitted.
 	 */
 	bootstrap?: BootstrapServerOptions;
 	app_options?: SuiteAppOptions;
 	/**
-	 * Additional roles to grant the bootstrapped keeper alongside
-	 * `DEFAULT_TEST_KEEPER_ROLES` (`ROLE_KEEPER` and `ROLE_ADMIN`, what a
-	 * production bootstrap grants) — additive, never replaces. Pass extras
-	 * here for suites that need additional role coverage; listing
-	 * `ROLE_ADMIN` again is harmless.
+	 * Roles granted to the keeper on top of `DEFAULT_TEST_KEEPER_ROLES`
+	 * (`ROLE_KEEPER` and `ROLE_ADMIN`), never in place of them.
 	 */
 	extra_keeper_roles?: Array<string>;
 	/**
-	 * Bootstrap-time secondary accounts seeded alongside the keeper. See
-	 * `ExtraAccountSpec` for the cradle-only-bypass rationale. Same shape
-	 * as the cross-process `extra_accounts` option — suites read seeded
-	 * accounts from `fixture.extra_accounts[username]` regardless of
-	 * transport. `NON_ADMIN_KEEPER_ACCOUNT` is always seeded beside these,
-	 * for the admin suite's keeper ≠ admin probe; an entry with its username
-	 * replaces it, and must hold `ROLE_KEEPER` without `ROLE_ADMIN` (else
-	 * `default_in_process_suite_options` throws).
+	 * Accounts seeded beside the keeper, keyed by username on
+	 * `fixture.extra_accounts` (`ExtraAccountSpec`). `NON_ADMIN_KEEPER_ACCOUNT`
+	 * is always seeded with these, for the admin suite's keeper ≠ admin probe; an
+	 * entry with its username replaces it, and must hold `ROLE_KEEPER` without
+	 * `ROLE_ADMIN` (else `default_in_process_suite_options` throws).
 	 */
 	extra_accounts?: ReadonlyArray<ExtraAccountSpec>;
-	/**
-	 * Additional actor names to seed on the bootstrapped keeper — exposed on
-	 * `fixture.extra_actors`. See `TestFixture.extra_actors`.
-	 */
+	/** Names of additional actors to seed on the keeper, exposed on `fixture.extra_actors`. */
 	extra_actors?: ReadonlyArray<string>;
 	/**
 	 * Refuse undeclared audit metadata keys in the fixture's audit reads — see
@@ -411,28 +348,22 @@ export interface DefaultInProcessSuiteOptions {
 	 * consumer's own schema — passed as `InProcessSetupOptions.db`. A function,
 	 * read on each `setup_test` call: `describe_db` fills its `get_db` in a
 	 * `beforeAll`, after these options are built. Exclusive with
-	 * `migration_namespaces` (each `setup_test` refuses both). On a `get_db`
-	 * database `create_test_app` resets only `app_settings`, so the suite's
-	 * `describe_db` must truncate the auth tables
-	 * (`auth_integration_truncate_tables`) for each test's keeper bootstrap.
+	 * `migration_namespaces` (each `setup_test` refuses both). Only the auth
+	 * singleton rows are reset on it, so the suite's `describe_db` must truncate
+	 * the auth tables (`auth_integration_truncate_tables`), or the next keeper
+	 * bootstrap fails.
 	 */
 	get_db?: () => Db;
 	/**
-	 * Pre-built `AppSurfaceSpec` — overrides the default which calls
-	 * `create_test_app_surface_spec` against the same factory inputs.
-	 * Pass when surface assembly needs fields outside the shared subset
-	 * (e.g. `env_schema`, `event_specs`, `ws_endpoints`, `transform_middleware`).
+	 * The surface to use in place of the default, which
+	 * `create_test_app_surface_spec` builds from these options. Of
+	 * `app_options`, the default reads only `surface_route`, `max_body_size`,
+	 * `host_gate` and `origin_carve_outs`: pass a surface of your own when
+	 * anything else shapes it (such as `env_schema`, `event_specs`,
+	 * `ws_endpoints`, `transform_middleware`).
 	 */
 	surface_source?: AppSurfaceSpec;
 }
-
-// NOTE: bootstrap config is read from `options.bootstrap` — top-level slot,
-// single source of truth for both the surface spec (so the route appears in
-// `expected_public_routes` / attack-surface iteration) AND the live
-// `create_test_app` (so the route exists at dispatch time and returns 403
-// `ERROR_ALREADY_BOOTSTRAPPED` matching its declared 403 schema). Same
-// precedent as `rpc_endpoints`. Discriminated union shape (`mode: 'disabled'`
-// | `'surface_only'` | `'live'`), one deployment intent per mode.
 
 /**
  * The consumer's `extra_accounts` plus `NON_ADMIN_KEEPER_ACCOUNT`, unless
@@ -459,15 +390,13 @@ const with_non_admin_keeper = (
 };
 
 /**
- * Build the full in-process suite bundle in a single helper invocation.
- * Output covers `{setup_test, surface_source, capabilities}` plus every
- * factory input the Tier 1 suites read at their top level
- * (`session_cookie_name`, `create_route_specs`, `rpc_endpoints`), and the
- * middleware-gate suite's `base_url` (`null`, no socket) and `max_body_bytes`
- * (`app_options.max_body_size`, `app_options.host_gate`) — so the call site spreads once and adds
- * only suite-specific extras (`roles`, `skip_routes`, `input_overrides`,
- * `db_factories`, ...).
- *
+ * The options bag of an in-process standard suite: `setup_test`,
+ * `surface_source` and `capabilities`, the factory inputs suites read at their
+ * top level (`session_cookie_name`, `create_route_specs`, `rpc_endpoints`), and
+ * the middleware-gate suite's `base_url` (`null`, no socket) and
+ * `max_body_bytes` (`app_options.max_body_size`). Pass it as is, or spread it
+ * and add the suite's own options (such as `roles`, `skip_routes`,
+ * `input_overrides`, `db_factories`).
  * ```ts
  * // Suite-extras-free call: helper output is the entire options bag.
  * describe_round_trip_validation(default_in_process_suite_options({
@@ -486,10 +415,8 @@ const with_non_admin_keeper = (
  * });
  * ```
  *
- * Suites that don't read `session_cookie_name` / `rpc_endpoints` at their
- * top level (`round_trip`, `data_exposure`) accept the spread anyway —
- * excess properties on spread sources aren't checked by TS, and the
- * uniform shape keeps consumer call sites mechanical.
+ * A suite that doesn't read `session_cookie_name` or `rpc_endpoints` takes the
+ * spread anyway: TS doesn't check a spread for excess properties.
  */
 export const default_in_process_suite_options = <const O extends DefaultInProcessSuiteOptions>(
 	options: O
@@ -537,9 +464,6 @@ export const default_in_process_suite_options = <const O extends DefaultInProces
 				session_cookie_name: options.session_cookie_name,
 				create_route_specs: options.create_route_specs,
 				rpc_endpoints: options.rpc_endpoints,
-				// Mirror what `create_test_app` → `create_app_server` will mount.
-				// Both helpers read from the top-level `bootstrap` slot so surface
-				// and live app stay in sync by construction.
 				bootstrap: options.bootstrap,
 				surface_route: options.app_options?.surface_route,
 				max_body_size: options.app_options?.max_body_size,
@@ -552,7 +476,7 @@ export const default_in_process_suite_options = <const O extends DefaultInProces
 		session_cookie_name: options.session_cookie_name,
 		create_route_specs: options.create_route_specs,
 		rpc_endpoints: options.rpc_endpoints,
-		// in-process: no socket, and the limit `create_app_server` mounts
+		// in-process: no socket
 		base_url: null,
 		max_body_bytes: options.app_options?.max_body_size ?? undefined
 	};

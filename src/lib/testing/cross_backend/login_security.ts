@@ -1,88 +1,39 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for **login rate limiting + trusted-proxy
- * (X-Forwarded-For) resolution** over real HTTP.
+ * Cross-backend parity suite for **login rate limiting and trusted-proxy
+ * (`X-Forwarded-For`) resolution** over real HTTP. Cross-process only.
  *
- * Login throttling and client-IP resolution are wired-but-never-crossed: the
- * in-process `describe_rate_limiting_tests` covers the limiter, and the
- * `fuz_http` / proxy middleware unit tests cover XFF resolution, but no case
- * exercised either over a real socket on both impls — the limiter is nulled
- * on every standard cross backend and the resolved client IP has no
- * wire-observable downstream there. This dedicated suite spawns a backend
- * with the login limiters enabled + the loopback proxy trusted (see
- * `global_setup_login_security.ts`), then pins two properties end-to-end:
+ * It needs a backend apart from the one the standard suites share, with every
+ * login limiter on at its default options (`default_login_ip_rate_limit`,
+ * `default_login_account_rate_limit`, `default_login_success_rate_limit`) and
+ * the loopback peer trusted as a proxy. The buckets live in the process and
+ * outlast `_testing_reset`, and the forwarded addresses are fixed, so a vitest
+ * retry, or a second run on the same backend within the window, can fail.
  *
- * - **per-IP login limit fires** — the first `default_login_ip_rate_limit`
- *   failed logins from one forwarded IP each return `401`, and the next
- *   returns `429` with the canonical `{error: "rate_limit_exceeded",
- *   retry_after}` body **and** a `Retry-After: ceil(retry_after)` header. The
- *   429 wire shape is the cross-impl contract — TS
- *   `route_fail(REST_RATE_LIMIT_EXCEEDED, {retry_after})` and Rust
- *   `route_response::rate_limit_exceeded` must agree.
- * - **trusted-proxy / XFF resolution is honored** — distinct
- *   `X-Forwarded-For` IPs get independent buckets: after exhausting one
- *   forwarded IP to `429`, a *different* forwarded IP is unaffected (`401`,
- *   not `429`). A backend that ignored XFF and keyed on the (loopback) TCP
- *   peer would 429 the fresh-IP request too — so the `401` proves the limiter
- *   keys on the resolved `X-Forwarded-For` client IP.
- * - **IPv6 clients share a bucket per `/64`** — after one forwarded IPv6
- *   address exhausts its bucket, another address in the same `/64` is `429`
- *   and one in the next `/64` is not; the login audit rows keep each full
- *   address, never the bucket key. A password change, which shares the
- *   per-IP login limiter, from an address in an exhausted `/64` is `429` too.
- * - **a concurrent burst gets at most the cap past the limiter** — `2 ×
- *   ip_limit` wrong logins sent at once from one fresh forwarded IP answer at
- *   most `ip_limit` `401`s and `429` for the rest. A limiter checked before
- *   the lookup and recorded after the verify lets the whole burst through; each
- *   attempt is reserved instead, counted in flight from the check on.
- * - **a burst of correct logins past the cap waits, then succeeds** — attempts
- *   count while in flight whatever their outcome, so `2 × ip_limit` correct
- *   logins at once from one address meet the cap; the ones past it wait for a
- *   slot (at most the cap of them) and all answer `200`. Afterward the account
- *   holds exactly the session cap (`max_sessions`): concurrent mints of one
- *   account take turns on its row lock, each evicting against the sessions
- *   committed before it, so none commits above the cap. Runs on a backend
- *   that serves concurrent transactions (`concurrent_transactions`).
- * - **every `X-Forwarded-For` line is read** — a client that sends its own
- *   line ahead of the one the trusted proxy appended can't choose its bucket:
- *   after exhausting one forwarded IP, a raw request carrying a spoofed line
- *   first and that IP last still `429`s. Raw socket only (`fetch` merges
- *   repeated headers into one line), so it runs when `base_url` is given.
- * - **a malformed hop stops the walk** — a trusted proxy that appends a
- *   non-bare-IP token (`ip:port` here) leaves the client's own entry to its
- *   left. After exhausting one forwarded IP, a chain with that IP left of an
- *   `ip:port` entry answers `401`, not `429`: the walk stopped at the malformed
- *   entry and keyed the request on the connection IP (its audit row says so),
- *   never on the client-written entry past it.
- * - **a success does not refund the per-IP budget** — the distributed-spray
- *   backstop. Failed guesses against *distinct* usernames from one forwarded
- *   IP, interleaved with the attacker's own successful logins, must still 429
- *   within a bounded total-request budget. Both spines used to clear the IP
- *   bucket on success, which made that budget unbounded: one credential (or,
- *   under open signup, none) bought unlimited guesses against arbitrary victims
- *   from a single address. Only the account-grain bucket is forgiven now.
- * - **a per-account success budget bounds the sessions one credential mints**
- *   — `default_login_success_rate_limit` correct logins to one account each
- *   answer `200`, and the next answers the `429` with `Retry-After`. Wrong
- *   passwords never charge it (they answer `401` and the full budget of
- *   successes still follows), and a wrong password at a full bucket answers
- *   the `429`, not the `401`: the slot is reserved before the verify.
+ * What it holds each spine to:
  *
- * **Determinism without a limiter reset.** Limiter state is in-memory and the
- * per-test `_testing_reset` wipes only the DB, never the buckets — so each
- * case uses its own forwarded IP and its own (non-existent) username, keeping
- * every bucket independent across cases and across the two impls (separate
- * processes). The login floor is zeroed on both spines, so the failed-login
- * loop stays fast.
+ * - **the per-IP limit fires** — failed logins up to the cap from one forwarded
+ *   IP each answer `401`, and the next a `429` whose body is
+ *   `{error: "rate_limit_exceeded", retry_after}` and whose `Retry-After` header
+ *   is `ceil(retry_after)`.
+ * - **the limiter keys on the resolved client IP** — a second forwarded IP has a
+ *   bucket of its own.
+ * - **IPv6 clients share a bucket per `/64`** — a password change included. The
+ *   login audit rows keep each full address.
+ * - **a concurrent burst of wrong logins gets exactly the cap past the
+ *   limiter.**
+ * - **a burst of correct logins past the cap waits, then succeeds** — and
+ *   leaves the account at exactly the session cap (`max_sessions`).
+ * - **every `X-Forwarded-For` line is read** — a line the client sends ahead of
+ *   the proxy's picks no bucket.
+ * - **a malformed hop stops the walk** — an `ip:port` entry keys the request on
+ *   the connection IP.
+ * - **a success does not refund the per-IP budget.**
+ * - **a per-account budget bounds successful logins** — wrong passwords never
+ *   charge it, and at a full bucket a wrong password too answers `429`.
  *
- * Both surfaces are flat REST (`POST /api/account/login`) on every spine, so
- * this is an imperative suite (not a `conformance_table` row) — the sibling of
- * `origin.ts` / `identity_parity.ts`. Cross-process only: the limiter+proxy
- * wiring is the point, and the in-process counterparts already exist
- * (`describe_rate_limiting_tests` + the proxy middleware tests). Cited
- * property: `docs/security.md` §"Rate Limiting" + §"Trusted Proxy / Client IP".
- *
+ * @see `docs/security.md` §Rate Limiting and §Trusted Proxy / Client IP
  * @module
  */
 
@@ -107,50 +58,57 @@ import {
 	SPINE_RPC_PATH
 } from './spine_surface_constants.ts';
 
-/** Options for the login-security parity suite. */
 export interface LoginSecurityCrossTestOptions {
 	/** Per-test fixture producer (cross-process only — see the module doc). */
 	readonly setup_test: SetupTest;
-	/** REST login route path. Default `/api/account/login` (the spine convention). */
+	/**
+	 * REST login route path.
+	 *
+	 * @default '/api/account/login'
+	 */
 	readonly login_path?: string;
-	/** REST password-change route path. Default `/api/account/password`. */
+	/**
+	 * REST password-change route path.
+	 *
+	 * @default '/api/account/password'
+	 */
 	readonly password_path?: string;
 	/**
 	 * JSON-RPC endpoint path, for the burst-of-correct-logins case's session
-	 * count. Default `SPINE_RPC_PATH`.
+	 * count.
+	 *
+	 * @default SPINE_RPC_PATH
 	 */
 	readonly rpc_path?: string;
 	/**
 	 * The per-account session cap the backend enforces, which the
-	 * burst-of-correct-logins case holds the account to. Defaults to
-	 * `DEFAULT_MAX_SESSIONS` — the TS route default and the Rust `const`. A
-	 * backend that overrides `max_sessions` on the TS side passes its value here.
+	 * burst-of-correct-logins case holds the account to. A backend that
+	 * overrides `max_sessions` on the TS side passes its value here. A cap
+	 * over twice the per-IP login cap, which the burst can't fill, throws at
+	 * collection, even when that case is skipped.
+	 *
+	 * @default DEFAULT_MAX_SESSIONS
 	 */
 	readonly max_sessions?: number;
 	/**
-	 * Whether the backend serves concurrent logins — each its own database
-	 * transaction — at once, for the burst-of-correct-logins case. Default
-	 * `false`: a backend on one in-process connection (pglet-wasm, PGlite)
-	 * refuses a second top-level transaction while one runs, so concurrent
-	 * successful logins answer `500` there whatever the limiter does.
+	 * Whether to run the burst-of-correct-logins case, whose concurrent logins
+	 * each open a database transaction of their own. `false` skips it.
+	 *
+	 * @default false
 	 */
 	readonly concurrent_transactions?: boolean;
 	/**
 	 * The backend's base URL, for the repeated-`X-Forwarded-For` case, which
-	 * needs a raw socket to send two header lines. `null` (the default) skips
-	 * that case.
+	 * needs a raw socket to send two header lines. `null` skips that case.
+	 *
+	 * @default null
 	 */
 	readonly base_url?: string | null;
 }
 
-/**
- * RFC 5737 TEST-NET-3 (`203.0.113.0/24`) documentation addresses — guaranteed
- * non-routable, so they never collide with a real client IP. One per bucket the
- * suite needs; distinct across cases so no case inherits another's count (the
- * limiter is not reset between cases). Spoofed via `X-Forwarded-For`; the
- * loopback TCP peer is trusted, so the rightmost untrusted hop (these) is the
- * resolved client IP.
- */
+// RFC 5737 TEST-NET-3 (`203.0.113.0/24`) documentation addresses, which no real
+// client has, sent as `X-Forwarded-For`. No two cases share one, since the limiter
+// is not reset between cases.
 const XFF_IP_LIMIT = '203.0.113.1';
 const XFF_SEGREGATION_EXHAUST = '203.0.113.2';
 const XFF_SEGREGATION_FRESH = '203.0.113.3';
@@ -184,10 +142,9 @@ const XFF_V6_PASSWORD_SAME_64 = '2001:db8:e3:5:8000::2';
 /** How long a raw exchange waits for the login's answer. */
 const LOGIN_RAW_READ_TIMEOUT_MS = 5000;
 
-/** A non-routable, non-existent identifier — login resolves to the not-found path (records the bucket, returns 401). */
+/** A password no account here has. */
 const PROBE_PASSWORD = 'login_security_wrong_password';
 
-/** Parsed terminal shape of a login attempt: status + flat-REST `{error, retry_after?}` + the `Retry-After` header. */
 interface LoginOutcome {
 	readonly status: number;
 	readonly error: string | undefined;
@@ -207,12 +164,9 @@ export const describe_login_security_cross_tests = (
 	const base_url = options.base_url ?? null;
 	/** Per-IP cap shared by both impls (TS `default_login_ip_rate_limit`, Rust `DEFAULT_LOGIN_IP_RATE_LIMIT`). */
 	const ip_limit = default_login_ip_rate_limit.max_attempts;
-	// The XFF-segregation case enables both limiters (one flag drives both), so
-	// the per-account bucket is live too. After exhausting an IP, the shared
-	// username holds exactly `ip_limit` account records, so the fresh-IP probe
-	// only stays a 401 (not 429) while the account cap sits above the IP cap.
-	// Assert the ordering so a future cap change fails loud here instead of as a
-	// confusing 429-instead-of-401 mid-case.
+	// Both failure limiters are on. The XFF-segregation case leaves `ip_limit`
+	// records on its one username's account bucket, so its fresh-IP probe is a 401
+	// only while the account cap sits above the IP cap.
 	assert(
 		default_login_account_rate_limit.max_attempts > ip_limit,
 		'login-security XFF segregation needs the per-account cap above the per-IP cap'
@@ -226,11 +180,9 @@ export const describe_login_security_cross_tests = (
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
 
 	/**
-	 * POST a login with the given `X-Forwarded-For` on a fresh (cookie-jar-free)
-	 * transport — wrong password against a non-existent username, so the handler
-	 * clears origin + input validation, records the resolved-IP bucket, and
-	 * returns `401` (or `429` once the bucket trips). Always reads the body so
-	 * the cross-process socket releases.
+	 * POST a login with a wrong password and the given `X-Forwarded-For`, on a
+	 * fresh (cookie-jar-free) transport: a `401` that records on the address's
+	 * bucket, or a `429` once a bucket is full.
 	 */
 	const attempt = (
 		fixture: Fixture,
@@ -261,9 +213,8 @@ export const describe_login_security_cross_tests = (
 	};
 
 	/**
-	 * POST a login expected to *succeed*, on a fresh transport with the given
-	 * `X-Forwarded-For`. The mirror of `attempt` — used to prove that a success
-	 * does not refund the resolved IP's bucket.
+	 * POST a login expected to succeed, on a fresh transport with the given
+	 * `X-Forwarded-For`. Answers the status.
 	 */
 	const succeed = async (
 		fixture: Fixture,
@@ -324,10 +275,7 @@ export const describe_login_security_cross_tests = (
 			}
 			const exhausted = await attempt(fixture, XFF_SEGREGATION_EXHAUST, 'probe_xff');
 			assert.strictEqual(exhausted.status, 429, 'the exhausted forwarded IP must be rate-limited');
-			// A DIFFERENT forwarded IP is a fresh bucket → not limited. If the backend
-			// ignored XFF and keyed on the loopback TCP peer, this would land in the
-			// already-exhausted peer bucket and 429 — so a 401 proves the limiter keys
-			// on the resolved X-Forwarded-For client IP.
+			// ignoring XFF would land this in the exhausted loopback-peer bucket → 429
 			const fresh = await attempt(fixture, XFF_SEGREGATION_FRESH, 'probe_xff');
 			assert.strictEqual(
 				fresh.status,
@@ -403,9 +351,9 @@ export const describe_login_security_cross_tests = (
 			}
 			// The keeper's session, from another address in the same /64: the
 			// password route reserves on the per-IP login limiter before it
-			// reads the credential or the body, so the /64's spent budget
-			// answers. Keyed on the full address instead, the wrong
-			// `current_password` would answer `401`.
+			// verifies `current_password`, so the /64's spent budget answers.
+			// Keyed on the full address instead, the wrong `current_password`
+			// would answer `401`.
 			const res = await fixture.fresh_transport()(password_path, {
 				method: 'POST',
 				headers: fixture.create_session_headers({
@@ -426,8 +374,7 @@ export const describe_login_security_cross_tests = (
 			ip_limit
 		} past the per-IP limit`, async () => {
 			const fixture = await setup_test();
-			// All sent at once, so every request reaches the limiter before any
-			// has been answered. Its own username keeps the per-account bucket
+			// All sent at once. Its own username keeps the per-account bucket
 			// (cap above the IP cap, asserted above) out of the count.
 			const outcomes = await Promise.all(
 				Array.from({ length: ip_limit * 2 }, () => attempt(fixture, XFF_BURST, 'probe_burst'))
@@ -544,10 +491,9 @@ export const describe_login_security_cross_tests = (
 			let limited = false;
 
 			for (let i = 0; i < ip_limit * 3; i++) {
-				// Their own successful login — the move that used to zero the
-				// whole IP window — then one guess against a fresh victim
-				// username, so no per-account bucket accumulates and only the
-				// IP aggregate can stop this.
+				// Their own successful login, which must not refund the window, then
+				// one guess against a fresh victim username, so no per-account
+				// bucket accumulates and only the IP aggregate can stop this.
 				const own = await succeed(
 					fixture,
 					XFF_SPRAY,

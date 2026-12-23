@@ -1,113 +1,34 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend identity-primitive parity for fuz_app's own spine over real
- * HTTP — the identity primitives (`Username`, `UsernameProvided`,
- * `Email`) and the login/signup input handling that enforces them, pinned
- * facet-by-facet so a TS↔Rust divergence in any one surfaces as a failure:
- * how usernames are **canonicalized** on the login lookup, the **ASCII-only
- * creation invariant** that bounds what can ever be stored, and the **email
- * format** rule applied at signup.
+ * Cross-backend parity of the identity primitives (`Username`,
+ * `UsernameProvided`, `Email`) and of the login, signup, bootstrap and
+ * password-change input handling around them. Every case asserts the `{error}`
+ * reason with the status, so a spine that answers the right status with another
+ * reason fails.
  *
- * `UsernameProvided` (login/lookup) canonicalizes the submitted username via
- * `.trim().toLowerCase()`, and the DB matches case-insensitively
- * (`LOWER(username) = LOWER($1)`); `Username` (creation) lowercases at store
- * **and** restricts to ASCII via `^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$`. The
- * Rust spine must produce the same canonical form, the same case-insensitive
- * lookup, **and** the same ASCII-only rejection — or a username that logs in on
- * TS silently 401s on Rust, or a non-ASCII username storable on one backend
- * reopens the homograph-collision surface. The spec-derived round-trip +
- * conformance suites never vary username casing or charset, so this corner was
- * unpinned.
+ * What it holds each spine to:
  *
- * **Canonicalization (login lookup):**
+ * - **Login lookup** — the submitted username is trimmed by JS `trim`'s set
+ *   (U+FEFF goes, U+0085 stays) and lowercased, then matched case-insensitively
+ *   against username or email. `İ` (U+0130) doesn't fold to `i`.
+ * - **Login input** — malformed input is 400 `invalid_request_body`, never the
+ *   401 of a lookup miss. The password change refuses an unknown key the same
+ *   way, ahead of checking the current password.
+ * - **Creation username** — ASCII only, the length bounds, and the regex of
+ *   `Username`. Nothing trims it, so a padded one is refused at signup and at
+ *   bootstrap.
+ * - **Signup email** — the loose `Email` shape, and its bound in UTF-8 bytes.
+ * - **Bootstrap** — the body is validated ahead of the window check, and the
+ *   `token` maximum counts UTF-16 code units.
+ * - **Malformed JSON** — a body that doesn't parse, or isn't an object, is 400
+ *   `{error: "invalid_json_body"}` with no other field. Bootstrap parses ahead
+ *   of its window check, the password change only after its credential gates.
  *
- * - **case-insensitive login** — an account created `Mixed_Case` logs in via an
- *   all-uppercase submission (proves the *lookup* folds case, not merely that
- *   the stored form was lowercased).
- * - **whitespace-trim login** — the same shape logs in with surrounding
- *   whitespace (proves `.trim()` on the lookup path). The trimmed set is JS
- *   `String.prototype.trim`'s on every spine: U+FEFF padding is trimmed (→
- *   200, and alone → 400 empty), U+0085 is not (→ 401 lookup miss).
- * - **no Unicode case-fold collision (negative)** — a Turkish-`İ` (U+0130)
- *   variant of an existing ASCII username must NOT match. Both JS
- *   `.toLowerCase()` and Rust `str::to_lowercase()` map `İ` → `i` + U+0307
- *   (combining dot above), never plain `i`, so the cased homograph stays a
- *   distinct, non-existent username → 401 on every backend.
- *
- * **Username-or-email login lookup:** the login identifier resolves against
- * **username or email** — `query_account_with_password_hash`'s `OR` lookup on
- * both spines. An account created with an email logs in via that email,
- * case-insensitively (`Email` stores the original case; folding rides the
- * `LOWER(email) = LOWER($1)` lookup), and username login keeps working when an
- * email is present. A non-existent email → 401.
- *
- * **Login input validation:** malformed login input → 400 `invalid_request_body`
- * on every spine — whitespace-only username (empty after trim), over-long
- * username (> 255), empty password, and an unknown body key (strict object).
- * TS runs the full `LoginInput` schema; the Rust spine enforces the same
- * shape in `account_login` (the convergence the suite closed: the Rust spine
- * previously let three of these fall through to a lookup-miss 401, and TS let a
- * whitespace-only identifier through to a 401). Asserted via the error reason,
- * not just the status, so a same-status-wrong-body backend still fails. The
- * password change (`password_path`) refuses an unknown body key the same way,
- * ahead of checking the current password.
- *
- * **ASCII-only creation invariant:** a non-ASCII username is rejected at signup
- * input validation → 400 on every backend, so no Unicode username is ever
- * stored — the precondition the login no-collision case relies on. (ASCII-only
- * is the intended invariant for both spines, not an accident of the TS regex.)
- *
- * **Length + format creation parity:** the full `Username` shape —
- * `[USERNAME_LENGTH_MIN, USERNAME_LENGTH_MAX]` = `[3, 39]` and the regex
- * `^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$` — pinned across both backends. The TS
- * `Username` bounds and regex and the Rust hand-rolled byte-scan
- * (`is_valid_username_for_creation`) are independent reimplementations of the
- * same rule, so each length boundary is tested just-outside (→ 400) and
- * just-inside (→ 403 no-matching-invite, the settle for a valid username on a
- * spine with `open_signup` at its `false` default), and each format violation
- * (leading non-letter, trailing punctuation, embedded disallowed char) → 400,
- * with mid-string `_`/`-` accepted siblings as the don't-over-reject control.
- * Signup is also strict-object on both spines (TS a strict fuz_schema `object`, Rust
- * `#[serde(deny_unknown_fields)]`), so an unknown signup body key → 400.
- * Nothing trims a creation username: a padded one is refused 400 at signup and
- * at bootstrap, never trimmed into a legal name. Bootstrap validates its body
- * before its window check, so the padded bootstrap answers 400 even after
- * bootstrap completed. Its `token` is bounded the same way: past
- * `BOOTSTRAP_TOKEN_LENGTH_MAX` UTF-16 code units it is 400, at the cap it
- * reaches the closed window's 403, with a two-byte and an astral token at
- * each side so the spines count the same unit — neither bytes nor scalar
- * values.
- *
- * **Email format (creation):** the optional signup `email` is validated to a
- * loose `local@domain.tld` shape on both spines — TS `Email` (`EMAIL_REGEX`:
- * a non-empty local part, one `@`, a domain holding a `.` at neither of its
- * edges, no whitespace — `White_Space ∪ {U+FEFF}` — plus a 254-byte (RFC 5321
- * octet) length bound), Rust the hand-rolled `is_valid_email`. A malformed email → 400, a well-formed one →
- * 403 no-matching-invite (the same accept/reject settle the username tables
- * use). The accepted siblings include the single-char-TLD `a@b.c` that a
- * stricter email grammar rejects — the deliberately-looser rule both spines
- * share. This closed a real divergence: the Rust spine previously
- * length-checked the email only, accepting any non-empty string TS rejected.
- *
- * **Malformed JSON body:** a body typed `application/json` that doesn't parse
- * (`{`) or parses to anything but an object (`[]`) is 400 `{error:
- * "invalid_json_body"}`, with no other field, on login, signup, bootstrap
- * (`bootstrap_path`, parsed ahead of the window check), and the password change
- * (`password_path`, default `/api/account/password`, `null` to skip) — parsed
- * only after its credential and session-only gates, so the case sends the
- * keeper's session, and an anonymous unparseable body is still 401.
- *
- * Both surfaces are flat REST on every spine, so this is an imperative suite
- * (not a `conformance_table` row) and ungated. Runs both legs via the shared
- * `{setup_test}` protocol: the in-process leg
- * (`cross_backend/identity_parity.db.test.ts`, plain `gro test`) and the
- * cross-process leg (`cross_backend/spine_suites.cross.test.ts`, the TS spine
- * binaries + Rust `testing_spine_stub` over real HTTP).
- *
- * The accepted-case rows answer 403 no-matching-invite, so a backend with a
- * signup denial floor pays it per row; the spine surface zeroes
- * `signup_fail_floor_ms`.
+ * The backend must already be bootstrapped, and its `open_signup` setting left
+ * `false`: a bootstrap that clears validation settles at 403
+ * `already_bootstrapped`, and a signup at 403 `no_matching_invite`. Each such
+ * signup pays the backend's denial floor (`signup_fail_floor_ms`).
  *
  * @module
  */
@@ -134,15 +55,7 @@ import {
 } from './spine_surface_constants.ts';
 import { SERDE_REFUSED_PARAMS_JSON } from '../rpc_envelope_cases.ts';
 
-/**
- * The flat-REST `{error}` reason each terminal login/signup status carries on
- * every spine — the assertion target that turns a status-only check into a
- * body-shape check. `200` carries no `error` field (`{ok: true}`), so its
- * expected reason is `undefined`. Asserting the reason (not just the status)
- * catches a backend that returns the right status with a wrong, renamed, or
- * info-leaking body — drift the status comparison is blind to. Wire constants,
- * not literals, so a rename in `error_schemas.ts` fails the typecheck here.
- */
+/** The `{error}` reason `assert_attempt` expects at each status. A 200 carries none. */
 const REASON_BY_STATUS: Readonly<Record<number, string | undefined>> = {
 	200: undefined,
 	400: ERROR_INVALID_REQUEST_BODY,
@@ -150,36 +63,42 @@ const REASON_BY_STATUS: Readonly<Record<number, string | undefined>> = {
 	403: ERROR_NO_MATCHING_INVITE
 };
 
-/** Options for the identity-primitive parity suite. */
 export interface IdentityParityCrossTestOptions {
 	/** Per-test fixture producer (in-process or cross-process). */
 	readonly setup_test: SetupTest;
-	/** REST login route path. Default `/api/account/login` (the spine convention). */
+	/**
+	 * REST login route path.
+	 *
+	 * @default '/api/account/login'
+	 */
 	readonly login_path?: string;
-	/** REST signup route path. Default `/api/account/signup` (the spine convention). */
+	/**
+	 * REST signup route path.
+	 *
+	 * @default '/api/account/signup'
+	 */
 	readonly signup_path?: string;
 	/**
-	 * REST bootstrap route path. Default `/api/account/bootstrap` (the spine
-	 * convention); `null` skips the bootstrap case, for a surface that mounts no
-	 * bootstrap route.
+	 * REST bootstrap route path. `null` skips its cases, for a surface that
+	 * mounts no bootstrap route.
+	 *
+	 * @default '/api/account/bootstrap'
 	 */
 	readonly bootstrap_path?: string | null;
 	/**
-	 * REST password-change route path, for its malformed-body and unknown-key
-	 * cases. Default `/api/account/password` (the spine convention); `null`
-	 * skips them.
+	 * REST password-change route path. `null` skips its cases.
+	 *
+	 * @default '/api/account/password'
 	 */
 	readonly password_path?: string | null;
 }
 
 /**
- * U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE. Its Unicode default lowercase
- * is `i` + U+0307 (combining dot above), never plain `i` — the property the
- * negative case relies on for a stable cross-impl result.
+ * U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE. JS and Rust both lowercase it to
+ * `i` + U+0307 (combining dot above), never plain `i`.
  */
 const TURKISH_DOTTED_I = 'İ';
 
-/** A signup username case: the submitted username, a human label, and the status it must settle to. */
 interface SignupUsernameCase {
 	readonly username: string;
 	readonly label: string;
@@ -187,10 +106,8 @@ interface SignupUsernameCase {
 }
 
 /**
- * Representative non-ASCII usernames spanning distinct scripts — accented Latin
- * (mid-string), Greek (leading), CJK (leading). Each fails the `Username` regex
- * at a different position, so a Rust regex that admitted any one script (but not
- * another) is caught. All → 400 at signup input validation.
+ * Non-ASCII usernames of distinct scripts, at the start and mid-string, so a
+ * spine that admitted one script but not another is caught.
  */
 const USERNAME_NON_ASCII_CASES: ReadonlyArray<SignupUsernameCase> = [
 	{ username: 'café_user', label: 'accented Latin mid-string', status: 400 },
@@ -198,25 +115,12 @@ const USERNAME_NON_ASCII_CASES: ReadonlyArray<SignupUsernameCase> = [
 	{ username: '日本_user', label: 'leading CJK', status: 400 }
 ];
 
-/**
- * Status a signup with a **valid** username (but no matching invite, on a
- * spine whose `open_signup` stays at the production default `false`) settles
- * to: the username cleared input validation and reached the invite gate, which
- * finds no match → 403 `no_matching_invite`. The accepted boundary/format
- * cases below assert this (not 200): the point is that the username was *not*
- * rejected at validation, distinguishing it from the 400 cases.
- */
 const VALID_USERNAME_NO_INVITE_STATUS = 403;
 
 /**
- * Username length boundary pairs for the creation schema, pinning both edges of
- * `[USERNAME_LENGTH_MIN, USERNAME_LENGTH_MAX]` = `[3, 39]`. Each pair is a
- * just-outside length (rejected at input validation → 400) and its just-inside
- * sibling (cleared validation → 403). Pinning both sides on both backends
- * catches an off-by-one in either impl's min/max check — the TS `.min()/.max()`
- * vs the Rust `s.len() < MIN || s.len() > MAX` byte-length scan. Every value is
- * otherwise valid (leading letter, alphanumeric tail, alphanumeric body) so the
- * only variable is length.
+ * Each edge of `USERNAME_LENGTH_MIN`..`USERNAME_LENGTH_MAX` (3 to 39), just
+ * outside and just inside, every value otherwise valid. The Rust spine counts
+ * bytes (`is_valid_username_for_creation`).
  */
 const USERNAME_LENGTH_CASES: ReadonlyArray<SignupUsernameCase> = [
 	{ username: 'ab', label: '2 chars — below min', status: 400 },
@@ -230,14 +134,9 @@ const USERNAME_LENGTH_CASES: ReadonlyArray<SignupUsernameCase> = [
 ];
 
 /**
- * Username format edge cases for the creation regex
- * `^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$`. The rejected cases each violate the
- * shape at a different position — leading non-letter, trailing punctuation,
- * embedded disallowed char — so a Rust byte-scan that policed only one position
- * is caught. The two accepted siblings (`_` / `-` *mid-string*) are the
- * non-divergence control: the same characters that are illegal at the end are
- * legal in the body, so they must clear validation (→ 403) on every backend —
- * pinning that neither impl over-rejects them.
+ * Cases of the creation regex, `^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$`: a refused
+ * character at the start, at the end, and embedded, since the Rust byte scan
+ * checks each of the three on its own. `_` and `-` are accepted mid-string.
  */
 const USERNAME_FORMAT_CASES: ReadonlyArray<SignupUsernameCase> = [
 	{ username: '1user', label: 'leading digit', status: 400 },
@@ -256,7 +155,6 @@ const USERNAME_FORMAT_CASES: ReadonlyArray<SignupUsernameCase> = [
 	{ username: 'us-er', label: 'dash mid-string (valid)', status: VALID_USERNAME_NO_INVITE_STATUS }
 ];
 
-/** A signup email case: the submitted email, a human label, and the status it must settle to. */
 interface SignupEmailCase {
 	readonly email: string;
 	readonly label: string;
@@ -264,18 +162,10 @@ interface SignupEmailCase {
 }
 
 /**
- * Signup email-format cases for the loose `Email` shape `local@domain.tld`
- * (TS `EMAIL_REGEX` plus the 254 length bound; Rust the hand-rolled
- * `is_valid_email`). The rejected cases each violate the shape at a different
- * point — no `@`, no dot in the domain, empty local/domain, a dot at a domain
- * edge (beside another dot inside the domain too), surrounding whitespace,
- * over the length bound — so a backend policing only one of them is caught.
- * The accepted siblings are the don't-over-reject control and include the
- * shapes a stricter email grammar rejects but our looser rule accepts — single-char
- * TLD `a@b.c` and consecutive dots `a..b@c.d` and `a@b..c` — pinning the
- * deliberately-looser shared rule in both directions.
- * Every case rides a valid username so the rejection (or the 403 no-invite
- * settle) isolates the email.
+ * Cases of the `Email` shape and byte bound, which the Rust spine hand-rolls in
+ * `is_valid_email`. The accepted ones include shapes a stricter email grammar
+ * refuses, such as `a@b.c` and `a..b@c.d`. Each is sent with a valid username, so
+ * the answer rests on the email alone.
  */
 const SIGNUP_EMAIL_CASES: ReadonlyArray<SignupEmailCase> = [
 	{ email: 'not-an-email', label: 'no @ or dot', status: 400 },
@@ -298,11 +188,9 @@ const SIGNUP_EMAIL_CASES: ReadonlyArray<SignupEmailCase> = [
 		label: 'over the 254-byte bound (ASCII)',
 		status: 400
 	},
-	// Multibyte: the bound is UTF-8 BYTES, not code units. `\u00fc` (ü) is 2
+	// Multibyte: the bound is UTF-8 bytes, not code units. `\u00fc` (ü) is 2
 	// bytes / 1 code unit, so 121×ü + "@example.com" is 254 bytes (accepted) and
-	// 122×ü is 256 bytes (rejected) — both far under 254 code units, so a
-	// code-unit `.max(254)` would wrongly accept the over case. Pins the byte
-	// bound across both spines (the Rust `is_valid_email` `s.len()`).
+	// 122×ü is 256 bytes (refused), both far under 254 code units.
 	{
 		email: `${'\u00fc'.repeat(121)}@example.com`,
 		label: 'multibyte at the 254-byte bound',
@@ -348,7 +236,6 @@ export const describe_identity_parity_cross_tests = (
 		options.password_path === undefined ? SPINE_ACCOUNT_PASSWORD_PATH : options.password_path;
 
 	type Fixture = Awaited<ReturnType<typeof setup_test>>;
-	/** The status + flat-REST `error` reason an attempt settled to. */
 	interface Attempt {
 		readonly status: number;
 		readonly error: string | undefined;
@@ -356,8 +243,8 @@ export const describe_identity_parity_cross_tests = (
 
 	/**
 	 * POST a raw body typed `application/json` on a fresh (cookie-jar-free)
-	 * transport, with the transport's allowed `Origin`; return the status and
-	 * the body text. Always reads the body so the cross-process socket releases.
+	 * transport, which adds an allowed `Origin` across processes and none in
+	 * process. Always reads the body, so the cross-process socket releases.
 	 */
 	const post_raw = async (
 		fixture: Fixture,
@@ -402,26 +289,19 @@ export const describe_identity_parity_cross_tests = (
 		return { status: res.status, error };
 	};
 
-	/** POST a login with the given identifier (username or email). */
 	const login = (
 		fixture: Fixture,
 		username: string,
 		password: string = DEFAULT_TEST_PASSWORD
 	): Promise<Attempt> => post_json(fixture, login_path, { username, password });
 
-	/** POST a signup with a valid password and the given username. */
 	const signup = (
 		fixture: Fixture,
 		username: string,
 		password: string = DEFAULT_TEST_PASSWORD
 	): Promise<Attempt> => post_json(fixture, signup_path, { username, password });
 
-	/**
-	 * Assert an attempt settled to `status` **and** carried the flat-REST error
-	 * reason that status implies on every spine (see `REASON_BY_STATUS`) —
-	 * a body-shape check, not just a status check, so a backend can't pass by
-	 * returning the right status with the wrong/leaky body.
-	 */
+	/** Assert an attempt settled at `status` with the reason `REASON_BY_STATUS` gives it. */
 	const assert_attempt = (actual: Attempt, status: number, label: string): void => {
 		assert.strictEqual(
 			actual.status,
@@ -438,7 +318,6 @@ export const describe_identity_parity_cross_tests = (
 		);
 	};
 
-	/** Run a table of signup username cases, asserting each settles to its expected `{status, reason}`. */
 	const describe_signup_username_cases = (
 		suite_name: string,
 		cases: ReadonlyArray<SignupUsernameCase>
@@ -505,12 +384,6 @@ export const describe_identity_parity_cross_tests = (
 
 		test('no Unicode case-fold collision — Turkish İ variant of an ASCII username → 401', async () => {
 			const fixture = await setup_test();
-			// `canon_admin_user` carries an ASCII `i`; the probe replaces it with İ
-			// (U+0130). A backend that folded İ → plain `i` would match the stored
-			// username and authenticate (the bug); both impls fold İ → `i` + U+0307,
-			// so the canonical form differs and the lookup misses → 401
-			// `invalid_credentials` (asserted, not just the status — a backend that
-			// 401'd with a different body would still be wrong).
 			await fixture.create_account({ username: 'canon_admin_user' });
 			const homograph = `canon_adm${TURKISH_DOTTED_I}n_user`;
 			assert_attempt(await login(fixture, homograph), 401, 'Turkish-İ homograph');
@@ -518,13 +391,6 @@ export const describe_identity_parity_cross_tests = (
 	});
 
 	describe('username-or-email login parity', () => {
-		// The login identifier matches against **username or email**
-		// (`query_account_with_password_hash`'s `OR` lookup on both spines). An
-		// account that carries an email logs in via that email,
-		// case-insensitively, on every backend. Email is stored with its original case
-		// (`Email` does not lowercase), so case folding rides entirely on the
-		// `LOWER(email) = LOWER($1)` lookup, exercised by the mixed-case cases.
-
 		test('login by exact email — an account created with an email logs in via that email', async () => {
 			const fixture = await setup_test();
 			await fixture.create_account({
@@ -584,15 +450,6 @@ export const describe_identity_parity_cross_tests = (
 	});
 
 	describe('login input validation parity', () => {
-		// Malformed login input → 400 `invalid_request_body` on every spine. TS
-		// runs the full `LoginInput` schema (`UsernameProvided` non-empty /
-		// max 255 / non-empty-after-trim, `PasswordProvided` non-empty / max 300,
-		// a strict `object`); the Rust spine enforces the same shape in
-		// `account_login` (an extra key fails `deny_unknown_fields` → 400, not
-		// axum's 422). These each previously fell through to a lookup-miss 401 (or
-		// a bespoke-string 400) on one backend — a status *and* body divergence the
-		// strengthened `assert_attempt` (reason-checked) now pins.
-
 		test('whitespace-only username → 400 (empty after trim, not a lookup miss)', async () => {
 			const fixture = await setup_test();
 			assert_attempt(await login(fixture, '   '), 400, 'whitespace-only username');
@@ -650,29 +507,15 @@ export const describe_identity_parity_cross_tests = (
 		);
 	});
 
-	// The `Username` creation schema is ASCII-only by regex; both spines reject a
-	// non-ASCII username at signup input validation → 400, so no Unicode username
-	// is ever stored (the precondition the no-collision login case relies on).
 	describe_signup_username_cases(
 		'username creation ASCII-only invariant parity',
 		USERNAME_NON_ASCII_CASES
 	);
 
-	// Both edges of `[USERNAME_LENGTH_MIN, USERNAME_LENGTH_MAX]` = [3, 39], each
-	// side just-outside (→ 400) and just-inside (→ 403). Catches an off-by-one in
-	// either backend's length check.
 	describe_signup_username_cases('username creation length boundary parity', USERNAME_LENGTH_CASES);
 
-	// The creation regex `^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$` — rejected shapes
-	// (→ 400) and the mid-string `_`/`-` controls that must be accepted (→ 403),
-	// proving neither backend over- or under-rejects.
 	describe_signup_username_cases('username creation format parity', USERNAME_FORMAT_CASES);
 
-	// The optional signup `email` is validated to the loose `local@domain.tld`
-	// shape on both spines (TS `Email` regex + 254-byte bound, Rust `is_valid_email`):
-	// malformed → 400, well-formed → 403 no-invite. The username is fixed-valid so
-	// each case isolates the email; the `a@b.c` accept pins the deliberately
-	// looser rule both spines share.
 	describe('signup email format parity', () => {
 		for (const { email, label, status } of SIGNUP_EMAIL_CASES) {
 			test(`${label} → ${status}`, async () => {
@@ -689,10 +532,7 @@ export const describe_identity_parity_cross_tests = (
 			});
 		}
 
-		// `null` email (not just absent) — TS `Email.nullish()` + the Rust
-		// `Option<String>` (serde maps JSON null → None) both treat it as
-		// "no email", so signup reaches the invite gate → 403, not a 400.
-		// Pins the null-vs-absent convergence the `.nullish()` loosening made.
+		// a `null` email, like an absent one, is no email, so signup reaches the invite gate
 		test('null email is treated as absent (403, not 400)', async () => {
 			const fixture = await setup_test();
 			assert_attempt(
@@ -708,11 +548,6 @@ export const describe_identity_parity_cross_tests = (
 	});
 
 	describe('signup input validation parity', () => {
-		// Signup is a strict fuz_schema `object` on TS and `#[serde(deny_unknown_fields)]` on
-		// the Rust spine — an unknown body key → 400 `invalid_request_body` on
-		// both (the Rust spine previously ignored it via serde). The username is
-		// valid so the rejection isolates the unknown key (a valid body would
-		// otherwise reach the invite gate → 403).
 		test('unknown body key → 400 (strict object on both spines)', async () => {
 			const fixture = await setup_test();
 			assert_attempt(
@@ -726,9 +561,7 @@ export const describe_identity_parity_cross_tests = (
 			);
 		});
 
-		// `Username` validates the raw value — nothing trims a creation username,
-		// so padding is refused, never repaired into a legal name (which would
-		// reach the invite gate → 403, or create the account under open signup).
+		// a spine that trimmed the padding into a legal name would reach the invite gate → 403
 		for (const [username, label] of [
 			[' padded_signup_user ', 'space padding'],
 			['padded_signup_user\t', 'trailing tab'],
@@ -742,12 +575,8 @@ export const describe_identity_parity_cross_tests = (
 	});
 
 	describe('bootstrap input validation parity', () => {
-		// The body is validated before the bootstrap window is consulted on every
-		// spine (the TS route schema runs ahead of the handler), so a padded
-		// username answers 400 `invalid_request_body` even after bootstrap
-		// completed — not the closed window's refusal. The unpadded control, the
-		// same body otherwise, reaches the closed window, so the 400 can only be
-		// the username's.
+		// the unpadded control reaches the closed window, so the 400 can only be
+		// the username's
 		test_if(
 			bootstrap_path !== null,
 			'padded username → 400, not trimmed, ahead of the window check',
@@ -815,19 +644,10 @@ export const describe_identity_parity_cross_tests = (
 	});
 
 	describe('malformed JSON body parity', () => {
-		// A body typed `application/json` that doesn't parse, or parses to
-		// anything but an object, is 400 `invalid_json_body` on every spine —
-		// never the schema's `invalid_request_body`, and with no other field.
-		// Bootstrap parses ahead of its window check (so the 400 holds after
-		// bootstrap completed); the password change parses only after its
-		// credential and session-only gates, so it needs a session, and an
-		// anonymous caller still hears 401. A body `serde_json` refuses (a lone
-		// surrogate escape, a number out of `f64` range, nesting 128 deep) is
-		// invalid JSON on both.
 		const MALFORMED_BODIES: ReadonlyArray<readonly [body: string, label: string]> = [
 			['{', 'unparseable'],
 			['[]', 'a non-object array'],
-			// what the Rust spine's `serde_json` refuses and `JSON.parse` accepts
+			// what the Rust spine refuses and `JSON.parse` accepts
 			...SERDE_REFUSED_PARAMS_JSON.map(([label, json]) => [json, label] as const)
 		];
 

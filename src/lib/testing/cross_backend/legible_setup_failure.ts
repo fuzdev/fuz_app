@@ -21,7 +21,7 @@ const format_thrown_value = (value: unknown): string => {
 	}
 };
 
-/** An error's message and its `cause` chain, one per line. */
+/** An error's message and its causes', one per line, the first eight of the chain. */
 const format_error_chain = (err: unknown): string => {
 	const lines: Array<string> = [];
 	let current: unknown = err;
@@ -36,17 +36,14 @@ const format_error_chain = (err: unknown): string => {
 const legible_errors: WeakSet<Error> = new WeakSet();
 
 /**
- * Wrap a global setup so a failure says what failed. Vitest prints a global
- * setup's thrown error by mapping its stack through vite's module runner,
- * which throws on the setup module's frames (`code.charCodeAt is not a
- * function`, then "No test files found") and hides the error itself. The
- * wrapper writes the error and its cause chain to stderr, then rethrows it as
- * a plain `Error` carrying that text and no frames to map. A failure an inner
- * wrapper already made legible passes through as it is.
+ * Wrap a global setup so a failure says what failed. Vitest can hide a setup's
+ * error behind one of its own, thrown while it maps the stack
+ * (`code.charCodeAt is not a function`). The wrapper writes the error and its
+ * cause chain, eight messages at most, to stderr, then throws a plain `Error`
+ * carrying that text and no frames to map. A failure an inner wrapper already
+ * made legible passes through as it is.
  *
  * @param label - names the setup in the message
- * @param setup - the global setup to wrap
- * @returns the setup, its failures legible
  */
 export const with_legible_setup_failure =
 	<A extends Array<unknown>, R>(label: string, setup: (...args: A) => Promise<R>) =>
