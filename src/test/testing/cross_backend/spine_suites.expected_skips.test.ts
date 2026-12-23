@@ -106,11 +106,36 @@ describe('every backdoor skip declared, the excludes declaring themselves', () =
 	test('a resolver suite whose method the surface lacks skips itself, owing no declaration', (ctx) => {
 		const skipped = ctx.task.suite!.tasks.find((t) => t.name === SPINE_SUITES_SKIPPED_TITLE);
 		assert.ok(skipped?.type === 'suite');
-		const names = skipped.tasks.map((t) => t.name);
 		for (const [name, method] of Object.entries(SURFACE_GATED_SPINE_SUITES)) {
-			assert.include(names, `${name}: the mounted surface declares no \`${method}\``);
+			const reason = `the mounted surface declares no \`${method}\``;
+			const line = skipped.tasks.find((t) => t.name === `${name}: ${reason}`);
+			assert.ok(line, name);
+			assert.deepEqual(read_gated_skip(line), { missing: [], reason });
 		}
 	});
+});
+
+describe('a surface skip declared in expected_skips', () => {
+	const stale_path = `${SPINE_SUITES_SKIPPED_TITLE} > actor_lookup: the mounted surface declares no \`actor_lookup\``;
+	describe_spine_cross_suites(handle, {
+		exclude,
+		expected_capability_skips: {},
+		expected_skips: {
+			...all_backdoor_skips,
+			[RATE_LIMIT_CENSUS_TEST_PATH]: 'the backend mounts no action manifest backdoor',
+			[stale_path]: 'the backend mounts no resolver'
+		},
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
+		rpc_endpoints: []
+	} as unknown as SpineCrossSuitesOptions);
+	const check = TestRunner.getCurrentSuite().tasks.at(-1);
+	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
+	// the suite declares the skip itself, so the entry is stale
+	check.fails = true;
 });
 
 describe('a backdoor skip left undeclared', () => {

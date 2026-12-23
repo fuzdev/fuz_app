@@ -2333,6 +2333,7 @@ export const register_spine_suites = (
 		([name]) => run.has(name as SuiteName)
 	);
 	const skipped: Array<[string, string]> = [...excluded_run];
+	const surface_skipped: Array<[string, string]> = [];
 	for (const name of SUITE_NAMES) {
 		if (!run.has(name) || options.exclude?.[name] !== undefined) continue;
 		const skip = backdoor_skips.get(name);
@@ -2342,7 +2343,7 @@ export const register_spine_suites = (
 		}
 		const surface_skip = surface_skips.get(name);
 		if (surface_skip !== undefined) {
-			skipped.push([name, surface_skip]);
+			surface_skipped.push([name, surface_skip]);
 			continue;
 		}
 		const start = collector.tasks.length;
@@ -2369,16 +2370,19 @@ export const register_spine_suites = (
 			capabilities: config.capabilities
 		});
 	}
-	if (skipped.length > 0) {
+	if (skipped.length > 0 || surface_skipped.length > 0) {
 		describe(SPINE_SUITES_SKIPPED_TITLE, () => {
 			for (const [name, reason] of skipped) test_skip_gated(`${name}: ${reason}`, () => {});
+			// tagged with its reason, a skip the suite declares itself
+			for (const [name, reason] of surface_skipped) {
+				test_skip_gated(`${name}: ${reason}`, () => {}, [], reason);
+			}
 		});
 	}
 	if (options.expected_skips !== undefined) {
-		// an exclude is its suite's declaration, and a surface skip the suite's
-		// own; a backdoor skip is owed one
+		// an exclude is its suite's declaration; a backdoor skip is owed one
 		const excluded = Object.fromEntries(
-			[...excluded_run, ...surface_skips].map(([name, reason]) => [
+			excluded_run.map(([name, reason]) => [
 				`${SPINE_SUITES_SKIPPED_TITLE} > ${name}: ${reason}`,
 				reason
 			])
