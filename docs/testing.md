@@ -772,14 +772,17 @@ Two groups:
    since it may answer one with more (the status route names the account).
    The sweep fails, rather than skipping the route, when a credential it sent
    to a route that requires one is refused as unauthenticated (a 401 reading
-   `authentication_required` or naming no reason) — a public route's 401 is
+   `authentication_required` or naming no reason) — a public route's 401 may be
    its own answer, so the authed pass over public routes doesn't check it —
    and fails when no 2xx JSON answer carried a key besides
-   `ok` — a sweep that saw nothing to check proves nothing.
+   `ok` — a sweep that saw nothing to check proves nothing. A route that
+   refuses the picked principal with a 403 goes unchecked, such as one gated to
+   an app role the keeper doesn't hold (`extra_keeper_roles` grants it) or to
+   `'api_token'` alone.
 
 The runtime group runs the unauthenticated and cross-privilege (403) checks
-first, then the 2xx checks (which may end sessions through logout and revoke
-handlers), `GET` routes ahead of `POST`. The admin-only field check applies
+first, then the 2xx checks (where a mutation can end a credential the fixture
+shares), `GET` routes ahead of the rest. The admin-only field check applies
 only to routes with strict output schemas (an `object`).
 
 ## Declared Errors

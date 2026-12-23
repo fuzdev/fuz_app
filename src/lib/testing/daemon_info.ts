@@ -1,8 +1,8 @@
 import './assert_dev_env.ts';
 
 /**
- * Daemon-info file plumbing for the testing servers — `~/.{name}/run/daemon.json`,
- * written at startup and read for stale-process detection.
+ * The `~/.{name}/run/daemon.json` file a testing server writes at startup, and
+ * reads first to find a server left running.
  *
  * @module
  */
@@ -29,21 +29,15 @@ import { write_file_atomic } from '../runtime/fs.ts';
 import { is_process_id } from '../runtime/process_id.ts';
 
 /**
- * Get an app's home directory path (`~/.{name}`).
- *
- * @param runtime - runtime with `env_get` capability
- * @param name - application name (e.g., `"tx"`, `"zzz"`)
- * @returns path to the app directory, or null if `$HOME` is not set
+ * An app's directory under the home directory, `~/.{name}`, or `null` when
+ * `$HOME` is unset or empty.
  */
 export const get_app_dir = (runtime: Pick<EnvDeps, 'env_get'>, name: string): string | null => {
 	const home = runtime.env_get('HOME');
 	return home ? `${home}/.${name}` : null;
 };
 
-/**
- * Daemon info schema for `~/.{name}/run/daemon.json`, a strict
- * `@fuzdev/fuz_schema` object schema.
- */
+/** The contents of `~/.{name}/run/daemon.json`. An unknown key is refused. */
 export const DaemonInfo = object({
 	/** Schema version. */
 	version: number,
@@ -51,25 +45,14 @@ export const DaemonInfo = object({
 	pid: number,
 	/** Port the server is listening on. */
 	port: number,
-	/**
-	 * When the server started, an RFC 3339 date and time in UTC
-	 * (`2026-01-01T00:00:00.000Z`): a four-digit year, seconds required, a
-	 * fraction of up to 9 digits or none, `Z` and no offset — fuz_schema's
-	 * `iso_datetime`.
-	 */
+	/** When the server started, in UTC, e.g. `2026-01-01T00:00:00.000Z` (`iso_datetime`). */
 	started: pipe(string, iso_datetime),
 	/** Package version of the application. */
 	app_version: string
 });
 export type DaemonInfo = Infer<typeof DaemonInfo>;
 
-/**
- * Get the daemon info file path (`~/.{name}/run/daemon.json`).
- *
- * @param runtime - runtime with `env_get` capability
- * @param name - application name
- * @returns path to `daemon.json`, or null if `$HOME` is not set
- */
+/** The path of an app's `~/.{name}/run/daemon.json`, or `null` when `$HOME` is unset or empty. */
 export const get_daemon_info_path = (
 	runtime: Pick<EnvDeps, 'env_get'>,
 	name: string
@@ -79,13 +62,9 @@ export const get_daemon_info_path = (
 };
 
 /**
- * Write daemon info to the PID file, creating directories as needed.
+ * Write an app's `daemon.json` atomically, creating `~/.{name}/run` when missing.
  *
- * @param runtime - runtime with file write and env capabilities
- * @param name - application name
- * @param info - daemon info to write
- * @mutates filesystem - creates `~/.{name}/run/` and atomically writes `daemon.json`
- * @throws Error if `$HOME` is not set
+ * @throws Error when `$HOME` is unset or empty
  */
 export const write_daemon_info = async (
 	runtime: Pick<EnvDeps, 'env_get'> & Pick<FsWriteDeps, 'mkdir' | 'write_text_file' | 'rename'>,
@@ -105,11 +84,9 @@ export const write_daemon_info = async (
 };
 
 /**
- * Read and validate daemon info from the PID file.
- *
- * @param runtime - runtime with file read and env capabilities
- * @param name - application name
- * @returns parsed daemon info, or null if missing or invalid
+ * Read an app's `daemon.json`. It is `null` when there is none or `$HOME` is unset
+ * or empty, and `null` with a warning when the file can't be read or its contents
+ * are invalid.
  */
 export const read_daemon_info = async (
 	runtime: Pick<EnvDeps, 'env_get'> & Pick<FsReadDeps, 'stat' | 'read_text_file'> & LogDeps,
@@ -144,13 +121,8 @@ export const read_daemon_info = async (
  * Whether the daemon a `daemon.json` names is still running: its `pid` is a
  * process this process may signal (`probe_process`).
  *
- * A process another user owns (`'not_permitted'`) is not the daemon — its pid
- * was reused — so it reads as not running, as does a `pid` that names no
- * single process (0, a negative number, a non-integer, out of `pid_t` range).
- *
- * @param runtime - runtime with the process probe
- * @param pid - the process ID `daemon.json` recorded
- * @returns `true` if the process is running and this process may signal it
+ * A process this one may not signal, usually another user's, is taken for a reused
+ * pid, not the daemon, and is `false`. So is a `pid` that can't name one process (`is_process_id`).
  */
 export const is_daemon_running = (runtime: ProcessProbeDeps, pid: number): boolean =>
 	is_process_id(pid) && runtime.probe_process(pid) === 'running';

@@ -1,10 +1,13 @@
 /**
- * Asserts that testing utilities are only imported in development environments.
+ * The production guard of the testing modules: importing it throws unless `DEV`
+ * of `esm-env` is true. Every module under `testing/` imports it first, but for
+ * `testing/cross_backend/make_cross_backend_project.ts`.
  *
- * Each testing module imports this as a side effect to prevent accidental
- * inclusion in production bundles. Uses `esm-env` which is set correctly
- * by SvelteKit and Vite build tools — `DEV` is `true` during development
- * and testing, `false` in production builds.
+ * `DEV` follows the bundler's `development` or `production` condition. With
+ * neither it reads `NODE_ENV`, and an unset one counts as production, so a plain
+ * Node script needs `NODE_ENV` set to import a testing module.
+ *
+ * @module
  */
 
 import { DEV } from 'esm-env';

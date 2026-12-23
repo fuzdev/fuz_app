@@ -1,23 +1,9 @@
 import './assert_dev_env.ts';
 
 /**
- * Composable data exposure test suite.
- *
- * Verifies that sensitive database fields never leak through HTTP responses:
- * - Schema-level: walks the JSON Schema of every route, RPC, and WebSocket
- *   output (both sides of a transform), the params the server pushes over
- *   WebSocket, and every route error schema for sensitive property names,
- *   and non-admin route outputs for admin-only ones
- * - Runtime: fires real requests and checks response bodies against field
- *   blocklists — a public route as anonymous and as an authenticated account —
- *   failing when no 2xx answer carried data to check
- * - Cross-privilege: verifies admin routes return 403 for non-admin users,
- *   and non-admin responses exclude admin-only fields
- *
- * Cadence: per-describe `setup_test()` call (see `testing/round_trip.ts` module
- * docstring). The runtime body manages its own request ordering (auth-free
- * → cross-privilege → 2xx) to avoid session-invalidation contamination
- * between assertions, so per-test fixture re-creation isn't needed.
+ * A suite that looks for sensitive and admin-only field names in what an app
+ * answers, in the schemas it declares and in the responses it sends
+ * (`describe_data_exposure_tests`), and the schema checks on their own.
  *
  * @module
  */
@@ -62,14 +48,12 @@ import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
 // --- Schema introspection ---
 
 /**
- * Recursively collect all property names from a JSON Schema.
+ * Collect the property names a JSON Schema declares, at any depth.
  *
- * Walks `properties`, `patternProperties`, `additionalProperties`, `items`,
- * `prefixItems`, `contains`, `allOf`/`anyOf`/`oneOf`, `not`/`if`/`then`/`else`,
- * and the values of `$defs`/`definitions` (where a recursive or registered
- * schema's body sits behind a `$ref`) to find every declared field name at
- * any depth. The keys a `propertyNames` lists count too, which is how a
- * `keyed_record` declares its fields.
+ * A schema behind a `$ref` is found where its body sits, in `$defs` or
+ * `definitions`. The keys a `propertyNames` lists count too, which is how a
+ * `keyed_record` declares its fields. Not every keyword is read: a schema under
+ * `dependentSchemas` or `unevaluatedProperties`, for example, is missed.
  */
 export const collect_json_schema_property_names = (schema: unknown): Set<string> => {
 	const names = new Set<string>();
@@ -139,7 +123,10 @@ interface OutputSchemaEntry {
 	elevated: boolean;
 }
 
-// any-of roles gate only admins and the keeper when every role is one of them
+/**
+ * Whether a role gate admits only admins and the keeper. Any one of the roles
+ * admits, so each must be one of the two.
+ */
 const is_elevated_roles = (roles: ReadonlyArray<string> | undefined): boolean =>
 	!!roles?.length && roles.every((r) => r === ROLE_ADMIN || r === ROLE_KEEPER);
 
@@ -163,11 +150,13 @@ const is_elevated_auth = (auth: RouteAuth | null): boolean =>
 const is_data_bearing_body = (body: unknown): boolean =>
 	[...collect_json_keys_recursive(body)].some((key) => key !== 'ok');
 
-// every schema a caller can receive: route outputs, RPC method outputs, and
-// over WS the method outputs plus the params the server pushes — a
-// `remote_notification`'s payload, and the request of a `request_response`
-// the backend can initiate (`local_call` specs never dispatch over WS, as in
-// `generate_app_surface`)
+/**
+ * The schemas the output checks read: route outputs, RPC method outputs, and
+ * over WebSocket the method outputs plus the params the server pushes, a
+ * `remote_notification`'s payload or the request of a `request_response` the
+ * backend can initiate. A `local_call` is left out, since it is never dispatched
+ * over WebSocket.
+ */
 const collect_output_schema_entries = (
 	surface_source: AppSurfaceSpec
 ): Array<OutputSchemaEntry> => {
@@ -220,11 +209,12 @@ const collect_output_schema_entries = (
 	return entries;
 };
 
-// the property names an output schema can carry on each side: its output
-// side, as the surface writes it, and its input side — a transform's output
-// has no JSON Schema form and is written as `{}` on the output side, so a
-// field inside a transformed subtree is only seen on the input side, the
-// pre-transform shape and a conservative superset
+/**
+ * The property names an output schema can carry on each side. A transform's
+ * output has no JSON Schema form and is written as `{}` on the output side, so a
+ * field inside a transformed subtree shows only on the input side, the shape
+ * before the transform.
+ */
 const collect_output_property_names = (
 	entry: OutputSchemaEntry
 ): { output: Set<string>; input: Set<string> } => ({
@@ -236,9 +226,11 @@ const collect_output_property_names = (
 	)
 });
 
-// an entry naming no output on the surface throws, checked against every
-// output's key (not the filtered `entries`), so one skip list serves both
-// schema-level asserts and the runtime groups
+/**
+ * Throw on a skip entry that names no output on the surface. Pass every output's
+ * entry, not a filtered list, so one skip list serves both schema-level asserts
+ * and the runtime tests.
+ */
 const assert_output_skip_routes_known = (
 	owner: string,
 	all_entries: Array<OutputSchemaEntry>,
@@ -275,21 +267,17 @@ const assert_output_entries_exclude = (
 };
 
 /**
- * Assert that no output schema — of a route, an RPC method, or a WebSocket
- * method, or the params of a message the server pushes over WebSocket (a
- * `remote_notification`, or a `request_response` the backend initiates) —
- * contains sensitive field names.
+ * Assert that no output schema contains a sensitive field name: the output of a
+ * route, an RPC method, or a WebSocket method, or the params of a message the
+ * server pushes over WebSocket.
  *
- * Each output is read on both sides (`schema_to_surface`): the output side the
- * surface records, and the input side, since a transform's output has no JSON
- * Schema form and a field inside a transformed subtree shows only there. The
- * input side is a superset, so a transform that deliberately drops a
- * sensitive field is flagged too; skip that output by its key.
+ * Each schema is read before and after its transforms, since a field inside a
+ * transformed part shows only before. So a transform that drops a sensitive field
+ * is flagged too: skip that output by its key.
  *
- * @param surface_source - the surface with the specs it was generated from
  * @param sensitive_fields - field names no output may carry
  * @param skip_routes - outputs to skip: `'METHOD /path'` for a route, `'/path method_name'` for an RPC or WS method, `'/path method_name params'` for pushed params
- * @throws Error when an output schema can't be written as JSON Schema on either side
+ * @throws Error when an output schema can't be written as JSON Schema
  * @throws Error when a `skip_routes` entry names no output on the surface
  */
 export const assert_output_schemas_no_sensitive_fields = (
@@ -312,18 +300,17 @@ export const assert_output_schemas_no_sensitive_fields = (
 };
 
 /**
- * Assert that route output schemas a non-admin can reach — routes without an
- * admin or keeper gate — don't contain admin-only field names. Reads both
- * sides of each output, as `assert_output_schemas_no_sensitive_fields` does.
+ * Assert that no route a non-admin can reach, one without an admin or keeper gate,
+ * has an admin-only field name in its output schema. Schemas are read as
+ * `assert_output_schemas_no_sensitive_fields` reads them.
  *
  * Routes only: the default blocklist matches by name (`created_by`,
  * `updated_by`), and RPC and WebSocket methods return domain shapes that
  * carry those columns legitimately (cells, invites a member created).
  *
- * @param surface_source - the surface with the specs it was generated from
  * @param admin_only_fields - field names no non-admin route output may carry
- * @param skip_routes - routes to skip, as `'METHOD /path'`
- * @throws Error when an output schema can't be written as JSON Schema on either side
+ * @param skip_routes - routes to skip, as `'METHOD /path'`. An RPC or WebSocket output's key is accepted and has no effect.
+ * @throws Error when an output schema can't be written as JSON Schema
  * @throws Error when a `skip_routes` entry names no output on the surface
  */
 export const assert_non_admin_schemas_no_admin_fields = (
@@ -346,47 +333,66 @@ export const assert_non_admin_schemas_no_admin_fields = (
 
 // --- Composable suite ---
 
-/** Options for `describe_data_exposure_tests`. */
 export interface DataExposureTestOptions {
-	/** Per-test fixture-producing function (per-describe cadence). */
+	/** Builds the fixture the runtime tests share, called once in `beforeAll`. */
 	setup_test: SetupTest;
-	/**
-	 * App surface for schema-level + route-iteration checks. Constructed in
-	 * TS by the consumer; same shape for in-process and cross-process tests.
-	 */
+	/** The app's surface, whose schemas are checked and whose routes are requested. */
 	surface_source: AppSurfaceSpec;
-	/** Fields that must never appear in any response. Default: `sensitive_field_blocklist`. */
+	/**
+	 * Field names refused in every schema and response body the suite checks.
+	 *
+	 * @default sensitive_field_blocklist
+	 */
 	sensitive_fields?: ReadonlyArray<string>;
-	/** Fields that must not appear in non-admin responses. Default: `admin_only_field_blocklist`. */
+	/**
+	 * Field names refused in the outputs of routes that others than admins and the
+	 * keeper reach. RPC and WebSocket outputs aren't checked for them.
+	 *
+	 * @default admin_only_field_blocklist
+	 */
 	admin_only_fields?: ReadonlyArray<string>;
 	/**
 	 * Routes to skip, in `'METHOD /path'` format, and RPC or WebSocket method
 	 * outputs to skip in the schema-level checks, as `'/path method_name'`
 	 * (`'/path method_name params'` for params the server pushes over WebSocket).
-	 * An entry naming nothing on the surface throws at collection.
+	 * A skipped route's error schemas are still checked. An entry naming nothing on
+	 * the surface throws at collection.
 	 */
 	skip_routes?: Array<string>;
 	/**
-	 * Path param values for specific routes (`'METHOD /path'` → param name →
-	 * value), used before the generated ones — needed for a `{re}` param whose
-	 * pattern refuses the generated value. See `RouteParamValues`.
+	 * Path param values used before the generated ones, needed for a `{re}` param
+	 * whose pattern refuses the generated value (`RouteParamValues`).
 	 */
 	param_values?: RouteParamValues;
 }
 
 /**
- * Composable data exposure test suite.
+ * Register the data exposure suite.
  *
- * Three test groups:
- * 1. Schema-level — walk route, RPC, and WebSocket output schemas (both sides
- *    of a transform), pushed WebSocket params, and route error schemas for
- *    sensitive field names, and non-admin route outputs for admin-only ones
- * 2. Runtime — fire real requests and check response bodies against blocklists,
- *    a public route both anonymously and as an authenticated account; fails
- *    when no 2xx JSON answer carried data, since a sweep that saw none checked
- *    nothing
- * 3. Cross-privilege — admin routes return 403 for non-admin, error responses
- *    contain no sensitive fields
+ * Schema checks, with no requests:
+ *
+ * - no sensitive field in an output schema
+ *   (`assert_output_schemas_no_sensitive_fields`) or a route's error schemas
+ * - no admin-only field in a non-admin route's output schema
+ *   (`assert_non_admin_schemas_no_admin_fields`)
+ *
+ * Requests to each route, over one shared fixture:
+ *
+ * - without a credential, to every route that isn't public: no sensitive field in
+ *   the answer
+ * - as an account with no roles, to every route that admits the admin role: a 403,
+ *   with no sensitive field
+ * - with the credential `pick_auth_principal` picks for the route's auth, and to a
+ *   public route both without one and as an account. A 2xx answer holds no
+ *   sensitive field. On a non-admin route whose output schema is a strict object it
+ *   holds no admin-only field either. On a route that isn't public, a credential
+ *   refused as unauthenticated fails. So does a run where no 2xx answer carried data
+ *   to check.
+ *
+ * Other responses go unchecked: an event stream, a body that isn't JSON, and any
+ * other error. So a route that refuses the picked credential with a 403, such as
+ * one gated to an app role the keeper doesn't hold or to `'api_token'` alone,
+ * passes with no 2xx answer checked.
  *
  * @throws Error at collection when a `skip_routes` entry names no route, RPC
  *   or WebSocket output on the surface
@@ -528,13 +534,11 @@ export const describe_data_exposure_tests = (options: DataExposureTestOptions): 
 			}
 		});
 
-		// 2xx tests run last — handlers like logout and session-revoke-all
-		// invalidate sessions as a side effect. Sort GET before POST so
-		// data-returning routes are checked before destructive routes fire.
+		// 2xx tests run last: a mutation sent as the admin or the keeper can end a
+		// credential the fixture shares. Sort GET first so data-returning routes are
+		// checked before destructive routes fire.
 
 		test('all 2xx responses pass field blocklists', async () => {
-			// sort GET before mutations to check data-returning routes
-			// before destructive routes (logout, revoke-all) invalidate sessions
 			const sorted_specs = [...route_specs].sort((a, b) => {
 				if (a.method === 'GET' && b.method !== 'GET') return -1;
 				if (a.method !== 'GET' && b.method === 'GET') return 1;
@@ -566,10 +570,9 @@ export const describe_data_exposure_tests = (options: DataExposureTestOptions): 
 
 				assert_no_sensitive_fields_in_json(response_body, sensitive_fields, label);
 
-				// Admin-only field check applies to non-elevated routes (keeper auth,
-				// the daemon token, is strictly more privileged than admin) with strict
-				// output schemas. Loose schemas (e.g. surface route returning JSON
-				// Schema representations) may contain admin field names as metadata.
+				// only for routes others than admins and the keeper reach, and only
+				// with a strict output schema: a loose one may carry the names as data,
+				// as a surface route answering JSON Schemas does
 				if (
 					!is_elevated_auth(spec.auth) &&
 					!is_null_schema(spec.output) &&
@@ -583,9 +586,11 @@ export const describe_data_exposure_tests = (options: DataExposureTestOptions): 
 				}
 			};
 
-			// a credential the sweep sent to a route that requires one must
-			// authenticate: a request refused as unauthenticated
-			// (`is_unauthenticated_refusal`) checked nothing of the route it was sent to
+			/**
+			 * Fail when the credential sent didn't authenticate
+			 * (`is_unauthenticated_refusal`), since the request then checked nothing of
+			 * its route.
+			 */
 			const assert_credential_authenticated = async (
 				res: Response,
 				label: string
@@ -645,9 +650,8 @@ export const describe_data_exposure_tests = (options: DataExposureTestOptions): 
 					headers: { ...caller.create_session_headers(), 'content-type': content_type },
 					...body_init
 				});
-				// no liveness check on this pass: a public route reads no credential
-				// of the spine's, so a 401 is its own answer (a git route asking for
-				// HTTP Basic, say), not a dead session
+				// no liveness check on this pass either: a public route's 401 may be its
+				// own answer (a git route asking for HTTP Basic, say)
 				await check_response(authed_res, spec, `authed ${route_key} (${authed_res.status})`);
 			}
 

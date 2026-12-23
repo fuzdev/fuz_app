@@ -1,10 +1,9 @@
 import './assert_dev_env.ts';
 
 /**
- * Assertion helpers for auth attack surface testing.
- *
- * Plain functions called inside explicit `test()` blocks to verify
- * surface snapshots, public routes, and middleware stacks.
+ * Assertions over an app's surface and its error responses, called inside a
+ * `test()`: the snapshot, the public routes, the middleware stacks, and the
+ * errors each route declares.
  *
  * @module
  */
@@ -40,17 +39,13 @@ export const resolve_fixture_path = (filename: string, import_meta_url: string):
 	resolve(dirname(fileURLToPath(import_meta_url)), filename);
 
 /**
- * Compare live surface against a committed snapshot JSON file.
- *
- * Failure message instructs the developer to run `gro gen` to update the
- * snapshot — every fuz_app consumer wires the snapshot through a `*.gen.ts`
- * file so regeneration goes through the same pipeline as the rest of the
- * generated artifacts.
+ * Assert that a surface deep-equals its committed JSON snapshot. The failure
+ * message says to run `gro gen`.
  *
  * @param surface - the live surface to check
  * @param snapshot_path - absolute path to the committed JSON snapshot
- * @throws AssertionError if the live surface does not deep-equal the snapshot,
- *   or `Error` if the snapshot file is unreadable / malformed JSON.
+ * @throws AssertionError when they differ
+ * @throws Error when the snapshot can't be read or isn't JSON
  */
 export const assert_surface_matches_snapshot = (
 	surface: AppSurface,
@@ -78,13 +73,11 @@ export const assert_surface_deterministic = (
 };
 
 /**
- * Bidirectional check: no unexpected public routes, no missing expected ones.
+ * Assert that a surface's public routes are exactly the expected ones. A route
+ * with optional auth isn't public (`is_public_auth`).
  *
- * @param surface - the app surface to check
- * @param expected_public - format: `['GET /health', 'POST /api/account/login']`
- * @throws AssertionError if the live surface has public routes not in
- *   `expected_public`, or if any entry in `expected_public` is missing from
- *   the live surface.
+ * @param expected_public - route keys, e.g. `['GET /health', 'POST /api/account/login']`
+ * @throws AssertionError naming the unexpected routes, or else the missing ones
  */
 export const assert_only_expected_public_routes = (
 	surface: AppSurface,
@@ -103,13 +96,10 @@ export const assert_only_expected_public_routes = (
 };
 
 /**
- * Look up the error schema for a route+status in its error map.
+ * The schema a route's error map has at a status, or `undefined` when the route
+ * declares no error there.
  *
- * @param lookup - map from `"METHOD /path"` to each route's error map (`AppSurfaceSpec.route_error_maps`)
- * @param route - the surface route to look up
- * @param status - HTTP status code
- * @returns the `@fuzdev/fuz_schema` schema for that route+status, or
- *   `undefined` when no error schema is declared for the status code
+ * @param lookup - each route's error map by its key (`AppSurfaceSpec.route_error_maps`)
  */
 export const get_route_error_schema = (
 	lookup: ReadonlyMap<string, RouteErrorMap>,
@@ -120,24 +110,14 @@ export const get_route_error_schema = (
 };
 
 /**
- * Assert that a route declares an error — its status, and its `error` code
- * at that status — and that the body parses against the route's schema there.
- * The schema at a status is a union of its definitions' bodies, each
- * `error` a `literal` of its code for a definition made by `rest_error`
- * (`to_error_schemas`), so a code the route
- * doesn't declare at the status fails the parse.
+ * Assert that a route declares an error at a status and that a body parses
+ * against its schema there. That schema is the union of the errors declared at
+ * the status, so a body whose `error` code the route doesn't declare there fails.
  *
- * Protected routes should always have auto-derived error schemas (401 for authenticated,
- * 403 for role-restricted). A missing schema indicates a gap in error schema derivation.
- *
- * @param lookup - map from `"METHOD /path"` to each route's error map (`AppSurfaceSpec.route_error_maps`)
- * @param route - the surface route to validate against
- * @param status - expected HTTP status code
- * @param body - the parsed response body to validate
- * @throws AssertionError if no schema is declared for the route+status pair.
- * @throws Error if the body does not satisfy the declared schema, a code the
- *   route doesn't declare at the status included, its message carrying the
- *   failed parse's issues (`parse`).
+ * @param lookup - each route's error map by its key (`AppSurfaceSpec.route_error_maps`)
+ * @param body - the parsed response body
+ * @throws AssertionError when the route declares no error at the status
+ * @throws Error with the parse's issues when the body doesn't match
  */
 export const assert_error_schema_valid = (
 	lookup: ReadonlyMap<string, RouteErrorMap>,
@@ -157,13 +137,12 @@ export const assert_error_schema_valid = (
 };
 
 /**
- * Assert that a response is not an error its route leaves undeclared: a JSON
- * body at an error status must be at a status the route's error map declares
- * and parse against it, by the rule the DEV error check runs
- * (`check_route_error` — a 500 `internal_error` and a 503
- * `service_unavailable` always accepted, a JSON-RPC error envelope on a
- * `jsonrpc` route not a REST error body). A success status or a non-JSON
- * response passes.
+ * Assert that an error response is one its route declares, by the rule the DEV
+ * error check runs (`check_route_error`, which names what it accepts
+ * undeclared).
+ *
+ * Passes unchecked: a status under 400, a response not labeled
+ * `application/json`, and a body that doesn't parse as JSON.
  *
  * @param errors - the route's error map
  * @param jsonrpc - whether the route answers JSON-RPC envelopes (`RouteSpec.jsonrpc`)
@@ -196,23 +175,18 @@ export const assert_error_response_declared = async (
 };
 
 /**
- * Verify every route under a path prefix has the exact expected middleware
- * stack, less the layers that carve it out.
+ * Assert that every route under a path prefix runs exactly the expected
+ * middleware, in order, less the layers that carve it out.
  *
- * A route's expected stack is `expected_middleware` in order, without each
- * name whose surface layers carve the route out: a layer of that name whose
- * `path` applies to the route and one of whose `carve_outs` does too
- * (`middleware_carves_out`), with no other layer of the name running on it
- * (`middleware_spec_applies`) — the rule the surface's `applicable_middleware`
- * and the route error map read. Anything else is held exactly: a route
- * missing a name no carve-out explains fails, and so does a carved-out route
- * still listing the name.
+ * A name is left out of a route's expected stack when a layer of that name
+ * applies to the route's path but carves it out (`middleware_carves_out`), and no
+ * other layer of the name runs on it. A carved-out route that still lists the name
+ * fails.
  *
- * @param surface - the app surface to check
  * @param path_prefix - prefix to filter routes (e.g. `'/api/'`)
  * @param expected_middleware - the full middleware names in order
- * @throws AssertionError if no routes match `path_prefix`, or if any matching
- *   route's `applicable_middleware` does not deep-equal its expected stack
+ * @throws AssertionError when no route is under `path_prefix`, or on the first
+ *   route whose `applicable_middleware` differs from its expected stack
  */
 export const assert_full_middleware_stack = (
 	surface: AppSurface,

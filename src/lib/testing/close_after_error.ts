@@ -1,10 +1,8 @@
 import './assert_dev_env.ts';
 
 /**
- * `close_after_error` — release what a failed step's caller acquired without
- * losing the failure. A vitest-free leaf, so the test app, the invariant
- * hooks and the shipped suites share it without reaching one another's
- * import graphs.
+ * `close_after_error`, in a module of its own that imports no vitest, so code
+ * that runs outside a test can use it.
  *
  * @module
  */
@@ -12,12 +10,11 @@ import './assert_dev_env.ts';
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
 /**
- * Run `close` after `error` failed what it guards, then throw: `error` alone,
- * or, when the close fails too, an `AggregateError` of both, `error` first.
+ * Run `close` after a step failed with `error`, then rethrow `error`, so cleaning
+ * up never hides the failure.
  *
- * @param close - releases what the failed step's caller acquired
- * @param error - the failure, rethrown
- * @throws the failure, or an `AggregateError` of it and the close's
+ * @param close - releases what was acquired before the step failed
+ * @throws AggregateError when `close` fails too: `error`, then the close's failure, under the message of `error`
  */
 export const close_after_error = async (
 	close: () => Promise<void>,

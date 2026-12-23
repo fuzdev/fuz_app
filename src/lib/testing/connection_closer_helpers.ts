@@ -4,11 +4,7 @@ import { assert } from 'vitest';
 
 import type { ConnectionCloser, ConnectionCloseTarget } from '../actions/connection_closer.ts';
 
-/**
- * Record of a single `ConnectionCloser` call — the `ConnectionCloseTarget` a
- * `close_connections` was given, or `{kind: 'all'}` for
- * `close_all_connections`.
- */
+/** A recorded `ConnectionCloser` call: the target of a `close_connections`, or `{kind: 'all'}` for a `close_all_connections`. */
 export type RecordedClose = ConnectionCloseTarget | { kind: 'all' };
 
 export interface RecordingCloser {
@@ -17,10 +13,9 @@ export interface RecordingCloser {
 }
 
 /**
- * Build a `ConnectionCloser` that records every call into `calls` rather
- * than touching real transports. Each method returns 1 ("one connection
- * closed") regardless of whether a real connection exists — handlers
- * ignore the return value.
+ * Create a `ConnectionCloser` that records each call into `calls` and closes
+ * nothing. Every call reports one connection closed, which a caller that counts
+ * closes, such as the auth cleanup, adds to its total.
  *
  * To see a handler's closes, add the closer to the backend's
  * `deps.connection_closer` (`RealtimeCloser.add`), or build the action
@@ -41,13 +36,7 @@ export const create_recording_closer = (): RecordingCloser => {
 	return { closer, calls };
 };
 
-/**
- * Pin a single recorded close call to `expected` (deep equality).
- *
- * Throws via `assert.ok` if `call` is `undefined` — index a recorded
- * `calls` array directly (`calls[0]`) and let this helper handle the
- * missing-element case.
- */
+/** Assert that a recorded call deep-equals `expected`. An `undefined` call fails, so pass `calls[0]` as it is. */
 export const assert_close_call = (
 	call: RecordedClose | undefined,
 	expected: RecordedClose

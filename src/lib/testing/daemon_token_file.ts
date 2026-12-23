@@ -1,21 +1,13 @@
 import './assert_dev_env.ts';
 
 /**
- * Daemon-token **producer** — one static token, written to a file, test-harness
- * only.
+ * The daemon token's producer, for test servers only: one static token, written to
+ * a file the cross-process harness reads at spawn.
  *
- * No production assembly mints daemon tokens: the credential's only remaining
- * role is the cross-process test harness's keeper channel (`_testing_reset`
- * etc.), so the producer lives here behind `assert_dev_env` where it cannot
- * reach a production bundle. The *consumer* half — validating a presented
- * `X-Daemon-Token` — stays in `auth/daemon_token_middleware.ts`, mirroring
- * the Rust spine, whose producer is confined to `fuz_testing`. The token never
- * rotates: the harness reads the file once at spawn, as the Rust testing
- * binary's token is static too.
- *
- * The token file is written atomically at mode `0600` via
- * `write_file_atomic` (unique temp name + exclusive create), so it never
- * exists group/other-readable.
+ * No production assembly mints daemon tokens, so this sits behind
+ * `testing/assert_dev_env.ts`, as the Rust spine's is confined to `fuz_testing`.
+ * The code that validates a presented token ships, in
+ * `auth/daemon_token_middleware.ts`.
  *
  * @module
  */
@@ -27,28 +19,18 @@ import { generate_random_base64url } from '../crypto.ts';
 import type { DaemonTokenState } from '../auth/daemon_token.ts';
 import { resolve_keeper_account_id } from '../auth/daemon_token_middleware.ts';
 
-/**
- * Generate a new daemon token (256-bit random, base64url).
- *
- * @returns a 43-character base64url string, matching `DAEMON_TOKEN_REGEX`
- */
+/** Generate a daemon token, 256 random bits as 43 base64url characters (`DAEMON_TOKEN_REGEX`). */
 export const generate_daemon_token = (): string => generate_random_base64url();
 
-/** Deps for writing the daemon token to disk. */
 export type DaemonTokenWriteDeps = Pick<FsWriteDeps, 'mkdir' | 'write_text_file' | 'rename'>;
 
 /**
- * Write a token to disk atomically at mode `0600`.
+ * Write a token to a file as the JSON `{"token": "…"}`, atomically and at mode
+ * `0600` from its creation, so it is never readable by another user. The file's
+ * directory must exist.
  *
- * On-disk format is JSON `{"token": "..."}` — the wrapper leaves room for
- * future fields without changing every reader. Both the TS cross-backend
- * harness reader (`spawn_backend.read_daemon_token`) and the Rust
- * daemon-token writer match this shape.
- *
- * @param runtime - runtime with file write capabilities
- * @param token_path - path to write the token
- * @param token - the raw token string
- * @mutates filesystem - writes `token_path` atomically at mode `0600`
+ * The cross-process harness reads this shape, and the Rust spine's writer matches
+ * it (`fuz_testing/src/daemon_token.rs`).
  */
 export const write_daemon_token = async (
 	runtime: DaemonTokenWriteDeps,
@@ -64,22 +46,20 @@ export const write_daemon_token = async (
 export interface DaemonTokenFile {
 	/** The runtime state. Pass to `create_app_server` as `daemon_token_state`. */
 	state: DaemonTokenState;
-	/** Remove the token file. Call on shutdown; a second call does nothing more. */
+	/**
+	 * Remove the token file, on shutdown. One already gone counts as removed, and any
+	 * other failure rejects. A later call returns the first one's result.
+	 */
 	stop: () => Promise<void>;
 }
 
 /**
- * Generate a daemon token, write it to `token_path` (creating the parent
- * directory), and resolve the keeper account — `null` before bootstrap; the
- * bootstrap route sets it once its account commits, given this state on
- * `create_app_server`.
+ * Generate a daemon token, write it to `token_path`, creating the parent
+ * directory, and resolve the keeper account it authenticates as.
  *
- * @param runtime - runtime with file write and remove capabilities
- * @param deps - the database the keeper is resolved from
+ * The keeper is `null` before bootstrap (`DaemonTokenState.keeper_account_id`).
+ *
  * @param token_path - absolute path of the token file
- * @returns the daemon-token state and the `stop` that removes the file — a
- *   file already gone counts as removed, and any other failure rejects
- * @mutates filesystem - writes `token_path`; `stop` removes it
  */
 export const create_daemon_token_file = async (
 	runtime: DaemonTokenWriteDeps & FsRemoveDeps,

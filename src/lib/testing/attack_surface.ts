@@ -1,17 +1,9 @@
 import './assert_dev_env.ts';
 
 /**
- * Adversarial auth enforcement test runners and the standard attack surface suite.
- *
- * The combinatorial test runner (`describe_adversarial_auth`) generates
- * test suites for routes x auth levels. The standard suite
- * (`describe_standard_attack_surface_tests`) composes all attack surface
- * test groups into a single call.
- *
- * Stubs, app factories, and assertion helpers live in focused submodules:
- * - `testing/stubs.ts` — stub factories and pre-built dep bundles
- * - `testing/auth_apps.ts` — auth-level test app factories
- * - `testing/assertions.ts` — snapshot, public route, and middleware assertions
+ * The standard attack surface suite (`describe_standard_attack_surface_tests`),
+ * and the part of it that sends each protected route requests with the wrong and
+ * the right auth (`describe_adversarial_auth`). Both run on stub deps, with no database.
  *
  * @module
  */
@@ -61,10 +53,8 @@ import {
 // --- Adversarial test runner ---
 
 /**
- * Build a lookup from `"METHOD /path"` to the route's own `RouteSpec` — the
- * companion of the surface spec's `route_error_maps`, so a generated request can reach
- * the route's `params` schema and synthesize path segments the route will
- * actually accept.
+ * The route specs by `'METHOD /path'`, so a generated request can reach a
+ * route's `params` schema and fill its path with values the route accepts.
  */
 const build_route_spec_lookup = (route_specs: Array<RouteSpec>): Map<string, RouteSpec> => {
 	const lookup: Map<string, RouteSpec> = new Map();
@@ -74,40 +64,42 @@ const build_route_spec_lookup = (route_specs: Array<RouteSpec>): Map<string, Rou
 	return lookup;
 };
 
-/** Options for adversarial test runners (auth enforcement and input validation). */
 export interface AdversarialTestOptions {
-	/** The app surface bundle (surface + route specs + middleware specs). */
 	surface_source: AppSurfaceSpec;
 	/** All roles in the app (e.g. `['admin', 'keeper']`). */
 	roles: Array<string>;
 	/**
-	 * Routes to skip, in `'METHOD /path'` form (the surface key) — the escape
-	 * hatch every sibling suite carries. Reach for it only when a route
-	 * cannot be driven generically at all (a handler needing real seeded
-	 * state, a path segment no schema can describe); a route whose params
-	 * merely have a format is handled by the synthesizer. An entry naming no
+	 * Routes to skip, in `'METHOD /path'` form, for one no generated request can
+	 * drive, such as a handler that needs seeded state. A path param only a
+	 * particular value fits goes in `param_values` instead. An entry naming no
 	 * route on the surface throws at collection.
 	 */
 	skip_routes?: Array<string>;
 	/**
-	 * Path param values for specific routes (`'METHOD /path'` → param name →
-	 * value), used before the generated ones — needed for a `{re}` param whose
-	 * pattern refuses the generated value. See `RouteParamValues`.
+	 * Path param values used before the generated ones, needed for a `{re}` param
+	 * whose pattern refuses the generated value (`RouteParamValues`).
 	 */
 	param_values?: RouteParamValues;
 }
 
 /**
- * Generate adversarial HTTP auth enforcement test suites.
+ * Register tests of each route's auth gates, against apps whose auth context is
+ * preset (`create_auth_test_apps`). Registers nothing when every route is public
+ * or skipped.
  *
- * Describe blocks:
- * - unauthenticated → 401 — every protected route
- * - wrong role → 403 — every role route the role apps' session credential
- *   reaches, tested with all non-matching roles
- * - authenticated without role → 403 — the same routes, no-role context
- * - credential-gated routes reject a disallowed credential → 403 — every
- *   route declaring `auth.credential_types`, probed on a channel it refuses
- * - correct auth passes guard — every protected route, assert not 401/403
+ * - unauthenticated → 401: every protected route
+ * - wrong role → 403: every role route a session can reach, once with each role
+ *   in `roles` that the route doesn't admit
+ * - authenticated without role → 403: the same routes, holding no role
+ * - credential-gated routes reject a disallowed credential → 403: every route
+ *   declaring `auth.credential_types`, sent the first builtin credential type it
+ *   refuses. One that admits them all is reported as a skip.
+ * - correct auth passes guard: every protected route answers none of 401, 403,
+ *   and 415, and what it does answer passes `assert_error_response_declared`
+ *
+ * Each refusal must be one the route's error map declares.
+ *
+ * @throws Error at collection when a `skip_routes` entry names no route
  */
 export const describe_adversarial_auth = (options: AdversarialTestOptions): void => {
 	const { surface_source, roles } = options;
@@ -129,11 +121,8 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 	// each route's error map (derived, middleware, and handler-specific), for response validation
 	const error_schema_lookup = route_error_maps;
 
-	// The route's own spec, so a path param with a declared format (a
-	// `blake3:…` fact hash, a `tok_…` id) is synthesized into a value params
-	// validation accepts. Otherwise the generated request 400s on the path
-	// before ever reaching the 401 / 403 gate the case is asserting.
 	const spec_lookup = build_route_spec_lookup(route_specs);
+	/** A request path whose params the route's own schema accepts, so no case is answered 400 for its path. */
 	const test_path = (route: { method: string; path: string }): string => {
 		const key = format_route_key(route);
 		return resolve_valid_path(
@@ -144,8 +133,10 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 	};
 
 	const apps = create_auth_test_apps(route_specs, roles);
-	// every probe carries the content type a real client sends, so the
-	// per-route content-type check (415) never answers ahead of the auth gate
+	/**
+	 * Carries the content type a real client sends, so the per-route
+	 * content-type check (415) never answers ahead of the auth gate.
+	 */
 	const probe_init = (route: { method: string; raw_body?: boolean }): RequestInit => ({
 		method: route.method,
 		headers: { 'content-type': to_route_content_type(route) }
@@ -164,15 +155,10 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 			}
 		});
 
-		// Role routes the role apps can actually reach. Those apps carry a
-		// session credential, so a route gated to another channel (keeper) is
-		// refused by the pre-authorization credential gate before its role gate
-		// ever runs — probing it here would assert `insufficient_permissions`
-		// and see `credential_type_required`. A route gated *to* the session
-		// channel (the audit SSE stream) stays in: its role gate is reachable,
-		// and dropping it would silently retire this coverage the day a route
-		// gained a session gate. Either way the credential block below probes
-		// the gate itself.
+		// Role routes whose role gate the role apps can reach. Those apps carry a
+		// session, and the credential gate runs ahead of the role gate, so a route
+		// that refuses sessions would answer `credential_type_required`. The
+		// credential block below probes those.
 		const role_only_routes = role_routes.filter(
 			(r) =>
 				!r.auth.credential_types?.length ||
@@ -228,18 +214,14 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 				// omits, in `BUILTIN_CREDENTIAL_TYPES` order: a session for keeper's
 				// `daemon_token` gate, an api token for the session-only routes —
 				// which is the bearer channel those gates exist to refuse. The
-				// channel apps hold the keeper role, so no route's role gate can
-				// be what answers; it could not be anyway, the credential gate
-				// being pre-authorization.
+				// credential gate runs ahead of the role gate, so the role the
+				// channel apps hold doesn't matter.
 				for (const route of credential_gated_routes) {
 					const admitted = route.auth.credential_types ?? [];
 					const refused = BUILTIN_CREDENTIAL_TYPES.find((t) => !admitted.includes(t));
 					if (!refused) {
-						// A gate listing every builtin channel refuses none of them, so
-						// there is no probe to make. Reported as a skip rather than
-						// dropped silently: a route that reads as gated but is not is
-						// worth seeing in the run, and a `continue` here would hide
-						// exactly the shape this block exists to surface.
+						// nothing to refuse, so reported as a skip: a route that reads as
+						// gated but isn't is worth seeing in the run
 						test.skip(`${route.method} ${route.path} (gate admits every builtin channel — nothing to refuse)`, () => {});
 						continue;
 					}
@@ -284,7 +266,7 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 						res,
 						format_route_key(route)
 					);
-					// SSE streams need explicit cleanup — the suspended promise keeps the event loop alive.
+					// An SSE stream can stay open until its body is cancelled.
 					// Only cancel streaming responses; regular JSON bodies don't need it.
 					if (res.headers.get('Content-Type')?.includes('text/event-stream')) {
 						await res.body?.cancel();
@@ -297,9 +279,7 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 
 // --- Standard attack surface test suite ---
 
-/** Options for the standard attack surface test suite. */
 export interface StandardAttackSurfaceOptions {
-	/** The app surface bundle (surface + route specs + middleware specs). */
 	surface_source: AppSurfaceSpec;
 	/**
 	 * Builds the bundle again, for the determinism test alone — the function
@@ -310,46 +290,48 @@ export interface StandardAttackSurfaceOptions {
 	snapshot_path: string;
 	/** Expected public routes, e.g. `['GET /health', 'POST /api/account/login']`. */
 	expected_public_routes: Array<string>;
-	/** Expected middleware names for API routes, e.g. `['body_limit', 'host', 'trusted_proxy', 'origin', 'session', 'request_context', 'bearer_auth']`. */
+	/**
+	 * The full middleware stack under `api_path_prefix`, by name and in order, e.g.
+	 * `['body_limit', 'host', 'trusted_proxy', 'origin', 'session', 'request_context', 'bearer_auth']`.
+	 * It includes a layer that some of the routes are carved out of.
+	 */
 	expected_api_middleware: Array<string>;
 	/** All roles in the app (e.g. `['admin', 'keeper']`). */
 	roles: Array<string>;
-	/** Path prefix for middleware stack assertion. Default `'/api/'`. */
+	/**
+	 * Path prefix of the routes the middleware stack test checks. The test fails when
+	 * no route is under it.
+	 *
+	 * @default '/api/'
+	 */
 	api_path_prefix?: string;
-	/** Security policy configuration. Omit for sensible defaults. */
+	/** Overrides for `assert_surface_security_policy`. */
 	security_policy?: SurfaceSecurityPolicyOptions;
 	/**
-	 * Routes the three adversarial sub-suites skip, in `'METHOD /path'` form
-	 * — the escape hatch every sibling suite carries (`round_trip`,
-	 * `data_exposure`). Reach for it only when a route cannot be driven
-	 * generically at all; a route whose path params merely carry a format is
-	 * handled by the params-schema-aware synthesizer.
+	 * Routes the three adversarial sub-suites skip, in `'METHOD /path'` form. The
+	 * other groups still check them. See `AdversarialTestOptions.skip_routes`.
 	 */
 	skip_routes?: Array<string>;
-	/**
-	 * Path param values for the three adversarial sub-suites, by route key and
-	 * then param name. See `AdversarialTestOptions.param_values`.
-	 */
+	/** Path param values for the three adversarial sub-suites (`AdversarialTestOptions.param_values`). */
 	param_values?: RouteParamValues;
 }
 
 /**
- * Run the standard attack surface test suite.
+ * Register the standard attack surface suite. It needs no database.
  *
- * Test groups:
- * 1. Snapshot — live surface matches committed JSON
- * 2. Determinism — building twice yields identical results
- * 3. Public routes — bidirectional check (no unexpected, no missing)
- * 4. Middleware stack — every API route has the full middleware chain
- * 5. Surface invariants — structural assertions over `surface.routes` (error schemas, descriptions, duplicates, consistency)
- * 6. RPC/WS surface invariants — structural assertions over `surface.rpc_endpoints` + `surface.ws_endpoints` (descriptions, protocol-action spread, kind ⇔ auth)
- * 7. Security policy — rate limiting on sensitive routes, no unexpected public mutations, method conventions
- * 8. Adversarial auth — unauthenticated/wrong-role/correct-auth enforcement, every refusal a status and code of the route's own error map
- * 9. Adversarial input — input body and params validation, each 400 a code of the route's own map
- * 10. Adversarial 404 — stub 404 handlers, validate response bodies against the route's declared 404
+ * 1. Snapshot: the surface matches the committed JSON
+ * 2. Determinism: building it again gives an equal surface
+ * 3. Public routes: exactly the expected ones
+ * 4. Middleware stack: every route under `api_path_prefix` runs the expected
+ *    layers, less those that carve it out (`assert_full_middleware_stack`)
+ * 5. Surface invariants of the routes (`assert_surface_invariants`)
+ * 6. RPC and WebSocket surface invariants (`assert_rpc_ws_surface_invariants`)
+ * 7. Security policy (`assert_surface_security_policy`)
+ * 8. Adversarial auth (`describe_adversarial_auth`)
+ * 9. Adversarial input (`describe_adversarial_input`)
+ * 10. Adversarial 404 (`describe_adversarial_404`)
  *
- * Consumer test files call this with project-specific options, then add
- * any project-specific assertions in additional `describe` blocks.
+ * @throws Error at collection when a `skip_routes` entry names no route
  */
 export const describe_standard_attack_surface_tests = (
 	options: StandardAttackSurfaceOptions

@@ -1,25 +1,12 @@
 import './assert_dev_env.ts';
 
 /**
- * Composable audit log completeness test suite.
+ * A suite that drives auth mutations over the real middleware and database and
+ * checks that they write their audit events.
  *
- * Verifies that every auth mutation route produces the expected audit log
- * event. Uses the real middleware stack and database, then **reads back
- * through the `audit_log_list` RPC** — the production observation path the
- * admin UI consumes. This is intentional end-to-end coverage: emit →
- * persist → query → wire response, all in one round-trip.
- *
- * The trade is a deliberate transport coupling: a regression in
- * `audit_log_list_action_spec`'s auth or response shape can surface here as
- * a secondary failure. `describe_rpc_round_trip_tests` covers that RPC
- * directly, so primary breakages localize there first. For *unit-level*
- * "did the handler emit?" assertions without the persistence path, use
- * `create_recording_audit_emitter` from `testing/audit_drift_guard.ts` — that
- * captures emits before they hit DB or transport.
- *
- * Bootstrap is excluded because it requires filesystem token state that
- * `create_test_app` does not provide. Bootstrap audit logging is tested
- * separately in `bootstrap_account.db.test.ts`.
+ * It reads the events back through the `audit_log_list` RPC, the path an admin UI
+ * uses, so a break in that action fails here too. To test only that a handler
+ * emits, use `create_recording_audit_emitter`.
  *
  * @module
  */
@@ -73,62 +60,34 @@ import {
 import type { AppSurfaceSpec } from '../http/surface.ts';
 import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
 
-/**
- * Configuration for `describe_audit_completeness_tests`.
- */
 export interface AuditCompletenessTestOptions {
-	/**
-	 * Per-test fixture-producing function. The audit suite calls this
-	 * in every `test()` body — `auth_integration_truncate_tables` clears
-	 * the audit log between tests, so each test re-bootstraps the
-	 * keeper and the observer admin against a fresh table.
-	 */
+	/** Builds a test's fixture, called once in each test that sends requests. */
 	setup_test: SetupTest;
-	/**
-	 * App surface (with route specs). Constructed in TS by the consumer;
-	 * same shape for in-process and cross-process tests. The audit suite is
-	 * Tier 2 today (stays in-process per the cross-backend-integration
-	 * design), but takes the same surface shape as Tier 1 suites for
-	 * options uniformity.
-	 */
+	/** The app's surface. Only its `route_specs` are read, to find the REST auth routes. */
 	surface_source: AppSurfaceSpec;
-	/** The session cookie's name — needed for factory-form rpc_endpoints resolution. */
+	/** The session cookie's name, for the stub context a factory `rpc_endpoints` is called with. */
 	session_cookie_name: string;
-	/**
-	 * RPC endpoint specs — required. The admin role_grant flow is RPC-only
-	 * and the suite hard-fails without it.
-	 */
+	/** The app's RPC endpoint, exactly one. */
 	rpc_endpoints: RpcEndpointsSuiteOption;
 }
 
 /**
- * Mint a dedicated admin account whose sole job is to read the audit log
- * via RPC. Decoupling the *observer* from the *subject* keeps the helper
- * shape uniform across every audit-touching test — even ones whose
- * mutation revokes the bootstrapped admin's credentials (logout,
- * session_revoke, password_change). The observer has no role-grants the
- * test exercises and no credentials the test mutates, so it survives
- * every flow.
+ * Create an admin account that only reads the audit log. A test's mutation may end
+ * the keeper's credentials (logout, session revoke, password change), and the
+ * observer's survive it.
  */
 const create_admin_observer = (fixture: TestFixture): Promise<TestAccount> =>
 	fixture.create_account({ username: 'audit_observer', roles: [ROLE_ADMIN] });
 
 /**
- * List audit log events via the `audit_log_list` RPC. Replaces the previous
- * raw `SELECT FROM audit_log` query — the RPC is the documented contract and
- * the same path the admin UI consumes. The RPC orders newest-first
- * (`ORDER BY seq DESC`); assertions use `.some()` / `.find()` so ordering is
- * invisible to test logic. Default `limit: AUDIT_LOG_LIST_LIMIT_MAX` (200)
- * future-proofs against tests with more emissions; per-test
- * `auth_integration_truncate_tables` keeps the table empty between cases.
+ * List audit events newest first through the `audit_log_list` RPC, up to
+ * `AUDIT_LOG_LIST_LIMIT_MAX`.
  *
- * `observer` is a dedicated admin account (see `create_admin_observer`)
- * — its credentials are never the subject of the mutation under test, so the
- * read works uniformly across every flow including session-revoking ones.
+ * In-process only: it drains nothing before the read, since `create_test_app`
+ * settles a request's effects before it responds. The cross-process reader is
+ * `list_audit_events`.
  *
- * In-process only, so no drain precedes the read (`create_test_app` settles a
- * request's effects before it responds) — the cross-process reader is
- * `cross_backend/audit_cross_helpers.ts`'s `list_audit_events`.
+ * @param observer - the account to read as (`create_admin_observer`)
  */
 const read_audit_log = async (
 	app: RpcCallArgs['app'],
@@ -160,9 +119,8 @@ const assert_has_event = (
 };
 
 /**
- * Assert that an event type was emitted with the expected `credential_type`
- * recorded in metadata — defense-in-depth coverage for the spec gate
- * documented in `docs/security.md` §Credential-channel gating.
+ * Assert that the newest event of a type records `credential_type` in its
+ * metadata, which backs up the gate of `docs/security.md` §Credential-channel gating.
  */
 const assert_event_credential_type = (
 	events: ReadonlyArray<AuditLogEventWithUsernamesJson>,
@@ -187,7 +145,7 @@ const UNAUTHENTICATED_JSON_HEADERS: Record<string, string> = create_test_request
 	'content-type': 'application/json'
 });
 
-/** Standard request headers for session-authenticated JSON requests. */
+/** Headers for JSON requests carrying the keeper's session. */
 const json_session_headers = (
 	fixture: TestFixture,
 	extra?: Record<string, string>
@@ -198,17 +156,19 @@ const json_session_headers = (
 	});
 
 /**
- * Composable audit log completeness test suite.
+ * Register the audit completeness suite: tests that the auth mutations, over REST
+ * and RPC, write their audit events, and a check that every type in
+ * `AUDIT_EVENT_TYPES` is either listed as covered or excluded with a reason.
  *
- * Verifies that every auth mutation route produces the correct audit log
- * event type. Exercises routes via HTTP requests against a real
- * database, then reads events back through the `audit_log_list` RPC
- * (the production observation path the admin UI consumes).
+ * The bootstrap, the ends of an offer other than its accept, the db admin routes'
+ * row delete, and the role snapshot refusal are excluded. The signup test skips
+ * when the surface has no signup route.
  *
- * @throws Error at setup time when `options.rpc_endpoints` is empty — the
- *   mutation-audit tests drive role_grant flow, session/token revoke-all, and
- *   invite create/delete through their RPC action specs. Hard-fails via
- *   `require_rpc_endpoint_path`.
+ * In-process only: it reads the log without draining a spawned backend's effects.
+ *
+ * @throws Error when called, before any test is registered, when `rpc_endpoints`
+ *   doesn't hold exactly one endpoint, or is a factory that
+ *   `resolve_rpc_endpoints_for_setup` refuses
  */
 export const describe_audit_completeness_tests = (options: AuditCompletenessTestOptions): void => {
 	const route_specs = options.surface_source.route_specs;
@@ -308,7 +268,6 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				const fixture = await options.setup_test();
 				const observer = await create_admin_observer(fixture);
 
-				// get a token ID to revoke
 				const list_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
@@ -367,7 +326,6 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				const { sessions } = list_res.result;
 				assert.ok(sessions.length >= 2, 'Expected at least 2 sessions');
 
-				// revoke the newest session — not the bootstrap one driving auth.
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
@@ -512,7 +470,6 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 					role: ROLE_ADMIN
 				});
 
-				// Revoke via RPC.
 				const revoke_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
@@ -555,7 +512,6 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				);
 
 				const events = await read_audit_log({ request: fixture.transport }, rpc_path, observer);
-				// admin session revoke-all also produces session_revoke_all
 				assert_has_event(events, 'session_revoke_all', 'admin_session_revoke_all RPC');
 			});
 
@@ -740,10 +696,8 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 		// --- Signup route ---
 
 		describe('signup audit events', () => {
-			// signup is optional — consumers that don't wire `POST /signup` (e.g.
-			// admin-only apps) see this audit check skipped with the reason;
-			// signup completeness for surfaces that DO wire it is still asserted
-			// by COVERED_EVENT_TYPES below. Mirrors `integration.ts`'s signup gate.
+			// signup is optional: an app that doesn't wire `POST /signup` sees this
+			// test skipped with the reason, as in `integration.ts`
 			const signup_route = find_auth_route(route_specs, '/signup', 'POST');
 			test('signup produces signup event', async (ctx) => {
 				if (!signup_route) {
@@ -785,10 +739,7 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 		// --- Completeness check ---
 
 		describe('completeness', () => {
-			/**
-			 * Event types covered by this suite. Bootstrap is excluded because
-			 * it requires filesystem token state not provided by create_test_app.
-			 */
+			// the event types the tests above assert, listed by hand
 			const COVERED_EVENT_TYPES: ReadonlySet<AuditEventType> = new Set([
 				'login',
 				'logout',
@@ -815,32 +766,20 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				'account_lockout_clear'
 			]);
 
-			/** Event types excluded with justification. */
+			// the event types no test above asserts, each with its reason
 			const EXCLUDED_EVENT_TYPES: ReadonlySet<AuditEventType> = new Set([
-				'bootstrap', // requires filesystem token — tested in rate_limiter.bootstrap.db.test.ts
-				// The remaining `role_grant_offer_*` events fire only via terminal
-				// transitions (decline, retract) or downstream effects (supersede on
-				// accept of a sibling, or as a fan-out of `role_grant_revoke`). Direct
-				// coverage lives in `role_grant_offer_queries.db.test.ts`,
-				// `role_grant_offer_actions.db.test.ts`,
-				// `role_grant_offer_actions.notifications.db.test.ts`, and
-				// `role_grant_offer_actions.notifications.revoke.db.test.ts`.
-				// `role_grant_offer_expire` fires from the cleanup sweep
-				// (`cleanup_expired_role_grant_offers` in `auth/cleanup.ts`) —
-				// covered in `cleanup.db.test.ts`.
+				'bootstrap', // the fixture's keeper is already bootstrapped
+				// the ends of an offer other than its accept, which the suite doesn't
+				// drive. `role_grant_offer_expire` comes from the cleanup sweep
+				// (`auth/cleanup.ts`), not from a request
 				'role_grant_offer_decline',
 				'role_grant_offer_retract',
 				'role_grant_offer_expire',
 				'role_grant_offer_supersede',
-				// `db_admin_row_delete` fires from the generic db-admin browser
-				// (`http/db_routes.ts`), which the standard test app doesn't mount —
-				// covered in `db_routes.db.test.ts`.
+				// from the db admin routes (`http/db_routes.ts`), which are optional
 				'db_admin_row_delete',
-				// `role_snapshot_refused` fires only when a revoke lands between a
-				// request's authorization and its commit — a race this suite's
-				// sequential requests can't stage; covered by the Postgres race
-				// tests (`role_snapshot_reconfirm.db.test.ts`,
-				// `route_spec.role_snapshot.db.test.ts`) and the cross-backend lock pins.
+				// for authority that ends while a request runs (`role_revoked_refusal`),
+				// a race the suite doesn't stage
 				'role_snapshot_refused'
 			]);
 
