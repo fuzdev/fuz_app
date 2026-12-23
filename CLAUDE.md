@@ -74,12 +74,10 @@ resolve from the consumer, as npm installs them. Re-copy after each rebuild;
 `npm install` in the consumer restores the published version. A failing
 demo-site prerender in `gro build` still leaves a fresh library `dist/`.
 
-On the gro binary a command that runs in its kernel box (like `gro check`,
-`gro test`, or `gro typecheck`) refuses a project whose `node_modules` links a
-directory outside it until the machine's owner runs `gro trust` there. Both
-links above count, the consumer's to fuz_app and fuz_app's to fuz_util.
-`gro build` and `gro check --build` run on the project's Node gro, which
-confines nothing.
+A symlink would also stop the gro binary: a command that runs in its kernel
+box (`gro check`, `gro test`, `gro typecheck`) refuses a project whose
+`node_modules` links a directory outside it, until the machine's owner runs
+`gro trust` there.
 
 ## Library Modules
 
