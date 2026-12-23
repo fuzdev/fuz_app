@@ -1,8 +1,7 @@
 /**
  * `self_service_role_set`'s schemas: their verdict and output on a corpus of
- * inputs and of outputs, and the wire issues an invalid input gets. The
- * surface entry matches `fixtures/surface/self_service_role.json` as JSON,
- * and the acting check still finds the input's `acting`.
+ * inputs and of outputs, and the wire issues an invalid input gets. The acting
+ * check still finds the input's `acting`.
  *
  * A `role` both too long and outside the grammar gets the length issue alone,
  * and each `message` carries the `RoleName` custom messages behind the
@@ -12,7 +11,6 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { is_schema, parse } from '@fuzdev/fuz_schema/schema.ts';
 import { get_schema_entries } from '@fuzdev/fuz_schema/introspect.ts';
 
@@ -27,12 +25,9 @@ import {
 	input_schema_declares_acting
 } from '#lib/http/auth_shape.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
-import { generate_app_surface } from '#lib/http/surface.ts';
 import { action_manifest_entry } from '#lib/testing/cross_backend/action_manifest.ts';
 import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
 import { NAME_LENGTH_MAX, NAME_REGEX } from '#lib/auth/name_schema.ts';
-
-const SURFACE_FIXTURE_PATH = new URL('../fixtures/surface/self_service_role.json', import.meta.url);
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const LONG = 'a'.repeat(NAME_LENGTH_MAX + 1);
@@ -107,39 +102,6 @@ describe('self_service_role_set schemas', () => {
 				'self_service_role_set'
 			)
 		);
-	});
-
-	test('the surface entry is the captured one as JSON', () => {
-		const surface = generate_app_surface({
-			route_specs: [],
-			middleware_specs: [],
-			rpc_endpoints: [
-				{
-					path: '/api/rpc',
-					actions: [{ spec: self_service_role_set_action_spec, handler: () => null }]
-				}
-			]
-		});
-		assert.deepStrictEqual(surface.diagnostics, []);
-		const entry = surface.rpc_endpoints[0]!.methods[0]!;
-		const expected = readFileSync(SURFACE_FIXTURE_PATH, 'utf8');
-		assert.deepStrictEqual(entry, JSON.parse(expected));
-		// equal as JSON, not byte for byte: the `acting` node's `description` is
-		// written last, where the capture has it first
-		assert.notStrictEqual(JSON.stringify(entry, null, '\t') + '\n', expected);
-		const properties = (entry.input_schema as { properties: Record<string, object> }).properties;
-		assert.deepStrictEqual(Object.keys(properties.role!), [
-			'type',
-			'maxLength',
-			'pattern',
-			'description'
-		]);
-		assert.deepStrictEqual(Object.keys(properties.acting!), [
-			'type',
-			'format',
-			'pattern',
-			'description'
-		]);
 	});
 
 	test('the action manifest entry reads an object input', () => {

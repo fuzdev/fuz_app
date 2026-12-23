@@ -593,7 +593,7 @@ The keeper credential, `X-Daemon-Token`:
 - The token file lives at `~/.{app}/run/daemon_token` as JSON
   `{"token": "<base64url>"}` — wrapper leaves room for future fields
   (a version, say) without changing every reader; matched by the Rust
-  spine writer (`fuz_testing::write_token_file`) for wire parity
+  spine writer (`write_token_file` in `fuz_testing`) for wire parity
 - **The producer is test-only on both spines.** No production assembly mints
   daemon tokens: the TS generator and writer live in
   `testing/daemon_token_file.ts` behind the dev-env guard (importing it in a

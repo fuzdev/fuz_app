@@ -8,9 +8,8 @@
  * future "added spec, forgot handler" (or "added handler, forgot
  * registry") fails fast.
  *
- * Also `actor_lookup`'s `@fuzdev/fuz_schema` schemas: their surface entry is
- * the one captured in `fixtures/surface/actor_lookup.json`, and the wire
- * issues an invalid input gets.
+ * Also `actor_lookup`'s `@fuzdev/fuz_schema` schemas and the wire issues an
+ * invalid input gets.
  *
  * @module
  */
@@ -18,7 +17,6 @@
 import { describe, test, assert } from 'vitest';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { readFileSync } from 'node:fs';
 import { is_schema, parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
@@ -30,7 +28,6 @@ import {
 	all_actor_lookup_action_specs
 } from '#lib/auth/actor_lookup_action_specs.ts';
 import { create_actor_lookup_actions } from '#lib/auth/actor_lookup_actions.ts';
-import { generate_app_surface } from '#lib/http/surface.ts';
 import { action_manifest_entry } from '#lib/testing/cross_backend/action_manifest.ts';
 import { to_wire_issues, type WireIssue } from '#lib/schema_issues.ts';
 
@@ -58,8 +55,6 @@ describe('all_actor_lookup_action_specs', () => {
 	});
 });
 
-const SURFACE_FIXTURE_PATH = new URL('../fixtures/surface/actor_lookup.json', import.meta.url);
-
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
 /** The wire issues `input` gets from `ActorLookupInput`. */
@@ -74,22 +69,6 @@ describe('actor_lookup schemas', () => {
 		assert.ok(is_schema(ActorLookupInput));
 		assert.ok(is_schema(ActorLookupOutput));
 		assert.ok(is_schema(ActorLookupEntryJson));
-	});
-
-	test('the surface entry is the captured one', () => {
-		const surface = generate_app_surface({
-			route_specs: [],
-			middleware_specs: [],
-			rpc_endpoints: [
-				{ path: '/api/rpc', actions: [{ spec: actor_lookup_action_spec, handler: () => null }] }
-			]
-		});
-		assert.deepStrictEqual(surface.diagnostics, []);
-		const entry = surface.rpc_endpoints[0]!.methods[0];
-		// equal as JSON, not byte for byte: a node's keywords are written `type`
-		// first, metadata last, where the capture has `minItems` and `maxItems`
-		// ahead of `type`
-		assert.deepStrictEqual(entry, JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8')));
 	});
 
 	test('the action manifest entry reads an object input', () => {

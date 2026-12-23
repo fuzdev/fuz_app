@@ -31,14 +31,14 @@ export const TESTING_GATE_PREFIX = 'gate:';
 
 /**
  * How long a gate's `wait` waits for a request to park before it refuses.
- * Twin of the Rust `fuz_testing::TESTING_GATE_WAIT_TIMEOUT`.
+ * Twin of `TESTING_GATE_WAIT_TIMEOUT` in the Rust `fuz_testing`.
  */
 export const TESTING_GATE_WAIT_TIMEOUT_MS = 10_000;
 
 /**
  * The reason a gate's `wait` refuses with, as a `timeout`, when nothing
- * parked within `TESTING_GATE_WAIT_TIMEOUT_MS`. Twin of the Rust
- * `fuz_testing::ERROR_TESTING_GATE_WAIT_TIMEOUT`.
+ * parked within `TESTING_GATE_WAIT_TIMEOUT_MS`. Twin of the
+ * constant of the same name in the Rust `fuz_testing`.
  */
 export const ERROR_TESTING_GATE_WAIT_TIMEOUT = 'testing_gate_wait_timeout';
 

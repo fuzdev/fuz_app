@@ -194,7 +194,7 @@ export const run_testing_credential_read = async (
  * (`credential_conformance.json`) checks each backend's header grammar over
  * the wire, row by row. Pure: no database, no state beyond the server's
  * keyring and cookie name. The Rust mirror is
- * `fuz_testing::create_testing_credential_read_action_spec`.
+ * in `fuz_testing`.
  *
  * Like `_testing_origin_check`, it is **not** bundled by
  * `create_testing_actions`: a consumer whose Rust binary doesn't mount the

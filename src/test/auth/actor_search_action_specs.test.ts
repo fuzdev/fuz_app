@@ -6,9 +6,8 @@
  * One method today, but pinning the inverse so a future "added spec,
  * forgot handler" (or "added handler, forgot registry") fails fast.
  * Also pins the input's `'personal'` query, which keeps a search off the URL,
- * and `actor_search`'s `@fuzdev/fuz_schema` schemas: their surface entry is
- * the one captured in `fixtures/surface/actor_search.json`, and the wire
- * issues an invalid input gets.
+ * and `actor_search`'s `@fuzdev/fuz_schema` schemas and the wire issues an
+ * invalid input gets.
  *
  * @module
  */
@@ -16,7 +15,6 @@
 import { describe, test, assert } from 'vitest';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import { readFileSync } from 'node:fs';
 import { is_schema, parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
@@ -27,7 +25,6 @@ import {
 	actor_search_action_spec,
 	all_actor_search_action_specs
 } from '#lib/auth/actor_search_action_specs.ts';
-import { generate_app_surface } from '#lib/http/surface.ts';
 import { action_manifest_entry } from '#lib/testing/cross_backend/action_manifest.ts';
 import { to_wire_issues } from '#lib/schema_issues.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
@@ -65,8 +62,6 @@ describe('ActorSearchInput', () => {
 	});
 });
 
-const SURFACE_FIXTURE_PATH = new URL('../fixtures/surface/actor_search.json', import.meta.url);
-
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
 /** U+1F600 — one code point, two UTF-16 code units. */
@@ -86,22 +81,6 @@ describe('actor_search schemas', () => {
 	test('are fuz_schema schemas', () => {
 		assert.ok(is_schema(ActorSearchInput));
 		assert.ok(is_schema(ActorSearchOutput));
-	});
-
-	test('the surface entry is the captured one', () => {
-		const surface = generate_app_surface({
-			route_specs: [],
-			middleware_specs: [],
-			rpc_endpoints: [
-				{ path: '/api/rpc', actions: [{ spec: actor_search_action_spec, handler: () => null }] }
-			]
-		});
-		assert.deepStrictEqual(surface.diagnostics, []);
-		const entry = surface.rpc_endpoints[0]!.methods[0];
-		// equal as JSON, not byte for byte: a node's keywords are written `type`
-		// first, metadata last, where the capture has the `description` of an
-		// optional field first
-		assert.deepStrictEqual(entry, JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8')));
 	});
 
 	test('the action manifest entry reads an object input', () => {

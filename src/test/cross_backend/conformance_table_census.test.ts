@@ -51,7 +51,7 @@ const UNTWINNED: ReadonlyMap<string, string> = new Map([
 	],
 	[
 		'test/fixtures/surface/',
-		"surface entries captured from this checkout's own schemas, compared by the tests that read them, no table the Rust spine reads"
+		"this checkout's own surface, held by `surface_snapshots.test.ts`, no table the Rust spine reads"
 	]
 ]);
 

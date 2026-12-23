@@ -21,7 +21,8 @@
 					"username": {
 						"type": "string",
 						"minLength": 1,
-						"maxLength": 255
+						"maxLength": 255,
+						"pattern": "\\S"
 					},
 					"password": {
 						"type": "string",
@@ -51,20 +52,71 @@
 			},
 			"error_schemas": {
 				"400": {
-					"type": "object",
-					"properties": {
-						"error": {
-							"type": "string",
-							"enum": [
-								"invalid_json_body",
-								"invalid_request_body"
-							]
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_request_body"
+								},
+								"issues": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string"
+											},
+											"path": {
+												"type": "array",
+												"items": {
+													"type": [
+														"string",
+														"number"
+													]
+												}
+											},
+											"expected": {
+												"type": "string"
+											},
+											"received": {
+												"type": "string"
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"kind",
+											"path",
+											"expected",
+											"received",
+											"message"
+										],
+										"additionalProperties": {}
+									}
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
+						},
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_json_body"
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
 						}
-					},
-					"required": [
-						"error"
-					],
-					"additionalProperties": {}
+					]
 				},
 				"401": {
 					"type": "object",
@@ -100,7 +152,8 @@
 							"const": "rate_limit_exceeded"
 						},
 						"retry_after": {
-							"type": "number"
+							"type": "integer",
+							"minimum": 0
 						}
 					},
 					"required": [
@@ -138,7 +191,10 @@
 						"const": true
 					},
 					"username": {
-						"type": "string"
+						"type": "string",
+						"minLength": 3,
+						"maxLength": 39,
+						"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
 					}
 				},
 				"required": [
@@ -152,7 +208,8 @@
 					"type": "object",
 					"properties": {
 						"error": {
-							"type": "string"
+							"type": "string",
+							"const": "authentication_required"
 						}
 					},
 					"required": [
@@ -168,11 +225,11 @@
 							"const": "credential_type_required"
 						},
 						"required_credential_types": {
-							"readOnly": true,
 							"type": "array",
 							"items": {
 								"type": "string"
-							}
+							},
+							"readOnly": true
 						}
 					},
 					"required": [
@@ -244,10 +301,12 @@
 						"const": true
 					},
 					"sessions_revoked": {
-						"type": "number"
+						"type": "integer",
+						"minimum": 0
 					},
 					"tokens_revoked": {
-						"type": "number"
+						"type": "integer",
+						"minimum": 0
 					}
 				},
 				"required": [
@@ -259,32 +318,101 @@
 			},
 			"error_schemas": {
 				"400": {
-					"type": "object",
-					"properties": {
-						"error": {
-							"type": "string",
-							"enum": [
-								"invalid_json_body",
-								"invalid_request_body"
-							]
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_request_body"
+								},
+								"issues": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string"
+											},
+											"path": {
+												"type": "array",
+												"items": {
+													"type": [
+														"string",
+														"number"
+													]
+												}
+											},
+											"expected": {
+												"type": "string"
+											},
+											"received": {
+												"type": "string"
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"kind",
+											"path",
+											"expected",
+											"received",
+											"message"
+										],
+										"additionalProperties": {}
+									}
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
+						},
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_json_body"
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
 						}
-					},
-					"required": [
-						"error"
-					],
-					"additionalProperties": {}
+					]
 				},
 				"401": {
-					"type": "object",
-					"properties": {
-						"error": {
-							"type": "string"
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "authentication_required"
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
+						},
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_credentials"
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
 						}
-					},
-					"required": [
-						"error"
-					],
-					"additionalProperties": {}
+					]
 				},
 				"403": {
 					"type": "object",
@@ -294,11 +422,11 @@
 							"const": "credential_type_required"
 						},
 						"required_credential_types": {
-							"readOnly": true,
 							"type": "array",
 							"items": {
 								"type": "string"
-							}
+							},
+							"readOnly": true
 						}
 					},
 					"required": [
@@ -328,7 +456,8 @@
 							"const": "rate_limit_exceeded"
 						},
 						"retry_after": {
-							"type": "number"
+							"type": "integer",
+							"minimum": 0
 						}
 					},
 					"required": [
@@ -517,6 +646,56 @@
 				"additionalProperties": false
 			},
 			"error_schemas": {
+				"400": {
+					"type": "object",
+					"properties": {
+						"error": {
+							"type": "string",
+							"const": "invalid_query_params"
+						},
+						"issues": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"kind": {
+										"type": "string"
+									},
+									"path": {
+										"type": "array",
+										"items": {
+											"type": [
+												"string",
+												"number"
+											]
+										}
+									},
+									"expected": {
+										"type": "string"
+									},
+									"received": {
+										"type": "string"
+									},
+									"message": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"kind",
+									"path",
+									"expected",
+									"received",
+									"message"
+								],
+								"additionalProperties": {}
+							}
+						}
+					},
+					"required": [
+						"error"
+					],
+					"additionalProperties": {}
+				},
 				"401": {
 					"type": "object",
 					"properties": {
@@ -569,6 +748,7 @@
 						"anyOf": [
 							{
 								"type": "string",
+								"maxLength": 254,
 								"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
 							},
 							{
@@ -598,7 +778,12 @@
 								"format": "uuid",
 								"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 							},
-							"username": {}
+							"username": {
+								"type": "string",
+								"minLength": 3,
+								"maxLength": 39,
+								"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
+							}
 						},
 						"required": [
 							"id",
@@ -630,20 +815,71 @@
 			},
 			"error_schemas": {
 				"400": {
-					"type": "object",
-					"properties": {
-						"error": {
-							"type": "string",
-							"enum": [
-								"invalid_json_body",
-								"invalid_request_body"
-							]
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_request_body"
+								},
+								"issues": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string"
+											},
+											"path": {
+												"type": "array",
+												"items": {
+													"type": [
+														"string",
+														"number"
+													]
+												}
+											},
+											"expected": {
+												"type": "string"
+											},
+											"received": {
+												"type": "string"
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"kind",
+											"path",
+											"expected",
+											"received",
+											"message"
+										],
+										"additionalProperties": {}
+									}
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
+						},
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_json_body"
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
 						}
-					},
-					"required": [
-						"error"
-					],
-					"additionalProperties": {}
+					]
 				},
 				"403": {
 					"type": "object",
@@ -692,7 +928,8 @@
 							"const": "rate_limit_exceeded"
 						},
 						"retry_after": {
-							"type": "number"
+							"type": "integer",
+							"minimum": 0
 						}
 					},
 					"required": [
@@ -724,6 +961,7 @@
 					"token": {
 						"type": "string",
 						"minLength": 1,
+						"maxLength": 4096,
 						"sensitivity": "secret"
 					},
 					"username": {
@@ -761,7 +999,12 @@
 								"format": "uuid",
 								"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 							},
-							"username": {}
+							"username": {
+								"type": "string",
+								"minLength": 3,
+								"maxLength": 39,
+								"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
+							}
 						},
 						"required": [
 							"id",
@@ -793,20 +1036,71 @@
 			},
 			"error_schemas": {
 				"400": {
-					"type": "object",
-					"properties": {
-						"error": {
-							"type": "string",
-							"enum": [
-								"invalid_json_body",
-								"invalid_request_body"
-							]
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_request_body"
+								},
+								"issues": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string"
+											},
+											"path": {
+												"type": "array",
+												"items": {
+													"type": [
+														"string",
+														"number"
+													]
+												}
+											},
+											"expected": {
+												"type": "string"
+											},
+											"received": {
+												"type": "string"
+											},
+											"message": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"kind",
+											"path",
+											"expected",
+											"received",
+											"message"
+										],
+										"additionalProperties": {}
+									}
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
+						},
+						{
+							"type": "object",
+							"properties": {
+								"error": {
+									"type": "string",
+									"const": "invalid_json_body"
+								}
+							},
+							"required": [
+								"error"
+							],
+							"additionalProperties": {}
 						}
-					},
-					"required": [
-						"error"
-					],
-					"additionalProperties": {}
+					]
 				},
 				"401": {
 					"type": "object",
@@ -868,12 +1162,26 @@
 							"const": "rate_limit_exceeded"
 						},
 						"retry_after": {
-							"type": "number"
+							"type": "integer",
+							"minimum": 0
 						}
 					},
 					"required": [
 						"error",
 						"retry_after"
+					],
+					"additionalProperties": {}
+				},
+				"500": {
+					"type": "object",
+					"properties": {
+						"error": {
+							"type": "string",
+							"const": "token_file_undeletable"
+						}
+					},
+					"required": [
+						"error"
 					],
 					"additionalProperties": {}
 				}
@@ -890,14 +1198,8 @@
 		{
 			"level": "info",
 			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
-			"source": "POST /signup output"
-		},
-		{
-			"level": "info",
-			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
-			"source": "POST /bootstrap output"
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/email/anyOf/0: it holds a function",
+			"source": "POST /signup input"
 		}
 	]
 }

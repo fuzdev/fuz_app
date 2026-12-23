@@ -1,5 +1,5 @@
 {
-	"rpc": [
+	"methods": [
 		{
 			"name": "admin_account_list",
 			"auth": {
@@ -13,14 +13,12 @@
 				"type": "object",
 				"properties": {
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					},
 					"limit": {
-						"description": "Max accounts to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -30,11 +28,11 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Max accounts to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
 					},
 					"offset": {
-						"description": "Pagination offset.",
-						"invalid_reason": "offset_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -44,14 +42,16 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Pagination offset.",
+						"invalid_reason": "offset_invalid"
 					},
 					"include_deleted": {
-						"description": "Include soft-deleted (tombstoned) accounts in the listing. Default false (active only). Used by the admin UI to surface accounts for reactivation via `account_undelete`.",
 						"type": [
 							"boolean",
 							"null"
-						]
+						],
+						"description": "Include soft-deleted (tombstoned) accounts in the listing. Default false (active only). Used by the admin UI to surface accounts for reactivation via `account_undelete`."
 					}
 				},
 				"additionalProperties": false
@@ -72,12 +72,18 @@
 											"format": "uuid",
 											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 										},
-										"username": {},
+										"username": {
+											"type": "string",
+											"minLength": 3,
+											"maxLength": 39,
+											"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
+										},
 										"email": {
 											"anyOf": [
 												{
 													"type": "string",
-													"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
+													"maxLength": 254,
+													"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
 												},
 												{
 													"type": "null"
@@ -88,10 +94,14 @@
 											"type": "boolean"
 										},
 										"created_at": {
-											"type": "string"
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 										},
 										"updated_at": {
-											"type": "string"
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 										},
 										"updated_by": {
 											"anyOf": [
@@ -106,9 +116,15 @@
 											]
 										},
 										"deleted_at": {
-											"type": [
-												"string",
-												"null"
+											"anyOf": [
+												{
+													"type": "string",
+													"format": "date-time",
+													"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
+												},
+												{
+													"type": "null"
+												}
 											]
 										}
 									},
@@ -160,12 +176,20 @@
 												"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 											},
 											"role": {
-												"type": "string"
+												"type": "string",
+												"maxLength": 64,
+												"pattern": "^[a-z]+(?:_[a-z]+)*$"
 											},
 											"scope_kind": {
-												"type": [
-													"string",
-													"null"
+												"anyOf": [
+													{
+														"type": "string",
+														"maxLength": 64,
+														"pattern": "^[a-z]+(?:_[a-z]+)*$"
+													},
+													{
+														"type": "null"
+													}
 												]
 											},
 											"scope_id": {
@@ -181,12 +205,20 @@
 												]
 											},
 											"created_at": {
-												"type": "string"
+												"type": "string",
+												"format": "date-time",
+												"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 											},
 											"expires_at": {
-												"type": [
-													"string",
-													"null"
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
+													},
+													{
+														"type": "null"
+													}
 												]
 											},
 											"granted_by": {
@@ -225,12 +257,20 @@
 												"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
 											},
 											"role": {
-												"type": "string"
+												"type": "string",
+												"maxLength": 64,
+												"pattern": "^[a-z]+(?:_[a-z]+)*$"
 											},
 											"scope_kind": {
-												"type": [
-													"string",
-													"null"
+												"anyOf": [
+													{
+														"type": "string",
+														"maxLength": 64,
+														"pattern": "^[a-z]+(?:_[a-z]+)*$"
+													},
+													{
+														"type": "null"
+													}
 												]
 											},
 											"scope_id": {
@@ -254,10 +294,14 @@
 												"type": "string"
 											},
 											"created_at": {
-												"type": "string"
+												"type": "string",
+												"format": "date-time",
+												"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 											},
 											"expires_at": {
-												"type": "string"
+												"type": "string",
+												"format": "date-time",
+												"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 											}
 										},
 										"required": [
@@ -338,8 +382,8 @@
 						"anyOf": [
 							{
 								"type": "string",
-								"maxLength": 86,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
+								"maxLength": 97,
+								"pattern": "^v1\\.(session_cd)\\.((?:0|[1-9][0-9]{0,16}|1[0-9]{17}|2[0-4][0-9]{16}|25[0-2][0-9]{15}|253[0-3][0-9]{14}|25340[0-1][0-9]{12}|253402[0-2][0-9]{11}|253402300[0-6][0-9]{8}|2534023007[0-9]{8}))\\.([0-9a-f]{64})$"
 							},
 							{
 								"type": "null"
@@ -396,8 +440,8 @@
 						"anyOf": [
 							{
 								"type": "string",
-								"maxLength": 86,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
+								"maxLength": 97,
+								"pattern": "^v1\\.(session_cd)\\.((?:0|[1-9][0-9]{0,16}|1[0-9]{17}|2[0-4][0-9]{16}|25[0-2][0-9]{15}|253[0-3][0-9]{14}|25340[0-1][0-9]{12}|253402[0-2][0-9]{11}|253402300[0-6][0-9]{8}|2534023007[0-9]{8}))\\.([0-9a-f]{64})$"
 							},
 							{
 								"type": "null"
@@ -434,10 +478,10 @@
 						"description": "Account whose sessions to revoke."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"required": [
@@ -453,7 +497,8 @@
 						"const": true
 					},
 					"count": {
-						"type": "number"
+						"type": "integer",
+						"minimum": 0
 					}
 				},
 				"required": [
@@ -485,10 +530,10 @@
 						"description": "Account whose API tokens to revoke."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"required": [
@@ -504,7 +549,8 @@
 						"const": true
 					},
 					"count": {
-						"type": "number"
+						"type": "integer",
+						"minimum": 0
 					}
 				},
 				"required": [
@@ -530,7 +576,6 @@
 				"type": "object",
 				"properties": {
 					"event_type": {
-						"description": "Filter by event type. Accepts builtin or consumer-registered names (regex-validated, at most 64 characters).",
 						"anyOf": [
 							{
 								"type": "string",
@@ -540,11 +585,10 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Filter by event type. Accepts builtin or consumer-registered names (regex-validated, at most 64 characters)."
 					},
 					"outcome": {
-						"description": "Filter by outcome (`success` or `failure`).",
-						"invalid_reason": "outcome_invalid",
 						"anyOf": [
 							{
 								"type": "string",
@@ -556,10 +600,11 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Filter by outcome (`success` or `failure`).",
+						"invalid_reason": "outcome_invalid"
 					},
 					"account_id": {
-						"description": "Filter by account id — matches the actor or the target account.",
 						"anyOf": [
 							{
 								"type": "string",
@@ -569,11 +614,10 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Filter by account id — matches the actor or the target account."
 					},
 					"limit": {
-						"description": "Max rows to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -583,11 +627,11 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Max rows to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
 					},
 					"offset": {
-						"description": "Pagination offset.",
-						"invalid_reason": "offset_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -597,11 +641,11 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Pagination offset.",
+						"invalid_reason": "offset_invalid"
 					},
 					"since_seq": {
-						"description": "Gap-fill from this seq forward. Used for SSE reconnection.",
-						"invalid_reason": "since_seq_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -611,13 +655,15 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Gap-fill from this seq forward. Used for SSE reconnection.",
+						"invalid_reason": "since_seq_invalid"
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"additionalProperties": false
@@ -707,7 +753,9 @@
 									]
 								},
 								"created_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"metadata": {
 									"anyOf": [
@@ -777,8 +825,6 @@
 				"type": "object",
 				"properties": {
 					"limit": {
-						"description": "Max rows to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -788,11 +834,11 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Max rows to return (default 50, max 200).",
+						"invalid_reason": "limit_invalid"
 					},
 					"offset": {
-						"description": "Pagination offset.",
-						"invalid_reason": "offset_invalid",
 						"anyOf": [
 							{
 								"type": "integer",
@@ -802,13 +848,15 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Pagination offset.",
+						"invalid_reason": "offset_invalid"
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"additionalProperties": false
@@ -898,7 +946,9 @@
 									]
 								},
 								"created_at": {
-									"type": "string"
+									"type": "string",
+									"format": "date-time",
+									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 								},
 								"metadata": {
 									"anyOf": [
@@ -968,19 +1018,19 @@
 				"type": "object",
 				"properties": {
 					"email": {
-						"description": "Invitee email.",
 						"anyOf": [
 							{
 								"type": "string",
-								"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
+								"maxLength": 254,
+								"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
 							},
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Invitee email."
 					},
 					"username": {
-						"description": "Invitee username.",
 						"anyOf": [
 							{
 								"type": "string",
@@ -991,13 +1041,14 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Invitee username."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"additionalProperties": false
@@ -1021,7 +1072,8 @@
 								"anyOf": [
 									{
 										"type": "string",
-										"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
+										"maxLength": 254,
+										"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
 									},
 									{
 										"type": "null"
@@ -1030,7 +1082,12 @@
 							},
 							"username": {
 								"anyOf": [
-									{},
+									{
+										"type": "string",
+										"minLength": 3,
+										"maxLength": 39,
+										"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
+									},
 									{
 										"type": "null"
 									}
@@ -1049,13 +1106,21 @@
 								]
 							},
 							"claimed_at": {
-								"type": [
-									"string",
-									"null"
+								"anyOf": [
+									{
+										"type": "string",
+										"format": "date-time",
+										"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
+									},
+									{
+										"type": "null"
+									}
 								]
 							},
 							"created_at": {
-								"type": "string"
+								"type": "string",
+								"format": "date-time",
+								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
 							},
 							"created_by": {
 								"anyOf": [
@@ -1128,8 +1193,8 @@
 						"anyOf": [
 							{
 								"type": "string",
-								"maxLength": 58,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+								"maxLength": 68,
+								"pattern": "^v1\\.(invite_cd)\\.((?:0|[1-9][0-9]{0,16}|1[0-9]{17}|2[0-4][0-9]{16}|25[0-2][0-9]{15}|253[0-3][0-9]{14}|25340[0-1][0-9]{12}|253402[0-2][0-9]{11}|253402300[0-6][0-9]{8}|2534023007[0-9]{8}))\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
 							},
 							{
 								"type": "null"
@@ -1251,8 +1316,8 @@
 						"anyOf": [
 							{
 								"type": "string",
-								"maxLength": 58,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+								"maxLength": 68,
+								"pattern": "^v1\\.(invite_cd)\\.((?:0|[1-9][0-9]{0,16}|1[0-9]{17}|2[0-4][0-9]{16}|25[0-2][0-9]{15}|253[0-3][0-9]{14}|25340[0-1][0-9]{12}|253402[0-2][0-9]{11}|253402300[0-6][0-9]{8}|2534023007[0-9]{8}))\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
 							},
 							{
 								"type": "null"
@@ -1289,10 +1354,10 @@
 						"description": "Invite to delete. Must be unclaimed."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"required": [
@@ -1327,7 +1392,6 @@
 				"type": "object",
 				"properties": {
 					"account_id": {
-						"description": "Account to soft-delete. Omit for self-delete; another account requires admin.",
 						"anyOf": [
 							{
 								"type": "string",
@@ -1337,13 +1401,14 @@
 							{
 								"type": "null"
 							}
-						]
+						],
+						"description": "Account to soft-delete. Omit for self-delete; another account requires admin."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"additionalProperties": false
@@ -1391,14 +1456,14 @@
 						"description": "Account to hard-purge."
 					},
 					"confirm": {
-						"description": "Must be `true` — fail-loud guard against an accidental irreversible purge.",
-						"type": "boolean"
+						"type": "boolean",
+						"description": "Must be `true` — fail-loud guard against an accidental irreversible purge."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"required": [
@@ -1446,10 +1511,10 @@
 						"description": "Soft-deleted account to reactivate."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"required": [
@@ -1538,10 +1603,10 @@
 				"type": "object",
 				"properties": {
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"additionalProperties": false
@@ -1615,10 +1680,10 @@
 						"description": "New value for the open signup toggle."
 					},
 					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
 						"type": "string",
 						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
+						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
 					}
 				},
 				"required": [
@@ -1681,1706 +1746,6 @@
 			},
 			"side_effects": true,
 			"description": "Update global app settings (currently just the open signup toggle). Admin-only.",
-			"rate_limit_key": "account"
-		}
-	],
-	"ws": [
-		{
-			"name": "admin_account_list",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					},
-					"limit": {
-						"description": "Max accounts to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"offset": {
-						"description": "Pagination offset.",
-						"invalid_reason": "offset_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"include_deleted": {
-						"description": "Include soft-deleted (tombstoned) accounts in the listing. Default false (active only). Used by the admin UI to surface accounts for reactivation via `account_undelete`.",
-						"type": [
-							"boolean",
-							"null"
-						]
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"accounts": {
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"account": {
-									"type": "object",
-									"properties": {
-										"id": {
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										"username": {},
-										"email": {
-											"anyOf": [
-												{
-													"type": "string",
-													"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"email_verified": {
-											"type": "boolean"
-										},
-										"created_at": {
-											"type": "string"
-										},
-										"updated_at": {
-											"type": "string"
-										},
-										"updated_by": {
-											"anyOf": [
-												{
-													"type": "string",
-													"format": "uuid",
-													"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"deleted_at": {
-											"type": [
-												"string",
-												"null"
-											]
-										}
-									},
-									"required": [
-										"id",
-										"username",
-										"email",
-										"email_verified",
-										"created_at",
-										"updated_at",
-										"updated_by",
-										"deleted_at"
-									],
-									"additionalProperties": false
-								},
-								"actor": {
-									"anyOf": [
-										{
-											"type": "object",
-											"properties": {
-												"id": {
-													"type": "string",
-													"format": "uuid",
-													"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-												},
-												"name": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"id",
-												"name"
-											],
-											"additionalProperties": false
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"role_grants": {
-									"type": "array",
-									"items": {
-										"type": "object",
-										"properties": {
-											"id": {
-												"type": "string",
-												"format": "uuid",
-												"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-											},
-											"role": {
-												"type": "string"
-											},
-											"scope_kind": {
-												"type": [
-													"string",
-													"null"
-												]
-											},
-											"scope_id": {
-												"anyOf": [
-													{
-														"type": "string",
-														"format": "uuid",
-														"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-													},
-													{
-														"type": "null"
-													}
-												]
-											},
-											"created_at": {
-												"type": "string"
-											},
-											"expires_at": {
-												"type": [
-													"string",
-													"null"
-												]
-											},
-											"granted_by": {
-												"anyOf": [
-													{
-														"type": "string",
-														"format": "uuid",
-														"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-													},
-													{
-														"type": "null"
-													}
-												]
-											}
-										},
-										"required": [
-											"id",
-											"role",
-											"scope_kind",
-											"scope_id",
-											"created_at",
-											"expires_at",
-											"granted_by"
-										],
-										"additionalProperties": false
-									}
-								},
-								"pending_offers": {
-									"type": "array",
-									"items": {
-										"type": "object",
-										"properties": {
-											"id": {
-												"type": "string",
-												"format": "uuid",
-												"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-											},
-											"role": {
-												"type": "string"
-											},
-											"scope_kind": {
-												"type": [
-													"string",
-													"null"
-												]
-											},
-											"scope_id": {
-												"anyOf": [
-													{
-														"type": "string",
-														"format": "uuid",
-														"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-													},
-													{
-														"type": "null"
-													}
-												]
-											},
-											"from_actor_id": {
-												"type": "string",
-												"format": "uuid",
-												"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-											},
-											"from_username": {
-												"type": "string"
-											},
-											"created_at": {
-												"type": "string"
-											},
-											"expires_at": {
-												"type": "string"
-											}
-										},
-										"required": [
-											"id",
-											"role",
-											"scope_kind",
-											"scope_id",
-											"from_actor_id",
-											"from_username",
-											"created_at",
-											"expires_at"
-										],
-										"additionalProperties": false
-									}
-								}
-							},
-							"required": [
-								"account",
-								"actor",
-								"role_grants",
-								"pending_offers"
-							],
-							"additionalProperties": false
-						}
-					},
-					"grantable_roles": {
-						"type": "array",
-						"items": {
-							"type": "string",
-							"maxLength": 64,
-							"pattern": "^[a-z]+(?:_[a-z]+)*$"
-						}
-					}
-				},
-				"required": [
-					"accounts",
-					"grantable_roles"
-				],
-				"additionalProperties": false
-			},
-			"description": "List all accounts with their actors, role_grants, and pending offers. Admin-only.",
-			"side_effects": false,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "admin_session_list",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"acting": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
-					},
-					"limit": {
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							{
-								"type": "null"
-							}
-						],
-						"description": "Max sessions to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid"
-					},
-					"cursor": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 86,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
-							},
-							{
-								"type": "null"
-							}
-						],
-						"description": "The previous page's `next_cursor`; absent or null for the first page.",
-						"invalid_reason": "cursor_invalid"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"items": {
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"id": {
-									"type": "string",
-									"pattern": "^[0-9a-f]{64}$"
-								},
-								"account_id": {
-									"type": "string",
-									"format": "uuid",
-									"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-								},
-								"created_at": {
-									"type": "string",
-									"format": "date-time",
-									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
-								},
-								"expires_at": {
-									"type": "string",
-									"format": "date-time",
-									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
-								},
-								"username": {
-									"type": "string"
-								}
-							},
-							"required": [
-								"id",
-								"account_id",
-								"created_at",
-								"expires_at",
-								"username"
-							],
-							"additionalProperties": false
-						}
-					},
-					"next_cursor": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 86,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{64})$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					}
-				},
-				"required": [
-					"items",
-					"next_cursor"
-				],
-				"additionalProperties": false
-			},
-			"description": "List every active auth session across all accounts. Admin-only.",
-			"side_effects": false,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "admin_session_revoke_all",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"account_id": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Account whose sessions to revoke."
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"required": [
-					"account_id"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"count": {
-						"type": "number"
-					}
-				},
-				"required": [
-					"ok",
-					"count"
-				],
-				"additionalProperties": false
-			},
-			"description": "Revoke all sessions for an account. Admin-only.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "admin_token_revoke_all",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"account_id": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Account whose API tokens to revoke."
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"required": [
-					"account_id"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"count": {
-						"type": "number"
-					}
-				},
-				"required": [
-					"ok",
-					"count"
-				],
-				"additionalProperties": false
-			},
-			"description": "Revoke all API tokens for an account. Admin-only.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "audit_log_list",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"event_type": {
-						"description": "Filter by event type. Accepts builtin or consumer-registered names (regex-validated, at most 64 characters).",
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 64,
-								"pattern": "^[A-Za-z][A-Za-z0-9_./-]*$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"outcome": {
-						"description": "Filter by outcome (`success` or `failure`).",
-						"invalid_reason": "outcome_invalid",
-						"anyOf": [
-							{
-								"type": "string",
-								"enum": [
-									"success",
-									"failure"
-								]
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"account_id": {
-						"description": "Filter by account id — matches the actor or the target account.",
-						"anyOf": [
-							{
-								"type": "string",
-								"format": "uuid",
-								"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"limit": {
-						"description": "Max rows to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"offset": {
-						"description": "Pagination offset.",
-						"invalid_reason": "offset_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"since_seq": {
-						"description": "Gap-fill from this seq forward. Used for SSE reconnection.",
-						"invalid_reason": "since_seq_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"events": {
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"id": {
-									"type": "string",
-									"format": "uuid",
-									"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-								},
-								"seq": {
-									"type": "integer",
-									"minimum": -9007199254740991,
-									"maximum": 9007199254740991
-								},
-								"event_type": {
-									"type": "string",
-									"maxLength": 64,
-									"pattern": "^[A-Za-z][A-Za-z0-9_./-]*$"
-								},
-								"outcome": {
-									"type": "string",
-									"enum": [
-										"success",
-										"failure"
-									]
-								},
-								"actor_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"account_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"target_account_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"target_actor_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"ip": {
-									"type": [
-										"string",
-										"null"
-									]
-								},
-								"created_at": {
-									"type": "string"
-								},
-								"metadata": {
-									"anyOf": [
-										{
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"username": {
-									"type": [
-										"string",
-										"null"
-									]
-								},
-								"target_username": {
-									"type": [
-										"string",
-										"null"
-									]
-								}
-							},
-							"required": [
-								"id",
-								"seq",
-								"event_type",
-								"outcome",
-								"actor_id",
-								"account_id",
-								"target_account_id",
-								"target_actor_id",
-								"ip",
-								"created_at",
-								"metadata",
-								"username",
-								"target_username"
-							],
-							"additionalProperties": false
-						}
-					}
-				},
-				"required": [
-					"events"
-				],
-				"additionalProperties": false
-			},
-			"description": "List audit log events with optional filters. Admin-only.",
-			"side_effects": false,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "audit_log_role_grant_history",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"limit": {
-						"description": "Max rows to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"offset": {
-						"description": "Pagination offset.",
-						"invalid_reason": "offset_invalid",
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"events": {
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"id": {
-									"type": "string",
-									"format": "uuid",
-									"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-								},
-								"seq": {
-									"type": "integer",
-									"minimum": -9007199254740991,
-									"maximum": 9007199254740991
-								},
-								"event_type": {
-									"type": "string",
-									"maxLength": 64,
-									"pattern": "^[A-Za-z][A-Za-z0-9_./-]*$"
-								},
-								"outcome": {
-									"type": "string",
-									"enum": [
-										"success",
-										"failure"
-									]
-								},
-								"actor_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"account_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"target_account_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"target_actor_id": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"ip": {
-									"type": [
-										"string",
-										"null"
-									]
-								},
-								"created_at": {
-									"type": "string"
-								},
-								"metadata": {
-									"anyOf": [
-										{
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"username": {
-									"type": [
-										"string",
-										"null"
-									]
-								},
-								"target_username": {
-									"type": [
-										"string",
-										"null"
-									]
-								}
-							},
-							"required": [
-								"id",
-								"seq",
-								"event_type",
-								"outcome",
-								"actor_id",
-								"account_id",
-								"target_account_id",
-								"target_actor_id",
-								"ip",
-								"created_at",
-								"metadata",
-								"username",
-								"target_username"
-							],
-							"additionalProperties": false
-						}
-					}
-				},
-				"required": [
-					"events"
-				],
-				"additionalProperties": false
-			},
-			"description": "List role_grant grant and revoke events with usernames. Admin-only.",
-			"side_effects": false,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "invite_create",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"email": {
-						"description": "Invitee email.",
-						"anyOf": [
-							{
-								"type": "string",
-								"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"username": {
-						"description": "Invitee username.",
-						"anyOf": [
-							{
-								"type": "string",
-								"minLength": 3,
-								"maxLength": 39,
-								"pattern": "^[a-zA-Z][0-9a-zA-Z_-]*[0-9a-zA-Z]$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"invite": {
-						"type": "object",
-						"properties": {
-							"id": {
-								"type": "string",
-								"format": "uuid",
-								"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-							},
-							"email": {
-								"anyOf": [
-									{
-										"type": "string",
-										"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@]+\\.[^\\s\\u0085@]+$"
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"username": {
-								"anyOf": [
-									{},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"claimed_by": {
-								"anyOf": [
-									{
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"claimed_at": {
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"created_at": {
-								"type": "string"
-							},
-							"created_by": {
-								"anyOf": [
-									{
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-									},
-									{
-										"type": "null"
-									}
-								]
-							}
-						},
-						"required": [
-							"id",
-							"email",
-							"username",
-							"claimed_by",
-							"claimed_at",
-							"created_at",
-							"created_by"
-						],
-						"additionalProperties": false
-					}
-				},
-				"required": [
-					"ok",
-					"invite"
-				],
-				"additionalProperties": false
-			},
-			"description": "Create an invite addressed to an email, username, or both. Admin-only.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "invite_list",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"acting": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
-					},
-					"limit": {
-						"anyOf": [
-							{
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							{
-								"type": "null"
-							}
-						],
-						"description": "Max invites to return (default 50, max 200).",
-						"invalid_reason": "limit_invalid"
-					},
-					"cursor": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 58,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
-							},
-							{
-								"type": "null"
-							}
-						],
-						"description": "The previous page's `next_cursor`; absent or null for the first page.",
-						"invalid_reason": "cursor_invalid"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"items": {
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"id": {
-									"type": "string",
-									"format": "uuid",
-									"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-								},
-								"email": {
-									"anyOf": [
-										{
-											"type": "string",
-											"maxLength": 254,
-											"pattern": "^[^\\s\\u0085@]+@[^\\s\\u0085@.]+\\.[^\\s\\u0085@]*[^\\s\\u0085@.]$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"username": {
-									"anyOf": [
-										{
-											"type": "string",
-											"minLength": 3,
-											"maxLength": 39,
-											"pattern": "^[a-z][0-9a-z_-]*[0-9a-z]$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"claimed_by": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"claimed_at": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "date-time",
-											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"created_at": {
-									"type": "string",
-									"format": "date-time",
-									"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?Z$"
-								},
-								"created_by": {
-									"anyOf": [
-										{
-											"type": "string",
-											"format": "uuid",
-											"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-										},
-										{
-											"type": "null"
-										}
-									]
-								},
-								"created_by_username": {
-									"type": [
-										"string",
-										"null"
-									]
-								},
-								"claimed_by_username": {
-									"type": [
-										"string",
-										"null"
-									]
-								}
-							},
-							"required": [
-								"id",
-								"email",
-								"username",
-								"claimed_by",
-								"claimed_at",
-								"created_at",
-								"created_by",
-								"created_by_username",
-								"claimed_by_username"
-							],
-							"additionalProperties": false
-						}
-					},
-					"next_cursor": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 58,
-								"pattern": "^v1\\.(0|[1-9][0-9]{0,17})\\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					}
-				},
-				"required": [
-					"items",
-					"next_cursor"
-				],
-				"additionalProperties": false
-			},
-			"description": "List all invites with creator and claimer usernames. Admin-only.",
-			"side_effects": false,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "invite_delete",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"invite_id": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Invite to delete. Must be unclaimed."
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"required": [
-					"invite_id"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					}
-				},
-				"required": [
-					"ok"
-				],
-				"additionalProperties": false
-			},
-			"description": "Delete an unclaimed invite. Admin-only.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "account_delete",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required"
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"account_id": {
-						"description": "Account to soft-delete. Omit for self-delete; another account requires admin.",
-						"anyOf": [
-							{
-								"type": "string",
-								"format": "uuid",
-								"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"deleted": {
-						"type": "boolean"
-					}
-				},
-				"required": [
-					"ok",
-					"deleted"
-				],
-				"additionalProperties": false
-			},
-			"description": "Soft-delete an account (reversible tombstone): blocks auth, revokes sessions/tokens, soft-deletes its actor(s). Self-service for own account; admin required to delete another.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "account_purge",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"keeper"
-				],
-				"credential_types": [
-					"daemon_token"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"account_id": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Account to hard-purge."
-					},
-					"confirm": {
-						"description": "Must be `true` — fail-loud guard against an accidental irreversible purge.",
-						"type": "boolean"
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"required": [
-					"account_id"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"purged": {
-						"type": "boolean"
-					}
-				},
-				"required": [
-					"ok",
-					"purged"
-				],
-				"additionalProperties": false
-			},
-			"description": "Hard-purge an account (irreversible cascading delete). Keeper-only + explicit confirm. Audit ids survive; identity snapshotted in metadata.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "account_undelete",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"account_id": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Soft-deleted account to reactivate."
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"required": [
-					"account_id"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"undeleted": {
-						"type": "boolean"
-					}
-				},
-				"required": [
-					"ok",
-					"undeleted"
-				],
-				"additionalProperties": false
-			},
-			"description": "Reactivate a soft-deleted account (clears the deleted_at tombstone on the account + its actors). Admin-only. Does not restore revoked sessions/tokens — principals re-auth fresh.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "account_lockout_clear",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"account_id": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Account whose login and password-change failure buckets to clear."
-					},
-					"acting": {
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor."
-					}
-				},
-				"required": [
-					"account_id"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					}
-				},
-				"required": [
-					"ok"
-				],
-				"additionalProperties": false
-			},
-			"description": "Clear an account's login and password-change failure buckets, ending a lockout. Admin-only.",
-			"side_effects": true,
-			"rate_limit_key": "account"
-		},
-		{
-			"name": "app_settings_get",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"settings": {
-						"type": "object",
-						"properties": {
-							"open_signup": {
-								"type": "boolean"
-							},
-							"updated_at": {
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"updated_by": {
-								"anyOf": [
-									{
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"updated_by_username": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"open_signup",
-							"updated_at",
-							"updated_by",
-							"updated_by_username"
-						],
-						"additionalProperties": false
-					}
-				},
-				"required": [
-					"settings"
-				],
-				"additionalProperties": false
-			},
-			"description": "Read global app settings. Admin-only.",
-			"side_effects": false,
-			"rate_limit_key": null
-		},
-		{
-			"name": "app_settings_update",
-			"kind": "request_response",
-			"auth": {
-				"account": "required",
-				"actor": "required",
-				"roles": [
-					"admin"
-				]
-			},
-			"input_schema": {
-				"type": "object",
-				"properties": {
-					"open_signup": {
-						"type": "boolean",
-						"description": "New value for the open signup toggle."
-					},
-					"acting": {
-						"description": "Actor on the authenticated account that this request acts as. Omit on single-actor accounts; required on multi-actor.",
-						"type": "string",
-						"format": "uuid",
-						"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-					}
-				},
-				"required": [
-					"open_signup"
-				],
-				"additionalProperties": false
-			},
-			"output_schema": {
-				"type": "object",
-				"properties": {
-					"ok": {
-						"type": "boolean",
-						"const": true
-					},
-					"settings": {
-						"type": "object",
-						"properties": {
-							"open_signup": {
-								"type": "boolean"
-							},
-							"updated_at": {
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"updated_by": {
-								"anyOf": [
-									{
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$"
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"updated_by_username": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"open_signup",
-							"updated_at",
-							"updated_by",
-							"updated_by_username"
-						],
-						"additionalProperties": false
-					}
-				},
-				"required": [
-					"ok",
-					"settings"
-				],
-				"additionalProperties": false
-			},
-			"description": "Update global app settings (currently just the open signup toggle). Admin-only.",
-			"side_effects": true,
 			"rate_limit_key": "account"
 		}
 	],
@@ -3388,13 +1753,19 @@
 		{
 			"level": "info",
 			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/accounts/items/properties/account/properties/email/anyOf/0: it holds a function",
 			"source": "/api/rpc admin_account_list output"
 		},
 		{
 			"level": "info",
 			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/email/anyOf/0: it holds a function",
+			"source": "/api/rpc invite_create input"
+		},
+		{
+			"level": "info",
+			"category": "schema",
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/invite/properties/email/anyOf/0: it holds a function",
 			"source": "/api/rpc invite_create output"
 		},
 		{
@@ -3402,24 +1773,6 @@
 			"category": "schema",
 			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/items/items/properties/email/anyOf/0: it holds a function",
 			"source": "/api/rpc invite_list output"
-		},
-		{
-			"level": "info",
-			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
-			"source": "/ws admin_account_list output"
-		},
-		{
-			"level": "info",
-			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: Transforms cannot be represented in JSON Schema",
-			"source": "/ws invite_create output"
-		},
-		{
-			"level": "info",
-			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/items/items/properties/email/anyOf/0: it holds a function",
-			"source": "/ws invite_list output"
 		}
 	]
 }

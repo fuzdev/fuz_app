@@ -10,7 +10,6 @@
  */
 
 import { test, assert } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_account_actions } from '#lib/auth/account_actions.ts';
@@ -28,14 +27,10 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RpcEndpointSpec } from '#lib/http/surface.ts';
 
 import { describe_db } from '../auth_db_default.ts';
+import { read_surface_method } from '../surface_test_helpers.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
-
-const SURFACE_FIXTURE_PATH = new URL(
-	'../fixtures/surface/account_token_revoke.json',
-	import.meta.url
-);
 
 const rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [
 	{ path: RPC_PATH, actions: create_account_actions(ctx.deps) }
@@ -50,15 +45,13 @@ describe_db('account_token_revoke', (get_db) => {
 			db: get_db()
 		});
 
-	test('the assembled surface carries the captured entry but for the declared move', async () => {
+	test('the assembled surface carries the committed entry', async () => {
 		const test_app = await setup();
 		const method = test_app.surface.rpc_endpoints
 			.flatMap((ep) => ep.methods)
 			.find((m) => m.name === account_token_revoke_action_spec.method);
 		assert.ok(method);
-		const captured = JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8'));
-		// declared: the revoke is account-rate-limited, where the capture declared none
-		assert.deepStrictEqual(method, { ...captured, rate_limit_key: 'account' });
+		assert.deepStrictEqual(method, read_surface_method('account', method.name));
 	});
 
 	test('revokes a minted token, then answers revoked: false for it', async () => {

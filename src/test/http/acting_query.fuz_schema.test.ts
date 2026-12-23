@@ -8,29 +8,13 @@
  * Each is held to the canonical query, `object({acting: ActingActor})`, on
  * a corpus of query records built as Hono's `c.req.query()` builds them
  * (null-prototype): the declared verdict, the same output, and the same wire
- * issues but for `message`. Their surface entries are the captured ones as
- * JSON, in `fixtures/surface/acting_query.json`, but for `GET /tables`'
- * `row_count`, a non-negative integer where the captured one was any number
- * (`http/db_routes.surface.test.ts` holds the db routes whole), and the moves
- * of the error rules (`ERROR_MOVES`): each `GET`'s derived 400 is the query
- * and actor codes, and no body or params code (it was one enum of the four input codes beside the
- * actor ones); the `DELETE`'s 400 is its params' and query's codes, the actor
- * codes, and its handler's two, all unioned (its own enum replaced the
- * derived one); the bare-hash fact route's 400 is its params' code with the
- * query and actor codes (its own params literal replaced them); each derived
- * 401 is `authentication_required` exactly (it was any string); and the
- * `DELETE`'s 404 is its two definitions (it was one enum), and its 403 gains
- * `role_revoked` (the reconfirm of its role snapshot before its commit); and `GET /health`'s
- * 503 declares the fields its body carries beside the code, `connected` and
- * `type` (it declared the code alone). Through the route
- * stack an invalid query is answered with fuz_schema's issue messages under
- * DEV.
+ * issues but for `message`. Through the route stack an invalid query is answered
+ * with fuz_schema's issue messages under DEV.
  *
  * @module
  */
 
 import { describe, test, assert } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { is, is_schema, object, parse } from '@fuzdev/fuz_schema/schema.ts';
@@ -49,33 +33,14 @@ import {
 import { input_schema_declares_acting } from '#lib/http/auth_shape.ts';
 import { apply_route_specs, attach_route_handler, type RouteSpec } from '#lib/http/route_spec.ts';
 import { route_raw } from '#lib/http/route_result.ts';
-import { generate_app_surface, type AppSurface } from '#lib/http/surface.ts';
+import type { AppSurface } from '#lib/http/surface.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { to_wire_issues, WireIssue } from '#lib/schema_issues.ts';
 import { Db } from '#lib/db/db.ts';
-
-const log = new Logger('test', { level: 'off' });
-
-import {
-	REST_ACTOR_NOT_ON_ACCOUNT,
-	REST_ACTOR_REQUIRED,
-	REST_AUTHENTICATION_REQUIRED,
-	REST_CREDENTIAL_TYPE_REQUIRED,
-	REST_DATABASE_CONNECTION_FAILED,
-	REST_INSUFFICIENT_PERMISSIONS,
-	REST_INVALID_QUERY_PARAMS,
-	REST_INVALID_ROUTE_PARAMS,
-	REST_ROLE_REVOKED,
-	REST_ROW_NOT_FOUND,
-	REST_TABLE_NO_PRIMARY_KEY,
-	REST_TABLE_NOT_DELETABLE,
-	REST_TABLE_NOT_FOUND
-} from '#lib/http/error_schemas.ts';
-import { with_error_moves, type ErrorMove } from '../surface_test_helpers.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
-const SURFACE_FIXTURE_PATH = new URL('../fixtures/surface/acting_query.json', import.meta.url);
+const log = new Logger('test', { level: 'off' });
 
 /** The canonical `{acting}` query every route below is held to. */
 const CanonicalActingQuery = object({ acting: ActingActor });
@@ -304,114 +269,6 @@ describe('the ported `{acting}` queries', () => {
 		assert.ok(copied.ok);
 		assert.notStrictEqual(copied.value, upper);
 		assert.strictEqual(Object.getPrototypeOf(copied.value), Object.prototype);
-	});
-});
-
-const ANY_INPUT_400 = [
-	'invalid_request_body',
-	'invalid_json_body',
-	'invalid_route_params',
-	'invalid_query_params',
-	'actor_required',
-	'actor_not_on_account'
-];
-const ACTOR_400 = [REST_ACTOR_REQUIRED, REST_ACTOR_NOT_ON_ACCOUNT];
-const AUTH_401: ErrorMove = { from: ['*'], to: [REST_AUTHENTICATION_REQUIRED] };
-const ACTING_QUERY_400: ErrorMove = {
-	from: ANY_INPUT_400,
-	to: [REST_INVALID_QUERY_PARAMS, ...ACTOR_400]
-};
-
-/** Declared: a mutation resolving an acting actor gains the role snapshot's reconfirm. */
-const ROLE_REVOKED_403: ErrorMove = {
-	from: ['credential_type_required', 'insufficient_permissions'],
-	to: [REST_CREDENTIAL_TYPE_REQUIRED, REST_INSUFFICIENT_PERMISSIONS, REST_ROLE_REVOKED]
-};
-
-// the declared moves of the error rules, by `METHOD path` and status
-const ERROR_MOVES: Record<string, Record<number, ErrorMove>> = {
-	'GET /health': {
-		400: ACTING_QUERY_400,
-		401: AUTH_401,
-		503: { from: ['database_connection_failed'], to: [REST_DATABASE_CONNECTION_FAILED] }
-	},
-	'GET /tables': { 400: ACTING_QUERY_400, 401: AUTH_401 },
-	'DELETE /tables/:name/rows/:id': {
-		400: {
-			from: ['invalid_route_params', 'table_no_primary_key', 'table_not_deletable'],
-			to: [
-				REST_INVALID_ROUTE_PARAMS,
-				REST_INVALID_QUERY_PARAMS,
-				...ACTOR_400,
-				REST_TABLE_NOT_DELETABLE,
-				REST_TABLE_NO_PRIMARY_KEY
-			]
-		},
-		401: AUTH_401,
-		403: ROLE_REVOKED_403,
-		404: {
-			from: ['table_not_found', 'row_not_found'],
-			to: [REST_TABLE_NOT_FOUND, REST_ROW_NOT_FOUND]
-		}
-	},
-	'GET /api/facts/:hash': {
-		400: {
-			from: ['invalid_route_params'],
-			to: [REST_INVALID_ROUTE_PARAMS, REST_INVALID_QUERY_PARAMS, ...ACTOR_400]
-		},
-		401: AUTH_401
-	},
-	'GET /api/surface': { 400: ACTING_QUERY_400, 401: AUTH_401 },
-	'GET /audit/stream': { 400: ACTING_QUERY_400, 401: AUTH_401 }
-};
-
-/**
- * Declared: `GET /tables`' `row_count` is a non-negative integer, where the
- * captured one was any number.
- */
-const with_row_count_move = (route: Record<string, any>): Record<string, any> => {
-	if (`${route.method} ${route.path}` !== 'GET /tables') return route;
-	const { tables } = route.output_schema.properties;
-	assert.deepStrictEqual(tables.items.properties.row_count, { type: 'number' });
-	const properties = { ...tables.items.properties, row_count: { type: 'integer', minimum: 0 } };
-	return {
-		...route,
-		output_schema: {
-			...route.output_schema,
-			properties: { tables: { ...tables, items: { ...tables.items, properties } } }
-		}
-	};
-};
-
-describe('the surface entries of the ported routes', () => {
-	test('are the captured ones as JSON, `description` written last', () => {
-		const surface = generate_app_surface({
-			route_specs: create_acting_query_route_specs(),
-			middleware_specs: []
-		});
-		assert.deepStrictEqual(surface.diagnostics, []);
-		const expected = readFileSync(SURFACE_FIXTURE_PATH, 'utf8');
-		const captured: Array<Record<string, any>> = JSON.parse(expected);
-		assert.deepStrictEqual(
-			surface.routes,
-			captured.map((r) =>
-				with_error_moves(with_row_count_move(r), ERROR_MOVES[`${r.method} ${r.path}`])
-			)
-		);
-		// equal as JSON, not byte for byte: fuz_schema writes a node's keywords in
-		// its own order, `type` first and `description` last, where the capture
-		// has `description` first
-		const written = JSON.stringify(surface.routes, null, '\t') + '\n';
-		assert.notStrictEqual(written, expected);
-		for (const route of surface.routes) {
-			const query_schema = route.query_schema as { properties: { acting: object } };
-			assert.deepStrictEqual(Object.keys(query_schema.properties.acting), [
-				'type',
-				'format',
-				'pattern',
-				'description'
-			]);
-		}
 	});
 });
 

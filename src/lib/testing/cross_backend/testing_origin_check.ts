@@ -108,7 +108,7 @@ export const run_testing_origin_check = (
  * check for one `{patterns, origin}` pair, so the shared conformance table
  * (`origin_conformance.json`) checks each backend's grammar and matcher over
  * the wire, row by row. Pure: no database, no state. The Rust mirror is
- * `fuz_testing::create_testing_origin_check_action_spec`.
+ * in `fuz_testing`.
  *
  * Like `_testing_action_manifest`, it is **not** bundled by
  * `create_testing_actions`: a consumer whose Rust binary doesn't mount the

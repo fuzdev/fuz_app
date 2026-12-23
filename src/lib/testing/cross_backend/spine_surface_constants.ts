@@ -152,7 +152,7 @@ export type ReferenceTestingBackdoorMethod = (typeof reference_testing_backdoor_
 /**
  * The notification method every `_testing_presence_publish` sends, so the
  * presence suite tells a published frame from the registry's own events. Twin
- * of the Rust `fuz_testing::TESTING_PRESENCE_PUBLISHED_METHOD`.
+ * of the constant of the same name in the Rust `fuz_testing`.
  */
 export const TESTING_PRESENCE_PUBLISHED_METHOD = '_testing_presence_published';
 

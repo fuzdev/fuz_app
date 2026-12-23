@@ -13,7 +13,6 @@
  */
 
 import { test, assert, beforeAll, beforeEach, afterAll, describe } from 'vitest';
-import { readFileSync } from 'node:fs';
 
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { query_create_actor } from '#lib/auth/account_queries.ts';
@@ -22,10 +21,9 @@ import { create_test_app, type TestAccount } from '#lib/testing/test_app.ts';
 import { auth_truncate_tables } from '#lib/testing/db.ts';
 
 import { default_db_factory } from '../db_fixture.ts';
+import { read_surface_snapshot } from '../surface_test_helpers.ts';
 
 const session_cookie_name = '__Host-test_session';
-
-const SURFACE_FIXTURE_PATH = new URL('../fixtures/surface/acting_query.json', import.meta.url);
 
 let db: Awaited<ReturnType<typeof default_db_factory.create>>;
 
@@ -77,7 +75,7 @@ const read_error = async (res: Response): Promise<unknown> =>
 	((await res.json()) as { error?: unknown }).error;
 
 describe('GET /api/surface `?acting=` through the route stack', () => {
-	test('the served surface lists the route with the captured query schema', async () => {
+	test('the served surface lists the route with the committed query schema', async () => {
 		const { admin, request } = await setup();
 		const res = await request(`?acting=${admin.actor.id}`);
 		assert.strictEqual(res.status, 200);
@@ -85,15 +83,11 @@ describe('GET /api/surface `?acting=` through the route stack', () => {
 			routes: Array<{ method: string; path: string; query_schema: unknown }>;
 		};
 		const served = body.routes.find((r) => r.method === 'GET' && r.path === '/api/surface');
-		const fixture = (
-			JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8')) as Array<{
-				method: string;
-				path: string;
-				query_schema: unknown;
-			}>
-		).find((r) => r.method === 'GET' && r.path === '/api/surface');
-		assert.ok(served && fixture);
-		assert.deepStrictEqual(served.query_schema, fixture.query_schema);
+		const snapshot = read_surface_snapshot('admin_routes').routes?.find(
+			(r) => r.method === 'GET' && r.path === '/api/surface'
+		);
+		assert.ok(served && snapshot);
+		assert.deepStrictEqual(served.query_schema, snapshot.query_schema);
 	});
 
 	test('the acting actor is resolved from the selector, in either case', async () => {

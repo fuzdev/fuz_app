@@ -371,7 +371,7 @@ afterAll(async ({}, suite) => {
 
 Cross-process, the check calls the backend's `_testing_db_invariants`
 backdoor (bundled by `create_testing_actions` and by the Rust
-`fuz_testing::testing_reset_specs`). A backend must declare it in
+`fuz_testing::testing_standard_specs`). A backend must declare it in
 `capabilities.testing_backdoors`; one that doesn't throws at setup unless the
 check is turned off with its reason, `exclude_db_invariants: {all: '…'}`.
 

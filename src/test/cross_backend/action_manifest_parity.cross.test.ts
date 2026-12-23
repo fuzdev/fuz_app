@@ -9,7 +9,7 @@
  * `testing_spine_stub` (each over real Postgres) via the dual-spawn
  * `global_setup_schema_parity.ts`, dumps each backend's live RPC registry over
  * the `_testing_action_manifest` RPC (TS via `build_action_manifest`, Rust via
- * `fuz_testing::create_testing_action_manifest_action_spec`), and asserts
+ * `fuz_testing::testing_action_manifest_factory`), and asserts
  * equality of the method set and of each method's row (`action_manifest_parity.ts`
  * lists its columns) — failing loud with the specific divergence.
  *

@@ -1,6 +1,6 @@
 /**
  * `actor_lookup` and `actor_search`, whose schemas are `@fuzdev/fuz_schema`,
- * through an assembled app: the surface carries the captured entries, a valid
+ * through an assembled app: the surface carries the snapshots' entries, a valid
  * call answers the handler's object as it was built, an uppercase id resolves
  * as its lowercase form, and an invalid input is refused with `-32602` and,
  * under DEV, its wire issue.
@@ -9,16 +9,11 @@
  */
 
 import { test, assert } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_actor_lookup_actions } from '#lib/auth/actor_lookup_actions.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
-import { actor_lookup_action_spec } from '#lib/auth/actor_lookup_action_specs.ts';
-import {
-	ACTOR_SEARCH_QUERY_LENGTH_MAX,
-	actor_search_action_spec
-} from '#lib/auth/actor_search_action_specs.ts';
+import { ACTOR_SEARCH_QUERY_LENGTH_MAX } from '#lib/auth/actor_search_action_specs.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
@@ -27,15 +22,13 @@ import type { AppServerContext } from '#lib/server/app_server_context.ts';
 import type { RpcEndpointSpec } from '#lib/http/surface.ts';
 
 import { describe_db } from '../auth_db_default.ts';
+import { read_surface_method } from '../surface_test_helpers.ts';
 
 const session_cookie_name = '__Host-test_session';
 const RPC_PATH = '/api/rpc';
 
 /** U+1F600 — one code point, two UTF-16 code units. */
 const ASTRAL = '\u{1F600}';
-
-const fixture = (name: string): unknown =>
-	JSON.parse(readFileSync(new URL(`../fixtures/surface/${name}.json`, import.meta.url), 'utf8'));
 
 const rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [
 	{
@@ -94,13 +87,13 @@ describe_db('actor_lookup and actor_search on fuz_schema', (get_db) => {
 		return { test_app, alpha_id: alpha.actor.id, scope };
 	};
 
-	test('the assembled surface carries the captured entries', async () => {
+	test('the assembled surface carries the committed entries', async () => {
 		const { test_app } = await setup();
 		const methods = test_app.surface.rpc_endpoints.flatMap((ep) => ep.methods);
-		for (const name of [actor_lookup_action_spec.method, actor_search_action_spec.method]) {
+		for (const name of ['actor_lookup', 'actor_search'] as const) {
 			const method = methods.find((m) => m.name === name);
 			assert.ok(method, name);
-			assert.deepStrictEqual(method, fixture(name));
+			assert.deepStrictEqual(method, read_surface_method(name, name));
 		}
 	});
 

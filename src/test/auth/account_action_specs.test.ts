@@ -1,16 +1,12 @@
 /**
  * Tests for `account_action_specs.ts` — the length cap on
  * `account_token_create`'s `name`, and `account_token_revoke`'s
- * `@fuzdev/fuz_schema` schemas: their surface entry is the one captured in
- * `fixtures/surface/account_token_revoke.json`, but for one declared move —
- * the method declares `rate_limit: 'account'`, where the captured one declared
- * none.
+ * `@fuzdev/fuz_schema` schemas.
  *
  * @module
  */
 
 import { describe, test, assert } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { is, is_schema, parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
@@ -20,7 +16,6 @@ import {
 	TokenRevokeOutput,
 	account_token_revoke_action_spec
 } from '#lib/auth/account_action_specs.ts';
-import { generate_app_surface } from '#lib/http/surface.ts';
 import { action_manifest_entry } from '#lib/testing/cross_backend/action_manifest.ts';
 
 const base = { scope: { kind: 'full' }, lifetime: { kind: 'eternal' } } as const;
@@ -55,37 +50,10 @@ describe('TokenCreateInput name', () => {
 	});
 });
 
-const SURFACE_FIXTURE_PATH = new URL(
-	'../fixtures/surface/account_token_revoke.json',
-	import.meta.url
-);
-
 describe('account_token_revoke schemas', () => {
 	test('are fuz_schema schemas', () => {
 		assert.ok(is_schema(TokenRevokeInput));
 		assert.ok(is_schema(TokenRevokeOutput));
-	});
-
-	test('the surface entry is the captured one but for the declared move', () => {
-		const surface = generate_app_surface({
-			route_specs: [],
-			middleware_specs: [],
-			rpc_endpoints: [
-				{
-					path: '/api/rpc',
-					actions: [{ spec: account_token_revoke_action_spec, handler: () => null }]
-				}
-			]
-		});
-		assert.deepStrictEqual(surface.diagnostics, []);
-		const entry = surface.rpc_endpoints[0]!.methods[0];
-		const captured = JSON.parse(readFileSync(SURFACE_FIXTURE_PATH, 'utf8'));
-		// declared: the revoke is account-rate-limited
-		assert.strictEqual(captured.rate_limit_key, null);
-		const expected = { ...captured, rate_limit_key: 'account' };
-		assert.deepStrictEqual(entry, expected);
-		// key order too
-		assert.strictEqual(JSON.stringify(entry), JSON.stringify(expected));
 	});
 
 	test('the action manifest entry reads an object input', () => {

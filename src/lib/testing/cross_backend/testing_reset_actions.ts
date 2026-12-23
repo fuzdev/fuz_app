@@ -908,8 +908,8 @@ export const create_testing_migration_tracker_action = (): RpcAction =>
  * keys differently); compare rows as objects.
  *
  * `auth` gates on the daemon-token credential, matching `_testing_reset`. The
- * Rust mirror is `fuz_testing::create_testing_db_invariants_action_spec`,
- * running the same statement from its byte-identical copy of the file.
+ * Rust mirror, in `fuz_testing`, runs the same statement from its
+ * byte-identical copy of the file.
  */
 export const testing_db_invariants_action_spec = {
 	method: '_testing_db_invariants',
@@ -969,7 +969,7 @@ const SHORTEN_EXPIRES_AT_SQL =
  * the action can neither extend a credential's life nor revive an expired one;
  * `seconds` is an integer from `TESTING_SHORTEN_CREDENTIAL_EXPIRY_MIN_SECONDS`
  * to `TESTING_SHORTEN_CREDENTIAL_EXPIRY_MAX_SECONDS`. The Rust mirror is
- * `fuz_testing::create_testing_shorten_credential_expiry_action_spec`.
+ * in `fuz_testing`.
  *
  * Like `_testing_origin_check`, it is **not** bundled by
  * `create_testing_actions`: a consumer whose Rust binary doesn't mount the
@@ -1058,8 +1058,8 @@ export const create_testing_shorten_credential_expiry_action = (): RpcAction =>
  * introspects the live *database*, this introspects the live *RPC registry*.
  * The cross-backend harness calls it on each backend, then
  * `assert_action_manifests_equal`s the results (the Rust mirror is
- * `fuz_testing::create_testing_action_manifest_action_spec`, whose
- * normalization matches by design). Complements the in-repo
+ * `fuz_testing::testing_action_manifest_factory`'s, whose normalization
+ * matches by design). Complements the in-repo
  * `spine_method_coverage` gate (mounted ⟹ covered) by proving the TS
  * mount-set ≡ the Rust mount-set, method-for-method and auth-shape-for-shape.
  *

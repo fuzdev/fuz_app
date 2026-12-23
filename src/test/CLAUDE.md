@@ -254,6 +254,34 @@ ship with zero cross-backend coverage silently; the manifest forces a tier +
 suite decision. Pairs with the `assert_no_testing_methods` surface invariant
 (the reverse guard).
 
+## Surface snapshots (`fixtures/surface/`)
+
+The spine's surface is committed as generated JSON, a file per domain:
+`surface_snapshots.ts` names each file's specs and
+`surface_snapshots.gen.json.ts` writes them. An intended change is `gro gen`
+and a diff to review; an unintended one fails `gro gen --check` and
+`surface_snapshots.test.ts`. A new domain is an entry in
+`SURFACE_SNAPSHOT_SOURCES` and its rows in `surface_access.test.ts`.
+
+- **Gates and sensitive fields are stated by hand** in `surface_access.test.ts`:
+  each entry's auth axes, roles, credential types, token scope, rate limit
+  class, and whether it mutates, and every field with a `sensitivity`. `gro gen`
+  can't rewrite those rows, so a dropped gate or mark fails until someone edits
+  its row.
+- **Each action is written once**, as its RPC entry.
+  `actions/protocol.to_ws_actions.test.ts` holds the WebSocket entries to it.
+- **An action's `error_reasons` aren't on the surface**, so no snapshot holds
+  them (`auth/role_grant_offer_actions.error_reasons.test.ts` does for its
+  domain).
+- **`common_routes.json` is edited by hand.** `http/common_routes.ts` and
+  `server/serve_fact_route.ts` import `node:` modules, which a genfile can't
+  load in gro's box, so `surface_test_helpers.ts` builds `/health`, `/ready`,
+  `/api/server/status` and the two fact routes, and the same tests hold them.
+- **Not covered**: the cell, room and presence actions, the protocol actions'
+  entries, the routes of an app with no account limiter (`rate_limit: 'ip'` on
+  `/password` and `/signup`), a new route in no snapshot's list, and the
+  middleware and path prefixes an assembled app adds.
+
 ## Shared Route Spec Factory
 
 Extract `create_route_specs` from the production server as a named export
