@@ -1,13 +1,11 @@
-<script lang="ts">
-	/**
-	 * Username + password login form. Calls `AuthState.login` (which posts to
-	 * `POST /api/account/login`) via the `auth_state_context`. On success
-	 * navigates to `redirect_on_login`; surfaces 401 / 429 errors via
-	 * `auth_state.verify_error`. Companion to `BootstrapForm` and `SignupForm`.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+A username and password login form (`AuthState.login`), which shows why a login failed.
+
+Needs `auth_state_context`.
+-->
+<script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
@@ -27,10 +25,7 @@
 		 * @default the texts' `username_or_email` (`fuz_app_texts_context`)
 		 */
 		username_label?: string;
-		/**
-		 * Path to navigate to on successful login.
-		 * @default '/'
-		 */
+		/** Where to go after a login, base path included. */
 		redirect_on_login?: string;
 	} = $props();
 

@@ -1,15 +1,12 @@
-<script lang="ts">
-	/**
-	 * Cross-account active session list, a keyset page at a time through
-	 * `ListPager` with "load more", with per-account revoke-all controls for
-	 * sessions and tokens. Listing (`admin_session_list`) and both
-	 * revoke-all mutations (`admin_session_revoke_all`,
-	 * `admin_token_revoke_all`) reuse `admin_accounts_rpc_context` — a single
-	 * adapter backs both `AdminSessionsState` and `AdminAccountsState`.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+Every account's unexpired sessions, newest first, a page at a time. A row's buttons revoke all
+of its account's sessions, or all of its API tokens, not the one session.
+
+Needs `admin_accounts_rpc_context`.
+-->
+<script lang="ts">
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 
 	import { AdminSessionsState } from './admin_sessions_state.svelte.ts';

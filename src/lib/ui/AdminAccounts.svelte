@@ -1,16 +1,20 @@
-<script lang="ts">
-	/**
-	 * Admin accounts table — users with their role_grants and pending offers.
-	 * Consumes `admin_accounts_rpc_context` (read via `AdminAccountsState`)
-	 * and `format_scope_context` for label rendering. Per-row actions:
-	 * grant role (`role_grant_offer_create`), revoke role_grant (`role_grant_revoke`,
-	 * keyed by `actor_id`), retract pending offer (`role_grant_offer_retract`).
-	 * The grant button offers the role globally, so `can_offer_global_role`
-	 * hides it only for a global grant or pending global offer of that role.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The admin accounts table: each account with its role grants and pending offers, and the
+buttons to offer a role, revoke a grant, retract an offer, delete or reactivate the account,
+and clear its lockout (`AdminAccountsState`).
+
+It lists one page, the oldest `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT` accounts, and doesn't show when
+there are more.
+
+The grants are those of the account's oldest actor (`AdminAccountEntryJson`). A `+ role`
+button makes a global offer, which the account has to accept. It is hidden when that offer
+would be redundant (`can_offer_global_role`).
+
+Needs `admin_accounts_rpc_context`. Labels scopes through `format_scope_context`.
+-->
+<script lang="ts">
 	import {
 		AdminAccountsState,
 		admin_accounts_rpc_context,

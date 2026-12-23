@@ -1276,7 +1276,7 @@ Inside a layout:
 
 <RoleGrantOfferInbox
 	format_actor={(id) => username_lookup(id) ?? id}
-	format_scope={({ scope_id, role }) => classroom_name(scope_id) ?? 'global'}
+	format_scope={({ scope_id }) => classroom_name(scope_id) ?? null}
 />
 
 <RoleGrantOfferForm
@@ -1351,9 +1351,8 @@ context. The shortest path is the `create_admin_rpc_adapters` +
 {@render children()}
 ```
 
-The method-name mapping is documented on `create_admin_rpc_adapters`
-itself — `create_role_grant` → `role_grant_offer_create`, `retract_offer` →
-`role_grant_offer_retract`, etc. A consumer that needs another mapping (a
+Each adapter method calls one action: `create_role_grant` →
+`role_grant_offer_create`, `retract_offer` → `role_grant_offer_retract`, etc. A consumer that needs another mapping (a
 scoped `create_role_grant` that needs a `scope_id` on every call) builds the
 `*Rpc` objects by hand and passes them to `provide_admin_rpc_contexts`.
 Consumers then just mount the components:

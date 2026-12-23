@@ -1,19 +1,15 @@
-<script lang="ts">
-	/**
-	 * Grantor-side role_grant offer form.
-	 *
-	 * Caller supplies `to_account_id`, the subset of roles the grantor may
-	 * offer (typically filtered by admin-grant-path — `RoleSpec.grant_paths`
-	 * includes `'admin'`), an optional scope — `scope_kind` and `scope_id`
-	 * together, or neither for a global offer — and an optional `on_created`
-	 * callback for post-submit UX. A refusal reads in the texts' language:
-	 * the reasons a grantor can act on (self-target, role-not-grantable,
-	 * not-authorized, a scoped builtin role, actor mismatches) as their own
-	 * texts, any other failure as `format_request_error` words it.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+A grantor's form to offer an account a role, with an optional message
+(`RoleGrantOffersState.submit_create`). It shows why an offer failed.
+
+The offer is global, or scoped to one resource by `scope_kind` and `scope_id`, which are passed
+together (`RoleGrantOfferScope`).
+
+Needs `role_grant_offers_state_context`.
+-->
+<script lang="ts">
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 
 	import type { Uuid } from '../primitive_schemas.ts';
@@ -41,8 +37,6 @@
 		ERROR_ROLE_GRANT_OFFER_SELF_TARGET
 	} from '../auth/role_grant_offer_action_specs.ts';
 
-	// `scope` is the offer's resource scope, `RoleGrantOfferScope`: `scope_kind`
-	// and `scope_id` together, or neither (the default) for a global offer
 	const {
 		to_account_id,
 		to_actor_id = null,
@@ -52,13 +46,12 @@
 		...scope
 	}: {
 		to_account_id: Uuid;
-		/**
-		 * Narrow the offer to a specific actor on `to_account_id`. Omit
-		 * (or `null`, the default) for the account-grain default — any
-		 * actor on the recipient account may accept.
-		 */
+		/** The one actor of `to_account_id` who may accept. With `null`, any of its actors may. */
 		to_actor_id?: Uuid | null;
-		/** Roles the caller may offer — caller filters upstream (default: admin-grant-path). */
+		/**
+		 * The roles to choose from, the first one preselected. Pass those the grantor may offer:
+		 * the server refuses others, such as one whose `RoleSpec.grant_paths` lacks `'admin'`.
+		 */
 		roles: Array<string>;
 		on_created?: (offer: RoleGrantOfferJson) => void;
 		format_role?: (role: string) => string;
@@ -91,8 +84,6 @@
 	const error_message = $derived(local_error && format_request_error(local_error, texts, reasons));
 
 	const handle_submit = async (): Promise<void> => {
-		// while submitting the textarea is `readonly` and the `PendingButton`
-		// swallows clicks, but the form's own submit still lands here
 		if (submitting) return;
 		form_state.attempt();
 		local_error = null;

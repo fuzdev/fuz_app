@@ -1,16 +1,14 @@
-<script lang="ts">
-	/**
-	 * Recipient-side pending offer inbox.
-	 *
-	 * Renders `RoleGrantOffersState.incoming` (pending, soonest-expiry first)
-	 * with per-row accept + decline-with-reason controls, each row showing its
-	 * own pending state and error. A row targeted to another of the account's
-	 * actors keeps both controls disabled, since only its target may decide it.
-	 * Grantor and scope rendering are delegated via optional callback props —
-	 * consumers plug in display names once they know what a `from_actor_id` /
-	 * `scope_id` represents in their domain (usernames, classroom names, etc.).
-	 */
+<!--
+@component
 
+The account's pending offers, soonest to expire first, each with buttons to accept it or to
+decline it with an optional reason (`RoleGrantOffersState.incoming`). An offer made to another
+of the account's actors has both disabled, since only that actor may decide it.
+
+It fetches nothing: call `RoleGrantOffersState.fetch` on the state in
+`role_grant_offers_state_context`, which it needs.
+-->
+<script lang="ts">
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 
@@ -31,15 +29,13 @@
 		format_scope,
 		format_role = (role: string) => role
 	}: {
-		/** Display label for `from_actor_id`. Defaults to a truncated uuid. */
+		/** Display label for `from_actor_id`. */
 		format_actor?: (from_actor_id: string) => string;
 		/**
-		 * Display label for an offer's scope. Bypasses `format_scope_context`
-		 * when supplied — return `null` to fall back to a truncated uuid (or
-		 * `'global'` for null scope_id). Omit to use the context value directly.
+		 * Display label for a scoped offer's scope, in place of `format_scope_context`'s. A
+		 * `null` result shows the truncated uuid. A global offer doesn't call it.
 		 */
 		format_scope?: FormatScope;
-		/** Display label for a role constant. Defaults to identity. */
 		format_role?: (role: string) => string;
 	} = $props();
 

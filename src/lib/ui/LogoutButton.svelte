@@ -1,13 +1,12 @@
-<script lang="ts">
-	/**
-	 * Pending-aware log-out button. Wraps `PendingButton` and calls
-	 * `AuthState.logout` (`POST /api/account/logout`) via `auth_state_context`.
-	 * If the caller provides `onclick` and calls `e.preventDefault()` from it,
-	 * the logout is skipped — useful for confirm-before-logout flows.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+A button that logs out (`AuthState.logout`), pending until that settles. Its content defaults to
+the texts' `log_out`, and other props go to its `PendingButton`.
+
+Needs `auth_state_context`.
+-->
+<script lang="ts">
 	import type { ComponentProps, Snippet } from 'svelte';
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 
@@ -19,6 +18,10 @@
 		children,
 		...rest
 	}: Omit<ComponentProps<typeof PendingButton>, 'pending' | 'onclick' | 'children'> & {
+		/**
+		 * Runs before the logout. Calling `preventDefault()` on its event skips the logout, but
+		 * only synchronously, since the handler isn't awaited.
+		 */
 		onclick?: ComponentProps<typeof PendingButton>['onclick'];
 		children?: Snippet;
 	} = $props();

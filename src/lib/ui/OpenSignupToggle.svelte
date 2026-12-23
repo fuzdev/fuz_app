@@ -1,16 +1,11 @@
-<script lang="ts">
-	/**
-	 * Single checkbox bound to `AppSettings.open_signup`. Consumes
-	 * `app_settings_rpc_context`; the toggle calls `app_settings_update` RPC
-	 * via `AppSettingsState.update_open_signup`.
-	 *
-	 * The browser flips the box before the write lands, so once the write
-	 * settles the box is re-synced to `settings` — after a failure it shows the
-	 * server's state again, not the refused one.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+A checkbox for the `open_signup` app setting, saved on each change.
+
+Needs `app_settings_rpc_context`.
+-->
+<script lang="ts">
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
@@ -24,6 +19,7 @@
 
 	const toggle = async (input: HTMLInputElement): Promise<void> => {
 		await app_settings.update_open_signup(input.checked);
+		// the browser flipped the box before the write, so after a refusal it has to be put back
 		if (app_settings.settings) input.checked = app_settings.settings.open_signup;
 	};
 </script>

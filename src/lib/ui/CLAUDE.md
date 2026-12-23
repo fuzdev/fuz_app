@@ -120,9 +120,10 @@ destructive actions.
 - `AdminAccounts.svelte` — accounts + role_grants + pending offers.
   Consumes `admin_accounts_rpc_context`. Per-row actions: grant (+role
   chip with `ConfirmButton`), revoke (`actor_id` + `role_grant_id`),
-  retract pending offer. The grant button offers the role globally, so it
-  shows per `can_offer_global_role` — hidden by a global grant or pending
-  global offer of that role, not by a scoped one. Reads per-row spinner +
+  retract pending offer, delete, reactivate, clear lockout. The grant
+  button offers the role globally, so it shows per `can_offer_global_role` —
+  hidden by a global grant or pending global offer of that role, not by a
+  scoped one. Reads per-row spinner +
   error state via `state.grant.loading(key)` / `state.revoke.loading(role_grant_id)` /
   `state.retract.loading(offer_id)` and their `.error(key)` siblings —
   per-row error displays inline next to the failing button (no
@@ -151,7 +152,7 @@ destructive actions.
   The public-signup chip renders only once settings load, labeled
   `open` / `invite-only` in both the Invites and System panels.
   `role_counts` is display-only and scope-blind — an account counts under
-  each role it holds at any scope.
+  each role its row's grants have, at any scope.
 - `AdminRoleGrantHistory.svelte` — role-grant-create/revoke history table.
   Consumes `audit_log_rpc_context`, calls
   `audit_log.fetch_role_grant_history()` once on mount.
@@ -175,7 +176,8 @@ destructive actions.
   `params`/`query`/`input`/`output`/`errors` schemas as JSON. One
   classification gives each auth chip its label and color (`none`,
   `keeper`, `role:…`, `credential:…`, `authenticated`).
-  Also tables middleware, env, events, and diagnostics.
+  Also tables middleware, env, events, RPC and WebSocket
+  endpoints, and diagnostics.
 
 ## Role grant offers
 
@@ -435,22 +437,12 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
   twin of the list query's filter. SSE stays on `EventSource` — streaming is
   not an RPC concern.
 - `admin_accounts_state.svelte.ts` — `AdminAccountsState` +
-  `admin_accounts_rpc_context` + narrow `AdminAccountsRpc` (nine
-  methods: `list_accounts` (`{include_deleted?, …}`), `delete_account`,
-  `undelete_account`, `list_sessions`, `create_role_grant`,
-  `revoke_role_grant`, `retract_offer`, `session_revoke_all`,
-  `token_revoke_all` — `delete_account`/`undelete_account` back
-  `submit_delete`/`submit_undelete` (the `account_lifecycle` capability);
-  `session_revoke_all`/`token_revoke_all` are also reused by
-  `AdminSessionsState`). Slots: `list` (AsyncSlot), `grant`
-  (`KeyedAsyncSlot<string, RoleGrantOfferJson>` — slot owns the
-  created offer; key composed by exported
-  `grant_key(account_id, role, to_actor_id?)`, 2-segment for
-  account-grain, 3-segment when actor-targeted), `revoke`
-  (`KeyedAsyncSlot<Uuid, void>` keyed by `role_grant_id`), `retract`
-  (`KeyedAsyncSlot<Uuid, void>` keyed by `offer_id`). `submit_revoke`
-  takes `actor_id` as the first arg (role_grants are actor-scoped —
-  matches `row.actor.id` straight from the listing) with optional
+  `admin_accounts_rpc_context` + narrow `AdminAccountsRpc`, which
+  `AdminSessionsState` shares. `list` is an `AsyncSlot`, and each per-row
+  write has a `KeyedAsyncSlot` of its own. `grant` is keyed by the exported
+  `grant_key(account_id, role, to_actor_id?)` and holds the created offer.
+  `submit_revoke` takes `actor_id` as the first arg (role_grants are
+  actor-scoped — matches `row.actor.id` straight from the listing) with optional
   `reason`. Also exports the pure `can_offer_global_role(entry, role)` —
   whether a listing row has neither a global grant nor a pending global
   offer of the role.
@@ -482,9 +474,8 @@ requires `account_id` as a `Uuid` (`{}` and a `null` id don't typecheck).
   objects. `provide_admin_rpc_contexts(adapters)` calls `set` on all
   four contexts in one shot. One line at the admin shell layout:
   `provide_admin_rpc_contexts(create_admin_rpc_adapters(api))`.
-  Method-name mapping is in the module TSDoc (`create_role_grant` →
-  `role_grant_offer_create`, `retract_offer` → `role_grant_offer_retract`, etc.)
-  and the `admin_rpc_adapters.test.ts` fixtures.
+  Each adapter method calls one action; `create_role_grant` makes an offer
+  (`role_grant_offer_create`), not a grant.
 
 ## RPC adapter contexts
 

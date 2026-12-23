@@ -1,18 +1,17 @@
-<script lang="ts">
-	/**
-	 * Admin audit log viewer. Consumes `audit_log_rpc_context`; uses
-	 * `audit_log_list` RPC for fetches and a separate `EventSource` against
-	 * the SSE stream URL for live tailing (toggle via the stream button).
-	 * Filter by `event_type` (applied to the stream too), manual refresh, and
-	 * live-stream status are surfaced in the header; a stream the server
-	 * closed offers a retry in place of the stream button, and a failed or
-	 * truncated gap fill says events may be missing. Changing the filter
-	 * reopens a live stream with it, but leaves a closed one closed until
-	 * retried.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The newest page of the audit log, filtered by event type, with a button to stream live events
+into it (`AuditLogState`).
+
+Needs `audit_log_rpc_context`. The stream is an `EventSource` on `/api/admin/audit/stream`, which
+the app has to serve: `create_audit_log_route_specs` with its `stream` option, under `/api/admin`.
+
+Changing the filter reopens a running stream with it. A closed stream (`AuditLogStreamStatus`)
+stays closed until its retry button is pressed. When the events the stream missed couldn't all be
+loaded, a message says to refresh.
+-->
+<script lang="ts">
 	import { onDestroy } from 'svelte';
 
 	import {
@@ -73,11 +72,6 @@
 		if (streaming) start_streaming();
 	};
 
-	// Primary identity is actor-grain (`actor_id` / `target_actor_id`);
-	// falls back to the account-grain pair for events
-	// whose principal has no actor binding (admin verbs). The username
-	// resolver in the query chains the same fallback, so the displayed
-	// label is identical under v1 1:1.
 	const columns: Array<DatatableColumn<AuditLogEventWithUsernamesJson>> = $derived([
 		{ key: 'created_at', label: texts.admin_time(), width: 100 },
 		{ key: 'event_type', label: texts.admin_event(), width: 200 },

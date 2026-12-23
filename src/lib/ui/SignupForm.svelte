@@ -1,16 +1,15 @@
-<script lang="ts">
-	/**
-	 * Account signup form — username + password (+ optional email).
-	 *
-	 * Calls `AuthState.signup` (`POST /api/account/signup`) via
-	 * `auth_state_context`. Validates the `Username` schema and
-	 * `PASSWORD_LENGTH_MIN` client-side; surfaces 403 (no invite),
-	 * 409 (duplicate), and 429 (rate limited) inline. Submit focuses the
-	 * first invalid field. Companion to `LoginForm` and `BootstrapForm`.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+A signup form: username, optional email, and the password twice (`AuthState.signup`). It shows
+why a signup failed, such as no matching invite.
+
+It checks the username and passwords before sending, and a submit that fails the check focuses
+the first invalid field.
+
+Needs `auth_state_context`.
+-->
+<script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
@@ -26,10 +25,7 @@
 	const {
 		redirect_on_signup = resolve('/')
 	}: {
-		/**
-		 * Path to navigate to after a successful signup.
-		 * @default '/'
-		 */
+		/** Where to go after a signup, base path included. */
 		redirect_on_signup?: string;
 	} = $props();
 

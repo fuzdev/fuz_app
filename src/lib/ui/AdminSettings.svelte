@@ -1,13 +1,11 @@
-<script lang="ts">
-	/**
-	 * Admin settings shell — composes `OpenSignupToggle`, the logged-in
-	 * account line, and a confirm-protected logout button. No direct RPC
-	 * calls; reads `auth_state_context` and delegates settings to its
-	 * children.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The admin settings page: the `OpenSignupToggle`, the logged-in account, and a confirmed log-out.
+
+Needs `auth_state_context` and `app_settings_rpc_context`.
+-->
+<script lang="ts">
 	import SplitText from '@fuzdev/fuz_ui/SplitText.svelte';
 
 	import { auth_state_context } from './auth_state.svelte.ts';

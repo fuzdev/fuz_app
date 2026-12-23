@@ -1,15 +1,14 @@
-<script lang="ts">
-	/**
-	 * Admin invites manager — list (`invite_list`, a keyset page at a time
-	 * through `ListPager`, with "load more"), create (`invite_create`), and
-	 * delete (`invite_delete`) RPC actions through `admin_invites_rpc_context`.
-	 * Its counts are of the loaded invites, `N+` while more pages exist.
-	 * Embeds `OpenSignupToggle` so the same surface controls both the
-	 * invite-only and open-signup flows.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The admin's invites, a page at a time, with a form to create one, a delete button on each
+unclaimed one, and the `OpenSignupToggle`.
+
+The counts are of the loaded invites, shown as `N+` while more pages exist.
+
+Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
+-->
+<script lang="ts">
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
 
 	import { AdminInvitesState, admin_invites_rpc_context } from './admin_invites_state.svelte.ts';
@@ -34,8 +33,7 @@
 	const invites_error = $derived(admin_invites.pages.list.error ?? admin_invites.create.error);
 
 	const has_input = $derived(!!(invite_email.trim() || invite_username.trim()));
-	// the button stays focusable while creating (`PendingButton` swallows the
-	// clicks); this also guards the form's own submit
+	// not the button's `disabled`, which would drop its focus while creating
 	const can_create = $derived(has_input && !admin_invites.create.loading);
 
 	const handle_create = async (): Promise<void> => {

@@ -1,13 +1,12 @@
-<script lang="ts">
-	/**
-	 * Role grant create/revoke history table. Consumes `audit_log_rpc_context`,
-	 * calls `audit_log.fetch_role_grant_history()` once on mount (the
-	 * `audit_log_role_grant_history` RPC). Uses `format_scope_context` to render
-	 * scope ids as human labels.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The newest page of role grants and revokes, from the audit log. A refused attempt that
+wrote such an event is listed too, with nothing to mark it as refused.
+
+Needs `audit_log_rpc_context`. Labels scopes through `format_scope_context`.
+-->
+<script lang="ts">
 	import { AuditLogState, audit_log_rpc_context } from './audit_log_state.svelte.ts';
 	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
 	import Datatable from './Datatable.svelte';

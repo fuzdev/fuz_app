@@ -1,34 +1,14 @@
 /**
- * Admin RPC adapter helpers for consumer UIs.
- *
- * Bridges a typed throwing RPC client to the four narrow admin RPC
- * interfaces the state classes consume — `AdminAccountsRpc`,
- * `AdminInvitesRpc`, `AuditLogRpc`, `AppSettingsRpc`. Two calls at the
- * admin shell layout wire everything.
- *
- * Intentionally admin-only despite the backend-side
- * `create_standard_rpc_actions` rename (admin + role-grant-offer + account).
- * Account-surface methods flow through `account_sessions_rpc_context`
- * (wired at the self-service layout), and role-grant-offer methods that
- * surface in the admin UI (`role_grant_offer_create`, `role_grant_revoke`,
- * `role_grant_offer_retract`) live inside the `AdminAccountsRpc` interface —
- * they belong to the admin UX, not a separate wire pairing. The UI side
- * and backend factory names diverge by design.
+ * Wires a typed throwing RPC client to the four RPC contexts the admin components read. In the
+ * admin shell's layout:
  *
  * ```ts
- * // `api` is the typed throwing Proxy from `create_frontend_rpc_client`.
+ * // `api` is from `create_frontend_rpc_client`
  * provide_admin_rpc_contexts(create_admin_rpc_adapters(api));
  * ```
  *
- * The throwing Proxy spreads the JSON-RPC `{code, message, data?}` onto
- * the thrown `Error`, which the state classes' slots map to a `RequestError`
- * (`to_request_error`) keeping its `data.reason` as the `code` a form names
- * in its `reasons` (`ui/RoleGrantOfferForm.svelte`, by the
- * `ERROR_ROLE_GRANT_OFFER_*` constants). Consumers that need a custom unwrap strategy can construct
- * their own object satisfying `AdminRpcApi` and pass it directly.
- *
- * No `.svelte.ts` suffix — this module holds no reactive state, only
- * method-name mappings.
+ * `AccountSessions` isn't an admin component, and its `account_sessions_rpc_context` is set apart
+ * (`create_account_sessions_rpc_adapter`).
  *
  * @module
  */
@@ -81,15 +61,12 @@ import { app_settings_rpc_context, type AppSettingsRpc } from './app_settings_st
 import { format_scope_context, type FormatScope } from './format_scope.ts';
 
 /**
- * The wire-method surface this module needs from the typed throwing RPC
- * client. Every method returns the unwrapped value or throws an `Error`
- * carrying the JSON-RPC `{code, message, data?}` shape — i.e. the
- * `ThrowingApi<...>` view of the corresponding action specs.
+ * The wire methods `create_admin_rpc_adapters` calls. The `api` of `create_frontend_rpc_client`, a
+ * `ThrowingApi<FrontendActionsApi>`, has them when its specs include the admin and role grant
+ * offer actions.
  *
- * Consumers pass the typed throwing Proxy returned by
- * `create_frontend_rpc_client` directly. Structural typing means any
- * superset (e.g. the consumer's full `ThrowingApi<ActionsApi>`) is
- * assignable as long as these methods are present at these signatures.
+ * For a client of your own, each method resolves to the action's output, or throws an `Error`
+ * with the JSON-RPC error's `code` and `data`, which the state classes read (`to_request_error`).
  */
 export interface AdminRpcApi {
 	admin_account_list: (input?: AdminAccountListInput) => Promise<AdminAccountListOutput>;
@@ -119,7 +96,6 @@ export interface AdminRpcApi {
 	role_grant_revoke: (input: RoleGrantRevokeInput) => Promise<RoleGrantRevokeOutput>;
 }
 
-/** The four admin RPC adapters assembled from a shared `api`. */
 export interface AdminRpcAdapters {
 	admin_accounts: AdminAccountsRpc;
 	admin_invites: AdminInvitesRpc;
@@ -128,33 +104,9 @@ export interface AdminRpcAdapters {
 }
 
 /**
- * Build the four admin RPC adapters from a typed throwing RPC client.
- *
- * Method-name mapping:
- *
- * | Narrow RPC method                   | Action spec method           |
- * | ----------------------------------- | ---------------------------- |
- * | `admin_accounts.list_accounts`      | `admin_account_list`         |
- * | `admin_accounts.delete_account`     | `account_delete` (soft)      |
- * | `admin_accounts.undelete_account`   | `account_undelete`           |
- * | `admin_accounts.clear_lockout`      | `account_lockout_clear`      |
- * | `admin_accounts.list_sessions`      | `admin_session_list`         |
- * | `admin_accounts.create_role_grant`       | `role_grant_offer_create`        |
- * | `admin_accounts.revoke_role_grant`      | `role_grant_revoke`              |
- * | `admin_accounts.retract_offer`      | `role_grant_offer_retract`       |
- * | `admin_accounts.session_revoke_all` | `admin_session_revoke_all`   |
- * | `admin_accounts.token_revoke_all`   | `admin_token_revoke_all`     |
- * | `admin_invites.list`                | `invite_list`                |
- * | `admin_invites.create`              | `invite_create`              |
- * | `admin_invites.delete`              | `invite_delete`              |
- * | `audit_log.list`                    | `audit_log_list`             |
- * | `audit_log.role_grant_history`          | `audit_log_role_grant_history`   |
- * | `app_settings.get`                  | `app_settings_get`           |
- * | `app_settings.update`               | `app_settings_update`        |
- *
- * All four adapter factories call through the same `api` — consumers
- * pass the typed throwing Proxy from `create_frontend_rpc_client` once,
- * regardless of how many admin surfaces they mount.
+ * The four admin RPC adapters over a typed throwing RPC client. Each method passes its params to
+ * one action. `admin_accounts.create_role_grant` makes an offer (`role_grant_offer_create`), not a
+ * grant.
  */
 export const create_admin_rpc_adapters = (api: AdminRpcApi): AdminRpcAdapters => ({
 	admin_accounts: {
@@ -184,32 +136,19 @@ export const create_admin_rpc_adapters = (api: AdminRpcApi): AdminRpcAdapters =>
 	}
 });
 
-/** Optional knobs alongside the adapters when wiring admin contexts. */
 export interface ProvideAdminRpcContextsOptions {
 	/**
-	 * Render `{scope_id, role}` as a human label across role-grant-display
-	 * components. Omit (or return `null`) to fall back to the truncated uuid.
+	 * Labels the scope of a role grant or an offer, set as `format_scope_context`, whose default
+	 * shows the truncated uuid.
 	 */
 	format_scope?: FormatScope;
 }
 
 /**
- * Wire all four admin RPC contexts in a single call.
+ * Set the four admin RPC contexts, and `format_scope_context` when `options.format_scope` is given.
  *
- * Call once at the admin shell layout (e.g. `src/routes/admin/+layout.svelte`)
- * with adapters built from `create_admin_rpc_adapters`. Every `Admin*.svelte`
- * component that reads a context below this point sees the adapters.
- *
- * Each context accessor reads `adapters.{domain}` on every invocation, so
- * mutating an adapter field on the same object propagates. Replacing the
- * whole adapter set requires calling `provide_admin_rpc_contexts` again
- * during init — in practice this is one-shot at layout mount.
- *
- * Pass `options.format_scope` to render role_grant/offer `scope_id` values as
- * human labels across `AdminAccounts`, `AdminRoleGrantHistory`,
- * `RoleGrantOfferInbox`, `RoleGrantOfferForm`, and `RoleGrantOfferHistory`.
- * Components that accept a `format_scope` prop honor the prop first; the
- * context is the fallback.
+ * Call it while a component above the admin ones initializes, such as the admin shell's layout,
+ * since it sets Svelte contexts.
  */
 export const provide_admin_rpc_contexts = (
 	adapters: AdminRpcAdapters,

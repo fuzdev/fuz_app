@@ -1,19 +1,8 @@
 /**
- * Reactive state for admin session overview.
+ * Every account's sessions, a page at a time, and the revokes of all of an account's sessions or
+ * API tokens. It shares the `AdminAccountsRpc` adapter with `AdminAccountsState`.
  *
- * Both the listing and the two revoke-all mutations flow through the shared
- * `AdminAccountsRpc` adapter (`list_sessions`, `session_revoke_all`,
- * `token_revoke_all`); the listing wraps the `admin_session_list` RPC
- * method.
- *
- * `admin_session_list` is a keyset page (`db/list_page.ts`), loaded through a
- * `ListPager` (`pages`), which holds the fetch slots.
- *
- * Holds two `KeyedAsyncSlot`s keyed by
- * `account_id` — `revoke_sessions` and `revoke_tokens`. Per-account
- * concurrent revokes are independent (clicking row B does not abort row A)
- * and per-row errors surface via `revoke_sessions.error(account_id)` /
- * `revoke_tokens.error(account_id)`.
+ * No method throws: a failure is the `error` of its slot.
  *
  * @module
  */
@@ -25,18 +14,8 @@ import { ListPager } from './list_pager.svelte.ts';
 import type { AdminAccountsRpc } from './admin_accounts_state.svelte.ts';
 import type { AdminSessionJson } from '../auth/audit_log_schema.ts';
 
-/**
- * Options for `AdminSessionsState`.
- *
- * The RPC adapter drives every operation (listing + the two revoke-all
- * mutations).
- */
 export interface AdminSessionsStateOptions {
-	/**
-	 * Reactive accessor for the RPC adapter. Mirrors
-	 * `AdminAccountsStateOptions.get_rpc` so a single adapter instance backs
-	 * both states without tripping Svelte's `state_referenced_locally` warning.
-	 */
+	/** The current RPC adapter, read again on each request. */
 	get_rpc: () => AdminAccountsRpc;
 }
 
@@ -48,10 +27,12 @@ export class AdminSessionsState {
 		fetch_page: (cursor) =>
 			cursor === null ? this.#get_rpc().list_sessions() : this.#get_rpc().list_sessions({ cursor })
 	});
+	/** Keyed by account id. */
 	readonly revoke_sessions = new KeyedAsyncSlot<Uuid, void>();
+	/** Keyed by account id. */
 	readonly revoke_tokens = new KeyedAsyncSlot<Uuid, void>();
 
-	/** How many sessions are loaded: every one once `pages.has_more` is false. */
+	/** How many sessions are loaded, which may not be all of them. */
 	readonly active_count: number = $derived(this.pages.items.length);
 
 	constructor(options: AdminSessionsStateOptions) {

@@ -1,14 +1,8 @@
 /**
- * Reactive state for admin account management.
+ * The admin account listing and its per-row writes, over an injected RPC adapter.
  *
- * Holds one fetch `AsyncSlot` (`list`) plus three `KeyedAsyncSlot`s —
- * `grant` (offer creation, keyed by `account_id:role` or
- * `account_id:role:to_actor_id`), `revoke` (role_grant revoke, keyed
- * by `role_grant_id`), `retract` (offer retraction, keyed by
- * `offer_id`). Per-row supersession is correct (clicking row B no
- * longer aborts row A) and `error(key)` surfaces failure per-row.
- * Method names use the `submit_*` prefix to avoid slot-name
- * collisions.
+ * No method throws: a failure is the `error` of its slot. The writes run in slots keyed by row, so
+ * each row has its own pending state and error.
  *
  * @module
  */
@@ -47,27 +41,15 @@ import type {
 } from '../auth/role_grant_offer_action_specs.ts';
 
 /**
- * Narrow RPC surface consumed by `AdminAccountsState`. Consumers adapt their
- * typed RPC client (e.g. a `create_rpc_client` Proxy) to this shape — the
- * state class stays decoupled from the client's `Result` return type so
- * tests can inject plain-function stubs. Mirrors the `RoleGrantOffersRpc`
- * pattern.
- *
- * Every operation flows through RPC: the listing reuses `admin_account_list`,
- * grant reuses `role_grant_offer_create`, revoke and retract have dedicated
- * actions, and the session / token revoke-all mutations reuse
- * `admin_session_revoke_all` and `admin_token_revoke_all`.
- *
- * Every method takes its action's input as one params object, typed from the
- * action specs (or nothing, for an input-less listing) — `Uuid`-branded ids
- * propagate from the wire through the state class to the components. The
- * adapter built by `create_admin_rpc_adapters` therefore needs zero casts
- * to bridge to the typed throwing Proxy. `delete_account` is the one narrowing:
- * `account_delete`'s input defaults to `{}`, which deletes the caller, so the
- * adapter requires `account_id` as a `Uuid` — never omitted, never `null`.
+ * The RPC methods `AdminAccountsState` and `AdminSessionsState` call, each taking its action's
+ * input. `create_admin_rpc_adapters` builds one from a typed client.
  */
 export interface AdminAccountsRpc {
 	list_accounts: (params?: AdminAccountListInput) => Promise<AdminAccountListOutput>;
+	/**
+	 * `account_delete`, with `account_id` required, because the action deletes the caller's own
+	 * account without one.
+	 */
 	delete_account: (
 		params: AccountDeleteInput & { account_id: Uuid }
 	) => Promise<AccountDeleteOutput>;
@@ -82,47 +64,30 @@ export interface AdminAccountsRpc {
 }
 
 /**
- * Svelte context carrying the reactive `AdminAccountsRpc` accessor. The
- * provisioner (typically the admin route shell) calls `set(() => rpc)`;
- * consumers read with `const get_rpc = admin_accounts_rpc_context.get();`
- * and either pass the accessor straight to `AdminAccountsState`/
- * `AdminSessionsState` or wrap it with `const rpc = $derived(get_rpc());`
- * for direct RPC calls. `get()` throws when no provisioner ran above the
- * component — the adapter is required, not optional.
+ * The accessor of the `AdminAccountsRpc`, usually set by `provide_admin_rpc_contexts`. `get()`
+ * throws when no component above has set it.
  */
 export const admin_accounts_rpc_context = create_context<() => AdminAccountsRpc>();
 
 export interface AdminAccountsStateOptions {
-	/**
-	 * Reactive accessor for the RPC adapter. Matches
-	 * `RoleGrantOffersStateOptions.account_id` / `actor_id` pattern — lets the
-	 * component pass a `$props()`-sourced rpc without tripping Svelte's
-	 * `state_referenced_locally` warning.
-	 */
+	/** The current RPC adapter, read again on each request. */
 	get_rpc: () => AdminAccountsRpc;
 }
 
 /**
- * Compose the `grant` keyed-slot key for an offer. Account-grain offers
- * key on `${account_id}:${role}`; actor-targeted offers add the actor
- * suffix so the two variants can be in flight simultaneously without
- * colliding on per-row spinners.
+ * The key in `AdminAccountsState.grant` of an offer of `role`. An offer to one actor has a key of
+ * its own, so its pending state and error aren't those of an offer to the whole account.
  */
 export const grant_key = (account_id: Uuid, role: RoleName, to_actor_id?: Uuid | null): string =>
 	to_actor_id ? `${account_id}:${role}:${to_actor_id}` : `${account_id}:${role}`;
 
 /**
- * Whether a listing row can be offered a global grant of `role` — the test
- * behind `AdminAccounts`' `+ role` button, which `submit_grant` backs with an
- * unscoped offer. Only what the offer would duplicate rules it out: a global
- * grant of the role, or a pending global offer of it. A grant or offer scoped
- * to one resource is a different grant, so it doesn't.
+ * Whether offering `role` globally to a listed account would be new: its row has no active global
+ * grant of the role, and no pending global offer of it, whoever made it. A grant or offer scoped
+ * to one resource doesn't count.
  *
- * @param entry - the account's listing row
- * @param role - the role the button would offer
- * @param now - current time for the grant-expiry check (defaults to `new Date()`,
- *   pass for testability); pending offers are taken as listed — the listing
- *   returns only unexpired ones
+ * The pending offers are taken as listed, which leaves out the expired ones. `now` applies to the
+ * grants alone.
  */
 export const can_offer_global_role = (
 	entry: Pick<AdminAccountEntryJson, 'role_grants' | 'pending_offers'>,
@@ -136,22 +101,28 @@ export class AdminAccountsState {
 	readonly #get_rpc: () => AdminAccountsRpc;
 
 	readonly list = new AsyncSlot<void>();
+	/** Offer creation, keyed by `grant_key`. */
 	readonly grant = new KeyedAsyncSlot<string, RoleGrantOfferJson>();
+	/** Keyed by role grant id. */
 	readonly revoke = new KeyedAsyncSlot<Uuid, void>();
+	/** Keyed by offer id. */
 	readonly retract = new KeyedAsyncSlot<Uuid, void>();
-	// Per-row account lifecycle slots, keyed by `account_id`.
+	/** Keyed by account id. */
 	readonly soft_delete = new KeyedAsyncSlot<Uuid, void>();
+	/** Keyed by account id. */
 	readonly undelete = new KeyedAsyncSlot<Uuid, void>();
+	/** Keyed by account id. */
 	readonly lockout_clear = new KeyedAsyncSlot<Uuid, void>();
 
 	accounts: Array<AdminAccountEntryJson> = $state.raw([]);
 	grantable_roles: Array<RoleName> = $state.raw([]);
-	/**
-	 * When `true`, `fetch()` includes soft-deleted (tombstoned) accounts so
-	 * the admin can reactivate them. Toggled via `set_show_deleted`.
-	 */
+	/** Whether `fetch` lists soft-deleted accounts too. Set it with `set_show_deleted`, which refetches. */
 	show_deleted: boolean = $state(false);
 
+	/**
+	 * How many accounts are listed. `fetch` loads one page, the oldest
+	 * `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT` accounts, and nothing tells when there are more.
+	 */
 	readonly account_count: number = $derived(this.accounts.length);
 
 	constructor(options: AdminAccountsStateOptions) {
@@ -170,23 +141,14 @@ export class AdminAccountsState {
 		});
 	}
 
-	/**
-	 * Toggle whether soft-deleted accounts appear in the listing, then
-	 * re-fetch. Tombstoned rows are surfaced so an admin can reactivate them
-	 * via `submit_undelete`.
-	 */
+	/** Set `show_deleted` and refetch, unless it already has that value. */
 	async set_show_deleted(value: boolean): Promise<void> {
 		if (this.show_deleted === value) return;
 		this.show_deleted = value;
 		await this.fetch();
 	}
 
-	/**
-	 * Soft-delete an account (reversible tombstone) via `account_delete`.
-	 * Keyed by `account_id` so per-row spinners/errors stay independent.
-	 * Refreshes the listing on success so the row drops out (active view) or
-	 * flips to its tombstoned state (`show_deleted` view).
-	 */
+	/** Soft-delete the account, then refetch. `submit_undelete` reverses it in part. */
 	async submit_delete(account_id: Uuid): Promise<void> {
 		await this.soft_delete.run(account_id, async () => {
 			await this.#get_rpc().delete_account({ account_id });
@@ -195,9 +157,8 @@ export class AdminAccountsState {
 	}
 
 	/**
-	 * Reactivate a soft-deleted account via `account_undelete` (admin-only).
-	 * Keyed by `account_id`; refreshes the listing on success so the row
-	 * returns to active state.
+	 * Reactivate a soft-deleted account, then refetch. Its role grants are in force again. What the
+	 * delete ended, such as its sessions, stays ended (`account_undelete_action_spec`).
 	 */
 	async submit_undelete(account_id: Uuid): Promise<void> {
 		await this.undelete.run(account_id, async () => {
@@ -207,9 +168,8 @@ export class AdminAccountsState {
 	}
 
 	/**
-	 * Clear an account's lockout — its login and password-change failure
-	 * buckets — via `account_lockout_clear` (admin-only). Keyed by
-	 * `account_id`; nothing in the listing changes, so no refetch.
+	 * Clear the account's login and password-change lockouts (`account_lockout_clear_action_spec`).
+	 * It doesn't refetch, since the listing doesn't show them.
 	 */
 	async submit_lockout_clear(account_id: Uuid): Promise<void> {
 		await this.lockout_clear.run(account_id, async () => {
@@ -218,21 +178,14 @@ export class AdminAccountsState {
 	}
 
 	/**
-	 * Offer the role to the recipient via the `role_grant_offer_create` RPC.
-	 * Server returns the pending offer; the recipient must accept before
-	 * the role_grant materializes. Returns the offer payload on success so
-	 * callers can drive follow-up UX (e.g. seed `RoleGrantOffersState.outgoing`).
+	 * Offer the account a global `role`, then refetch. The role is granted once the recipient
+	 * accepts.
 	 *
-	 * A re-offer from the same admin to the same `(account, role)`
-	 * refreshes the existing pending row — the returned offer id is stable
-	 * across those calls.
+	 * A repeat by the same admin refreshes their pending offer, keeping its id, and replaces its
+	 * target: without `to_actor_id`, an offer to one actor becomes one to the whole account.
 	 *
-	 * `to_actor_id` (optional) narrows the offer to a specific actor on
-	 * `account_id`; the keyed-slot key stays at `account_id:role` for the
-	 * account-grain default (so existing consumers keep working) and
-	 * becomes `account_id:role:to_actor_id` when actor-targeted, so the
-	 * two variants can be in flight without colliding on the per-row
-	 * spinner.
+	 * @param to_actor_id - the one actor of the account who may accept, or any of them when omitted
+	 * @returns the pending offer, or `undefined` when it failed or a newer call with the same `grant_key` replaced it
 	 */
 	async submit_grant(
 		account_id: Uuid,
@@ -253,13 +206,10 @@ export class AdminAccountsState {
 	}
 
 	/**
-	 * Revoke an active role_grant via the `role_grant_revoke` RPC.
+	 * Revoke a role grant, then refetch.
 	 *
-	 * `actor_id` is the natural key — role_grants are actor-scoped, and the
-	 * admin UI reads `row.actor.id` straight from the listing, so the state
-	 * class takes it directly rather than deriving it from `account_id`.
-	 * The optional `reason` is stamped on `role_grant.revoked_reason` and
-	 * surfaced on the revokee's WS notification.
+	 * @param actor_id - the actor that holds the grant
+	 * @param reason - kept on the grant, and sent to its holder in the `role_grant_revoked` notification
 	 */
 	async submit_revoke(actor_id: Uuid, role_grant_id: Uuid, reason?: string | null): Promise<void> {
 		await this.revoke.run(role_grant_id, async () => {
@@ -273,12 +223,8 @@ export class AdminAccountsState {
 	}
 
 	/**
-	 * Retract a pending offer the admin issued via the `role_grant_offer_retract`
-	 * RPC. The action handles auth, audit, and the
-	 * `role_grant_offer_retracted` WS notification.
-	 *
-	 * After success, refetches the listing so `pending_offers` drops the
-	 * row and the "+ {role}" button un-hides.
+	 * Retract a pending offer, then refetch. The server answers an offer that another actor made as
+	 * not found.
 	 */
 	async submit_retract(offer_id: Uuid): Promise<void> {
 		await this.retract.run(offer_id, async () => {

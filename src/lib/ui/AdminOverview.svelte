@@ -1,19 +1,22 @@
-<script lang="ts">
-	/**
-	 * Admin dashboard — summary panels (accounts, sessions, invites, recent
-	 * activity, security, system) fed by parallel fetches on mount.
-	 * Consumes the admin RPC contexts plus `auth_state_context`. Recent
-	 * activity is the newest slice of the audit log; the security counts come
-	 * from their own queries (failed logins filtered server-side, role grant
-	 * changes from the role-grant history), each fetched up to
-	 * `AUDIT_LOG_LIST_LIMIT_MAX` rows and counted over the last 24 hours
-	 * (`SECURITY_WINDOW_HOURS`) — `N+` when the cap may cut the window off.
-	 * The session and invite panels count the first page of their keyset
-	 * lists, `N+` while more pages exist.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The admin dashboard: panels for accounts, sessions, invites, recent activity, security, and
+system, each fetched once on mount.
+
+- The accounts panel counts one page of the listing (`AdminAccountsState.account_count`), and
+  doesn't show when there are more.
+- The sessions and invites panels count the first page, shown as `N+` while more exist.
+- The security panel counts the failed logins and the role grant changes of the last 24 hours,
+  logged refusals included. Each count reads at most `AUDIT_LOG_LIST_LIMIT_MAX` rows, and is
+  shown as `N+` when that may cut the window off.
+
+The panels link to `/admin/accounts`, `/admin/sessions`, `/admin/invites`, and
+`/admin/audit-log`, which the app has to route.
+
+Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context`.
+-->
+<script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { split_text } from '@fuzdev/fuz_util/texts.ts';
@@ -48,7 +51,7 @@
 	const app_settings = new AppSettingsState({ get_rpc: get_app_settings_rpc });
 
 	// accounts - dynamic role breakdown; display only, and scope-blind on purpose:
-	// an account counts under each role it holds at any scope, so a count is not
+	// an account counts under each role its row's grants have, at any scope, so a count is not
 	// "who has this role globally" (that's `has_global_role` over the row's grants)
 	const role_counts = $derived.by(() => {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -67,10 +70,7 @@
 
 	// sessions
 	const unique_users = $derived(new Set(sessions.pages.items.map((s) => s.username)).size);
-	// newest session by mint time — the listing is server-ordered
-	// `created_at DESC` on both spines (a documented query contract, no
-	// client re-sort), and sessions carry no activity signal (the lifetime is
-	// a hard cap set at mint; see `docs/security.md` §Session Security)
+	// the newest live session, not the last active: sessions carry no activity signal
 	const most_recent = $derived(sessions.pages.items[0] ?? null);
 
 	// audit log

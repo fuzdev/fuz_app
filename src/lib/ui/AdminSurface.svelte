@@ -1,15 +1,12 @@
-<script lang="ts">
-	/**
-	 * Attack-surface viewer. Fetches `GET /api/surface` (REST — not RPC, since
-	 * the surface dump exists outside the action surface) and delegates
-	 * rendering to `SurfaceExplorer`. Surfaces a retry button on fetch
-	 * failures. The server must opt in to the route
-	 * (`create_app_server({surface_route: true})`), which is admin-only and
-	 * refused to a narrowed API token.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The app's attack surface, fetched from `GET /api/surface` and shown in a `SurfaceExplorer`.
+
+The server has that route only with `create_app_server`'s `surface_route` option on, and
+answers it to admins alone.
+-->
+<script lang="ts">
 	import type { AppSurface } from '../http/surface.ts';
 	import SurfaceExplorer from './SurfaceExplorer.svelte';
 	import { ui_fetch } from './ui_fetch.ts';

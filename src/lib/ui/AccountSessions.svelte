@@ -1,15 +1,15 @@
-<script lang="ts">
-	/**
-	 * Self-serve session list for the logged-in account. Instantiates an
-	 * `AccountSessionsState` against `account_sessions_rpc_context` and renders
-	 * a `Datatable` with per-row revoke and a confirmed revoke-all. The row the
-	 * server marks `is_current` is this browser's session: revoking it logs out
-	 * through `auth_state.logout`, as does a revoke-all that succeeded, so the
-	 * UI falls back to login instead of acting on a dead session.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+The logged-in account's sessions, each with a revoke button, and a confirmed revoke-all once
+there is more than one.
+
+This browser's own session (`is_current`) has a log-out button instead, and a revoke-all that
+succeeds logs out too (`AuthState.logout`), so the page isn't left acting on a dead session.
+
+Needs `account_sessions_rpc_context` and `auth_state_context`.
+-->
+<script lang="ts">
 	import { auth_state_context } from './auth_state.svelte.ts';
 	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import {
@@ -33,7 +33,7 @@
 
 	let logging_out = $state(false);
 
-	/** Revoking the current session is logging out — the same request, cookie cleared too. */
+	// in place of a revoke for the current session: a logout clears the cookie too
 	const handle_logout = async (): Promise<void> => {
 		logging_out = true;
 		try {

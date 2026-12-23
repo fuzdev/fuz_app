@@ -1,22 +1,15 @@
-<script lang="ts" generics="T extends Record<string, any> = Record<string, any>">
-	/**
-	 * Generic CSS-subgrid datatable. Sticky header, pointer-driven column
-	 * resize, and optional `header` / `cell` / `empty` snippets for custom
-	 * rendering. Default cell rendering uses `column.format(value, row)` if
-	 * present, else `format_value`. Resize deltas are kept in component-local
-	 * state, keyed by `column.key` — they don't outlive the component.
-	 *
-	 * Rows are keyed by the required `row_key` accessor, so per-row state
-	 * (popovers, pending buttons) follows its row across deletes and refetches.
-	 * A row whose key is `null` or `undefined` throws in DEV.
-	 *
-	 * Exposed as an ARIA `table` (not `grid` — there's no grid keyboard model):
-	 * `row` / `columnheader` / `cell` roles, with the empty state a full-width
-	 * row of its own.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+A table on a CSS subgrid, with a sticky header and columns resized by dragging. Other props go
+to its root `<div>`.
+
+A cell renders with the `cell` snippet, else the column's `format`, else `format_value`. The
+dragged widths are kept by `column.key`, for as long as the component is mounted.
+
+It is an ARIA `table`, not a `grid`, because it has no keyboard navigation between cells.
+-->
+<script lang="ts" generics="T extends Record<string, any> = Record<string, any>">
 	import { DEV } from 'esm-env';
 	import type { Snippet } from 'svelte';
 	import type { SvelteHTMLElements } from 'svelte/elements';
@@ -41,13 +34,17 @@
 	}: SvelteHTMLElements['div'] & {
 		columns: Array<DatatableColumn<T>>;
 		rows: Array<T>;
-		/** The row's stable identity, used as the keyed-each key — e.g. `(row) => row.id`. */
+		/**
+		 * The row's stable identity, such as `(row) => row.id`, so a row's state (an open
+		 * popover, a pending button) follows it across deletes and refetches. Two
+		 * rows with the same key throw, and in DEV so does a `null` or `undefined` key.
+		 */
 		row_key: (row: T) => PropertyKey;
 		/** CSS height for the scrollable region (e.g. `'400px'`). Omit to size to content. */
 		height?: string;
-		/** Override default header-cell rendering. Receives the column. */
+		/** Renders a header cell's content, in place of `column.label`. */
 		header?: Snippet<[column: DatatableColumn<T>]>;
-		/** Override default cell rendering. Receives column, row, and the cell value. */
+		/** Renders a cell's content, in place of the column's `format` or `format_value`. */
 		cell?: Snippet<[column: DatatableColumn<T>, row: T, value: T[keyof T]]>;
 		/** Rendered when `rows` is empty. Defaults to the texts' `no_data`. */
 		empty?: Snippet;

@@ -1,15 +1,13 @@
-<script lang="ts">
-	/**
-	 * Read-only `AppSurface` renderer. Tables routes, middleware, environment
-	 * variables, events, and diagnostics. Routes can be filtered by auth type
-	 * and expanded to dump `params` / `query` / `input` / `output` / `errors`
-	 * schemas as JSON — each expandable row's first cell is a disclosure
-	 * `<button aria-expanded>`, so expanding works from the keyboard. Pure
-	 * presentational — `AdminSurface` handles the fetch.
-	 *
-	 * @module
-	 */
+<!--
+@component
 
+An `AppSurface` as tables: routes, middleware, environment variables, events, RPC and WebSocket
+endpoints, and diagnostics. The rows of routes, events, and endpoint methods expand to their
+schemas as JSON. The auth filter applies to the routes alone.
+
+It fetches nothing. `AdminSurface` fetches the server's own.
+-->
+<script lang="ts">
 	import { slide } from 'svelte/transition';
 
 	import type { AppSurface, AppSurfaceRoute, AppSurfaceDiagnostic } from '../http/surface.ts';

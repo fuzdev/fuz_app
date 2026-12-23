@@ -1,16 +1,13 @@
-<script lang="ts">
-	/**
-	 * Both-directions role_grant offer history table.
-	 *
-	 * Shows every offer involving the current account — recipient or grantor
-	 * — including terminal rows (accepted, declined, retracted, superseded,
-	 * expired). Backed by the `role_grant_offer_history` RPC action; seeded
-	 * via `RoleGrantOffersState.fetch_history()`.
-	 *
-	 * Consumers plug in optional `format_actor` / `format_scope` callbacks
-	 * for display names.
-	 */
+<!--
+@component
 
+A table of the offers the account received or made, newest first, terminal and expired ones
+included (`RoleGrantOffersState.history`).
+
+It fetches nothing: call `RoleGrantOffersState.fetch_history` on the state in
+`role_grant_offers_state_context`, which it needs.
+-->
+<script lang="ts">
 	import { role_grant_offers_state_context } from './role_grant_offers_state.svelte.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
@@ -28,15 +25,15 @@
 		format_role = (role: string) => role
 	}: {
 		/**
-		 * Used to label a row as sent vs received. When `null`, with no viewer to
-		 * compare against, the direction shows as `-` beside the sender.
+		 * The viewing actor. An offer it made shows as sent, and any other as received. With
+		 * `null`, the direction shows as `-` beside the sender.
 		 */
 		current_actor_id: string | null;
+		/** Display label for `from_actor_id`. A sent offer shows its recipient's truncated uuid. */
 		format_actor?: (from_actor_id: string) => string;
 		/**
-		 * Display label for an offer's scope. Bypasses `format_scope_context`
-		 * when supplied — return `null` to fall back to a truncated uuid (or
-		 * the texts' `global_scope` for null scope_id). Omit to use the context value directly.
+		 * Display label for a scoped offer's scope, in place of `format_scope_context`'s. A
+		 * `null` result shows the truncated uuid. A global offer doesn't call it.
 		 */
 		format_scope?: FormatScope;
 		format_role?: (role: string) => string;
