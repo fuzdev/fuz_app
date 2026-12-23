@@ -246,9 +246,12 @@ legitimate operator.
   `token_file_undeletable`, with nothing created, the attempt charged to the
   limiter and audited, and the window left open — only a caller holding the
   right token reaches it. The server user needs write access to the token's
-  directory; fix it and submit the same token again, no restart. If the
-  burn succeeds and the commit then fails, nothing was created and the token
-  is gone: the log says so, and the operator writes a new token and restarts
+  directory; fix it and submit the same token again, no restart. If the file
+  is already gone (the unlink succeeded and the directory's fsync failed),
+  write a new token before retrying: an attempt with no file closes the
+  window until a restart. If the burn succeeds and the commit then fails,
+  nothing was created and the token is gone: the log says so, and the operator
+  writes a new token and restarts
 - **One atomic bootstrap**: the account, its grants and its session are
   written in the one transaction, the session through the capped minter login
   uses, and the cookie is signed inside it — a session or cookie exists only
@@ -2477,10 +2480,10 @@ consumer that adds CORS middleware granting cross-origin requests reopens
 this. The Rust spine checks the same in each JSON handler.
 
 **Origin verification** (`origin.ts`) — an allowlist that refuses a
-disallowed `Origin` with 403 before any handler runs, and the layer that
-guards the WebSocket upgrade, which is never preflighted. So list exact
-origins: a port wildcard (`http://localhost:*`) admits every same-site local
-page to the socket, cookie included — which is why a wildcard boots only with
+disallowed `Origin` with 403 before any handler runs, and the only layer that
+stops a same-site page's WebSocket upgrade, which is never preflighted. So
+list exact origins: a port wildcard (`http://localhost:*`) admits every
+same-site local page to the socket, cookie included — which is why a wildcard boots only with
 `FUZ_ALLOW_ORIGIN_WILDCARDS=true` and is warned of on every boot that admits
 it. It reads `Origin` only, never `Referer` (the Fetch spec mandates `Origin`
 on every unsafe method, and a `Referer` fallback would only widen what's
@@ -2752,7 +2755,7 @@ Client IP is resolved from `X-Forwarded-For` before auth and rate limiting:
   `unknown`, `unix:`) **stops** the walk, and the request keys on the
   connection IP. Everything left of it was written before any trusted hop
   vouched for it, so skipping it and walking on would let a client pick its
-  own rate-limit bucket behind any proxy that appends such a token. Entries
+  own rate-limit bucket behind a trusted proxy that appends such a token. Entries
   are trimmed with JS `trim` on both spines (U+0085 is not trimmed)
 - Every `X-Forwarded-For` line is walked: repeated lines join with `", "` in
   order, their bytes read as Latin-1, so a proxy that appends a line of its own

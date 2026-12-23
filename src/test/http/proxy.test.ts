@@ -135,10 +135,8 @@ describe('validate_ip_strict', () => {
 	});
 
 	test('rejects bracketed IPv6 with port (URL host:port form, not bare IP)', () => {
-		// Hono's IPv6 parser silently accepts `[::1]:NNNN` and parses it as
-		// a malformed-but-binary-valid IPv6 — varying the port produces
-		// distinct binary values, so the round-trip alone isn't enough.
-		// The IP_LITERAL_CHARS pre-filter rejects the brackets up front.
+		// The IP_LITERAL_CHARS pre-filter rejects the brackets, whatever
+		// Hono's IPv6 parser makes of them.
 		assert.strictEqual(validate_ip_strict('[::1]:8080'), undefined);
 		assert.strictEqual(validate_ip_strict('[2001:db8::1]:8080'), undefined);
 		assert.strictEqual(validate_ip_strict('[::1]:1'), undefined);
@@ -146,9 +144,8 @@ describe('validate_ip_strict', () => {
 	});
 
 	test('rejects IP-literal with embedded whitespace or control bytes', () => {
-		// Hono's IPv6 parser silently ignores trailing whitespace / newlines,
-		// so `::1`, `::1 `, `::1\n`, `::1\t` would all parse the same and
-		// could be rotated as distinct rate-limit keys without the char check.
+		// The IP_LITERAL_CHARS pre-filter rejects these, whatever Hono's IPv6
+		// parser makes of them: each would be a rate-limit key of its own.
 		assert.strictEqual(validate_ip_strict('::1\n'), undefined);
 		assert.strictEqual(validate_ip_strict('::1 '), undefined);
 		assert.strictEqual(validate_ip_strict(' ::1'), undefined);
@@ -283,6 +280,29 @@ describe('parse_proxy_entry', () => {
 
 	test('throws on empty string', () => {
 		assert.throws(() => parse_proxy_entry(''), /Invalid proxy IP/);
+	});
+
+	test('refuses a plain entry that is not a bare IP, though it holds a colon', () => {
+		for (const entry of ['10.0.0.1:8080', '[::1]:80', '[::1]', 'localhost:80', 'fe80::1%eth0']) {
+			assert.throws(() => parse_proxy_entry(entry), `Invalid proxy IP: ${entry}`);
+		}
+	});
+
+	test('refuses a CIDR network that is not a bare IP, naming the entry', () => {
+		for (const entry of ['a:b/8', 'a:b/0', '10.0.0.0:80/8', '[::1]/128', 'fe80::%eth0/10']) {
+			assert.throws(() => parse_proxy_entry(entry), `Invalid proxy CIDR: ${entry}`);
+		}
+	});
+
+	test('refuses an IPv4-mapped IPv6 range, which would match no normalized address', () => {
+		for (const entry of ['::ffff:10.0.0.0/104', '::ffff:0:0/96', '::FFFF:a00:1/128']) {
+			assert.throws(
+				() => parse_proxy_entry(entry),
+				`Invalid CIDR prefix for IPv4 (max 32): ${entry}`
+			);
+		}
+		// read as the IPv6 prefix it is written with, not as `10.0.0.0/8`
+		assert.throws(() => parse_proxy_entry('::ffff:10.0.0.0/8'), /host bits set/);
 	});
 
 	test('throws on float CIDR prefix', () => {

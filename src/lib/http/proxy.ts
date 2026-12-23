@@ -59,18 +59,20 @@ export type ParsedProxy =
  *
  * Accepts plain IPs (`'127.0.0.1'`, `'::1'`) and CIDR notation (`'10.0.0.0/8'`, `'fe80::/10'`).
  * Plain IPs are normalized (lowercase, IPv4-mapped IPv6 stripped) and validated.
+ * An entry with a port, brackets, or a zone is refused, and so is a range of
+ * IPv4-mapped addresses (`::ffff:10.0.0.0/104`): write it as IPv4.
  * CIDR prefixes are validated against address family bounds. A `/0` prefix is
  * refused for either family: it trusts every client as a proxy, so the client's
  * own `X-Forwarded-For` would choose the IP every per-IP limiter keys on.
  *
  * @param entry - IP address or CIDR notation
- * @throws Error on invalid IP, invalid CIDR network, NaN/negative/over-range prefix, or a `/0` prefix
+ * @throws Error naming the entry, when it is refused
  */
 export const parse_proxy_entry = (entry: string): ParsedProxy => {
 	const slash_index = entry.indexOf('/');
 	if (slash_index === -1) {
 		const normalized = normalize_ip(entry);
-		if (!distinctRemoteAddr(normalized)) {
+		if (!validate_ip_strict(normalized)) {
 			throw new Error(`Invalid proxy IP: ${entry}`);
 		}
 		return { type: 'ip', address: normalized };
@@ -87,8 +89,11 @@ export const parse_proxy_entry = (entry: string): ParsedProxy => {
 	if (String(prefix) !== prefix_str) {
 		throw new Error(`Invalid CIDR prefix (not an integer): ${entry}`);
 	}
-	const address_type = distinctRemoteAddr(network_str);
-	if (prefix === 0 && (address_type === 'IPv4' || address_type === 'IPv6')) {
+	const address_type = validate_ip_strict(network_str);
+	if (!address_type) {
+		throw new Error(`Invalid proxy CIDR: ${entry}`);
+	}
+	if (prefix === 0) {
 		throw new Error(`CIDR prefix 0 trusts every address as a proxy: ${entry}`);
 	}
 	if (address_type === 'IPv4') {
@@ -102,18 +107,19 @@ export const parse_proxy_entry = (entry: string): ParsedProxy => {
 		}
 		return { type: 'cidr', network, prefix, address_type };
 	}
-	if (address_type === 'IPv6') {
-		if (prefix > 128) {
-			throw new Error(`Invalid CIDR prefix for IPv6 (max 128): ${entry}`);
-		}
-		const network = convertIPv6ToBinary(network_str);
-		const host_mask = prefix === 128 ? 0n : (1n << BigInt(128 - prefix)) - 1n;
-		if ((network & host_mask) !== 0n) {
-			throw new Error(`Non-network-aligned CIDR (host bits set): ${entry}`);
-		}
-		return { type: 'cidr', network, prefix, address_type };
+	if (prefix > 128) {
+		throw new Error(`Invalid CIDR prefix for IPv6 (max 128): ${entry}`);
 	}
-	throw new Error(`Invalid proxy CIDR: ${entry}`);
+	// an IPv4-mapped address is matched as IPv4, so a mapped range would match nothing
+	if (prefix > 32 && validate_ip_strict(normalize_ip(network_str)) === 'IPv4') {
+		throw new Error(`Invalid CIDR prefix for IPv4 (max 32): ${entry}`);
+	}
+	const network = convertIPv6ToBinary(network_str);
+	const host_mask = prefix === 128 ? 0n : (1n << BigInt(128 - prefix)) - 1n;
+	if ((network & host_mask) !== 0n) {
+		throw new Error(`Non-network-aligned CIDR (host bits set): ${entry}`);
+	}
+	return { type: 'cidr', network, prefix, address_type };
 };
 
 /**
