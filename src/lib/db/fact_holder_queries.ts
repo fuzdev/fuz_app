@@ -5,11 +5,11 @@
  * writes one on every put that names a holder (`HeldFactPutOptions.holder`),
  * deduplicated puts included: identical bytes put again by a second actor
  * make that actor a holder too. A write that introduces a reference to a fact
- * reads it back through `query_fact_holder_unheld` — a write may introduce a
- * reference only to a fact the acting actor holds — after taking the fact's
- * lock (`query_fact_lock_key_share`): cell ref admission
- * (`auth/cell_ref_admission.ts`) for cell refs, and an app's own typed
- * references the same way.
+ * takes the fact's lock (`query_fact_lock_key_share`), then reads possession
+ * back through `query_fact_holder_unheld` and refuses a fact the acting actor
+ * doesn't hold: cell ref admission (`auth/cell_ref_admission.ts`, which exempts
+ * a global admin) for cell refs, and an app's own typed references the same
+ * way.
  *
  * Same discipline as `db/fact_queries.ts`: `deps: QueryDeps` first (the caller
  * owns the transaction), no audit side effects, idempotent writes.
@@ -49,11 +49,6 @@ export const FACT_HOLDER_COLUMNS = [
  * `created_at` is the holder's most recent put, which the orphan sweep reads
  * as the fact's grace window: a re-put keeps an old orphan out of any
  * sweep whose window covers the put.
- *
- * @param deps - query deps
- * @param actor_id - the actor that brought the bytes
- * @param hash - the fact's hash
- * @mutates fact_holder - inserts the `(actor_id, hash)` row, or sets an existing row's `created_at` to now
  */
 export const query_put_fact_holder = async (
 	deps: QueryDeps,
@@ -68,14 +63,13 @@ export const query_put_fact_holder = async (
 };
 
 /**
- * Whether the `fact_holder` table exists — `false` on a database that mounts
- * the cell verbs without the fact chain.
+ * Whether the `fact_holder` table exists in schema `public` — `false` on a
+ * database that mounts the cell verbs without the fact chain.
  *
- * Probed before `query_fact_holder_unheld`, since naming a missing table
+ * Probe it before `query_fact_holder_unheld`, since naming a missing table
  * would abort the caller's transaction. Twin of the Rust
- * `fuz_fact::query_fact_holder_table_exists` (its `to_regclass('fact_holder')`
- * probe), read from `information_schema` (which every supported driver
- * answers).
+ * `fuz_fact::query_fact_holder_table_exists`, whose `to_regclass` follows the
+ * search path instead.
  */
 export const query_fact_holder_table_exists = async (deps: QueryDeps): Promise<boolean> => {
 	const row = await deps.db.query_one<{ exists: boolean }>(
@@ -95,11 +89,6 @@ export const query_fact_holder_table_exists = async (deps: QueryDeps): Promise<b
  * no lock of its own; a caller deciding a write on it first locks the facts
  * with `query_fact_lock_key_share`. The caller has checked the table exists.
  * Twin of the Rust `fuz_fact::query_fact_holder_unheld`.
- *
- * @param deps - query deps
- * @param actor_id - the acting actor
- * @param hashes - the candidate hashes
- * @returns the hashes with no `(actor_id, hash)` row
  */
 export const query_fact_holder_unheld = async (
 	deps: QueryDeps,

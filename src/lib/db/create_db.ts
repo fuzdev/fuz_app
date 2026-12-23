@@ -26,47 +26,54 @@ import {
 import { create_pglite_db } from './db_pglite.ts';
 import { create_pglet_db_driver, create_pglet_instance } from './db_pglet.ts';
 
-/** Options for `create_db`. */
 export interface CreateDbOptions {
 	/**
 	 * Bound on every pool checkout, in ms (`db/db_pg.ts`, "Checkout timeout").
-	 * Default `DEFAULT_DB_CHECKOUT_TIMEOUT_MS`. Postgres only: PGlite and pglet
-	 * have no pool, so it has no effect there.
+	 * 0 removes the bound. Postgres only: PGlite and pglet have no pool.
+	 *
+	 * @default DEFAULT_DB_CHECKOUT_TIMEOUT_MS
 	 */
 	checkout_timeout_ms?: number;
 	/**
 	 * Where the pool reports a lost connection, an idle client's or a
-	 * transaction's, and a failed `ROLLBACK`, at `warn` (`create_pg_pool`).
-	 * Postgres only.
+	 * transaction's, and a failed `ROLLBACK`, at `warn` (`create_pg_pool`);
+	 * unreported when omitted. Postgres only.
 	 */
 	log?: Pick<Logger, 'warn'>;
 }
 
-/** Result of database initialization. */
 export interface CreateDbResult {
 	db: Db;
-	/** Close the database connection. Bound to the actual driver at construction. */
+	/** Closes the pool, or the in-process database. Call it once: a second call can reject. */
 	close: () => Promise<void>;
 	db_type: DbType;
+	/**
+	 * A name for display: the `file://` path, `(memory)`, or the database in a
+	 * Postgres URL, neither path nor database percent-decoded. It is `postgres`
+	 * for a URL that names no database, where `pg` connects to `PGDATABASE` or
+	 * the one named after the user.
+	 */
 	db_name: string;
 }
 
 /**
- * Create a database connection based on a URL.
+ * Open the database `database_url` names, with the driver its scheme picks
+ * (the module comment lists them).
  *
- * The `close` callback is bound to the actual driver — callers never need to
- * know which driver is in use.
+ * A Postgres URL connects on first use: an unreachable server resolves here,
+ * and the first query or transaction throws `DbCheckoutError`. A `file://`
+ * database is open once this resolves. A missing directory is created, as an
+ * empty database, when its parent exists.
  *
- * For direct driver construction without URL routing, import
- * `create_pg_db` from `db/db_pg.ts`, `create_pglite_db` from `db/db_pglite.ts`
- * or `create_pglet_db_driver` from `db/db_pglet.ts`.
+ * A `file://` URL needs an absolute path, as in `file:///data/db`. A relative
+ * one loses its first segment with no error: `file://./data/db` opens
+ * `/data/db`. Percent-escapes in the path are not decoded.
  *
- * @param database_url - connection URL (`postgres://`, `postgresql://`, `file://`, or `memory://`)
- * @param options - the pool's checkout bound (Postgres only)
- * @returns database instance, close callback, type, and display name
- * @throws Error if `database_url` has an unsupported scheme, or none. Driver
- *   construction (`pg.Pool`, `PGlite` or pglet) may also throw on bad connection
- *   parameters or missing peer-dependency packages.
+ * @mutates `pg.types` - for a Postgres URL, makes every `pg` client in the process read int8 as a number (`register_pg_type_parsers`)
+ * @throws TypeError when a Postgres or `file://` URL doesn't parse
+ * @throws Error when the scheme is missing or unsupported, a Postgres URL sets a
+ *   session timeout (`create_pg_pool`), a `file://` database can't be opened, or
+ *   the driver's package isn't installed
  */
 export const create_db = async (
 	database_url: string,
@@ -116,10 +123,8 @@ export const create_db = async (
 };
 
 /**
- * Whether `database_url` names a Postgres server — the one driver with a pool.
- *
- * @param database_url - a database URL
- * @returns `true` for `postgres://` and `postgresql://`
+ * Whether `database_url` starts with `postgres://` or `postgresql://`, the
+ * schemes of the one driver with a pool. The rest of the URL isn't checked.
  */
 export const is_pg_database_url = (database_url: string): boolean =>
 	database_url.startsWith('postgres://') || database_url.startsWith('postgresql://');

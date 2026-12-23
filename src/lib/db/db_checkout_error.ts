@@ -1,17 +1,17 @@
 /**
  * `DbCheckoutError` — a failed pool checkout, kept apart from a failed query.
  *
- * A request that cannot check a connection out of the pool (the wait timed
- * out, a new connection's connect timed out or was refused, the pool is
- * closed) finds the database unavailable; every request surface answers it
- * with a 503 (`service_unavailable`), where a query that fails on a connection
- * already checked out keeps its 500. The pool built by `create_pg_pool`
- * (`db/db_pg.ts`) throws one from its `connect`, which per-statement
- * `pool.query` and each transaction's `pool.connect()` both run through.
- * `to_thrown_jsonrpc_error` (`http/jsonrpc_errors.ts`) maps it, so the
- * dispatcher, the route catch, and the server's `onError` all answer it the
- * same way. Twin of the Rust spine's `pool.get()` failures, which answer
- * `fuz_http::db_unavailable` / `db_unavailable_response`.
+ * A request that cannot check a connection out of the pool (the wait timed out,
+ * a new connection's connect timed out or was refused, the pool is closed)
+ * finds the database unavailable, and every request surface answers it with a
+ * 503. A query that fails on a connection already checked out throws the
+ * driver's error instead, which only some SQLSTATEs turn into a 503
+ * (`is_db_unavailable_error`). A `create_pg_pool` pool
+ * (`db/db_pg.ts`) throws it, and `is_service_unavailable_error`
+ * (`http/service_unavailable.ts`) recognizes it for the dispatcher, the route
+ * catch, and the server's `onError`. Twin of the Rust spine's `pool.get()`
+ * failures, which answer `fuz_http::db_unavailable` /
+ * `db_unavailable_response`.
  *
  * PGlite and pglet have no pool, so neither ever throws one.
  *
@@ -31,7 +31,7 @@ const DB_CHECKOUT_ERROR_BRAND: unique symbol = Symbol.for('@fuzdev/fuz_app/DbChe
 /**
  * A pool checkout failed; `cause` carries the driver's error, and the message
  * repeats it for the server's log (`database checkout failed: <cause>`). The
- * wire never carries it — the answer is the fixed `database unavailable`.
+ * wire never carries it.
  */
 export class DbCheckoutError extends Error {
 	constructor(options: ErrorOptions) {
@@ -45,9 +45,6 @@ Object.defineProperty(DbCheckoutError.prototype, DB_CHECKOUT_ERROR_BRAND, { valu
 /**
  * Whether `err` is a `DbCheckoutError` from any copy of fuz_app, recognized by
  * its realm-global brand.
- *
- * @param err - the thrown value
- * @returns `true` for a failed pool checkout
  */
 export const is_db_checkout_error = (err: unknown): boolean =>
 	err instanceof Error &&

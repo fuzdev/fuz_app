@@ -49,8 +49,8 @@ the code.
   `Db.with_checkout_timeout` (the audit emitter's longer wait,
   `DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS`); PGlite and pglet have no pool. It also
   exports `register_pg_type_parsers`, the shared int8→number coercion (so
-  `BIGSERIAL` columns read as JS numbers, matching PGlite) — called by both
-  `create_db` and the test pg factory (`testing/db.ts`) so prod and tests
+  `BIGSERIAL` columns read as JS numbers, as PGlite's do for a safe integer) — called
+  by both `create_db` and the test pg factory (`testing/db.ts`) so prod and tests
   read the same wire shape from one registration site. `db_pglet.ts`'s
   `PGLET_COERCION` is pglet's half of the same convention, which every pglet
   instance fuz_app creates is given.

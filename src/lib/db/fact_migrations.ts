@@ -56,7 +56,6 @@ const FACT_MIGRATIONS: Array<Migration> = [
 	{ name: 'fact_holder', sql: FACT_MIGRATION_SQL.fact_holder }
 ];
 
-/** Namespace identifier for fact + memo migrations. */
 const FACT_MIGRATION_NAMESPACE = 'fuz_facts';
 
 /**

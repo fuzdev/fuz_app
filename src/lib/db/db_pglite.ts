@@ -1,9 +1,8 @@
 /**
  * PGlite driver adapter for `Db`.
  *
- * Provides `create_pglite_db()` to construct a `Db` backed by `@electric-sql/pglite`.
- * Only imports PGlite types — the actual package is dynamically imported
- * by callers (e.g., `create_db`) that construct the `PGlite` instance.
+ * Imports only PGlite's types: the caller constructs the `PGlite` instance, so
+ * the package stays an optional peer.
  *
  * @module
  */
@@ -24,12 +23,11 @@ import {
  *
  * Delegates to PGlite's native `transaction()` method, keeping the error `fn`
  * threw: PGlite's own `ROLLBACK` on throw, when it fails too (an instance
- * closed or aborted mid-transaction), would replace it with its own. Once
- * `fn` returns, a transaction a swallowed statement error aborted throws
- * (`assert_transaction_not_aborted`), since PGlite's `COMMIT` would roll it
- * back and resolve. A rejection after that is the commit step's, thrown as a
- * `TransactionCommitError`; a throw from `fn` is rethrown as it was
- * (`to_transaction_callback_error`).
+ * closed or aborted mid-transaction), would replace it with its own. Once `fn`
+ * returns, a transaction a swallowed statement error aborted throws
+ * (`assert_transaction_not_aborted`). A rejection after that is the commit
+ * step's, thrown as a `TransactionCommitError`; a throw from `fn` is rethrown
+ * as it was (`to_transaction_callback_error`).
  */
 const create_pglite_transaction =
 	(pglite: PGlite) =>
@@ -56,14 +54,7 @@ const create_pglite_transaction =
 		}
 	};
 
-/**
- * Create a `Db` backed by a `PGlite` instance.
- *
- * Delegates transactions to PGlite's native `transaction()` method.
- *
- * @param pglite - an already-constructed `PGlite` instance
- * @returns the `Db` instance and a `close` callback bound to `pglite.close()`
- */
+/** Create a `Db` backed by a `PGlite` instance. Its `close` closes the instance. */
 export const create_pglite_db = (pglite: PGlite): DbDriverResult => ({
 	db: new Db({ client: pglite, transaction: create_pglite_transaction(pglite) }),
 	close: () => pglite.close()

@@ -1,8 +1,5 @@
 /**
- * Database wrapper with duck-typed interface.
- *
- * Accepts any client with a query(text, values) method.
- * `pg.Pool`, `@electric-sql/pglite` and `@fuzdev/pglet-wasm` all satisfy this interface.
+ * Database wrapper with a duck-typed client (`DbClient`).
  *
  * Transaction safety is provided by an injected `transaction` callback —
  * the driver adapters (`db/db_pg.ts`, `db/db_pglite.ts`, `db/db_pglet.ts`) supply the driver-appropriate
@@ -32,21 +29,22 @@ export interface DbClient {
  *
  * `Db.query` and `Db.query_one` take one beside a plain string. The pg adapter
  * runs it as a named statement (`DbDeps.query_prepared`), so each pooled
- * connection parses and plans it once, for a statement whose parse and plan
- * cost more than its execution, as the cell gate's one read does. PGlite and
- * pglet run its text. node-pg's statement cache is per connection and never
- * evicts, so never build one from a text that varies per call. Twin of the
- * Rust `fuz_db::query_opt_prepared`.
+ * connection parses it once and PostgreSQL can reuse its plan. That pays for a
+ * statement whose parse and plan cost more than its execution, as the cell
+ * gate's one read does. PGlite and pglet run its text. node-pg's statement
+ * cache is per connection and never evicts, so never build one from a text that
+ * varies per call. Twin of the Rust `fuz_db::query_opt_prepared`.
  *
- * A statement stays prepared through a schema change on its connection:
- * PostgreSQL re-plans it, and refuses it (`0A000`, "cached plan must not
- * change result type") once a column it returns changes type, a type
- * dropped and recreated included (`reset_public_schema` and a
- * re-migration). The refusal holds on that connection until it closes,
- * since the name stays cached; so does the `26000` a `DISCARD ALL` or
- * `DEALLOCATE` on the connection causes, and a pooler in transaction mode,
- * which hands each transaction another server connection. A server migrates
- * before it serves.
+ * A server migrates before it serves, since a schema change can break a
+ * statement already prepared. PostgreSQL re-plans it, but refuses it (`0A000`,
+ * "cached plan must not change result type") once a column it returns changes
+ * type, a type dropped and recreated included. The refusal lasts until the
+ * connection closes.
+ *
+ * A `DISCARD ALL` or `DEALLOCATE` drops the statement while node-pg still
+ * counts it as prepared, so it fails with `26000` until the connection closes.
+ * A pooler in transaction mode can cause the same error, since a transaction
+ * may get another server connection.
  */
 export class PreparedSql {
 	readonly text: string;
@@ -66,27 +64,19 @@ export class PreparedSql {
 	}
 }
 
-/**
- * Make a `PreparedSql` from a fixed SQL text.
- *
- * @param text - SQL text with `$1`, `$2`, ... parameter placeholders, fixed for the process
- * @returns the statement, to keep as a module constant
- */
+/** Make a `PreparedSql` from SQL text with `$1`, `$2`, ... placeholders. Keep it as a module constant. */
 export const prepared_sql = (text: string): PreparedSql => new PreparedSql(text);
 
-/**
- * Configuration for constructing a `Db` with transaction support.
- *
- * `transaction` is injected by `create_db` which knows the driver.
- * For `pg`: acquires a dedicated pool client per transaction.
- * For PGlite: delegates to `pglite.transaction()`.
- * For pglet: delegates to the adapter's `transaction()`.
- */
+/** What a driver adapter supplies to construct a `Db`. */
 export interface DbDeps {
 	client: DbClient;
+	/**
+	 * Runs `fn` in a transaction on one connection, as `Db.transaction`
+	 * specifies. A transaction-scoped `Db` takes `no_nested_transaction`.
+	 */
 	transaction: <T>(fn: (tx_db: Db) => Promise<T>) => Promise<T>;
 	/**
-	 * A `Db` over the same pool whose checkouts are bounded by `timeout_ms` —
+	 * A `Db` over the same pool whose statements check out under `timeout_ms` —
 	 * supplied by the pg adapter (`create_pg_db`). Omitted where there is no
 	 * pool (PGlite, pglet), so `Db.with_checkout_timeout` returns the `Db`
 	 * itself.
@@ -100,20 +90,13 @@ export interface DbDeps {
 	query_prepared?: <T>(sql: PreparedSql, values?: Array<unknown>) => Promise<{ rows: Array<T> }>;
 }
 
-/**
- * Result of constructing a driver-specific `Db`.
- *
- * Returned by `create_pg_db()`, `create_pglite_db()` and `create_pglet_db_driver()`.
- * The `close` callback is bound to the actual driver — callers
- * never need to know which driver is in use.
- */
+/** A `Db` from a driver adapter, with the `close` it doesn't have as a method. */
 export interface DbDriverResult {
 	db: Db;
-	/** Close the database connection. Bound to the actual driver at construction. */
+	/** Closes the pool, or the in-process database. Call it once: a second call can reject. */
 	close: () => Promise<void>;
 }
 
-/** Database driver type. */
 export type DbType = 'postgres' | 'pglite-file' | 'pglet-memory';
 
 /**
@@ -128,17 +111,14 @@ const TRANSACTION_COMMIT_ERROR_BRAND: unique symbol = Symbol.for(
  * The commit step of a transaction failed: the `COMMIT` was refused or got no
  * answer. The callback had returned, so its writes were sent. A refused commit
  * landed nothing; one that got no answer (a lost connection) may have landed.
- * A `COMMIT` PostgreSQL answers with `ROLLBACK` (a swallowed statement error)
- * is not one: nothing committed, for certain. `cause` carries the driver's error, and
- * the message repeats it for the server's log.
  *
- * A callback that throws is never wrapped: its error reaches the caller as it
- * was thrown, and its transaction certainly rolled back — one of these thrown
- * by a transaction the callback ran is rewrapped (`to_transaction_callback_error`). The request
- * dispatchers read the difference: on this error they still run the
- * revocation closes the request queued (`http/pending_effects.ts`). Twin of
- * the Rust spine's commit-failed settle arm. `pg_error_code` reads through to
- * `cause`, so a SQLSTATE the commit failed with is still classified.
+ * `cause` carries the driver's error, which `pg_error_code` reads through to,
+ * and the message repeats it for the server's log.
+ *
+ * A throw from the callback is not one of these, nor is a `COMMIT` PostgreSQL
+ * answers with `ROLLBACK` (a swallowed statement error): in both, the
+ * transaction certainly rolled back. Twin of the Rust spine's commit-failed
+ * settle arm.
  */
 export class TransactionCommitError extends Error {
 	constructor(options: ErrorOptions) {
@@ -154,9 +134,6 @@ Object.defineProperty(TransactionCommitError.prototype, TRANSACTION_COMMIT_ERROR
 /**
  * Whether `err` is a `TransactionCommitError` from any copy of fuz_app,
  * recognized by its realm-global brand.
- *
- * @param err - the thrown value
- * @returns `true` when the commit step of a transaction failed
  */
 export const is_transaction_commit_error = (err: unknown): err is TransactionCommitError =>
 	err instanceof Error &&
@@ -180,15 +157,16 @@ export const to_transaction_callback_error = (err: unknown): unknown =>
 		: err;
 
 /**
- * Refuse a transaction a swallowed statement error aborted, before its
- * `COMMIT`: for an adapter whose engine sends the `COMMIT` itself and hides
- * its tag (pglet's and PGlite's `transaction()`), where that `COMMIT` would
- * roll back silently and the transaction resolve as if it landed. A
- * `SELECT 1` answers `25P02` in an aborted transaction, and the throw rolls it
- * back as a plain error: nothing committed, for certain, so not a
- * `TransactionCommitError`. Twin of the pg adapter's `ROLLBACK`-tag check and
- * the Rust spine's `commit_checked` probe. A probe failing any other way is
- * rethrown as it is.
+ * Throw when the transaction was aborted by a statement whose error the
+ * callback swallowed. An adapter calls it once the callback returns, when its
+ * engine sends the `COMMIT` itself and hides the tag (pglet's and PGlite's
+ * `transaction()`): that `COMMIT` would roll back, and the transaction resolve
+ * as if it landed.
+ *
+ * It runs a `SELECT 1`, which answers `25P02` in an aborted transaction; any
+ * other failure is rethrown as it is. The throw is a plain error, not a
+ * `TransactionCommitError`, since nothing committed. Twin of the pg adapter's
+ * `ROLLBACK`-tag check and the Rust spine's `commit_checked` probe.
  *
  * @param tx_db - the transaction's `Db`, after its callback returned
  * @throws Error `transaction aborted before COMMIT` when the transaction is aborted
@@ -207,10 +185,8 @@ export const assert_transaction_not_aborted = async (tx_db: Db): Promise<void> =
 };
 
 /**
- * Sentinel transaction function for transaction-scoped `Db` instances.
- *
- * Used by driver adapters when constructing the inner `Db` passed
- * to transaction callbacks.
+ * The `transaction` of a transaction-scoped `Db`. An adapter passes this
+ * function itself, not a wrapper: `Db.in_transaction` compares against it.
  *
  * @throws Error always — nested transactions are not supported
  */
@@ -253,13 +229,13 @@ export class Db {
 
 	/**
 	 * A `Db` over the same pool whose statements check out under `timeout_ms`
-	 * instead of the pool's own bound — the audit emitter's longer wait
-	 * (`db/db_pg.ts`, "Checkout timeout"). With no pool (PGlite, pglet, a
+	 * instead of the pool's own bound (`db/db_pg.ts`, "Checkout timeout"). Its
+	 * transactions keep the pool's bound. With no pool (PGlite, pglet, a
 	 * transaction-scoped `Db`) there is no checkout to bound, and the `Db`
 	 * itself is returned.
 	 *
-	 * @param timeout_ms - the checkout bound, in ms
-	 * @returns a `Db` sharing this one's pool
+	 * @param timeout_ms - the checkout bound, in ms; 0 removes it, but for one case
+	 *   (`DbCheckoutPool.query_with_checkout_timeout`)
 	 */
 	with_checkout_timeout(timeout_ms: number): Db {
 		return this.#with_checkout_timeout?.(timeout_ms) ?? this;
@@ -269,9 +245,6 @@ export class Db {
 	 * Whether this `Db` is scoped to an open transaction — the `Db` a driver
 	 * adapter hands a `transaction` callback, which it builds with
 	 * `no_nested_transaction`. A pool-level `Db` answers `false`.
-	 *
-	 * The audit emitter reads it to write a success row inside the request's
-	 * transaction when one is open (`auth/audit_emitter.ts`).
 	 */
 	get in_transaction(): boolean {
 		return this.#transaction === no_nested_transaction;
@@ -282,8 +255,7 @@ export class Db {
 	 *
 	 * @param text - SQL text with `$1`, `$2`, ... parameter placeholders, or a
 	 *   `PreparedSql` the driver prepares once per connection
-	 * @param values - parameter values bound to the placeholders in `text`
-	 * @returns the result rows, typed as `T`
+	 * @throws DbCheckoutError when no pool client can be checked out, so the statement never ran
 	 */
 	async query<T>(text: string | PreparedSql, values?: Array<unknown>): Promise<Array<T>> {
 		const result =
@@ -300,8 +272,7 @@ export class Db {
 	 *
 	 * @param text - SQL text with `$1`, `$2`, ... parameter placeholders, or a
 	 *   `PreparedSql` the driver prepares once per connection
-	 * @param values - parameter values bound to the placeholders in `text`
-	 * @returns the first row, or `undefined` when the result set is empty
+	 * @throws DbCheckoutError when no pool client can be checked out, so the statement never ran
 	 */
 	async query_one<T>(text: string | PreparedSql, values?: Array<unknown>): Promise<T | undefined> {
 		const rows = await this.query<T>(text, values);
@@ -309,17 +280,23 @@ export class Db {
 	}
 
 	/**
-	 * Run a function inside a database transaction.
+	 * Run `fn` in a database transaction: commit when it returns, roll back when
+	 * it throws.
 	 *
-	 * The callback receives a transaction-scoped `Db`. Queries inside the callback
-	 * go through the transaction connection; queries outside use the pool normally.
-	 * Commits on success, rolls back on error.
+	 * Inside `fn`, query through the `Db` it receives. A query on the outer `Db`
+	 * is not part of the transaction: Postgres runs it on another pool client,
+	 * while PGlite and pglet hold it until the transaction ends, so awaiting it
+	 * there hangs.
 	 *
-	 * @param fn - async function receiving a transaction-scoped `Db`
-	 * @returns the value returned by `fn`
-	 * @throws Error propagated from `fn` after `ROLLBACK`, or from the driver
-	 *   if `BEGIN` itself fails
+	 * A failed statement aborts the transaction even when `fn` catches its error.
+	 * To go on after one, run it under a `SAVEPOINT` and roll back to that.
+	 *
+	 * @throws DbCheckoutError when no pool client can be checked out, before `fn` runs
 	 * @throws TransactionCommitError when the commit step fails after `fn` returned
+	 * @throws Error what `fn` threw, after the rollback; a `TransactionCommitError`
+	 *   it threw comes back wrapped (`to_transaction_callback_error`)
+	 * @throws Error when `fn` swallowed a statement's error, with nothing committed
+	 * @throws Error when this `Db` is already in a transaction
 	 */
 	async transaction<T>(fn: (tx_db: Db) => Promise<T>): Promise<T> {
 		return this.#transaction(fn);

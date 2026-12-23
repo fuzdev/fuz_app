@@ -1,7 +1,9 @@
 /**
- * Raw queries against the `fact` and `fact_ref` tables.
+ * Raw queries against the `fact` and `fact_ref` tables. The orphan queries
+ * also read `cell`, `fact_holder` and an app's own tables, and the orphan
+ * delete `actor` and `account`.
  *
- * Convention: `deps: QueryDeps` first, no audit side effects, mutations are
+ * Convention: `deps: QueryDeps` first, no audit side effects, and puts are
  * idempotent (`ON CONFLICT DO NOTHING`) so the same hash can be written by
  * two callers without the second observing an error.
  *
@@ -17,24 +19,22 @@ import type { FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { columns_sql, iso8601_timestamp_column, omit_columns } from './sql_columns.ts';
 import { assert_valid_sql_identifier } from './sql_identifier.ts';
 
-/** Row shape for `SELECT … FROM fact`. */
 export interface FactRow {
 	hash: FactHash;
 	bytes: Uint8Array | null;
 	external_url: string | null;
 	content_type: string | null;
-	// int8 (`BIGINT`): the shared `register_pg_type_parsers` makes pg read it as
-	// a number like PGlite, but read sites still coerce `Number(size)` — unlike
-	// `audit_log.seq`, `PgFactStore` is consumer-constructable over a raw pool
-	// that may skip registration, and `size` feeds arithmetic + size-routing.
+	/**
+	 * In bytes. int8, which a `pg` pool reads as a string unless
+	 * `register_pg_type_parsers` has run, so coerce it with `Number`.
+	 */
 	size: number | string;
 	created_at: Date;
 }
 
 /**
  * The full `fact` column set, named explicitly so a row read fails loud on
- * schema drift (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the
- * outage class). Keep in sync with `FactRow` and the `fact` DDL in
+ * schema drift. Keep in sync with `FactRow` and the `fact` DDL in
  * `db/fact_migrations/full_fact_schema.sql`.
  */
 export const FACT_COLUMNS = [
@@ -47,21 +47,20 @@ export const FACT_COLUMNS = [
 ] as const satisfies ReadonlyArray<keyof FactRow>;
 
 // `created_at` is deliberately *not* projected through
-// `iso8601_timestamp_column` here, unlike every other table: these rows feed
-// `PgFactStore`, whose `FactMeta.created_at` is a `Date` in the
-// `@fuzdev/fuz_util` `FactStore` contract, and nothing serializes them. The
-// one fact timestamp that does reach the wire — the orphan-sweep sample in
-// `query_orphan_facts_list` — projects the ISO-8601 wire string.
+// `iso8601_timestamp_column` here: these rows feed `PgFactStore`, whose
+// `FactMeta.created_at` is a `Date` in the `@fuzdev/fuz_util` `FactStore`
+// contract, and nothing serializes them. The orphan-sweep sample in
+// `query_orphan_facts_list` projects the ISO-8601 wire string.
 
 /** `FACT_COLUMNS` minus the payload — the `FactMetaRow` projection. */
 const FACT_META_COLUMNS = omit_columns(FACT_COLUMNS, 'bytes');
 
-/** Subset returned by metadata-only queries (no `bytes` payload). */
+/** A `fact` row without its `bytes`. */
 export interface FactMetaRow {
 	hash: FactHash;
 	external_url: string | null;
 	content_type: string | null;
-	// int8 — coerced defensively at read sites, see `FactRow.size`
+	/** In bytes; coerce it with `Number`, as `FactRow.size`. */
 	size: number | string;
 	created_at: Date;
 }
@@ -76,12 +75,12 @@ export interface PutFactInput {
 }
 
 /**
- * Idempotently insert a fact row.
+ * Idempotently insert a fact row. Returns `true` when a new row was inserted,
+ * `false` when one already existed, which is left as it was (the caller can use
+ * this to decide whether to also write `fact_ref`).
  *
  * The caller passes exactly one of `bytes` and `external_url`, as the store
- * does: the `fact_storage_present` CHECK refuses neither, not both. Returns `true` when a new row was
- * inserted, `false` when a row already existed (caller can use this to
- * decide whether to also write `fact_ref`).
+ * does: the `fact_storage_present` CHECK refuses neither, not both.
  */
 export const query_put_fact = async (deps: QueryDeps, input: PutFactInput): Promise<boolean> => {
 	const row = await deps.db.query_one<{ hash: FactHash }>(
@@ -95,9 +94,9 @@ export const query_put_fact = async (deps: QueryDeps, input: PutFactInput): Prom
 };
 
 /**
- * Idempotently insert declared refs for a fact. No-ops on `(source_hash,
- * target_hash)` collisions and skips the round trip entirely when
- * `target_hashes` is empty.
+ * Idempotently insert declared refs for a fact, whose own row must exist (FK).
+ * A pair already declared is left as it is, and an empty `target_hashes` runs
+ * no query.
  */
 export const query_put_fact_refs = async (
 	deps: QueryDeps,
@@ -113,10 +112,7 @@ export const query_put_fact_refs = async (
 	);
 };
 
-/**
- * Fetch a fact's full row (including embedded `bytes`). Use this from
- * `FactStore.get`; cheaper accessors live below.
- */
+/** Fetch a fact's full row, embedded `bytes` included, or `null` when no fact has `hash`. */
 export const query_get_fact = async (deps: QueryDeps, hash: FactHash): Promise<FactRow | null> => {
 	const row = await deps.db.query_one<FactRow>(
 		`SELECT ${columns_sql(FACT_COLUMNS)}
@@ -126,9 +122,7 @@ export const query_get_fact = async (deps: QueryDeps, hash: FactHash): Promise<F
 	return row ?? null;
 };
 
-/**
- * Fetch metadata only — skips the (potentially large) `bytes` column.
- */
+/** Fetch a fact's row without its (potentially large) `bytes`, or `null` when no fact has `hash`. */
 export const query_get_fact_meta = async (
 	deps: QueryDeps,
 	hash: FactHash
@@ -141,9 +135,6 @@ export const query_get_fact_meta = async (
 	return row ?? null;
 };
 
-/**
- * Cheap existence check. Backed by the `fact` PK index.
- */
 export const query_has_fact = async (deps: QueryDeps, hash: FactHash): Promise<boolean> => {
 	const row = await deps.db.query_one<{ exists: boolean }>(
 		`SELECT EXISTS(SELECT 1 FROM fact WHERE hash = $1) AS exists`,
@@ -152,10 +143,7 @@ export const query_has_fact = async (deps: QueryDeps, hash: FactHash): Promise<b
 	return row?.exists ?? false;
 };
 
-/**
- * List declared targets for a source fact. Order is unspecified; callers
- * that need stable ordering should sort.
- */
+/** List the declared targets of a source fact, in no particular order. */
 export const query_get_fact_refs = async (
 	deps: QueryDeps,
 	source_hash: FactHash
@@ -168,16 +156,15 @@ export const query_get_fact_refs = async (
 };
 
 /**
- * Drop a fact row. Cascades `fact_ref` rows via the `ON DELETE CASCADE`
- * FK on `source_hash`. Returns the deleted row's `(size, external_url)`
- * so the caller can unlink the disk file (if any) and tally freed bytes,
- * or `null` when no row matched (idempotent: deleting an absent fact is
- * not an error).
+ * Drop a fact row, by cascade with the `fact_ref` rows it is the source of and
+ * its `fact_holder` rows. Returns `null` when no row matched.
  *
- * NOTE: this is a low-level primitive — it takes no lock and checks nothing,
- * so a fact a cell write is referencing can go with it. The orphan sweep is
- * `query_orphan_facts_delete` below; the lifecycle wrapper in
- * `PgFactStore.delete` handles the disk-file unlink.
+ * The disk file of a disk-backed fact stays: the caller unlinks it, using the
+ * returned `external_url`.
+ *
+ * NOTE: this is a low-level primitive: it takes no lock and checks nothing, so
+ * it deletes a fact a live cell still references. The orphan sweep is
+ * `query_orphan_facts_delete`.
  */
 export const query_delete_fact = async (
 	deps: QueryDeps,
@@ -197,15 +184,6 @@ export const query_delete_fact = async (
  * to a fact, outside `cell.refs` (an attachment row, say), which the orphan
  * queries must count as keeping the fact alive.
  *
- * Each one adds `AND NOT EXISTS (SELECT 1 FROM <table> r WHERE r.<column> =
- * f.hash)` beside the live-cell clause, in every place the orphan predicate is
- * spliced: the count and the sample of `query_orphan_facts_list`, and the lock
- * and the recheck-and-delete of `query_orphan_facts_delete`. Identifiers can't
- * be bound as parameters, so `table` and `column` are interpolated; each query
- * throws before it runs any SQL when either fails `assert_valid_sql_identifier`
- * — never quoted, never guessed at — and when `table` is one of the fact
- * store's own, `FACT_STORE_TABLES`.
- *
  * The contract a referencing table meets:
  *
  * - **A foreign key from `column` to `fact(hash)`.** It is the lock the sweep
@@ -217,10 +195,10 @@ export const query_delete_fact = async (
  *   commits — loud, never a reference to a missing fact. A table without the
  *   FK takes no lock, and a sweep can delete a fact under a referencing row it
  *   can't yet see. `ON DELETE RESTRICT` (or the default `NO ACTION`) is the
- *   right action: the sweep never deletes a fact a committed row references,
- *   so the action only fires for a sweep that wasn't told about the table,
- *   which then fails rather than cascading the app's rows away.
- * - **An index on `column`.** The predicate probes it once per `fact` row.
+ *   right action: it fires only for a delete that didn't check the table, such
+ *   as `query_delete_fact` or a sweep that wasn't told about it, and fails that
+ *   delete rather than cascading the app's rows away.
+ * - **An index on `column`**, which the predicate looks up by `fact.hash`.
  * - **The stored `blake3:<hex>` form**, as `fact.hash` holds it (the FK
  *   requires the same type and value).
  *
@@ -243,7 +221,8 @@ export interface FactReferenceColumn {
  * The fact store's own tables, which a `FactReferenceColumn` never names: a
  * reference to `fact` itself keeps every fact, and one to `fact_ref`,
  * `fact_holder`, or `memo` keeps facts the store's own rules let go, so the
- * sweep would silently delete nothing. Twin of the Rust `FACT_STORE_TABLES`.
+ * sweep would silently keep facts it should delete. Twin of the Rust
+ * `FACT_STORE_TABLES`.
  */
 export const FACT_STORE_TABLES: ReadonlyArray<string> = Object.freeze([
 	'fact',
@@ -290,14 +269,13 @@ const orphan_fact_not_referenced_sql = (references: ReadonlyArray<FactReferenceC
 };
 
 /**
- * The grace-window half of the orphan cutoff: no `fact_holder` row was
- * recorded (or refreshed) at or after `$1`. A dedup put adds no `fact` row,
- * so `fact.created_at` stays at the first insert — without this, an old
- * orphan an actor re-uploads looks stale, and a sweep between the upload and
- * the cell write that references it deletes the fact (and, by cascade, the
- * possession the write needs). A fact counts as recent when its own
- * `created_at` or any holder's is within the window. Served by
- * `idx_fact_holder_hash`. Twin of the Rust `ORPHAN_FACT_NOT_RECENTLY_HELD`.
+ * The grace-window half of the orphan cutoff: no `fact_holder` row was recorded
+ * (or refreshed) at or after `$1`. A dedup put adds no `fact` row, so
+ * `fact.created_at` stays at the first insert — without this, an old orphan an
+ * actor re-uploads looks stale, and a sweep between the upload and the cell
+ * write that references it deletes the fact (and, by cascade, the possession
+ * the write needs). Served by `idx_fact_holder_hash`. Twin of the Rust
+ * `ORPHAN_FACT_NOT_RECENTLY_HELD`.
  */
 const ORPHAN_FACT_NOT_RECENTLY_HELD = `NOT EXISTS (
 		   SELECT 1 FROM fact_holder h
@@ -306,11 +284,10 @@ const ORPHAN_FACT_NOT_RECENTLY_HELD = `NOT EXISTS (
 		 )`;
 
 /**
- * Summary + sample shape returned by `query_orphan_facts_list`. The sample
- * is a small page (`sample_limit` rows) shown in the admin panel so the
- * operator has *some* visibility into what they're about to delete.
- * Total `count` and `total_size_bytes` are over the full orphan set
- * (the predicate a delete selects by).
+ * The orphan set `query_orphan_facts_list` found. `count` and
+ * `total_size_bytes` cover all of it, and `sample` is its oldest rows by
+ * `created_at`, up to `sample_limit`, for an operator to look over before a
+ * delete.
  */
 export interface OrphanFactsListResult {
 	count: number;
@@ -318,6 +295,7 @@ export interface OrphanFactsListResult {
 	sample: Array<{
 		hash: FactHash;
 		size: number;
+		/** ISO-8601, UTC, to the second. */
 		created_at: string;
 		external_url: string | null;
 	}>;
@@ -331,19 +309,13 @@ export interface OrphanFactsListResult {
  *
  * The `cell` join is deliberately app-coupled — `fact` lives in the
  * `fuz_facts` namespace and `cell.refs` lives in `fuz_cell` — so every app
- * that runs the orphan queries carries the `cell` table; one that references
- * facts elsewhere too names those columns in `references`.
+ * that runs the orphan queries carries the `cell` table.
  *
  * The `older_than` filter is the grace cutoff: a fact passes it when both
  * its `created_at` and every `fact_holder` row's are older (a re-put
- * refreshes the holder row). Pass `null` to skip the filter (the
- * list-summary preview); a delete always passes a cutoff, the current time
- * for "any orphan".
+ * refreshes the holder row).
  *
- * @param deps - query deps
- * @param references - the app's typed references to facts, beside `cell.refs`
- * @param older_than - filter to facts created, and last put by any holder,
- *   before this Date (or null to skip)
+ * @param older_than - the grace cutoff, or `null` to skip the filter
  * @param sample_limit - row cap for the returned `sample`
  * @throws Error when a reference names an invalid SQL identifier or one of
  *   `FACT_STORE_TABLES`, before any query runs
@@ -395,17 +367,17 @@ export const query_orphan_facts_list = async (
 
 /**
  * Delete the orphan facts past the `older_than` grace cutoff, returning the
- * deleted rows in hash order: the admin sweep's one query, run on the
- * caller's transaction. The caller unlinks each returned row's disk file once
- * that transaction commits. `references` are the app's own typed references
+ * deleted rows in hash order. The caller unlinks each returned row's disk file
+ * once its transaction commits. `references` are the app's own typed references
  * to facts, as for `query_orphan_facts_list`; pass the same set to both, or
  * the preview and the sweep disagree.
  *
- * The cutoff is required: bulk delete is always operator-scoped to a time
- * window (a "delete all" sweep passes a far-future cutoff, not `null`). It is
- * the same grace cutoff as `query_orphan_facts_list`: a fact put — or re-put,
- * deduplicated — by an actor within the window is kept, whatever its own
- * `created_at`.
+ * Run it in a `READ COMMITTED` transaction, PostgreSQL's default. Its locks
+ * have to outlive the statement that took them, and its last statement needs a
+ * snapshot of its own.
+ *
+ * The cutoff is required, and is the grace cutoff of
+ * `query_orphan_facts_list`. To delete every orphan, pass a far-future date.
  *
  * The sweep meets a cell write on the fact row. Cell ref admission
  * (`auth/cell_ref_admission.ts`) takes each fact a write newly references
@@ -423,25 +395,19 @@ export const query_orphan_facts_list = async (
  * 3. rechecks the orphan predicates and deletes in a fresh statement, whose
  *    snapshot sees every write that committed while the locks were taken.
  *
- * A referencing row of one of `references` meets the sweep the same way,
- * through its foreign key to `fact(hash)` (the contract on
- * `FactReferenceColumn`): its insert's FK check takes the `fact` row `FOR KEY
- * SHARE`, so step 1 skips a fact an uncommitted row names, and an insert
- * reaching a fact step 1 locked waits, then fails its FK check once the delete
- * commits. An app that checks possession before its insert takes the lock
- * first itself (`query_fact_lock_key_share`), as admission does.
- *
  * A write that locked a fact first commits its ref before the sweep reads it,
  * or the sweep skips the fact; a write that reaches a fact the sweep holds
  * waits, then finds the row and its holders gone, and admission refuses the
- * ref. Rechecking in the `DELETE` alone wouldn't close it: under READ
- * COMMITTED an uncommitted write's ref isn't visible to the recheck. Twin of
- * the Rust `fuz_fact::query_orphan_facts_delete`.
+ * ref, except a global admin's, which lands with no fact behind it. Rechecking
+ * in the `DELETE` alone wouldn't close it: under READ COMMITTED an uncommitted
+ * write's ref isn't visible to the recheck.
  *
- * @param deps - query deps on the sweep's transaction
- * @param references - the app's typed references to facts, beside `cell.refs`
- * @param older_than - delete facts created, and last put by any holder, before this Date
- * @returns the deleted rows, in hash order
+ * A row of one of `references` meets the sweep the same way, through its foreign
+ * key to `fact(hash)` (the contract on `FactReferenceColumn`). An app that
+ * checks possession before its insert takes the lock first itself
+ * (`query_fact_lock_key_share`), as admission does. Twin of the Rust
+ * `fuz_fact::query_orphan_facts_delete`.
+ *
  * @throws Error when a reference names an invalid SQL identifier or one of
  *   `FACT_STORE_TABLES`, before any query runs
  */
@@ -498,16 +464,13 @@ export const query_orphan_facts_delete = async (
 
 /**
  * Lock the `fact` rows stored under `hashes` `FOR KEY SHARE`, in hash order,
- * in one statement; a hash with no row locks nothing. The lock a write takes
- * on each fact it is about to reference, before it reads possession
- * (`query_fact_holder_unheld`), the one the orphan sweep
- * (`query_orphan_facts_delete`) meets: held to the write's commit, it keeps
- * the fact out of a sweep, or waits out one already deleting it. Cell ref
- * admission takes it on each new ref; an app's typed reference takes it before
- * its possession read. Twin of the Rust `fuz_fact::query_fact_lock_key_share`.
+ * in one statement; a hash with no row locks nothing.
  *
- * @param deps - query deps on the write's transaction
- * @param hashes - the hashes to lock
+ * A write calls this in its own transaction, before it reads possession of the
+ * facts it is about to reference (`query_fact_holder_unheld`). Held to the
+ * commit, the lock keeps a fact out of the orphan sweep
+ * (`query_orphan_facts_delete`), or waits out one already deleting it. Twin of
+ * the Rust `fuz_fact::query_fact_lock_key_share`.
  */
 export const query_fact_lock_key_share = async (
 	deps: QueryDeps,

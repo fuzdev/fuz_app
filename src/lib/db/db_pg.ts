@@ -1,26 +1,21 @@
 /**
  * PostgreSQL driver adapter for `Db`.
  *
- * Provides `create_pg_pool()` to build the pool with a bounded checkout, and
- * `create_pg_db()` to construct a `Db` backed by it.
+ * `create_pg_pool` builds the pool, and `create_pg_db` a `Db` over it.
  *
  * ## Checkout timeout
  *
- * Every checkout from a `create_pg_pool` pool — the wait for a free client,
- * or a new client's connect — gives up after `checkout_timeout_ms`
- * (`connectionTimeoutMillis`; default `DEFAULT_DB_CHECKOUT_TIMEOUT_MS`, 5 s)
- * and throws a `DbCheckoutError` (`db/db_checkout_error.ts`), which every
- * request surface answers with a 503. A query that fails on a client already
- * checked out throws the driver's error (a 500, but for a timed-out statement). Per-statement
- * `pool.query` and each transaction's `pool.connect()` both check out through
- * the pool's `connect`, so both are bounded. The wait and the connect are
- * bounded one by one, so a checkout that waits and is then handed a slot to
- * connect in can take about twice the bound. `Db.with_checkout_timeout` gives
- * a caller its own bound on the same pool — the audit emitter's pool writes
- * wait `DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS` (30 s), so a pool saturated
- * enough to shed requests does not also drop the failure rows recording them.
- * A failure row is a fire-and-forget pool write (`auth/audit_emitter.ts`), so no
- * request waits on that bound outside `await_pending_effects`. Twin of the Rust
+ * Every checkout from a `create_pg_pool` pool — the wait for a free client, or
+ * a new client's connect — gives up after `checkout_timeout_ms` (pg-pool's
+ * `connectionTimeoutMillis`) and throws a `DbCheckoutError`
+ * (`db/db_checkout_error.ts`), which every request surface answers with a 503.
+ * A query that fails on a client already checked out throws the driver's error.
+ * Per-statement `pool.query` and each transaction's `pool.connect()` both check
+ * out through the pool's `connect`, so both are bounded. One bound covers the
+ * wait and the connect together. `Db.with_checkout_timeout` gives a caller its
+ * own bound on the same pool — the audit emitter's pool writes wait
+ * `DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS`, so a pool saturated enough to shed
+ * requests does not also drop the failure rows recording them. Twin of the Rust
  * `fuz_db::create_pool` / `PoolOptions`.
  *
  * ## Session timeouts
@@ -28,17 +23,16 @@
  * Every connection a `create_pg_pool` pool opens sets its `session_timeouts` at
  * startup: a statement that runs too long or waits too long for a lock fails
  * (`57014`, `55P03`), and a transaction left idle too long is ended by the
- * server, which closes its connection. They are set at startup rather than with
- * a `SET`, so they are what a `RESET` returns to, and here rather than on the
- * role, so `psql` and `pg_dump` run unbounded; a CLI over a pool is bounded
- * as a server is. A pooler that refuses unknown startup parameters (PgBouncer's
- * default) refuses the connection. A request surface answers the first two with a
- * 503 (`is_db_unavailable_error`); an idle transaction's end reaches the caller
- * as a closed connection (or its `25P03`, when the process was too busy to hear
- * the close first), a 500. The migration runner exempts
- * its transactions (`db/migrate.ts`). A URL that sets one is refused, since pg
- * lets a URL's parameter override the code's, and so is one that sets `options`,
- * whose own timeouts these would override. Twin of the Rust
+ * server, which closes its connection. A `RESET` returns to these values. Every
+ * user of the pool is bounded, a CLI included. `psql` and `pg_dump` are not,
+ * since nothing is set on the role. A pooler that refuses unknown startup
+ * parameters (PgBouncer's default) refuses the connection. A request surface
+ * answers the first two with a 503 (`is_db_unavailable_error`); an idle
+ * transaction's end reaches the caller as a closed connection (or its `25P03`,
+ * when the process was too busy to hear the close first), a 500. The migration
+ * runner exempts its transactions (`db/migrate.ts`). A URL that sets one is
+ * refused, since pg lets a URL's parameter override the code's, and so is one
+ * that sets `options`, whose own timeouts these would override. Twin of the Rust
  * `fuz_db::SessionTimeouts`.
  *
  * Statically imports only `pg` types; the `pg` runtime is dynamically
@@ -75,7 +69,11 @@ export const DEFAULT_DB_AUDIT_CHECKOUT_TIMEOUT_MS = 30_000;
 /** The largest checkout bound either env var admits (10 minutes) — Rust `DB_CHECKOUT_TIMEOUT_MAX_MS`. */
 export const DB_CHECKOUT_TIMEOUT_MAX_MS = 600_000;
 
-/** The bounds Postgres holds a pooled session to (module doc, "Session timeouts"), in ms. */
+/**
+ * The bounds Postgres holds a pooled session to (module doc, "Session
+ * timeouts"), in ms. A value under 1 is raised to 1, since 0 would turn
+ * the timeout off.
+ */
 export interface DbSessionTimeouts {
 	/** `statement_timeout`: the longest one statement runs, lock waits included. */
 	statement_ms: number;
@@ -130,7 +128,9 @@ const refuse_pool_startup_params = (connection_string: string): void => {
 export interface DbCheckoutPool extends Pool {
 	/**
 	 * `pool.query` with the checkout bounded by `timeout_ms` in place of the
-	 * pool's own; a `PreparedSql` runs as its named statement.
+	 * pool's own; a `PreparedSql` runs as its named statement. A
+	 * statement that first waited for a slot has its connect bounded by the
+	 * pool's own too.
 	 */
 	query_with_checkout_timeout: <T>(
 		timeout_ms: number,
@@ -145,13 +145,16 @@ export interface DbCheckoutPool extends Pool {
 	readonly connection_log?: Pick<Logger, 'warn'>;
 }
 
-/** Options for `create_pg_pool`. */
 export interface CreatePgPoolOptions {
 	/** The `postgres://` URL. */
 	connection_string: string;
-	/** Bound on every checkout, in ms — `DEFAULT_DB_CHECKOUT_TIMEOUT_MS` in production. */
+	/** Bound on every checkout, in ms (module doc, "Checkout timeout"). 0 removes it. */
 	checkout_timeout_ms: number;
-	/** The session bounds (module doc) — `DEFAULT_DB_SESSION_TIMEOUTS` when omitted. */
+	/**
+	 * The session bounds (module doc, "Session timeouts").
+	 *
+	 * @default DEFAULT_DB_SESSION_TIMEOUTS
+	 */
 	session_timeouts?: DbSessionTimeouts;
 	/**
 	 * Where a lost connection — an idle client's, or a transaction's client's —
@@ -163,32 +166,18 @@ export interface CreatePgPoolOptions {
 /**
  * Build a `pg.Pool` whose every checkout is bounded by
  * `options.checkout_timeout_ms` and throws `DbCheckoutError` when it fails
- * (module doc, "Checkout timeout").
+ * (module doc, "Checkout timeout"). It connects on first use, so an unreachable
+ * server throws nothing here.
  *
- * The pool wraps every error of its `connect` — the wait timing out, a new
- * client's connect timing out or failing, a closed pool — and nothing a query
- * on a checked-out client throws. `pool.query` checks out through the same
- * `connect` (pg-pool's `query` calls `this.connect`), so per-statement queries
- * keep pg-pool's own error-listener handling.
+ * An idle client that loses its connection (Postgres restarted, the backend
+ * terminated) goes to `options.log` at `warn`, and the next checkout connects a
+ * fresh one.
  *
- * `query_with_checkout_timeout` lends one statement its own bound by setting
- * `options.connectionTimeoutMillis` for the synchronous span of `query` →
- * `connect`: pg-pool reads it there, to arm the queue wait's timer or a new
- * client's connect timer, and nowhere later on that checkout's path but one —
- * a waiter that a freed slot later hands a brand-new client connects under the
- * pool's own bound. Pinned against the installed pg-pool by
- * `src/test/db/db_pg.db.test.ts`.
+ * int8 columns read as strings unless `register_pg_type_parsers` has run, which
+ * `create_db` does and this does not.
  *
- * The pool listens for `error`, which pg-pool emits when an idle client loses
- * its connection (Postgres restarted, the backend terminated): unheard, Node
- * would throw it and end the process. pg-pool has already dropped the client,
- * so the next checkout connects a fresh one — and fails on its own if Postgres
- * is still down. The error goes to `options.log` at `warn`.
- *
- * @param pg - the `pg` module (dynamically imported by the caller)
- * @param options - the URL, the checkout bound, and where connection loss is reported
- * @returns the pool
- * @throws Error when the URL sets one of the session timeouts or `options`
+ * @param pg - the `pg` module, imported by the caller
+ * @throws Error when a query parameter of the URL sets one of the session timeouts or `options`
  */
 export const create_pg_pool = (
 	pg: { Pool: typeof Pool },
@@ -239,6 +228,8 @@ export const create_pg_pool = (
 			text: string | PreparedSql,
 			values?: Array<unknown>
 		): Promise<{ rows: Array<T> }> => {
+			// swapped for the synchronous span of `query` → `connect`, where pg-pool
+			// reads it to arm the queue wait's timer or a new client's connect timer
 			const previous = this.options.connectionTimeoutMillis;
 			this.options.connectionTimeoutMillis = timeout_ms;
 			try {
@@ -253,6 +244,7 @@ export const create_pg_pool = (
 		};
 	}
 	const pool = new CheckoutPool(config);
+	// unheard, Node would throw it and end the process
 	pool.on('error', (err) => {
 		options.log?.warn('database client lost its connection while idle:', to_error_message(err));
 	});
@@ -280,27 +272,15 @@ const query_named = <T>(
 };
 
 /**
- * Register the shared pg type-parser overrides on the module-global `pg.types`.
+ * Make every `pg` client in the process, the consumer's own pools included,
+ * read int8 (`BIGINT`) as a JS number, where pg's default is a string. pglet
+ * does so with `PGLET_COERCION`, and PGlite does for a safe integer.
  *
- * Dynamically imports the `pg` runtime (so pglite-only consumers, who never
- * call this, don't need `pg` installed) and coerces int8 (`BIGINT`, OID 20)
- * to a JS number. pg defaults to returning
- * int8 as a string to avoid 2^53 precision loss; our int8 columns today
- * (`audit_log.seq`, `fact.size`) stay well under that
- * bound, and reading as a number keeps the wire shape uniform with PGlite —
- * which returns int8 as a number — so `AuditLogEvent.seq` and friends
- * validate identically across both drivers.
+ * A value past 2^53 can round silently, where PGlite returns a `bigint`. A
+ * column that could hold one needs a `types` override on its own pool.
  *
- * Both `create_db` (production) and the test pg factory (`testing/db.ts`)
- * register through this single site so test and prod read the same shape; a
- * divergence here is exactly the test/prod write-semantics gap the parser
- * exists to close.
- *
- * CAVEAT: `setTypeParser` mutates `pg.types` globally — every `pg.Pool` in
- * the process inherits the coercion, including pools the consumer constructs
- * against unrelated databases. Any future int8 column that could legitimately
- * exceed 2^53 (byte offsets, counters) will silently round; if one lands,
- * localize via a per-pool `types` override instead of widening this global.
+ * `create_db` calls it. Call it before querying a pool built with
+ * `create_pg_pool` directly.
  *
  * @mutates `pg.types` - registers the int8 parser on the global pg type registry
  */
@@ -310,31 +290,12 @@ export const register_pg_type_parsers = async (): Promise<void> => {
 };
 
 /**
- * Create a transaction implementation for a `pg.Pool`.
+ * Create a transaction implementation for a `pg.Pool`, which holds one pool
+ * client from `BEGIN` to `COMMIT` or `ROLLBACK`.
  *
- * Acquires a dedicated client from the pool for each transaction,
- * ensuring `BEGIN` / `COMMIT` / `ROLLBACK` all hit the same connection.
- * Releases the client in `finally` regardless of outcome.
- *
- * A failed `ROLLBACK` never replaces the error that caused it: when the
- * connection dies mid-transaction the `ROLLBACK` rejects too, and the caller
- * still gets the original error (a `MigrationError`, a route's own). The
- * client goes back released as broken, so the pool destroys it rather than
- * reuse it; the server discards a transaction whose connection closed. The
- * client is listened to for `error` while the transaction holds it, so a lost
- * connection fails the transaction rather than the process. Both the failed
- * `ROLLBACK` and the heard `error` go to the pool's `connection_log` at `warn`
- * (the Rust spine warns on both).
- *
- * A `COMMIT` that rejects, refused or never answered, throws a
- * `TransactionCommitError`, the driver's error its `cause`. A `COMMIT`
- * PostgreSQL answers with `ROLLBACK` throws a plain error: a statement in the
- * transaction failed and its error was swallowed (an un-awaited promise, a
- * `catch` that never rethrew), so nothing committed, for certain. Without that
- * check the caller would read the rolled-back transaction as a success. A
- * handler that answers normally from a failed statement runs it under a
- * savepoint and rolls back to it (`http/db_routes.ts`'s row delete does). A
- * throw from `fn` is rethrown as it was (`to_transaction_callback_error`).
+ * A failed `ROLLBACK` never replaces the error that caused it. Its client, or
+ * one that lost its connection, is released as broken, so the pool destroys
+ * it. Both are reported to the pool's `connection_log` at `warn`.
  */
 const create_pg_transaction =
 	(pool: DbCheckoutPool) =>
@@ -370,8 +331,9 @@ const create_pg_transaction =
 				throw new TransactionCommitError({ cause: err });
 			}
 			if (commit.command === 'ROLLBACK') {
-				// a swallowed statement error: certainly not committed, so not the
-				// commit step's failure
+				// a swallowed statement error (an un-awaited promise, a `catch` that
+				// never rethrew): certainly not committed, so not the commit step's
+				// failure. Unchecked, the caller would read a success
 				throw new Error('transaction aborted before COMMIT: PostgreSQL rolled it back');
 			}
 			return result;
@@ -395,17 +357,7 @@ const create_pg_transaction =
 		}
 	};
 
-/**
- * Create a `Db` backed by a `create_pg_pool` pool.
- *
- * Owns the transaction implementation, acquiring a dedicated pool client
- * per transaction. `db.with_checkout_timeout(ms)` returns a `Db` over the
- * same pool whose statements check out under `ms` instead (its transactions
- * keep the pool's own bound).
- *
- * @param pool - a pool from `create_pg_pool`
- * @returns the `Db` instance and a `close` callback bound to `pool.end()`
- */
+/** Create a `Db` over a `create_pg_pool` pool. Its `close` ends the pool. */
 export const create_pg_db = (pool: DbCheckoutPool): DbDriverResult => {
 	const transaction = create_pg_transaction(pool);
 	const with_checkout_timeout = (timeout_ms: number): Db =>

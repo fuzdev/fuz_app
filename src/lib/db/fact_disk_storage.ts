@@ -62,8 +62,7 @@ export const FACT_TMP_ORPHAN_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * Filesystem capabilities the disk CAS needs, drawn from `runtime/deps.ts`. A
- * full `RuntimeDeps` satisfies this; each function below picks
- * the narrow subset it actually uses.
+ * full `RuntimeDeps` satisfies this.
  */
 export type FactDiskStorageDeps = Pick<FsReadDeps, 'stat' | 'readdir' | 'read_file'> &
 	Pick<FsWriteDeps, 'mkdir' | 'rename' | 'write_file' | 'fsync'> &
@@ -71,19 +70,13 @@ export type FactDiskStorageDeps = Pick<FsReadDeps, 'stat' | 'readdir' | 'read_fi
 	Pick<FsRemoveDeps, 'remove'>;
 
 /**
- * Where a streamed body landed — `embedded` carries the in-memory bytes (under
- * the embedded threshold, bound for the PG `fact.bytes` column); `disk` means
- * the bytes are already at `<facts_dir>/<shard>/<rest>` and the row carries the
- * `file:` URL.
+ * Where a streamed body landed: `embedded` carries the bytes in memory, for the
+ * `fact.bytes` column, and `disk` means they are already at
+ * `<facts_dir>/<shard>/<rest>`, for the row to name by its `file:` URL.
  */
 export type StreamPlacement =
 	{ kind: 'embedded'; bytes: Uint8Array } | { kind: 'disk'; external_url: FileFactUrl };
 
-/**
- * Outcome of streaming an upload to storage: the `blake3:`-prefixed fact hash,
- * the byte count, and where the bytes landed.
- * `PgFactStore.put_stream` turns this into the `fact` row insert.
- */
 export interface StreamFactToDiskResult {
 	hash: FactHash;
 	size: number;
@@ -94,22 +87,21 @@ export interface StreamFactToDiskResult {
  * Stream `source` to storage with bounded memory: hash BLAKE3 incrementally,
  * buffer in memory until the bytes cross `embedded_threshold`, then spill the
  * buffer + remaining chunks through a temp file and atomically land it in the
- * disk CAS. Peak heap is `O(chunk + embedded_threshold)`, never `O(artifact)`, so a
- * multi-GB upload never buffers in RAM.
+ * disk CAS. Peak heap is `O(chunk + embedded_threshold)`, never `O(artifact)`.
  *
- * - **Embedded vs disk.** A body `<= embedded_threshold` stays in memory and is
- *   returned as `{kind: 'embedded'}` for the PG `bytes` column. Above it (with a
- *   `facts_dir`), the buffer + remaining chunks spill to `<facts_dir>/.tmp/…`,
- *   then `rename` into `<facts_dir>/<shard>/<rest>` once the hash is known —
- *   `{kind: 'disk'}`. A body over the threshold with `facts_dir === undefined`
- *   throws `FactPayloadTooLargeError` (matches `PgFactStore.put`).
- * - **Cap enforcement.** Aborts with `FactPayloadTooLargeError` the moment the
- *   running byte count passes `max_bytes` — the mid-stream backstop for a
- *   chunked or mis-declared `Content-Length`.
- * - **Disk-full.** An `ENOSPC` from any step on disk surfaces as
- *   `FactStorageFullError`.
+ * A body `<= embedded_threshold` is returned as `{kind: 'embedded'}` and touches
+ * no disk; a larger one is at its CAS path when this resolves,
+ * `{kind: 'disk'}`. The caller inserts the `fact` row either way.
  *
- * @mutates `facts_dir` filesystem
+ * When this throws, `source` is unlocked but may not have been cancelled: a
+ * caller that wants the producer to stop cancels it.
+ *
+ * @param facts_dir - the disk CAS root, or `undefined` to refuse a body over
+ *   `embedded_threshold`
+ * @param max_bytes - the cap on the whole body, checked as each chunk arrives
+ * @throws FactPayloadTooLargeError when the body passes `max_bytes`, or passes
+ *   `embedded_threshold` with no `facts_dir`
+ * @throws FactStorageFullError on an `ENOSPC` from any step on disk
  */
 export const stream_fact_to_disk = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'write_file_stream' | 'fsync'>,
@@ -121,8 +113,8 @@ export const stream_fact_to_disk = async (
 	await blake3_ready;
 	const blake3 = new Blake3Hasher();
 	let size = 0;
-	// Buffer leading bytes until they cross the embedded threshold; small facts
-	// stay embedded (no disk), large ones never buffer past the threshold.
+	// Buffer leading bytes until they cross the embedded threshold: a small fact
+	// stays embedded (no disk), and a large one stops buffering at that chunk.
 	const buffered: Array<Uint8Array> = [];
 	let buffered_len = 0;
 	const reader = source.getReader();
@@ -161,15 +153,13 @@ export const stream_fact_to_disk = async (
 		}
 
 		if (facts_dir === undefined) {
-			// Over the embedded threshold with nowhere to spill — same shape as the
-			// `PgFactStore.put` oversize-without-disk_root reject.
+			// Over the embedded threshold with nowhere to spill.
 			throw new FactPayloadTooLargeError(size, embedded_threshold);
 		}
 
 		// Phase 2: spill. A combined stream emits the already-hashed buffered
 		// chunks, then continues pulling from `reader`, hashing each remaining
-		// chunk as it flows. `write_file_stream` consumes it with backpressure
-		// (peak memory one chunk).
+		// chunk as it flows. `write_file_stream` consumes it with backpressure.
 		let buffer_index = 0;
 		const combined = new ReadableStream<Uint8Array>({
 			async pull(controller) {
@@ -220,19 +210,18 @@ export const stream_fact_to_disk = async (
 		try {
 			reader.releaseLock();
 		} catch {
-			// Already released/cancelled by the spill stream's cancel path.
+			// not expected: `releaseLock` doesn't throw
 		}
 	}
 };
 
 /**
- * Write fully-buffered `bytes` for `hash` to the canonical
- * `<facts_dir>/<shard>/<rest>` path, then publish via `commit_temp_to_cas`
- * (fsync'd temp + atomic rename). The buffering twin of
- * `stream_fact_to_disk`, used by `PgFactStore.put` for oversize sync bytes.
- * Returns the `file:` `external_url` for the `fact` row.
+ * Write fully-buffered `bytes` to `<facts_dir>/<shard>/<rest>` through an
+ * `fsync`ed temp file, and return the `file:` URL for the `fact` row's
+ * `external_url`. The buffering twin of `stream_fact_to_disk`.
  *
- * @mutates `facts_dir` filesystem
+ * @param hash - the hash of `bytes`, which is not checked against them
+ * @throws FactStorageFullError on an `ENOSPC` from any step on disk
  */
 export const write_fact_bytes_to_disk = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'write_file' | 'fsync'>,
@@ -258,17 +247,12 @@ export const write_fact_bytes_to_disk = async (
 };
 
 /**
- * Read a disk-backed fact's bytes from the `<facts_dir>/<shard>/<rest>` layout
- * the writers above produce, addressed by the row's `file:<shard>/<rest>`
- * `external_url`. The only read of external bytes `PgFactStore.get` performs.
- * Does NOT verify hash content — `PgFactStore.get` calls
- * `fact_hash_verify(hash, bytes)` on the result and returns `null` on mismatch.
+ * Read a disk-backed fact's bytes, addressed by its row's `file:<shard>/<rest>`
+ * `external_url`. The bytes are not checked against any hash: verify them with
+ * `fact_hash_verify`, as `PgFactStore.get` does.
  *
- * Defense at the read seam is the `FILE_FACT_URL_PATTERN` regex (via
- * `parse_file_fact_url`) — `..` segments, foreign schemes, and non-hex chars
- * fail before any disk access.
- *
- * @throws Error when `url` is not a `file:<shard>/<rest>` URL, or when the read fails
+ * @throws Error when `url` is not a `file:<shard>/<rest>` URL
+ *   (`parse_file_fact_url`), before any disk access, or when the read fails
  */
 export const read_fact_bytes_from_disk = async (
 	deps: Pick<FactDiskStorageDeps, 'read_file'>,
@@ -281,18 +265,19 @@ export const read_fact_bytes_from_disk = async (
 };
 
 /**
- * Reap stale temp files left under `<facts_dir>/.tmp/` by a hard crash (SIGKILL
- * / OOM / host crash) mid-write — the `finally` cleanup in the writers above
- * never ran. Removes `.tmp` entries whose mtime is older than `max_age_ms` (so
- * an in-flight upload isn't yanked out from under itself). The TS twin of the
- * Rust `sweep_orphan_temps`; call on startup + on an interval.
+ * Remove the temp files a hard crash (SIGKILL, OOM, host crash) left under
+ * `<facts_dir>/.tmp/` mid-write, and return how many. The writers above remove
+ * their own on a failure they can catch. Call it on startup and on an interval.
  *
- * Best-effort: a missing `.tmp/` dir (no oversize upload has ever run) is a
- * no-op; a runtime that doesn't report `mtime_ms` (a mock) leaves every temp
- * untouched; a per-file stat/remove failure is logged and skipped rather than
- * aborting the sweep. Returns the count removed.
+ * Only a `.tmp` file last modified more than `max_age_ms` ago is removed, so an
+ * upload in flight keeps its own unless it stalls that long. One whose `stat`
+ * reports no `mtime_ms` is left.
  *
- * @mutates `facts_dir` filesystem
+ * Never throws: a `.tmp/` directory that can't be listed, a missing one
+ * included, returns 0 with no log, and a file whose stat or remove fails is
+ * logged at `warn` and skipped. Twin of the Rust `sweep_orphan_temps`.
+ *
+ * @param options.max_age_ms - defaults to `FACT_TMP_ORPHAN_MAX_AGE_MS`
  */
 export const sweep_orphan_temps = async (
 	deps: Pick<FactDiskStorageDeps, 'readdir' | 'stat' | 'remove'>,
@@ -305,7 +290,7 @@ export const sweep_orphan_temps = async (
 	try {
 		entries = await deps.readdir(tmp_dir);
 	} catch {
-		return 0; // `.tmp/` doesn't exist yet — nothing to sweep.
+		return 0; // usually no `.tmp/` yet, since no upload has spilled
 	}
 	const cutoff = Date.now() - max_age_ms;
 	let removed = 0;
@@ -328,18 +313,10 @@ export const sweep_orphan_temps = async (
 
 /**
  * Publish a written temp file into the CAS at `<facts_dir>/<shard>/<rest>`:
- * `fsync` the temp's data (durability before the rename — the serve path streams
- * the file without re-hashing, so the bytes must be stable before they become
- * the canonical body), then atomically `rename` it into place, over a file
- * already there. The temp holds the bytes `hash` was computed from, so
- * replacing an existing file is harmless when it is sound and heals it when it
- * is not; a reader holding the old file open keeps reading the old inode. On
- * any failure the temp is unlinked and an `ENOSPC` is surfaced as
- * `FactStorageFullError`. The single commit path shared by both writers above
- * (data-sync before rename; parent-dir fsync waived, as on the Rust `fuz_fact`
- * disk CAS).
- *
- * @mutates `facts_dir` filesystem
+ * `fsync`, then an atomic `rename` over a file already there (the module
+ * comment has why). A reader holding the old file open keeps reading the old
+ * inode. On any failure the temp is removed, and an `ENOSPC` is thrown as
+ * `FactStorageFullError`.
  */
 const commit_temp_to_cas = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'fsync'>,
