@@ -10,6 +10,7 @@ import {
 	bigint,
 	boolean,
 	check,
+	keyed_record,
 	lazy,
 	literal,
 	loose_object,
@@ -287,6 +288,20 @@ describe('safe_parse_dropping_unknown_keys', () => {
 
 	test('strips an unknown key on every record value in one pass', () => {
 		const { counter, counted } = create_counted_at(record(object({ c: boolean })));
+		const value: Record<string, unknown> = {};
+		const expected: Record<string, unknown> = {};
+		for (let i = 0; i < 1000; i++) {
+			value[`r${i}`] = { c: true, [`x${i}`]: i };
+			expected[`r${i}`] = { c: true };
+		}
+		const result = safe_parse_dropping_unknown_keys(counted, { a: 1, value });
+		assert.ok(result.ok);
+		assert.deepStrictEqual(result.value, { a: 1, value: expected });
+		assert.strictEqual(counter.parses, 2);
+	});
+
+	test('strips an unknown key on every keyed record value in one pass', () => {
+		const { counter, counted } = create_counted_at(keyed_record(string, object({ c: boolean })));
 		const value: Record<string, unknown> = {};
 		const expected: Record<string, unknown> = {};
 		for (let i = 0; i < 1000; i++) {

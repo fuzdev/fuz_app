@@ -258,15 +258,16 @@ export const UNKNOWN_KEY_PASSES_MAX = 4;
 // deletes from `value`, in place, every own key of an object a strict
 // `object` validates that the object doesn't name, walking the schema with
 // the value: object entries, every item of an `array`, every value of a
-// `record` and the `rest` of an `object_with_rest`, a `tagged_union`'s option by
-// its discriminator as the `tagged_union` picks it, and through `optional`,
-// `nullable`, the defaults, a `pipe`'s first schema, and `lazy`
-// (`unwrap_schema`). A `union` is left alone: which option will match isn't
-// known, and one option's strip could delete a key another names. Any key
-// deleted is one the first parse of that position refuses. Each object is
-// walked once, by the first schema that reaches it, so an aliased or cyclic
-// value ends. Returns whether any key was deleted. An explicit stack, as a
-// value can nest deeper than the call stack
+// `record` or `keyed_record` and the `rest` of an `object_with_rest`, a
+// `tagged_union`'s option by its discriminator as the `tagged_union` picks it,
+// and through `optional`, `nullable`, the defaults, a `pipe`'s first schema,
+// and `lazy` (`unwrap_schema`). A `union` is left alone: which option will
+// match isn't known, and one option's strip could delete a key another names.
+// Any key deleted is one the first parse of that position refuses, or is under
+// a `keyed_record` key that itself fails, which fails the parse whatever is
+// stripped. Each object is walked once, by the first schema that reaches it, so
+// an aliased or cyclic value ends. Returns whether any key was deleted. An
+// explicit stack, as a value can nest deeper than the call stack
 const strip_unknown_keys_by_schema = (schema: AnySchema, value: unknown): boolean => {
 	let removed = false;
 	const seen: Set<object> = new Set();
@@ -330,6 +331,9 @@ const strip_unknown_keys_by_schema = (schema: AnySchema, value: unknown): boolea
 				break;
 			case 'record':
 				for (const key of Object.keys(object)) stack.push([s.def, object[key]]);
+				break;
+			case 'keyed_record':
+				for (const key of Object.keys(object)) stack.push([s.def.value, object[key]]);
 				break;
 			default:
 			// a `union` and every other kind: nothing to strip
