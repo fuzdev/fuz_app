@@ -851,7 +851,7 @@ import {create_sse_connection_closer} from '@fuzdev/fuz_app/realtime/audit_log_s
 import {create_revocation_guard} from '@fuzdev/fuz_app/actions/connection_closer.ts';
 
 const registry = new SseRegistry<SseNotification>();
-const guard = create_revocation_guard(create_sse_connection_closer(registry, 'admin'), log);
+const guard = create_revocation_guard(create_sse_connection_closer(registry), log);
 
 describe_sse_route_tests({
 	session_cookie_name: my_session_cookie_name,
@@ -873,8 +873,7 @@ describe_sse_route_tests({
 
 The close-on-revoke assertion needs a revocation to reach the consumer's
 registry: the route joins it to the backend's closer
-(`ctx.deps.connection_closer.add(create_sse_connection_closer(registry, null))`
-— the second argument is the stream's required role, `null` for none), so the
+(`ctx.deps.connection_closer.add(create_sse_connection_closer(registry))`), so the
 revocation handlers close its streams, or a guard is wired into
 `on_audit_event` as above. Either way the route subscribes with
 `{scope: session_hash, groups: [account_id]}` so `close_by_identity` can

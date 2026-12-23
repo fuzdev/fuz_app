@@ -709,9 +709,10 @@ enforcement:
 - **Handler close**: every revocation handler closes the connections of what
   it revoked through `deps.connection_closer`, after its transaction commits
   (see [Closing on Revocation](#closing-on-revocation)). A registry reaches
-  that closer through `create_sse_connection_closer(registry, role)` — one
-  `close_by_identity` per session hash, API token id, or account id, and the
-  account's streams for a revoked `role`.
+  that closer through `create_sse_connection_closer(registry)` — one
+  `close_by_identity` per session hash, API token id, or account id, and
+  `close_by_role` for a revoked role, which closes the account's streams
+  registered with it in their `required_roles`.
 - **Revocation guard**: `create_revocation_guard(closer, log)` repeats those
   closes when the audit row is announced, through the same closer, by the
   `RevocationScope` each event declares (`audit_event_revocation_scopes`, twin
@@ -738,8 +739,9 @@ enforcement:
   manual control.
 
 The audit log SSE route (`/audit/stream`) registers each stream with
-`scope = session_hash` and `groups = [account_id]`, plus the API token id for
-a bearer on a route widened to admit one.
+`scope = session_hash`, `groups = [account_id]`, plus the API token id for
+a bearer on a route widened to admit one, and `required_roles`, the role the
+route is gated on.
 
 **Behind nginx.** Every SSE response answers `X-Accel-Buffering: no`
 (`SSE_RESPONSE_HEADERS`; the Rust spine's audit stream sends it too), so nginx
