@@ -357,7 +357,7 @@ Twin of the Rust `fuz_realtime::ConnectionRegistry`, same method names. Not a
 
 - **Two-phase registration.** A revocation closes only *registered*
   connections, so an upgrade registers pending (`register_pending`), re-reads
-  its credential, then `admit`s; a pending entry is matched by every close but
+  its credential, then `admit`s; a pending entry is matched by every revocation but
   receives nothing and doesn't count toward the cap. `admit` answers `false`
   when a revocation closed the entry meanwhile. `add_connection` is the
   one-step form, for a connection with nothing revocable behind it (tests,
@@ -369,7 +369,7 @@ Twin of the Rust `fuz_realtime::ConnectionRegistry`, same method names. Not a
 - **Outbound bound.** Every frame goes through the connection's
   `WsOutboundWriter` — `send_to` (every response and socket-scoped
   notification) and the fan-outs. A consumer sending on the raw
-  `SocketOpenContext.ws` bypasses the budget. A send never waits or throws;
+  `SocketOpenContext.ws` bypasses the budget. A send never waits;
   a frame past `outbound_queue_bytes` closes the connection with
   `WS_CLOSE_OUTBOUND_OVERFLOW` (not a revocation). Charge, deadlines, closes
   and the TS-vs-Rust differences: ../../../docs/security.md §Outbound Bounds.
@@ -879,8 +879,9 @@ fuz_util's `AsyncStatus` (`closed` reads `failure` only when revoked).
 returns a Proxy-based typed API, one method per spec: `request_response` and
 `remote_notification` go through `peer.send`, async `local_call` runs locally,
 each returning a `Result` with no Error allocation; a sync `local_call`
-returns its value and throws. `on_action_event` fires once per dispatched
-action with the live `ActionEvent` (zzz wires reactive history here);
+returns its value and throws. `on_action_event` hears every live
+`ActionEvent` the calls create, and nothing the server pushes (zzz wires reactive
+history here);
 `transport_for_method` picks a transport per method.
 
 **Throwing variants** sit above the `Result` primitive:

@@ -1155,7 +1155,7 @@ socket.connect();
 
 Pass `transport_for_method` for other per-method routing, `transports` to
 replace the built-in transports, or `on_action_event` to observe every
-dispatched `ActionEvent` (zzz's reactive Cells). A UI built on the
+`ActionEvent` the calls create (zzz's reactive Cells). A UI built on the
 `ActionEvent` state machine adds the phase-typed generators
 (`generate_action_event_datas`, `generate_typed_action_event_alias`,
 `generate_frontend_action_handlers`); zzz is the reference, and the baseline

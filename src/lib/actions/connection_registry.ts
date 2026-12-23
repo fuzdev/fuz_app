@@ -1,115 +1,45 @@
 /**
- * Backend WebSocket connection registry — manages server-side WebSocket connections
- * with session tracking, revocation support, a per-account connection cap,
- * and two-phase registration.
+ * The server's live WebSocket connections: registered in two phases, closed when what admitted
+ * them is revoked, capped per account, and each held to a byte budget on what waits to be sent.
  *
  * ## Two-phase registration
  *
- * An upgrade resolves its credential before the socket exists, and every
- * revocation closes the connections *registered* under the revoked
- * credential. A one-step registration therefore has a window: a revocation
- * landing between the credential check and the insert closes nothing, and the
- * upgrade is admitted on a dead credential — for the socket's lifetime, since
- * per-message dispatch never re-reads the session or token.
+ * A revocation closes only the connections already registered. If an upgrade checked its
+ * credential and then registered in one step, a revocation between the two would close nothing,
+ * and the connection would stay open. So an upgrade takes three steps:
  *
- * Registration is split to close it:
+ * 1. `ConnectionRegistry.register_pending` inserts the entry un-admitted. From then on a
+ *    revocation or the shutdown closes it. It receives no message, evicts nothing, and doesn't
+ *    count toward the cap.
+ * 2. The caller re-reads the credential (`revalidate_resolved_auth`).
+ * 3. `ConnectionRegistry.admit` admits the entry, or refuses when it was closed meanwhile.
  *
- * 1. `ConnectionRegistry.register_pending` inserts the entry
- *    **un-admitted**. It is closeable from that instant — `close_connections`
- *    matches pending entries deliberately — and is otherwise inert: it evicts
- *    nothing, the cap does not count it, no broadcast / `send_to_account` /
- *    `request_connection` reaches it, and the count accessors and
- *    `is_registered` do not see it (`pending_connection_count` does).
- * 2. The caller re-checks the credential against the database
- *    (`revalidate_resolved_auth` in `auth/resolved_auth.ts`).
- * 3. `ConnectionRegistry.admit` flips the entry to admitted — or
- *    refuses when a revocation closed it in the meantime, evicting nothing.
- *    The cap's eviction happens here, so a connection that is never admitted
- *    never closes a live one, and any number of pending registrations on one
- *    account leave its admitted connections alone.
- *
- * A revocation whose close ran **after** step 1 finds the entry, pending or
- * admitted, and closes it; one that **committed before** step 2 is seen by the
- * re-read, which refuses. Nothing is delivered to a pending entry rather than
- * queued for it, so a refusal never has to promise that a queue a revoked
- * credential would have read is dropped unread, and a broadcast's returned
- * count names only connections that can receive it. The cost is a slightly
- * wider blind spot at connect: a server-initiated message sent between the
- * handshake and admission — one credential re-check later — is not delivered,
- * just as one sent before the handshake is not.
- *
- * `add_connection` stays as the one-step form (register and admit together)
- * for a connection with no revocable credential behind it — tests and
- * harnesses that register a socket directly. An upgrade that authenticated a session or token
- * uses the two-phase form. The twin of the Rust `fuz_realtime`
- * `ConnectionRegistry`.
+ * A message the server sends before admission isn't queued for the connection, so it never
+ * arrives. Why no revocation slips through: `docs/security.md` §Connection Admission.
  *
  * ## Outbound bound
  *
- * Every frame the server sends a connection goes through one path —
- * `send_to`, which responses, error frames and socket-scoped notifications
- * use, and the fan-outs (`broadcast`, `broadcast_filtered`, `send_to_account`,
- * `request_connection`) — into the connection's `WsOutboundWriter`
- * (`actions/ws_outbound_writer.ts`). A send never waits and never throws: one
- * recipient that stopped reading must not slow a producer or another
- * recipient.
+ * Every frame the registry sends goes through the connection's `WsOutboundWriter`, which holds
+ * the frames waiting for the socket to a byte budget (`outbound_queue_bytes`). A send never
+ * waits, so a client that stopped reading can't slow a producer or another recipient.
  *
- * What waits for a socket is held to a byte budget, `outbound_queue_bytes`
- * (`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`): each waiting frame is charged its UTF-8
- * length plus `OUTBOUND_FRAME_OVERHEAD_BYTES`, and a frame is always accepted
- * when nothing is waiting. Nothing counts frames. A frame sent to an idle
- * connection goes straight to the socket; the rest of a burst sent in one
- * synchronous run waits, as does anything sent while the socket's own buffer
- * is backed up.
+ * A frame that doesn't fit closes the connection with `WS_CLOSE_OUTBOUND_OVERFLOW` before the
+ * send returns: the connection is removed, its controller aborted, and what was waiting
+ * discarded. Nothing is sent after that, not even the response to the request whose handler
+ * overflowed it. A stalled write (`WS_WRITE_STALL_TIMEOUT`) removes the connection too, and cuts
+ * its socket with no close frame where the runtime can.
  *
- * A frame that does not fit **closes the connection** rather than being
- * dropped alone: the connection is removed in the same synchronous step — the
- * overflowing send does not count it, later sends miss it, the count accessors
- * and the cap no longer see it — its controller is aborted, what was waiting
- * is discarded, and the socket is closed with `WS_CLOSE_OUTBOUND_OVERFLOW`.
- * Frames already handed to the socket may still reach the client ahead of the
- * close frame; nothing follows it, the response of the request whose handler
- * overflowed the connection included. One `warn` line names the connection,
- * its account, and what was waiting; no audit row is written — a client can
- * provoke an overflow at will, and a write per overflow would amplify it.
- *
- * A socket that holds unwritten bytes past `WS_WRITE_STALL_TIMEOUT` is dropped
- * with no close frame, and removed the same way, with one `warn` line. Every
- * other close the registry makes (a revocation, the cap, the shutdown,
- * `close_connection`) hands the frames still waiting to the socket ahead of
- * its close frame while the socket's buffer is below
- * `WS_WRITE_HIGH_WATER_BYTES`, discards the rest, and cuts the socket if the
- * close frame is still unwritten after `WS_CLOSE_WRITE_TIMEOUT`. A reply sent
- * to an otherwise idle connection just before such a close reaches the client;
- * one queued behind a backed-up socket does not.
- *
- * A connection the registry closed or dropped is out of its map, so the
- * per-account cap does not count it while its socket is still closing. What
- * the runtime holds for such a socket is bounded by the writer
- * (`actions/ws_outbound_writer.ts`, "Closing" and "Runtimes").
- *
- * The twin of the Rust `fuz_realtime` outbound queue — same budget, charge,
- * close code and deadlines. Where they differ: the Rust spine discards every
- * frame queued before any close (but, at a revocation, the newest responses
- * owed), and queues every frame, where this registry
- * writes the first frame of a run straight through and, at a close that is
- * not an overflow, the waiting frames its socket has room for.
+ * What a close does with the frames still waiting, its deadline, and where the Rust spine
+ * differs: `docs/security.md` §Outbound Bounds.
  *
  * ## Shutdown
  *
- * `close_all_connections` — the close `AppServer.close` runs — closes every
- * connection, pending or admitted, with `WS_CLOSE_GOING_AWAY`, and leaves the
- * registry **closing**: from then on every registration is born closed. A
- * `register_pending` or `add_connection` inserts nothing — it aborts the
- * caller's controller and closes the socket with `WS_CLOSE_GOING_AWAY` at once
- * — so an upgrade still in flight when the server shuts down is closed rather
- * than outliving it. An upgrade registered before the close-all is closed by
- * it; one registered after is born closed; none is admitted. The flag is set
- * in the same synchronous step that closes the live connections, so an `admit`
- * that finds its entry gone and reads `is_closing()` sees the shutdown — a
- * shutdown is never read as a revocation (a revocation the shutdown overtook
- * reads as the shutdown). Closing is permanent: a closed registry hosts no
- * further connections.
+ * `ConnectionRegistry.close_all_connections` leaves the registry closing for good. A later
+ * registration is born closed: nothing is inserted, the caller's controller is aborted, and the
+ * socket is closed with `WS_CLOSE_GOING_AWAY`. So an upgrade in flight at the shutdown can't
+ * outlive it.
+ *
+ * The twin of the Rust spine's `fuz_realtime/src/connection_registry.rs`.
  *
  * @module
  */
@@ -154,46 +84,33 @@ import type { OutboundOverflow } from '../realtime/outbound_budget.ts';
 import type { ConnectionCloseTarget } from './connection_closer.ts';
 
 /**
- * Auth identity attached to a single WebSocket connection.
- *
- * One record per connection. `session_hash` is set for cookie-session
- * connections, `api_token_id` for bearer (`api_token`) connections, and
- * both are null for daemon-token connections (reachable only via
- * an `account` close target). `required_roles`
- * is what the connection's endpoint gated the upgrade on, kept per
- * registration because endpoints with different gates can share one
- * registry.
+ * Who one WebSocket connection is, which every close target and the per-account cap match on.
+ * A daemon-token connection has neither `session_hash` nor `api_token_id`, so no `session` or
+ * `token` target reaches it.
  */
 export interface ConnectionIdentity {
-	/** Blake3 session token hash, or null for non-session credentials. */
+	/** Blake3 hash of the session token, or null for a credential that isn't a session. */
 	session_hash: string | null;
-	/** Authenticated account id. Always set. */
 	account_id: Uuid;
-	/** `api_token.id` for bearer-authenticated connections, else null. */
+	/** `api_token.id` of the bearer token, or null for any other credential. */
 	api_token_id: string | null;
 	/**
-	 * The roles the endpoint required at upgrade (any-of), or empty for an
-	 * ungated endpoint — what a `role` close target matches on.
+	 * The roles the endpoint required at the upgrade (any-of), or empty for an ungated endpoint.
+	 * What a `role` close target matches on. Kept per connection because endpoints with different
+	 * gates can share one registry.
 	 */
 	required_roles: ReadonlyArray<string>;
 }
 
 /**
- * Whether the connection `identity` belongs to is one `target` names — the
- * predicate `ConnectionRegistry.close_connections` runs per connection.
- * Twin of the Rust spine's `ConnectionIdentity::matches`. The SSE closer
- * (`create_sse_connection_closer`) does not run it: it closes by the ids its
- * registry holds, with one gating role for the whole registry.
+ * Whether `target` names the connection `identity` belongs to, as
+ * `ConnectionRegistry.close_connections` decides it.
  *
- * - `session` — `identity.session_hash` equals `target.session_hash`
- * - `token` — `identity.api_token_id` equals `target.api_token_id`
- * - `account` — `identity.account_id` equals `target.account_id`
- * - `role` — the account matches and `role` is one of the endpoint's
- *   `required_roles` (an ungated connection never matches)
+ * A `role` target needs both the account and a role in `required_roles`, so it never matches
+ * an ungated connection.
  *
- * @param identity - the connection's identity
- * @param target - the connections to close
- * @returns whether `target` names this connection
+ * `create_sse_connection_closer` matches by rules of its own. Twin of `ConnectionIdentity::matches`
+ * in the Rust spine's `fuz_realtime/src/connection.rs`.
  */
 export const connection_identity_matches = (
 	identity: ConnectionIdentity,
@@ -216,131 +133,103 @@ export const connection_identity_matches = (
 };
 
 /**
- * Default per-account WebSocket connection cap, applied by
- * `ConnectionRegistry` unless overridden via
- * `ConnectionRegistryOptions.max_connections_per_account`.
+ * Default of `ConnectionRegistryOptions.max_connections_per_account`.
  *
- * Matches the account-wide ceiling the audit SSE cap implies (the default
- * session cap, `DEFAULT_MAX_SESSIONS`, times `AUDIT_LOG_SSE_MAX_PER_SCOPE`
- * streams per session) — generous enough that a user's tabs and tools never
- * meet it; only an abusive or leaking client does. The twin of the Rust
- * spine's `DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT`.
+ * Matches the account-wide ceiling the audit SSE cap implies: the default session cap
+ * (`DEFAULT_MAX_SESSIONS`) times `AUDIT_LOG_SSE_MAX_PER_SCOPE` streams per session. The twin of
+ * the Rust spine's `DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT`.
  */
 export const DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT = 50;
 
 /**
- * Default byte budget of the frames waiting to be written to one connection,
- * applied by `ConnectionRegistry` unless overridden via
- * `ConnectionRegistryOptions.outbound_queue_bytes`.
+ * Default of `ConnectionRegistryOptions.outbound_queue_bytes`: 4 MiB.
  *
- * 4 MiB — four messages at `DEFAULT_WS_MAX_MESSAGE_BYTES` as it stands, and a
- * value of its own: it does not move with the inbound message cap. A consumer
- * whose server pushes more than this at a client in one burst — large frames,
- * or long runs of them — sets its own. Same value as the Rust spine's
+ * It doesn't move with the inbound message cap. A consumer whose server sends one client more
+ * than this in a burst sets its own. Same value as the Rust spine's
  * `DEFAULT_WS_OUTBOUND_QUEUE_BYTES`.
  */
 export const DEFAULT_WS_OUTBOUND_QUEUE_BYTES = 4 * 1024 * 1024;
 
-/** Options for `ConnectionRegistry`. */
 export interface ConnectionRegistryOptions {
 	/**
-	 * Max concurrent connections per `account_id`, across every credential
-	 * type (session, API token, daemon token — none exempt). The policy is
-	 * **evict-oldest**: a connection past the cap is always admitted, and the
-	 * account's oldest connections are closed with `WS_CLOSE_CONNECTION_LIMIT`
-	 * to make room. Refusing the new one instead would let half-open sockets
-	 * lock a user out with their own dead connections, and would let a stolen
-	 * credential fill the slots ahead of the real user — revocation is the fix
-	 * for a stolen credential, and evict-oldest never stands in its way.
+	 * Max concurrent connections per `account_id`, across every credential type, or `null` for no
+	 * cap. A connection past it is still admitted, and the account's oldest admitted ones, by
+	 * registration order, are closed with `WS_CLOSE_CONNECTION_LIMIT` to make room. Why evict
+	 * rather than refuse: `docs/security.md` §WebSocket Connection Cap.
 	 *
-	 * The cap is per registry: endpoints sharing one registry share one
-	 * count per account. `null` disables it.
+	 * The cap is per registry, so endpoints sharing one share one count per account.
 	 *
 	 * @default DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT
 	 */
 	max_connections_per_account?: number | null;
 	/**
-	 * Byte budget of the frames waiting to be written to one connection. Each
-	 * waiting frame is charged its UTF-8 length plus
-	 * `OUTBOUND_FRAME_OVERHEAD_BYTES`; a frame that does not fit closes the
-	 * connection with `WS_CLOSE_OUTBOUND_OVERFLOW`, and a frame is always
-	 * accepted when nothing is waiting, so one message larger than the whole
-	 * budget is still deliverable (module doc, "Outbound bound"). Not derived
-	 * from the inbound message cap.
+	 * Byte budget of the frames waiting to be written to one connection. Each waiting frame is
+	 * charged its UTF-8 length plus `OUTBOUND_FRAME_OVERHEAD_BYTES`. One that doesn't fit closes
+	 * the connection with `WS_CLOSE_OUTBOUND_OVERFLOW`. A frame is always accepted when nothing is
+	 * waiting, so a single message larger than the whole budget is still deliverable.
 	 *
 	 * @default DEFAULT_WS_OUTBOUND_QUEUE_BYTES
 	 */
 	outbound_queue_bytes?: number;
 	/**
-	 * Logger for cap evictions, outbound overflows and stalls, and failed sends
-	 * or closes. An overflow or a stall logs one `warn` line — the connection,
-	 * its account, and what was waiting. A cap eviction logs
-	 * at info — the account, how many connections were closed, and the cap —
-	 * so an operator can see a client that keeps meeting it. Unset falls back
-	 * to a `[ws]` logger; `null` silences it. `register_action_ws` passes its
-	 * own logger to the registry it creates.
+	 * Logger for cap evictions (info), outbound overflows and stalls (warn), and a socket's `send`
+	 * that throws (error). Unset falls back to a `[ws]` logger, and `null` silences it.
 	 */
 	log?: Logger | null;
 }
 
-/** One registered connection — its socket, auth identity, and admission state. */
 interface ConnectionEntry {
 	ws: WSContext;
 	identity: ConnectionIdentity;
-	/**
-	 * `false` between `register_pending` and `admit`. An un-admitted entry
-	 * exists only so a revocation can find and close it: it receives nothing, is
-	 * not counted, and never weighs on the per-account cap.
-	 */
+	/** `false` between `register_pending` and `admit`. */
 	admitted: boolean;
-	/**
-	 * The socket-scoped controller the caller registered, aborted when the
-	 * registry closes the connection (revocation or cap eviction) so in-flight
-	 * handlers see `signal.aborted` at once rather than when the close handshake
-	 * lands.
-	 */
 	abort_controller: AbortController | null;
 	/** The connection's outbound queue and write pump — every send goes through it. */
 	writer: WsOutboundWriter;
 }
 
 export class ConnectionRegistry {
-	// Per-account connection cap; `null` = uncapped.
 	readonly #max_connections_per_account: number | null;
-
-	// Byte budget of each connection's waiting frames.
 	readonly #outbound_queue_bytes: number;
-
 	readonly #log: Logger | null;
 
-	// One entry per registered connection, pending or admitted, in
-	// registration order (Map iteration is insertion order — the cap's
-	// "oldest"). Adding a new identity scope (e.g. `device_id`) means adding a
-	// field to `ConnectionIdentity`, not a parallel map.
+	/**
+	 * One entry per registered connection, pending or admitted, in registration order (Map
+	 * iteration is insertion order — the cap's "oldest"). Adding a new identity scope (e.g.
+	 * `device_id`) means adding a field to `ConnectionIdentity`, not a parallel map.
+	 */
 	#connections: Map<Uuid, ConnectionEntry> = new Map();
 
-	// Writers of connections the registry has closed, until their socket's
-	// close arrives (`remove_connection`) or the close deadline passes — so the
-	// deadline timer is cleared when the socket goes.
+	/**
+	 * Writers of connections the registry has closed, until their socket's close arrives
+	 * (`remove_connection`) or the close deadline passes — so the deadline timer is cleared when
+	 * the socket goes.
+	 */
 	#closing_writers: Map<Uuid, WsOutboundWriter> = new Map();
 
-	// The close code each registration the registry closed while it was still
-	// pending got, until `take_pending_close_code` or `remove_connection` drops
-	// it — so a refused admission can say why it was refused.
+	/**
+	 * The close code each registration the registry closed while it was still pending got, until
+	 * `take_pending_close_code` or `remove_connection` drops it — so a refused admission can say
+	 * why it was refused.
+	 */
 	#pending_close_codes: Map<Uuid, number> = new Map();
 
-	// set once by `close_all_connections`, never cleared — every later
-	// registration is born closed (module doc, "Shutdown")
+	/**
+	 * Set once by `close_all_connections`, never cleared — every later registration is born closed
+	 * (module doc, "Shutdown").
+	 */
 	#closing = false;
 
-	// Server→client request correlation (ActionPeer). The registry owns the
-	// sockets + the send; the registry owns the pending map, id allocation,
-	// deadlines, and the per-connection in-flight cap (see `peer_request.ts`).
+	/**
+	 * Server→client request correlation (ActionPeer). The registry owns the sockets + the send;
+	 * `PendingPeerRequests` owns the pending map, id allocation, deadlines, and the per-connection
+	 * in-flight cap.
+	 */
 	#pending: PendingPeerRequests = new PendingPeerRequests();
 
 	/**
-	 * @throws Error when `max_connections_per_account` is neither `null` nor a
-	 *   positive integer, or `outbound_queue_bytes` is not a positive integer
+	 * @throws Error when `max_connections_per_account` is neither `null` nor a positive integer, or
+	 *   `outbound_queue_bytes` is not a positive safe integer
 	 */
 	constructor(options?: ConnectionRegistryOptions) {
 		const max =
@@ -366,36 +255,21 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Register a connection **un-admitted** — phase one of the two-phase
-	 * registration an upgrade runs (module doc).
+	 * Register a connection un-admitted, the first phase of an upgrade's registration (module doc,
+	 * "Two-phase registration").
 	 *
-	 * The entry is closeable at once: a `close_connections` whose target
-	 * matches `session_hash` / `account_id` / `api_token_id` removes it, aborts
-	 * `abort_controller`, and closes `ws` with `WS_CLOSE_SESSION_REVOKED`
-	 * (a `role` target, matching `required_roles`, with
-	 * `WS_CLOSE_PERMISSION_REVOKED`); the later `admit` then refuses. Until admitted it evicts nothing, is not
-	 * counted toward the per-account cap, and receives no message.
-	 *
-	 * The caller owns the entry until it is admitted: a refusal closes it with
-	 * `close_connection`, and `remove_connection` drops it once its socket has
+	 * Until it is admitted, a close that reaches it removes it, aborts `abort_controller` and
+	 * closes `ws`, and `admit` then refuses it. The caller owns the entry until then: a refusal
+	 * closes it with `close_connection`, and `remove_connection` drops it once its socket has
 	 * closed.
 	 *
-	 * Once the registry is closing (`close_all_connections`) the registration is
-	 * born closed: nothing is inserted, `abort_controller` is aborted, and `ws`
-	 * is closed with `WS_CLOSE_GOING_AWAY` before this returns. The id names
-	 * nothing, so `admit` refuses it (module doc, "Shutdown").
+	 * Once the registry is closing, the registration is born closed (module doc, "Shutdown"), and
+	 * the id returned names nothing.
 	 *
-	 * Twin of the Rust `ConnectionRegistry::register_pending`, which takes the
-	 * same `ConnectionIdentity`.
-	 *
-	 * @param ws - the socket to close on revocation
-	 * @param identity - who the connection is — what every close target and the
-	 *   per-account cap match on; the registry keeps a copy
-	 * @param abort_controller - the socket-scoped controller to abort when the
-	 *   registry closes this connection (revocation or cap eviction)
-	 * @returns the freshly assigned `connection_id` (branded `Uuid`)
-	 * @mutates this - inserts an un-admitted entry into `#connections`, unless
-	 *   the registry is closing
+	 * @param identity - copied, so changing it later changes nothing here
+	 * @param abort_controller - the socket-scoped controller, aborted whenever the registry ends the
+	 *   connection: any close, an overflow, a stalled write
+	 * @returns the new `connection_id`
 	 */
 	register_pending(
 		ws: WSContext,
@@ -407,16 +281,15 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * The close code the registry closed a still-pending registration with —
-	 * `WS_CLOSE_SESSION_REVOKED` for a credential revocation,
-	 * `WS_CLOSE_PERMISSION_REVOKED` for a role close, `WS_CLOSE_GOING_AWAY`
-	 * for the shutdown — read once: the record is dropped by this call (and by
-	 * `remove_connection`). `null` when the registry did not close it while
-	 * pending. For a caller whose `admit` was refused, to say why; the twin of
-	 * the reason the Rust `ConnectionRegistry::admit` refuses with.
+	 * Why `admit` refused: the close code the registry gave the registration while it was pending.
+	 * That is `WS_CLOSE_SESSION_REVOKED`, `WS_CLOSE_PERMISSION_REVOKED`, `WS_CLOSE_GOING_AWAY`, or
+	 * the code `close_connection` was given.
 	 *
-	 * @param connection_id - the id `register_pending` returned
-	 * @returns the close code, or `null`
+	 * `null` when the registry didn't close it while pending, which includes a registration born
+	 * closed, and once the code is gone: this call drops it, and so does `remove_connection`.
+	 *
+	 * The twin of the reason the Rust `ConnectionRegistry::admit` refuses with.
+	 *
 	 * @mutates this - drops the recorded code
 	 */
 	take_pending_close_code(connection_id: Uuid): number | null {
@@ -427,20 +300,16 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Admit a pending connection — phase two (module doc).
+	 * Admit a pending connection, the second phase of an upgrade's registration (module doc,
+	 * "Two-phase registration"). It now receives messages, counts toward the per-account cap, and
+	 * can itself be evicted. One already admitted answers `true` and nothing changes.
 	 *
-	 * If the entry is gone — a revocation closed it while it was pending, or it
-	 * was removed — nothing is evicted and the connection is refused. Otherwise
-	 * the per-account cap is enforced exactly as in `add_connection`, counting
-	 * only **admitted** connections, and the entry becomes admitted: it now
-	 * receives messages, is counted, and can itself be superseded. Admitting an
-	 * already-admitted connection is a no-op that answers `true`.
-	 *
-	 * @param connection_id - the id `register_pending` returned
-	 * @returns `false` when the connection is no longer registered — the caller
-	 *   closes the socket as revoked
-	 * @mutates this - marks the entry admitted; past the cap, first removes the
-	 *   account's oldest admitted connections and closes their `WSContext`
+	 * @returns `false` when the connection is no longer registered, and then nothing is evicted. If
+	 *   the registry closed it, it closed the socket too (`take_pending_close_code`). If
+	 *   `remove_connection` dropped it, such as when the client left, a socket still open is the
+	 *   caller's to close.
+	 * @mutates this - past the cap, closes the account's oldest admitted connections with
+	 *   `WS_CLOSE_CONNECTION_LIMIT`
 	 */
 	admit(connection_id: Uuid): boolean {
 		const entry = this.#connections.get(connection_id);
@@ -456,40 +325,21 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Register a connection, admitted at once — the one-step form of
-	 * `register_pending` + `admit`.
+	 * Register a connection, admitted at once.
 	 *
-	 * **Not for an upgrade that authenticated a revocable credential**: a
-	 * revocation landing between that upgrade's credential check and this call
-	 * closes nothing, and the connection would be admitted on a dead credential
-	 * (module doc, "Two-phase registration"). This is for a connection with
-	 * nothing to revoke behind it.
+	 * **Not for an upgrade that authenticated a revocable credential.** A revocation landing
+	 * between the credential check and this call closes nothing, and the connection stays open on a
+	 * dead credential. Such an upgrade uses `register_pending` and `admit`.
 	 *
-	 * A session connection's `identity` carries its session hash for targeted
-	 * revocation. A bearer token connection (`api_token`) carries the
-	 * `api_token.id` so the socket can be closed when that specific token is
-	 * revoked without tearing down the account's other sockets. A daemon-token
-	 * connection carries `null` for both — it's only reachable via an
-	 * `account` close target.
+	 * Once the registry is closing, the connection is born closed (module doc, "Shutdown"), and the
+	 * id returned names nothing.
 	 *
-	 * Enforces the per-account cap (`max_connections_per_account`): when
-	 * `account_id` already holds the maximum, its oldest admitted connections are
-	 * removed and sent a `WS_CLOSE_CONNECTION_LIMIT` close before the new one is
-	 * inserted. A removed connection gets no further broadcast or peer request,
-	 * stops counting toward the cap at once, and has its `abort_controller`
-	 * aborted; its socket is closed when the close handshake completes. The new
-	 * connection is always admitted — unless the registry is closing: then it
-	 * is born closed, as in `register_pending`, and evicts nothing.
-	 *
-	 * @param ws - the socket to close on revocation
-	 * @param identity - who the connection is — what every close target and the
-	 *   per-account cap match on; the registry keeps a copy
-	 * @param abort_controller - the socket-scoped controller to abort when the
-	 *   registry closes this connection (revocation or cap eviction)
-	 * @returns the freshly assigned `connection_id` (branded `Uuid`)
-	 * @mutates this - inserts an admitted entry into `#connections`; past the
-	 *   cap, first removes the account's oldest admitted connections and closes
-	 *   their `WSContext`
+	 * @param identity - copied, so changing it later changes nothing here
+	 * @param abort_controller - the socket-scoped controller, aborted whenever the registry ends the
+	 *   connection: any close, an overflow, a stalled write
+	 * @returns the new `connection_id`
+	 * @mutates this - past the cap, closes the account's oldest admitted connections with
+	 *   `WS_CLOSE_CONNECTION_LIMIT`
 	 */
 	add_connection(
 		ws: WSContext,
@@ -529,26 +379,20 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Remove a connection and its auth tracking data, pending or admitted, by
-	 * the id `register_pending` / `add_connection` returned. Idempotent — safe
-	 * to call after revocation or a cap eviction has already cleaned up, and a
-	 * no-op for an unknown id.
+	 * Remove a connection, pending or admitted, whose socket has closed (an adapter's close event).
+	 * A no-op for an unknown id, and safe after the registry closed the connection itself.
 	 *
-	 * Keyed by id rather than by `WSContext` because a runtime adapter may hand
-	 * each socket event its own context object (`@hono/bun` does), so the one a
-	 * close event carries can't identify the connection.
+	 * Removal only: the socket is not closed and the registered `abort_controller` is not aborted,
+	 * so the caller that ends a socket does both. Call it only once the socket has closed: on a
+	 * connection the registry closed, it also cancels the deadline that cuts a client that isn't
+	 * reading.
 	 *
-	 * Removal only: the socket is not closed and the registered
-	 * `abort_controller` is not aborted — the caller that ends a socket does
-	 * both. What was waiting to be written to it is dropped.
+	 * Keyed by id rather than by `WSContext` because a runtime adapter may hand each socket event
+	 * its own context object (`@hono/bun` does), so the one a close event carries can't identify
+	 * the connection.
 	 *
-	 * For a socket that has closed (an adapter's close event): on a connection
-	 * the registry closed it also drops the close deadline, so calling it while
-	 * that socket is still closing leaves a client that is not reading uncut.
-	 *
-	 * @mutates this - deletes the connection's entry from `#connections`, drops
-	 *   its waiting frames and write deadlines, and settles its pending peer
-	 *   requests as `connection_gone`
+	 * @mutates this - drops the connection's waiting frames and its recorded close code, and settles
+	 *   its pending peer requests as `connection_gone`
 	 */
 	remove_connection(connection_id: Uuid): void {
 		this.#pending_close_codes.delete(connection_id);
@@ -563,24 +407,14 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Close one connection, pending or admitted, with `code` and `reason` — the
-	 * close `register_action_ws` makes for a heartbeat timeout, an oversized
-	 * message, a failed `on_socket_open`, and a refused admission. Not to be
-	 * confused with `close_connections`, which closes every connection a
-	 * `ConnectionCloseTarget` names.
+	 * Close one connection, pending or admitted, with `code` and `reason`. `close_connections`
+	 * closes every connection a target names.
 	 *
-	 * The connection is removed and its controller aborted at once; frames still
-	 * waiting for the socket are handed to it ahead of the close frame while its
-	 * buffer has room and discarded otherwise, and the close frame is held to
-	 * `WS_CLOSE_WRITE_TIMEOUT` (module doc, "Outbound bound"). A socket whose
-	 * `close` throws is logged, not thrown.
+	 * The connection is removed and its controller aborted at once. Frames still waiting go to the
+	 * socket ahead of the close frame while its buffer has room, and are discarded otherwise.
 	 *
-	 * @param connection_id - the id `register_pending` / `add_connection` returned
-	 * @param code - the close code
-	 * @param reason - the close reason
-	 * @returns `false` when the connection is not registered — nothing was closed
-	 * @mutates this - removes the connection, aborts its registered controller,
-	 *   and closes its `WSContext`
+	 * @returns `false` when the connection is not registered, and nothing was closed. `true`
+	 *   otherwise, even when the socket's `close` threw, which is logged.
 	 */
 	close_connection(connection_id: Uuid, code: number, reason: string): boolean {
 		const entry = this.#connections.get(connection_id);
@@ -594,20 +428,12 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Close every connection whose identity matches the predicate — pending or
-	 * admitted. Never filter on admission here: reaching a registration in
-	 * flight is the point of the pending phase, and `admit` then refuses it.
+	 * Close every connection whose identity matches the predicate, pending or admitted. Never
+	 * filter on admission here: reaching a registration in flight is the point of the pending
+	 * phase, and `admit` then refuses it.
 	 *
-	 * A socket whose `close` throws does not stop the loop: every match is
-	 * removed and closed, and the first error is thrown afterward. The failing
-	 * socket's connection is already removed and its handlers aborted, so
-	 * nothing more is dispatched or delivered on it.
-	 *
-	 * @param predicate - which connections to close
-	 * @param code - the close code each socket gets
-	 * @param reason - the close reason each socket gets
-	 * @returns the number of sockets closed
-	 * @throws the first error a socket's `close` threw, after every match was attempted
+	 * @throws Error the first one a socket's `close` threw, after every match was attempted. That
+	 *   connection is removed and its controller aborted like the rest.
 	 */
 	#close_where(
 		predicate: (identity: Readonly<ConnectionIdentity>) => boolean,
@@ -636,28 +462,15 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Close every connection `target` names, including a registration still
-	 * pending admission (`connection_identity_matches`). Not to be confused
-	 * with `close_connection`, which closes one connection by id.
+	 * Close every connection `target` names (`connection_identity_matches`), pending or admitted.
+	 * `close_connection` closes one by id.
 	 *
-	 * A credential target — `session`, `token`, `account` — closes with
-	 * `WS_CLOSE_SESSION_REVOKED`. A `token` close takes just that token's
-	 * sockets, so revoking one token — or evicting one past the token cap —
-	 * leaves the account's session sockets and other tokens' sockets open.
-	 *
-	 * A `role` target — a revoked global grant of a role the upgrade gate
-	 * admitted on — closes with `WS_CLOSE_PERMISSION_REVOKED`, not a
-	 * revocation's code: the credential is still good. It **over-closes an
-	 * any-of gate**: an endpoint gated on several roles admits an account
-	 * holding any one of them, but this closes on the loss of any listed role,
-	 * without checking whether the account still holds another. The client can
-	 * reconnect when it still qualifies. The account's sockets on endpoints
-	 * that did not list `role`, and on ungated ones, stay open.
+	 * A `role` target closes with `WS_CLOSE_PERMISSION_REVOKED`, and any other with
+	 * `WS_CLOSE_SESSION_REVOKED`. On an endpoint gated on several roles, losing any one closes the
+	 * connection (`ConnectionCloseTarget`).
 	 *
 	 * @returns the number of sockets closed
-	 * @mutates this - removes matching connections, aborts their registered
-	 *   controllers, and closes their underlying `WSContext`
-	 * @throws the first error a socket's `close` threw, after every match was attempted
+	 * @throws Error the first one a socket's `close` threw, after every match was attempted
 	 */
 	close_connections(target: ConnectionCloseTarget): number {
 		const matches = (identity: ConnectionIdentity) => connection_identity_matches(identity, target);
@@ -667,46 +480,30 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Close every connection, pending or admitted, with `WS_CLOSE_GOING_AWAY` —
-	 * the shutdown close `AppServer.close` runs. Not a revocation: the client
-	 * reconnects under its ordinary backoff.
+	 * Close every connection, pending or admitted, with `WS_CLOSE_GOING_AWAY`, for the server's
+	 * shutdown. It isn't a revocation, so a client reconnects under its ordinary backoff.
 	 *
-	 * Each closed connection is removed and its controller aborted, as a
-	 * revocation does, so its heartbeat timer stops and nothing more dispatches
-	 * on it. A socket whose `close` throws does not stop the loop.
-	 *
-	 * Leaves the registry closing, for good: every later registration is born
-	 * closed (module doc, "Shutdown"). A second call closes nothing.
+	 * Leaves the registry closing for good: every later registration is born closed (module doc,
+	 * "Shutdown"). A second call closes nothing.
 	 *
 	 * @returns the number of sockets closed
-	 * @mutates this - sets the registry closing, removes every connection,
-	 *   aborts its registered controller, and closes its underlying `WSContext`
-	 *   with `WS_CLOSE_GOING_AWAY`
-	 * @throws the first error a socket's `close` threw, after every connection was attempted
+	 * @throws Error the first one a socket's `close` threw, after every connection was attempted
 	 */
 	close_all_connections(): number {
-		// before any close, in the same synchronous step: an `admit` that finds
-		// its entry gone reads the shutdown, never a revocation — and set even
-		// when a socket's close throws
+		// before any close, so it is set even when a socket's close throws
 		this.#closing = true;
 		return this.#close_where(() => true, WS_CLOSE_GOING_AWAY, WS_CLOSE_GOING_AWAY_REASON);
 	}
 
-	/**
-	 * Whether `close_all_connections` has run — the registry is shutting down and
-	 * every registration from now on is born closed (module doc, "Shutdown").
-	 * For telemetry and logs: `register_action_ws` reads it to say why an
-	 * upgrade was refused.
-	 */
+	/** Whether `close_all_connections` has run, so every later registration is born closed. */
 	is_closing(): boolean {
 		return this.#closing;
 	}
 
 	/**
-	 * Close a registration that arrived after `close_all_connections`, without
-	 * inserting it. A socket whose `close` throws is logged, not thrown: the
-	 * registration is refused either way, and its caller sees the aborted
-	 * controller.
+	 * Close a registration that arrived after `close_all_connections`, without inserting it. A
+	 * socket whose `close` throws is logged, not thrown: the registration is refused either way,
+	 * and its caller sees the aborted controller.
 	 *
 	 * @returns a fresh id that names no entry
 	 */
@@ -784,8 +581,8 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * A connection's write deadline passed: remove it and abort its controller.
-	 * Its writer has discarded what was waiting and cuts the socket next.
+	 * A connection's write deadline passed: remove it and abort its controller. Its writer has
+	 * discarded what was waiting and ends the socket next.
 	 */
 	#drop_stalled(connection_id: Uuid, stall: WsOutboundStall): void {
 		const entry = this.#connections.get(connection_id);
@@ -839,14 +636,12 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Broadcast a notification to every admitted connection — a registration
-	 * pending admission is not a connection yet. A server→client *request* has
-	 * no single target here; that is `request_connection`.
+	 * Broadcast a notification to every admitted connection. `request_connection` sends a request,
+	 * to one.
 	 *
-	 * A connection the message overflows is closed and not counted (module doc,
-	 * "Outbound bound").
-	 *
-	 * @returns the number of connections that accepted the message
+	 * @returns the number of connections that accepted the message, which is no receipt. One the
+	 *   message overflows is closed and not counted (module doc, "Outbound bound").
+	 * @throws Error when `message` doesn't serialize to JSON, before anything is sent
 	 */
 	broadcast(message: JsonrpcNotification): number {
 		const serialized = JSON.stringify(message);
@@ -863,18 +658,13 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Broadcast to admitted connections whose identity satisfies a predicate. A
-	 * registration pending admission is skipped before the predicate runs.
+	 * Broadcast to the admitted connections whose identity satisfies `predicate`. For one
+	 * account, use `send_to_account`.
 	 *
-	 * Used by the broadcast API when a consumer supplies a subscription ACL hook
-	 * (e.g. an event that only reaches the account that owns the resource it reports).
-	 * When no ACL is needed, callers should prefer `broadcast` to skip the
-	 * per-connection predicate overhead.
-	 *
-	 * A connection the message overflows is closed and not counted (module doc,
-	 * "Outbound bound").
-	 *
-	 * @returns the number of connections that accepted the message
+	 * @returns the number of connections that accepted the message, which is no receipt. One the
+	 *   message overflows is closed and not counted (module doc, "Outbound bound").
+	 * @throws Error when `message` doesn't serialize to JSON, before anything is sent. What
+	 *   `predicate` throws escapes too, and ends the fan-out partway.
 	 */
 	broadcast_filtered(
 		message: JsonrpcMessageFromServerToClient,
@@ -892,40 +682,25 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Send a message to every admitted socket bound to a specific account.
+	 * Send a message to every admitted connection of an account, whatever credential opened it.
 	 *
-	 * Targeted per-account fan-out for any flow where the delivery target
-	 * is a single known account. Prefer this over `broadcast_filtered` when
-	 * the filter is exactly "this account_id"; reach for `broadcast_filtered`
-	 * when the ACL is an arbitrary predicate over `ConnectionIdentity`.
-	 *
-	 * Mirrors an `account` close target on the send side: every connection
-	 * for the account (session, bearer, and daemon-token) receives the
-	 * message.
-	 *
-	 * @returns the number of connections that accepted the message
+	 * @returns the number of connections that accepted the message, which is no receipt. One the
+	 *   message overflows is closed and not counted (module doc, "Outbound bound").
+	 * @throws Error when `message` doesn't serialize to JSON, before anything is sent
 	 */
 	send_to_account(account_id: Uuid, message: JsonrpcMessageFromServerToClient): number {
 		return this.broadcast_filtered(message, (id) => id.account_id === account_id);
 	}
 
 	/**
-	 * Send one serialized frame to a single admitted connection — the path
-	 * `register_action_ws` sends every response, error frame, and socket-scoped
-	 * notification through.
+	 * Send one frame to a single admitted connection. Never waits and never throws.
 	 *
-	 * Never waits and never throws. A frame the connection's outbound budget
-	 * does not fit closes the connection with `WS_CLOSE_OUTBOUND_OVERFLOW` before
-	 * this returns (module doc, "Outbound bound").
-	 *
-	 * @param connection_id - the id `register_pending` / `add_connection` returned
 	 * @param frame - the frame's text, already serialized
-	 * @returns `false` when the frame was not accepted: the connection is not
-	 *   registered, is still pending admission, or was just closed for the
-	 *   overflow this frame caused
-	 * @mutates this - queues the frame on the connection's writer; on an
-	 *   overflow removes the connection, aborts its controller, and closes its
-	 *   `WSContext`
+	 * @returns `false` when the frame was not accepted: the connection is not registered or is still
+	 *   pending admission, the socket's `send` threw at once (logged, and the connection stays
+	 *   registered), or the frame overflowed the outbound budget, which closes the connection
+	 *   (module doc, "Outbound bound"). `true` is no receipt: a queued frame's `send` can still
+	 *   throw later, which is only logged.
 	 */
 	send_to(connection_id: Uuid, frame: string): boolean {
 		const entry = this.#connections.get(connection_id);
@@ -934,25 +709,14 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Initiate a JSON-RPC request to a single connected client and await its
-	 * reply — the server→client request/response direction (ActionPeer).
+	 * Send a JSON-RPC request to one connected client and await its reply, the server→client
+	 * direction (ActionPeer). A reply on another connection doesn't settle it.
 	 *
-	 * Sends `{jsonrpc, method, params, id}` to exactly the `connection_id`
-	 * socket (never a broadcast) and registers a pending entry scoped to that
-	 * connection. Resolves when the client's matching reply arrives (routed in
-	 * via `resolve_peer_response`), the deadline elapses (`timeout`), the
-	 * per-connection cap is hit (`too_many_in_flight`), or the socket closes
-	 * (`connection_gone`). A connection still pending admission answers
-	 * `connection_gone` like an unknown one. Never throws — every failure is a
-	 * `PeerRequestError`.
-	 *
-	 * Delegates correlation to `#pending` (id allocation, deadline, cap, drain);
-	 * this method owns only the socket lookup + the send. Server-issued ids are
-	 * `s`-prefixed so a malicious client echoing a non-`s` id (or an id it chose
-	 * for its own request) matches nothing.
-	 *
-	 * @returns the client's success `result`, or a `PeerRequestError`
-	 * @mutates this - registers then clears an entry in `#pending`
+	 * Never throws: each failure is a `PeerRequestError`. Its `connection_gone` covers a connection
+	 * not registered, still pending admission, or ended before the reply. It also covers a request
+	 * that never went out on a live one, because `params` don't serialize to JSON or the socket's
+	 * `send` threw at once. When the frame was queued and `send` throws later, that is only logged,
+	 * and the request waits out its deadline.
 	 */
 	request_connection(
 		connection_id: Uuid,
@@ -987,15 +751,11 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Route an inbound client reply to the matching pending server→client
-	 * request on `connection_id` (delegates to `#pending.resolve`).
+	 * Route an inbound client reply to the pending server→client request it answers on
+	 * `connection_id`.
 	 *
-	 * Returns `false` when no entry matches — an unsolicited, cross-connection,
-	 * or already-settled reply — so the caller drops it. Per-connection scoping
-	 * means a reply arriving on the wrong socket resolves nothing.
-	 *
-	 * @returns whether a pending request was resolved
-	 * @mutates this - clears the matched entry from `#pending`
+	 * @returns `false` when none matches, for the caller to drop the reply: it was unsolicited,
+	 *   arrived on another connection, or came after its request settled
 	 */
 	resolve_peer_response(
 		connection_id: Uuid,
@@ -1005,35 +765,25 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Whether a connection is still registered — and admitted: a registration
-	 * pending admission answers `false`, like every other reader of the
-	 * registry.
+	 * Whether a connection is registered and admitted. One still pending admission answers `false`.
 	 *
-	 * `register_action_ws` checks it before dispatching each inbound message, so
-	 * a socket the server has closed — revoked, superseded by the cap, or
-	 * refused at admission — dispatches nothing more while its close handshake
-	 * is still in flight. The twin of the Rust `ConnectionRegistry::is_registered`.
+	 * Check it before dispatching an inbound frame: an adapter can keep delivering frames from a
+	 * socket the server has closed until the close handshake completes. The twin of the Rust
+	 * `ConnectionRegistry::is_registered`.
 	 */
 	is_registered(connection_id: Uuid): boolean {
 		return this.#connections.get(connection_id)?.admitted === true;
 	}
 
 	/**
-	 * The socket-scoped signal of an admitted connection — its registered
-	 * `abort_controller`'s, which every close path aborts: the registry's own
-	 * closes (a revocation, the cap, an overflow, a stalled write, the
-	 * shutdown) and `register_action_ws`'s (a heartbeat timeout, an oversized
-	 * message, a refused admission, the client's close). `null` once the
-	 * connection is gone, while it is still pending admission, and for one
-	 * registered without a controller.
+	 * The signal of the `abort_controller` an admitted connection was registered with. The
+	 * registry aborts it when it ends the connection, and `register_action_ws` when the socket
+	 * closes. `remove_connection` doesn't, so a caller that registers its own socket aborts it on
+	 * that close.
 	 *
-	 * A room registry (`actions/room_registry.ts`) waits on it, one listener
-	 * per connection, to release the connection's seats and watches. Twin of
-	 * the Rust `ConnectionRegistry::socket_signal` (crate-private there, where
-	 * the room registry shares the crate).
-	 *
-	 * @param connection_id - the id `register_pending` / `add_connection` returned
-	 * @returns the signal, or `null`
+	 * `null` once the connection is gone, while it is still pending admission, and for one
+	 * registered without a controller. Twin of the Rust `ConnectionRegistry::socket_signal`, which
+	 * is crate-private.
 	 */
 	socket_signal(connection_id: Uuid): AbortSignal | null {
 		const entry = this.#connections.get(connection_id);
@@ -1042,13 +792,8 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Number of currently **admitted** WebSocket connections.
-	 *
-	 * Read-only counter intended for telemetry, logging, and tests. A
-	 * registration still pending admission is not a connection yet and is
-	 * counted by `pending_connection_count` instead. Includes connections
-	 * that have been closed by the peer but not yet removed by the WS adapter's
-	 * `onClose` callback.
+	 * Number of admitted connections. `pending_connection_count` counts the rest. One whose client
+	 * has gone counts until it is removed (`remove_connection`).
 	 */
 	connection_count(): number {
 		let count = 0;
@@ -1059,10 +804,8 @@ export class ConnectionRegistry {
 	}
 
 	/**
-	 * Number of registrations awaiting admission — between `register_pending`
-	 * and `admit` (or their refusal). Each lives for one credential re-check, so
-	 * a count that stays high means upgrades are stalling there. For telemetry
-	 * and tests.
+	 * Number of registrations awaiting admission. Each should last one credential re-read, so a
+	 * count that stays high means upgrades are stalling there.
 	 */
 	pending_connection_count(): number {
 		let count = 0;

@@ -1,58 +1,17 @@
 /**
- * Frontend-only typed RPC client factory.
- *
- * Bundles the `ActionRegistry + ActionEventEnvironment + Transports +
- * ActionDispatcher + create_rpc_client + create_throwing_api` boilerplate every
- * consumer repeats. Handlers default to none (HTTP-only frontends rarely
- * need them); pass `options.action_handlers` — a handler map by method then
- * phase, the generated `FrontendActionHandlers` — or, for a resolver of
- * your own, `options.lookup_action_handler`, to wire WS-pushed
- * `remote_notification` dispatch or a `receive_error` / `local_call` hook.
- * `merge_frontend_action_handlers` folds several maps into one.
- *
- * Transports: always a `FrontendHttpTransport` on `path` — a read
- * (`side_effects: false`) goes as a `GET` unless its input carries a
- * sensitive value (`'secret'` or `'personal'`) or its URL runs long, both
- * derived from `specs` — and, with `ws`, a
- * `FrontendWebsocketTransport` over the WebSocket client the caller passes,
- * which every `request_response` method routes to. The caller builds and
- * connects the client (`FrontendWebsocketClient`, its URL from
- * `to_same_origin_ws_url`), so an HTTP-only bundle never imports the socket.
- *
- * Returns both Proxy shapes from one factory call:
- *
- * - `api` — typed throwing Proxy. `await api.foo(input)` returns the
- *   unwrapped value or throws an `Error` carrying `{code, data}` from the
- *   JSON-RPC error. Use at hot-path call sites.
- * - `api_result` — typed Result-shaped Proxy. `await api_result.foo(input)`
- *   returns `Result<{value}, {error: JsonrpcErrorObject}>`. Use when call
- *   sites want to inspect `error.data.reason` without try/catch — and
- *   anywhere allocating an `Error` per `{ok: false}` is wasteful (e.g.
- *   reconnect-storm `service_unavailable` paths). Result is the protocol
- *   primitive; the throwing form is a wrapper over it. Both share the
- *   same underlying transport — pick per call site, no construction cost.
- *
- * Generic `TApi` is the consumer's typed Proxy interface. The `as unknown
- * as TApi` double cast happens inside the helper so call sites get a
- * typed return value without the cast hostility. `api`'s type is
- * `ThrowingApi<TApi>` — the mapped type strips the Result wrapper.
+ * A frontend's typed RPC client from one call: `create_frontend_rpc_client` builds the registry,
+ * environment, transports, and dispatcher that `create_rpc_client` and `create_throwing_api` need.
  *
  * ```ts
  * const {api, api_result} = create_frontend_rpc_client<MyActionsApi>({
  *   specs: all_specs,
  * });
- * // hot path:    await api.account_verify()
- * // rare branch: const r = await api_result.account_verify(); if (!r.ok) { … }
+ * // throws on error:  await api.account_verify()
+ * // a `Result`:       const r = await api_result.account_verify(); if (!r.ok) { … }
  * ```
  *
- * Returns the underlying `peer` and `environment` alongside the two api
- * shapes so advanced consumers (zzz-style frontends needing extra
- * transports / WS notification handlers / action-history wiring) can
- * extend without recreating the bundle.
- *
- * `local_call` specs in `specs` no-op unless `lookup_action_handler`
- * resolves a handler for the `'execute'` phase. Frontend-side `local_call`
- * is uncommon; the factory targets wire-dispatched actions by default.
+ * The caller builds and connects the WebSocket client, so an HTTP-only bundle never imports
+ * `actions/socket.svelte.ts`.
  *
  * @module
  */
@@ -72,22 +31,17 @@ import type { ActionEvent } from './action_event.ts';
 import type { ActionEventEnvironment } from './action_event_types.ts';
 import type { ActionEventPhase, ActionSpecUnion } from './action_spec.ts';
 
-/** One handler, as the dispatcher calls it. */
 type PhaseHandler = (event: any) => any;
 
-/** A handler map read loosely, by method then phase. */
 type LooseActionHandlers = Readonly<
 	Record<string, Partial<Record<ActionEventPhase, PhaseHandler>> | undefined>
 >;
 
 /**
- * The handler `handlers` holds for `method` and `phase`, read at each call,
- * so a handler added to the map later is found.
+ * The handler `handlers` holds for `method` and `phase`, or `undefined`. It reads the map at each
+ * call, so a handler added later is found.
  *
- * @param handlers - a handler map by method then phase, the generated `FrontendActionHandlers`
- * @param method - the action's method
- * @param phase - the phase dispatching
- * @returns the handler, or `undefined`
+ * @param handlers - by method then phase, such as the generated `FrontendActionHandlers`
  */
 export const lookup_frontend_action_handler = (
 	handlers: object,
@@ -96,20 +50,17 @@ export const lookup_frontend_action_handler = (
 ): PhaseHandler | undefined => (handlers as LooseActionHandlers)[method]?.[phase];
 
 /**
- * A handler map by method then phase, checked against itself — what a
- * generated `FrontendActionHandlers` interface satisfies, and a value that
- * isn't such a map doesn't.
+ * The bound for a handler map by method then phase, used as `T extends ActionHandlerMap<T>`. It
+ * is keyed by `T`'s own keys, so an interface such as the generated `FrontendActionHandlers`
+ * fits, which it wouldn't with an index signature.
  */
 export type ActionHandlerMap<T> = {
 	readonly [K in keyof T]?: Partial<Record<ActionEventPhase, (event: never) => unknown>>;
 };
 
 /**
- * The phases whose handler's result the dispatcher reads: the output of a
- * `request_response` handler (`receive_request`, `receive_response`) and of a
- * `local_call` (`execute`), which a sync `local_call` also needs at once.
- * Several handlers' results can't be combined into one, so
- * `merge_frontend_action_handlers` refuses to merge two at one of these.
+ * The phases whose handler's return value becomes the action's `output`, so
+ * `merge_frontend_action_handlers` refuses two handlers at one.
  */
 const RESULT_READ_PHASES: ReadonlySet<ActionEventPhase> = new Set([
 	'receive_request',
@@ -118,17 +69,16 @@ const RESULT_READ_PHASES: ReadonlySet<ActionEventPhase> = new Set([
 ]);
 
 /**
- * Merge handler maps, for the notification-style phases: where several
- * handle the same method and phase, each runs, in the order given, even when
- * one before it throws, and the first failure surfaces once all have run —
- * so two views of one notification both hear it. The merged handler is async
- * and answers nothing.
+ * Merge handler maps into one. Where several maps handle the same method and phase, one async
+ * handler runs them in the order given, awaiting each. A throw doesn't stop the ones after it,
+ * and the first error is rethrown once all have run. What the handlers return is dropped.
  *
- * @param handler_maps - the maps to merge, each by method then phase (the generated `FrontendActionHandlers`)
- * @returns one map with every handler
- * @throws Error - when two handlers share a method and a phase whose result
- *   the dispatcher reads (`receive_request`, `receive_response`, `execute`):
- *   their results can't be combined
+ * The maps are read once, here: a handler added to one later isn't found, unlike in the map
+ * passed as `CreateFrontendRpcClientOptions.action_handlers`.
+ *
+ * @param handler_maps - each by method then phase, such as the generated `FrontendActionHandlers`
+ * @throws Error when two handlers share a method and a phase whose result the dispatcher reads
+ *   (`receive_request`, `receive_response`, `execute`), since their results can't be combined
  */
 export const merge_frontend_action_handlers = <T extends ActionHandlerMap<T>>(
 	...handler_maps: Array<T>
@@ -177,27 +127,25 @@ export const merge_frontend_action_handlers = <T extends ActionHandlerMap<T>>(
 	return Object.fromEntries(result) as T;
 };
 
-/** Options for `create_frontend_rpc_client`. */
 export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
 	/**
-	 * Action specs the typed Proxy can dispatch. Methods absent from this
-	 * list silently return `undefined` from the Proxy — the generic `TApi`
-	 * cannot constrain runtime membership, so consumers must keep this list
-	 * in sync with the typed surface (codegen recommended).
+	 * The actions the client knows, for its calls and for what the server pushes. A pushed
+	 * notification whose spec is missing is logged and dropped, handler or not.
 	 *
-	 * Protocol actions (`heartbeat`, `cancel`, `peer/ping`) are **not** auto-spread —
-	 * they're filtered out of generated `action_specs` by codegen's
-	 * `include_protocol_actions: false` default and consumers spread them
-	 * in explicitly so the contract stays visible at every registration
-	 * site. For WS-using consumers, spread `protocol_action_specs` from
-	 * `actions/protocol.ts` here:
-	 * `specs: [...protocol_action_specs, ...action_specs]`. HTTP-only
-	 * consumers can omit them.
+	 * Nothing checks this list against `TApi`. A method missing from it is `undefined` on
+	 * `api_result`, and on `api` a function that throws `rpc method not found` when called.
+	 *
+	 * Codegen leaves the protocol actions (`heartbeat`, `cancel`, `peer/ping`) out of the generated
+	 * `action_specs`. To call one, spread `protocol_action_specs` here:
+	 * `[...protocol_action_specs, ...action_specs]`. `FrontendWebsocketClient`'s own heartbeats and
+	 * cancels, and the answer to a server's `peer/ping`, don't need them.
 	 */
 	specs: ReadonlyArray<ActionSpecUnion>;
 	/**
-	 * HTTP RPC endpoint path for the default `FrontendHttpTransport`.
-	 * Defaults to `/api/rpc`. Ignored when `transports` is provided.
+	 * HTTP RPC endpoint path for the built-in `FrontendHttpTransport`. Ignored when `transports` is
+	 * given.
+	 *
+	 * @default '/api/rpc'
 	 */
 	path?: string;
 	/** Extra headers on every HTTP RPC call — see `FrontendHttpTransportOptions.headers`. */
@@ -208,80 +156,60 @@ export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
 	 */
 	max_get_url_length?: number;
 	/**
-	 * A WebSocket lane: a `FrontendWebsocketTransport` over `client`, registered
-	 * after the HTTP transport, which every `request_response` method routes to
-	 * unless `transport_for_method` says otherwise — the HTTP transport stays
-	 * the fallback while the socket is down. Server-pushed requests and
-	 * notifications on the socket dispatch through the peer
-	 * (`lookup_action_handler`).
+	 * Adds a WebSocket transport over `client`, which every `request_response` method goes out on
+	 * by default (`transport_for_method`). While the socket is down a request goes over HTTP, or
+	 * waits for the reconnect with `FrontendRpcClientWsOptions.queue`.
+	 *
+	 * What the server pushes on the socket goes to the handlers of `action_handlers` or
+	 * `lookup_action_handler`, but for `peer/ping`, which the transport answers itself.
 	 */
 	ws?: FrontendRpcClientWsOptions;
 	/**
-	 * Optional explicit transport list. When provided, the default
-	 * `FrontendHttpTransport(path)` is **not** registered — the caller is
-	 * responsible for at least one ready transport. Exclusive with `ws`,
-	 * `http_headers`, and `max_get_url_length`, which configure the built-in
-	 * transports.
+	 * Transports to use in place of the built-in ones, the first being the default. At least one has
+	 * to be ready for a call to go out. Exclusive with `ws`, `http_headers`, and
+	 * `max_get_url_length`, which configure the built-in ones.
 	 */
 	transports?: ReadonlyArray<Transport>;
 	/**
-	 * Optional per-method transport selector — pure pass-through to
-	 * `create_rpc_client`. Return the transport name to use for a given
-	 * method, or `undefined` to fall back to the peer's default selection.
-	 * With `ws` set it defaults to routing every `request_response` method to
-	 * the WebSocket.
+	 * Picks the transport a method goes out on, by name, or `undefined` for the default one, which
+	 * is HTTP unless `transports` says otherwise. A call's own `RpcClientCallOptions.transport_name`
+	 * wins over it.
 	 *
-	 * Useful when methods are registered on different backend dispatchers
-	 * (e.g. streaming actions on WS, REST RPC on HTTP) — a tx-style mixed
-	 * setup. Per-call `RpcClientCallOptions.transport_name` overrides this
-	 * for individual dispatches.
+	 * Unset, `ws` sends every `request_response` method over the WebSocket. A selector replaces that
+	 * rule whole, so with `ws` it has to return `'frontend_websocket_rpc'` for each method that
+	 * should use it.
 	 */
 	transport_for_method?: TransportForMethod;
 	/**
-	 * Optional callback fired once per dispatched action — pure pass-through
-	 * to `create_rpc_client`. Used by zzz-style consumers that thread the
-	 * `ActionEvent` into a reactive cell (`add_from_json` + `listen_to_action_event`)
-	 * for `pending` / `failed` / `value` derivations.
+	 * Called with every live `ActionEvent` that calls through `api` and `api_result` create, such
+	 * as to keep a reactive history. What the server pushes doesn't reach it.
 	 *
-	 * `event.spec.method` and `event.data.method` narrow to
-	 * `keyof TApi & string` — drop the `as ActionMethod` cast at the call
-	 * site when `TApi` is a generated `ActionsApi` interface.
+	 * `event.spec.method` and `event.data.method` narrow to `keyof TApi & string`.
 	 */
 	on_action_event?: (event: ActionEvent<keyof TApi & string>) => void;
 	/**
-	 * Handlers by method then phase — the generated `FrontendActionHandlers` —
-	 * read at each dispatch (`lookup_frontend_action_handler`), so a handler
-	 * added to the map later is found. Exclusive with `lookup_action_handler`.
+	 * Handlers by method then phase, such as the generated `FrontendActionHandlers`. The map is
+	 * read at each dispatch, so a handler added to it later is found. Exclusive with
+	 * `lookup_action_handler`.
 	 */
 	action_handlers?: object;
 	/**
-	 * Optional handler resolver, for a frontend that resolves handlers its own
-	 * way; a plain map is `action_handlers`. Wired onto `environment.lookup_action_handler`
-	 * — the registry the dispatcher uses to find handlers for inbound
-	 * messages and lifecycle phases. Defaults to `() => undefined`, which
-	 * is fine for HTTP-only frontends that never receive a server-pushed
-	 * notification or register a `receive_error` recovery hook.
+	 * Finds the handler for a method and phase, for a frontend that resolves handlers its own way.
+	 * A plain map is `action_handlers`, which this is exclusive with. With neither, no action has a
+	 * handler, which is fine for a frontend that hears no server-pushed notification.
 	 *
-	 * Common reasons to provide this:
-	 * - **Server-pushed notifications over WS** — return a handler for
-	 *   `(method, 'receive')` so a `remote_notification` arriving on the
-	 *   socket dispatches to your subscriber bus (tx-style).
-	 * - **Per-method retry / telemetry on errors** — return a handler for
-	 *   `(method, 'receive_error')`. Note that as of the
-	 *   `extract_action_result` fix, a missing handler already produces
-	 *   `{ok: false, error}` — the stub is no longer required just to
-	 *   surface server errors.
+	 * The phases a frontend usually handles are `'receive'`, a notification the server pushed, and
+	 * `'receive_error'`, for retries or telemetry. A call answers its error with or without a
+	 * `'receive_error'` handler.
 	 */
 	lookup_action_handler?: ActionEventEnvironment['lookup_action_handler'];
 	/**
-	 * Where dispatch diagnostics go — `environment.log`, and the WebSocket
-	 * transport's `log`. Unset falls back to `console_action_log`; `null`
-	 * silences them (see `resolve_action_log`).
+	 * Where dispatch diagnostics go, the WebSocket transport's included. Unset falls back to
+	 * `console_action_log`, and `null` silences them.
 	 */
 	log?: ActionEventEnvironment['log'];
 }
 
-/** The WebSocket lane of `create_frontend_rpc_client`. */
 export interface FrontendRpcClientWsOptions {
 	/**
 	 * The WebSocket client — typically a `FrontendWebsocketClient` over
@@ -290,9 +218,9 @@ export interface FrontendRpcClientWsOptions {
 	 */
 	client: WebsocketRpcConnection;
 	/**
-	 * The peer's default `queue` — `true` for a client-authoritative app whose
-	 * requests should wait out a disconnect in the socket's durable queue
-	 * rather than fail. Per call, `RpcClientCallOptions.queue` overrides it.
+	 * Whether a request made while the socket is down waits in the client's durable queue for the
+	 * reconnect, rather than going over HTTP. It still goes over HTTP when no reconnect is coming.
+	 * For a client-authoritative app. Per call, `RpcClientCallOptions.queue` overrides it.
 	 *
 	 * @default false
 	 */
@@ -301,30 +229,40 @@ export interface FrontendRpcClientWsOptions {
 	max_message_bytes?: number | null;
 }
 
-/** Bundle returned by `create_frontend_rpc_client`. */
 export interface FrontendRpcClient<TApi> {
 	/**
-	 * Typed throwing Proxy. `await api.method(input)` returns the unwrapped
-	 * value or throws an `Error` with `{code, data}` from the JSON-RPC
-	 * error. Default for call sites that don't inspect errors.
+	 * Typed throwing Proxy. `await api.method(input)` returns the unwrapped value, or throws an
+	 * `Error` with the `{code, data}` of the JSON-RPC error. See `create_throwing_api`.
 	 */
 	api: ThrowingApi<TApi>;
 	/**
 	 * Typed Result-shaped Proxy. `await api_result.method(input)` returns
-	 * `Result<{value}, {error: JsonrpcErrorObject}>`. Use when call sites
-	 * inspect `error.data.reason` without try/catch, or when Error
-	 * allocation per `{ok: false}` would be wasteful.
+	 * `Result<{value}, {error: JsonrpcErrorObject}>`. Use it when a call site inspects
+	 * `error.data.reason` without try/catch, or when an `Error` allocated per failure would be
+	 * wasteful. A sync `local_call` instead returns its value or throws a plain `Error`, as it does
+	 * on `api`. See `create_rpc_client`.
 	 */
 	api_result: TApi;
-	/** Underlying peer — exposed for consumers that need to register more transports or send raw messages. */
+	/** The dispatcher under both Proxies, for registering more transports or sending raw messages. */
 	peer: ActionDispatcher;
-	/** The `ws.client` the WebSocket lane runs over, or `null` without one. */
+	/** The `ws.client` passed in, or `null` without one. */
 	socket: WebsocketRpcConnection | null;
-	/** Action environment — exposed for consumers that need to share it (e.g. attach a notification handler registry). */
+	/** The environment `peer` and both Proxies dispatch in, for sharing with other code. */
 	environment: ActionEventEnvironment;
 }
 
-/** Build a frontend-only typed RPC client. See module doc for the bundle's design. */
+/**
+ * Builds a frontend's typed RPC client, over HTTP, with a WebSocket too when `ws` is given.
+ *
+ * `TApi` is the consumer's generated actions interface. It is a cast: nothing checks it against
+ * `options.specs`.
+ *
+ * A `local_call` with no handler for its `'execute'` phase does nothing and succeeds with a
+ * `null` value, whatever its `output` schema says.
+ *
+ * @throws Error when `action_handlers` and `lookup_action_handler` are both given, or
+ *   `transports` with any of `ws`, `http_headers`, and `max_get_url_length`
+ */
 export const create_frontend_rpc_client = <TApi extends object>(
 	options: CreateFrontendRpcClientOptions<TApi>
 ): FrontendRpcClient<TApi> => {
