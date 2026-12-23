@@ -76,6 +76,7 @@ import {
 	jsonrpc_error_code_to_http_status
 } from '../../http/jsonrpc_errors.ts';
 import type { JsonrpcErrorCode } from '../../http/jsonrpc.ts';
+import { TEST_ORIGIN } from '../test_origin.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
 import { is_response_for, WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
 import {
@@ -482,7 +483,13 @@ export const send_conformance_case = async (
 		}
 		const init: RequestInit = {
 			method: verb,
-			headers: { 'Content-Type': 'application/json', ...headers },
+			headers: {
+				'Content-Type': 'application/json',
+				// as `rpc_call_raw` does: an in-process transport adds none of its own
+				...(!suppress_default_origin &&
+					!new Headers(headers).has('origin') && { origin: TEST_ORIGIN }),
+				...headers
+			},
 			...(verb !== 'GET' && params !== undefined && { body: JSON.stringify(params) })
 		};
 		const response = await transport(route.path, init);
@@ -534,11 +541,10 @@ const CONFORMANCE_REQUEST_ID = 'test';
  * its response frame — the WS leg of `send_conformance_case`.
  *
  * The upgrade carries the principal's headers (its cookie, bearer or daemon
- * token) and the `Origin` the HTTP leg would send: none for a principal that
- * suppresses it, the target's otherwise. It also names the principal's own
- * actor as `?acting=`, which both spines resolve at the upgrade (a
- * multi-actor account's upgrade without one is refused 400
- * `actor_required`). Per-frame dispatch resolves the actor from each frame's
+ * token) and an `Origin`, the target's, unless the principal suppresses it.
+ * It also names the principal's own actor as `?acting=`, which both spines
+ * resolve at the upgrade (a multi-actor account's upgrade without one is
+ * refused 400 `actor_required`). Per-frame dispatch resolves the actor from each frame's
  * own `acting` on both. Because the leg always sends `?acting=`, it does not
  * cover the upgrade's own refusal — the front-door table's multi-actor row
  * does. The socket closes afterwards; a close error is not the case's subject

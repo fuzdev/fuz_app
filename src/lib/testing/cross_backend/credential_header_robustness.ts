@@ -47,6 +47,7 @@ import {
 	raw_http_send,
 	RAW_HTTP_READ_TIMEOUT_MS
 } from '../transports/raw_http.ts';
+import { CREDENTIAL_WIRE_VERIFY_BODY } from './credential_wire.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
 /** Options for the credential-header robustness probe — needs only the raw URL. */
@@ -56,9 +57,6 @@ export interface CredentialHeaderRobustnessCrossTestOptions {
 	/** RPC endpoint path to target. Default `/api/rpc`. */
 	readonly rpc_path?: string;
 }
-
-/** A well-formed UUID that never names a real row. */
-const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 /** A value that is never a real credential — used for the conflicting / garbage copies. */
 const GARBAGE_TOKEN = 'not-a-real-credential-value';
@@ -89,15 +87,6 @@ const rpc_post = (
 		body
 	});
 
-/**
- * A keeper-gated `account_purge` body with `confirm` OMITTED — the confirm
- * guard (`purge_not_confirmed`, before any deletion) guarantees the
- * valid-credential branch is a non-2xx with zero side effect, so the
- * no-escalation assertion holds regardless of which duplicate header wins.
- */
-const purge_body = (id: string): string =>
-	JSON.stringify({ jsonrpc: '2.0', method: 'account_purge', id, params: { account_id: NIL_UUID } });
-
 export const describe_credential_header_robustness_cross_tests = (
 	options: CredentialHeaderRobustnessCrossTestOptions
 ): void => {
@@ -113,8 +102,9 @@ export const describe_credential_header_robustness_cross_tests = (
 			// non-token or treats the injected line as an extra (harmless) header.
 			// Either way the framework-agnostic invariants hold: the injected bytes
 			// never frame a SECOND request (no smuggle), and the garbage credential
-			// never authenticates (no 2xx). `<= 1` (not `=== 1`) because a strict
-			// parser may close without a readable response — that's also "no smuggle".
+			// never authenticates (no 2xx, which `account_verify` answers a valid
+			// daemon token). `<= 1` (not `=== 1`) because a strict parser may close
+			// without a readable response — that's also "no smuggle".
 			const malformed: ReadonlyArray<{ readonly label: string; readonly value: string }> = [
 				{ label: 'CRLF header-split', value: `${GARBAGE_TOKEN}\r\nX-Injected: 1` },
 				{ label: 'bare CR', value: `${GARBAGE_TOKEN}\rX-Injected: 1` }
@@ -124,7 +114,7 @@ export const describe_credential_header_robustness_cross_tests = (
 					host,
 					rpc_path,
 					[`${DAEMON_TOKEN_HEADER}: ${value}`],
-					purge_body('ctrl-char')
+					CREDENTIAL_WIRE_VERIFY_BODY
 				);
 				const raw = await send_raw(base_url, req);
 				assert.ok(
@@ -148,7 +138,7 @@ export const describe_credential_header_robustness_cross_tests = (
 				host,
 				rpc_path,
 				[`${DAEMON_TOKEN_HEADER}: ${oversized}`],
-				purge_body('oversized')
+				CREDENTIAL_WIRE_VERIFY_BODY
 			);
 			await send_raw(base_url, req);
 

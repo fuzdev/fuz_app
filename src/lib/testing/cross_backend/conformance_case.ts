@@ -50,8 +50,7 @@ import type { SessionCookieEffect } from './session_cookie_effect.ts';
  *
  * - `anonymous` — no credential.
  * - `bearer_browser` — the keeper's valid API token with an `Origin`, so it is
- *   discarded. On a REST row in-process no `Origin` is sent, and the token
- *   authenticates.
+ *   discarded.
  * - `malformed_bearer` — the keeper's API token short of its last character. It
  *   fails the shape check before any database work.
  * - `tampered_cookie` — the keeper's session cookie with a well-shaped but wrong
