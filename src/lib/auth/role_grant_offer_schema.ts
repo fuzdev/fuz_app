@@ -1,13 +1,12 @@
 /**
  * Role grant offer types and client-safe schemas.
  *
- * An offer is a pending grant awaiting recipient consent. Lifecycle states
- * are mutually exclusive via a CHECK constraint (`role_grant_offer_single_terminal`):
- * at most one of `accepted_at` / `declined_at` / `retracted_at` may be set.
- * On accept, the offer's `resulting_role_grant_id` links to the role_grant row
- * produced by `query_accept_offer`.
+ * An offer is a pending grant awaiting recipient consent. It ends at most once: at
+ * most one of `accepted_at`, `declined_at`, `retracted_at` and `superseded_at` is set
+ * (the `role_grant_offer_single_terminal` CHECK). Expiry sets none of them, so an
+ * expired offer still counts as pending.
  *
- * Table DDL lives in `auth/migrations/`, the index-side sentinel constants in
+ * Table DDL lives in `auth/migrations/`, the SQL constants in
  * `auth/role_grant_offer_sql.ts`.
  *
  * @module
@@ -23,7 +22,7 @@ import { ScopeKindName } from './scope_kind_schema.ts';
 /** Maximum length of the optional message attached to an offer, and of a decline reason, in UTF-16 code units. */
 export const ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX = 500;
 
-/** Default TTL for a newly created offer — 30 days. Matches GitHub org-invite expiry. */
+/** Default TTL for a newly created offer, 30 days in milliseconds. */
 export const ROLE_GRANT_OFFER_DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Role grant offer row as returned by the database. */
@@ -32,25 +31,14 @@ export interface RoleGrantOffer {
 	from_actor_id: Uuid;
 	to_account_id: Uuid;
 	/**
-	 * Optional actor-grain target on the recipient account. When set, accept
-	 * is gated to this specific actor — `query_accept_offer` rejects any
-	 * other actor with `role_grant_offer_actor_mismatch` even when they belong
-	 * to `to_account_id`. When null the offer is account-grain and any
-	 * actor on `to_account_id` may accept (the v1 default).
-	 *
-	 * Drives the audit envelope's `target_actor_id` on offer-shape events
-	 * (`role_grant_offer_create` / `_expire` / `_retract` / `_supersede`) — when
-	 * set, the actor-grain forensic field carries the named actor; when
-	 * null the offer-shape events leave it null by design.
+	 * The one actor of `to_account_id` that may accept or decline the offer. `null`
+	 * means any of the account's actors may.
 	 */
 	to_actor_id: Uuid | null;
 	role: string;
 	/**
-	 * Machine-readable kind tag for the polymorphic `scope_id`. Paired-null
-	 * with `scope_id` per the `role_grant_offer_scope_kind_paired` CHECK: both
-	 * null (global) or both non-null (scoped). Consumer-declared via
-	 * `create_scope_kind_registry(...)`; v1 keeps validation registry-membership
-	 * only, with no INSERT-time `(role, scope_kind)` enforcement.
+	 * The kind of thing `scope_id` names, `null` exactly when `scope_id` is (the
+	 * `role_grant_offer_scope_kind_paired` CHECK).
 	 */
 	scope_kind: string | null;
 	scope_id: Uuid | null;
@@ -62,62 +50,52 @@ export interface RoleGrantOffer {
 	decline_reason: string | null;
 	retracted_at: string | null;
 	/**
-	 * Set when the offer was obsoleted by an external event — a sibling
-	 * offer was accepted (yielding the role_grant this offer's role+scope maps to)
-	 * or the resulting role_grant for this (to_account, role, scope) was revoked.
-	 * Closes the "accept a pre-revoke offer to bypass the revoke" path.
+	 * When another event ended the offer: the recipient accepted another offer of its
+	 * role and scope or had that grant revoked, it failed the re-check when a grant of
+	 * its grantor was revoked (`OfferGrantorCheck`), either party's account was removed,
+	 * or its scope was torn down.
 	 */
 	superseded_at: string | null;
+	/** The grant the accept resolved to, which can be one the actor already held. `null` unless accepted. */
 	resulting_role_grant_id: Uuid | null;
 	/**
-	 * When the expiry sweep audited this offer's `role_grant_offer_expire` —
-	 * the claim stamp `query_role_grant_offer_sweep_expired` sets in the same
-	 * transaction as the audit row, so each expiry is audited once. Not a
-	 * lifecycle state (an expired offer is still pending by the terminal
-	 * columns) and server-only: `to_role_grant_offer_json` drops it, and the
-	 * strict `RoleGrantOfferJson` would reject it. A re-offer clears it.
+	 * When the expiry sweep audited this offer's expiry
+	 * (`query_role_grant_offer_sweep_expired`). A re-offer clears it. Not a lifecycle
+	 * state, and server-only: `to_role_grant_offer_json` drops it, and the strict
+	 * `RoleGrantOfferJson` would reject it.
 	 */
 	expire_audited_at: string | null;
 }
 
 /**
- * A superseded offer row annotated with the grantor's `account_id`.
- *
- * Carried by `superseded_offers` in accept/revoke query results so callers
- * can fan out `role_grant_offer_supersede` notifications to the grantor's
- * sockets without a second round-trip. Populated via a CTE join on `actor`
- * in the supersede UPDATE.
+ * A superseded offer with its grantor's account, so a caller can notify the
+ * grantor (`role_grant_offer_supersede`) without another read.
  */
 export interface SupersededOffer extends RoleGrantOffer {
 	from_account_id: Uuid;
 }
 
-/**
- * Input for `query_role_grant_offer_create`.
- *
- * `expires_at` must be supplied — the query layer does not apply a default,
- * so callers can thread their own TTL (typically `ROLE_GRANT_OFFER_DEFAULT_TTL_MS`).
- */
 export interface CreateRoleGrantOfferInput {
 	from_actor_id: Uuid;
 	to_account_id: Uuid;
 	/**
-	 * Optional actor-grain target on the recipient account. When set,
-	 * `query_role_grant_offer_create` validates that the actor belongs to
-	 * `to_account_id` and stamps the column; accept then matches against
-	 * this specific actor. Omit (or pass null) for the account-grain
-	 * default — any actor on `to_account_id` may accept.
+	 * The one actor that may accept or decline the offer, which must be an active
+	 * actor of `to_account_id`. Without it, any of the account's actors may.
 	 */
 	to_actor_id?: Uuid | null;
 	role: string;
 	/**
-	 * Machine-readable kind for the `scope_id`. Required iff `scope_id` is
-	 * set; must be null when `scope_id` is null (DB-level CHECK rejects the
-	 * mismatch). Consumer-declared via `create_scope_kind_registry(...)`.
+	 * The kind of thing `scope_id` names. Set both or neither, or the insert fails a
+	 * CHECK. It isn't checked against the scope kind registry here.
 	 */
 	scope_kind?: string | null;
 	scope_id?: Uuid | null;
+	/**
+	 * Not length-checked here: one over `ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX` is
+	 * stored, and `RoleGrantOfferJson` then refuses the offer.
+	 */
 	message?: string | null;
+	/** Typically `ROLE_GRANT_OFFER_DEFAULT_TTL_MS` from now. A past date is accepted, as an expired offer. */
 	expires_at: Date;
 }
 
@@ -175,7 +153,7 @@ export const RoleGrantOfferJson = meta(
 );
 export type RoleGrantOfferJson = Infer<typeof RoleGrantOfferJson>;
 
-/** Convert a `RoleGrantOffer` row to its JSON payload shape. */
+/** The client-safe fields of an offer row, without `expire_audited_at`. Validates nothing. */
 export const to_role_grant_offer_json = (offer: RoleGrantOffer): RoleGrantOfferJson => ({
 	id: offer.id,
 	from_actor_id: offer.from_actor_id,

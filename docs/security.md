@@ -2146,9 +2146,10 @@ Admin surface hardening on the offer flow:
   transaction, each audited as its own `role_grant_revoke` (`reason`
   `role_grant_revoked_with`, `cause_id` the anchor grant). A self-service
   disable of the anchor cascades nothing.
-- **A replayed accept confers nothing**: it answers the grant it minted while
-  that grant stands, writing no row and sending no notification; once the
-  grant is revoked the offer is terminal (400 `role_grant_offer_terminal`).
+- **A replayed accept confers nothing**: it answers the offer's grant, an
+  expired one included, until that grant is revoked or a purge of the grantor
+  deletes the offer, writing no row and sending no notification; after a revoke
+  the offer is terminal (400 `role_grant_offer_terminal`).
 - **Retract is grantor-scoped** (`from_actor_id = ctx.actor.id`), so one admin
   can't retract another's offer.
 
@@ -2166,9 +2167,8 @@ as `role_grant_offer_supersede` with its `reason` and `cause_id`:
 - revoking a grant — by an admin or by its holder through
   `self_service_role_set` — supersedes the pending offers for that
   `(account, role, scope)` **and every pending offer the revokee's actor made
-  that its remaining grants no longer authorize** — each re-checked as accept
-  re-checks it, so an offer made under the revoked grant ends with it, and one
-  another kept grant authorizes stays (`role_grant_revoked`);
+  that accept's re-check now refuses** (`OfferGrantorCheck`), so an offer that
+  only the revoked grant authorized ends with it (`role_grant_revoked`);
 - deleting or purging an account supersedes every pending offer to or from it
   (`account_deleted`; purge before its cascade, so each leaves a row), and no
   offer can be created to a deleted account or actor;

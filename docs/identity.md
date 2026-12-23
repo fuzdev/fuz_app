@@ -182,11 +182,11 @@ would be a footgun:
 (`role_grant_offer_list` / `RoleGrantOfferInbox`), and a role_grant only exists
 after `role_grant_offer_accept` runs atomically: one transaction inserts
 the role_grant, stamps the offer with `resulting_role_grant_id`, supersedes
-any sibling pending offers for the same `(actor, role, scope)`, and
+any sibling pending offers for the same `(account, role, scope)`, and
 emits the audit events. Until the offer expires the recipient can decline
 it (`role_grant_offer_decline`; an actor-targeted offer only as its target
 actor, as with accept), or let it expire — by default 30 days
-(`ROLE_GRANT_OFFER_DEFAULT_TTL_MS`, matching GitHub org-invite semantics).
+(`ROLE_GRANT_OFFER_DEFAULT_TTL_MS`).
 
 Offers replace direct grants wherever the recipient would be surprised
 to acquire a role without having agreed to it. Rule of thumb: if the
@@ -215,7 +215,7 @@ and idempotent `query_create_role_grant` write, no offer for the grantee to
 accept (no WS notification; the grantee picks the capability up on its next
 authenticated request). Admin revoke
 runs through the `role_grant_revoke` RPC action, which also supersedes any
-sibling pending offers for the same `(actor, role, scope)`. App-level
+sibling pending offers for the same `(account, role, scope)`. App-level
 social roles (classroom membership, workspace invites, future org
 features) start on the offer flow from day one.
 
