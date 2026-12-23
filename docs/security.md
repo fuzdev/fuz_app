@@ -1378,8 +1378,8 @@ a distributed guesser is limited only per address.
 What limits the damage:
 
 - **Password change has a bucket of its own** (`password_change:<id>`, the same
-  limiter), so failed logins against a username never block a signed-in owner
-  from changing the password.
+  limiter), so failed logins against a username don't spend the signed-in owner's
+  budget for changing the password.
 - **No escalation**: a refused request records nothing, so holding an account
   locked costs one failed request per `window / max_attempts`, and the lock
   never outlasts the window of the failures that set it.
@@ -2901,12 +2901,12 @@ guard).
   scoped grant or offer write; a consumer teardown calls the cascade before
   it touches its scope row (or takes `query_scope_lock_exclusive` first). No
   path here takes two scope locks.
-- **Accounts first.** Every writer of an account takes its row before the
-  rows that hang off it: a login and a token creation through their
-  re-check (`FOR NO KEY UPDATE`, so two mints of one account take turns and
-  a cap never counts stale), a password change through its write, a delete
-  through `query_account_lock_live` (`FOR NO KEY UPDATE`, its tombstone's
-  strength) after its last-admin guard — an admin target's row is then
+- **Accounts first.** These take an account's row before the rows that hang
+  off it: a login and a token creation through their re-check
+  (`FOR NO KEY UPDATE`, so two mints of one account take turns and a cap
+  never counts stale), a password change through `query_account_lock_live`,
+  a delete through it too (`FOR NO KEY UPDATE`, its tombstone's strength)
+  after its last-admin guard — an admin target's row is then
   already held among every admin's, a non-admin's is the first row the
   delete takes — then the guards again (§Last-admin guard), a
   `self_service_role_set` through `query_account_lock_live` too (refused on a

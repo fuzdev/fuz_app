@@ -1,13 +1,8 @@
 /**
- * Hono-free wire schemas + route shapes for the account REST routes.
+ * The schemas and route shapes of the account REST routes, without their handlers.
  *
- * Split from `account_routes.ts` (whose handlers mint and end sessions through
- * `session_middleware` and the query layer) so cross-process test suites can build the account
- * route shapes — and assert on the `POST /login` / `GET /api/account/status`
- * response shapes — without dragging the in-process session handlers and
- * their queries onto a backend-spawning consumer. `account_routes.ts`
- * imports these back and attaches the live handlers; single source of truth
- * for the wire shape.
+ * Split from `auth/account_routes.ts`, whose handlers pull in the query layer, so a
+ * cross-process test suite can build the routes' surface without it.
  *
  * @module
  */
@@ -34,11 +29,19 @@ import {
 	REST_INVALID_QUERY_PARAMS
 } from '../http/error_schemas.ts';
 
-/** Input for `GET /api/account/status`, `literal(null)`. No parameters — caller is the subject. */
+/**
+ * Input for `GET /status`, which takes no body. An optional `?acting=<uuid>` query picks the
+ * actor of an account with several. A signed-in caller whose query string doesn't decode
+ * gets a 400.
+ */
 export const AccountStatusInput = literal(null);
 export type AccountStatusInput = Infer<typeof AccountStatusInput>;
 
-/** Output for `GET /api/account/status`, a `@fuzdev/fuz_schema` schema. */
+/**
+ * Output for `GET /status`. `actor` is `null`, and `role_grants` empty, when no actor
+ * resolves, such as when the account has several and the query names none, or when `acting`
+ * is malformed or isn't one of the account's active actors.
+ */
 export const AccountStatusOutput = object({
 	account: SessionAccountJson,
 	actor: nullable(ActorSummaryJson),
@@ -46,33 +49,23 @@ export const AccountStatusOutput = object({
 });
 export type AccountStatusOutput = Infer<typeof AccountStatusOutput>;
 
-/**
- * Input for `POST /login`, a `@fuzdev/fuz_schema` schema. Accepts a username
- * or email in the `username` field.
- */
+/** Input for `POST /login`. `username` takes a username or an email. */
 export const LoginInput = object({
 	username: UsernameProvided,
 	password: PasswordProvided
 });
 export type LoginInput = Infer<typeof LoginInput>;
 
-/**
- * Output for `POST /login`, a `@fuzdev/fuz_schema` schema. Session cookie is
- * the operative side effect.
- */
+/** Output for `POST /login`. The response also sets the session cookie. */
 export const LoginOutput = object({
 	ok: literal(true)
 });
 export type LoginOutput = Infer<typeof LoginOutput>;
 
-/** Input for `POST /logout`, `literal(null)`. Session identity flows through the cookie. */
 export const LogoutInput = literal(null);
 export type LogoutInput = Infer<typeof LogoutInput>;
 
-/**
- * Output for `POST /logout`, a `@fuzdev/fuz_schema` schema. Includes the
- * revoked account's username for UI redraw, as the account row holds it.
- */
+/** Output for `POST /logout`. `username` is the caller's, as the account row holds it. The response also clears the session cookie. */
 export const LogoutOutput = object({
 	ok: literal(true),
 	username: UsernameCanonical
@@ -80,9 +73,8 @@ export const LogoutOutput = object({
 export type LogoutOutput = Infer<typeof LogoutOutput>;
 
 /**
- * Input for `POST /password`, a `@fuzdev/fuz_schema` schema.
- * `current_password` is minimally validated; `new_password` enforces the full
- * policy.
+ * Input for `POST /password`. Only `new_password` is held to the password policy, so a
+ * current one that predates it is still accepted.
  */
 export const PasswordChangeInput = object({
 	current_password: PasswordProvided,
@@ -91,8 +83,8 @@ export const PasswordChangeInput = object({
 export type PasswordChangeInput = Infer<typeof PasswordChangeInput>;
 
 /**
- * Output for `POST /password`, a `@fuzdev/fuz_schema` schema. Counts are
- * returned so the UI can summarize the revoke-all cascade.
+ * Output for `POST /password`, with what the change revoked: every session, the caller's own
+ * included, and every API token. The response also clears the session cookie.
  */
 export const PasswordChangeOutput = object({
 	ok: literal(true),
@@ -101,32 +93,16 @@ export const PasswordChangeOutput = object({
 });
 export type PasswordChangeOutput = Infer<typeof PasswordChangeOutput>;
 
-/**
- * Default maximum sessions per account.
- *
- * The Rust twin pins the same 5 as a `const` (`fuz_auth`'s
- * `DEFAULT_MAX_SESSIONS`) rather than a route-state field, because its
- * `AccountRouteState` has no `Default` and a new field would break every
- * exhaustive literal in every consumer workspace. So this stays the
- * configurable side of the pair (`null` disables), and the two ship the same
- * number — retuning means editing both.
- */
+/** Default maximum sessions per account. Retune it with the Rust `DEFAULT_MAX_SESSIONS` (`fuz_auth/src/session_queries.rs`). */
 export const DEFAULT_MAX_SESSIONS = 5;
 
-/** Default maximum API tokens per account. */
+/** Default maximum API tokens per account. Retune it with the Rust `DEFAULT_MAX_TOKENS` (`fuz_auth/src/account_action_specs.rs`). */
 export const DEFAULT_MAX_TOKENS = 10;
 
 /**
- * The `GET /status` route shape minus its handler — pure hono-free data.
- * `create_account_status_route_spec` attaches the live handler to it
- * (`attach_route_handler`), which reads the account id off the request
- * context; surface generation attaches a stub.
- *
- * The path is **relative** like the sibling account shapes (`/login`,
- * `/logout`), so it composes under `prefix_route_specs('/api/account', …)` into
- * `/api/account/status`. `create_account_route_specs` bundles it (so every
- * account surface serves `/status`, matching the Rust `account_router`);
- * mirror Rust by mounting it as part of the account family, not separately.
+ * The `GET /status` route minus its handler, which `create_account_status_route_spec`
+ * attaches. `create_account_route_specs` includes that route, so don't mount both. The path
+ * is relative, for `prefix_route_specs('/api/account', …)`.
  */
 export const account_status_route_shape = define_route_shape({
 	method: 'GET',
@@ -142,22 +118,15 @@ export const account_status_route_shape = define_route_shape({
 	errors: [REST_AUTHENTICATION_REQUIRED_BOOTSTRAP, REST_INVALID_QUERY_PARAMS]
 });
 
-/** Option inputs that shape the account route metadata (not its handlers). */
 export interface AccountRouteShapeOptions {
-	/** Whether a per-account login rate limiter is wired — toggles `/password`'s `rate_limit`. */
+	/** Whether a per-account login limiter is wired: declares `/password`'s `rate_limit` as `'both'`, not `'ip'`. */
 	login_account_rate_limited: boolean;
 }
 
 /**
- * The account route shapes (`/login`, `/logout`, `/password`)
- * minus their handlers — pure hono-free data. `create_account_route_specs`
- * attaches the live handler to each (`attach_route_handler`); cross-process
- * surface builders attach stubs (`stub_route_spec`). Single source of truth —
- * the shapes can't drift between the live routes and the surface.
- *
- * Returns a fixed tuple `[login, logout, password]` so destructuring
- * yields non-optional shapes under `noUncheckedIndexedAccess`, each with the
- * types `attach_route_handler` checks its handler against.
+ * The `/login`, `/logout`, and `/password` routes minus their handlers, in that order.
+ * `create_account_route_specs` attaches the live handlers (`attach_route_handler`). A
+ * cross-process surface builder attaches stubs (`stub_route_spec`).
  */
 export const create_account_route_shapes = (options: AccountRouteShapeOptions) =>
 	[

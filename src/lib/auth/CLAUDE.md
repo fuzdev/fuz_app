@@ -65,7 +65,7 @@ read projects through its table's `*_COLUMNS` const (../../../docs/architecture.
 §Query Modules), pinned to the live schema by
 `src/test/db/column_projections.db.test.ts`.
 
-- `auth/account_queries.ts` — account CRUD (no read returns the hash but `query_account_with_password_hash`, the login lookup; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks every writer of an account takes first (§Row locks).
+- `auth/account_queries.ts` — account CRUD (no read returns the hash but `query_account_with_password_hash`, the login lookup; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks (§Row locks).
 - `auth/actor_lookup_queries.ts` / `auth/actor_search_queries.ts` — batched id → label and prefix search; active actors of active accounts only.
 - `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade), `query_role_grant_lock_active` (the pre-commit reconfirm's lock: the named grants `FOR SHARE`, those still standing).
 - `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (every revoke's one supersede rule: the revokee's incoming siblings and each offer its actor made that fails the re-check, an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
@@ -122,12 +122,12 @@ does not compile until it declares its scope. Twin of the Rust
 - `auth/audit_log_routes.ts` — the optional `GET /audit/stream` (SSE); list and history are RPC. Admission is two-phase (register pending, re-read the credential and role grants, admit), so a revocation racing the request opens no stream.
 - `auth/auth_guard_resolver.ts` — `fuz_auth_guard_resolver`, injected into `apply_route_specs` so `http/` stays auth-agnostic; the one site every route spec passes, so it also refuses a malformed `required_scope` and one on an unrestricted route. Its `before_commit`, on a route with `auth.actor !== 'none'`, is the role snapshot reconfirm.
 
-**Hono-free route shapes.** Each cookie- or SSE-coupled route module has a
+**Handler-free route shapes.** Each cookie- or SSE-coupled route module has a
 sibling `*_route_schema.ts` holding its I/O schemas and route _shapes_
 (`Omit<RouteSpec, 'handler'>`). The live factory attaches the handler; a
 cross-process surface builder attaches a stub. One source for the live route
 and the attack surface, and a Rust-only cross-process suite imports the
-shapes without the `hono` peer. Shared limits (`DEFAULT_MAX_SESSIONS` /
+shapes without the handlers and what they import. Shared limits (`DEFAULT_MAX_SESSIONS` /
 `_TOKENS`) live in `account_route_schema.ts` for the same reason.
 
 **`POST /login` timing floor.** Login 401s are floored (`start_fail_floor`,
@@ -298,8 +298,9 @@ before any row, unless the transaction created the scope itself). A cell's
 row comes before what hangs off it: a cell write's `FOR NO KEY UPDATE`
 before its relation rows, a cell grant change's `FOR SHARE` after the
 grantee's account row and before the grant row, and `cell_delete`'s after
-its scope lock and before the teardown's offer and grant rows. Every writer
-of an account takes its row first (two mints of one account take turns
+its scope lock and before the teardown's offer and grant rows. A mint, a
+password change, a grant revoke, an offer's create or accept, and a removal
+of an account take its row first (two mints of one account take turns
 there, so the caps hold) — a
 delete and a purge after their last-admin guard, which an admin target's row
 is locked within, then the guards again; the multi-row writes the rule set

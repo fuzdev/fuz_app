@@ -1,7 +1,17 @@
 /**
- * Account and actor database queries.
+ * Queries over the `account` and `actor` tables, and the locks on an account's row.
  *
- * Provides CRUD operations for the account and actor tables.
+ * A session or token mint, a password change, a grant revoke, an offer's create or accept,
+ * and a removal of the account each lock its row before the other rows they write, so two
+ * that conflict meet there first. A session or token revoke doesn't take it, nor does a scope
+ * teardown, which ends grants and offers under its scope's lock. `docs/security.md`
+ * §Row Locks has the order across tables.
+ *
+ * A lock lasts until its transaction ends, so one taken outside the write's transaction
+ * orders nothing.
+ *
+ * Every query but `query_account_has_any` and `query_actor_by_id` has a Rust twin of its
+ * name, in `fuz_auth/src/account_queries.rs` or `fuz_auth/src/actor_queries.rs`.
  *
  * @module
  */
@@ -31,17 +41,11 @@ import { ROLE_GRANT_COLUMNS } from './role_grant_queries.ts';
 import { offer_pending_predicate, role_grant_active_sql } from './role_grant_sql.ts';
 
 /**
- * The full `account` column set, named explicitly so a row read fails loud
- * on schema drift — `SELECT *` silently omits a dropped column, which a read
- * then misreads as `undefined`. Selecting named columns turns that drift into
- * a hard Postgres `column "..." does not exist`. Mirrors the Rust side
- * (`fuz_auth/src/account_queries.rs`), which selects named columns and
- * decodes them positionally. Keep in sync with `Account` (the row less the
- * hash), `AccountWithPasswordHash`, and the `account` DDL in
- * `auth/migrations/full_auth_schema.sql`.
+ * The full `account` column set. Named columns make a read fail loud on schema drift,
+ * where `SELECT *` silently omits a dropped column and the read sees `undefined`.
  *
- * No read projects the whole set: `ACCOUNT_READ_COLUMNS` is the row less the
- * hash, and the narrower projections below name their columns.
+ * Keep in sync with `Account` (the row less the hash), `AccountWithPasswordHash`, and the
+ * migrations. Twin of the Rust `ACCOUNT_COLUMNS` (`fuz_auth/src/account_queries.rs`).
  */
 export const ACCOUNT_COLUMNS = [
 	'id',
@@ -57,10 +61,7 @@ export const ACCOUNT_COLUMNS = [
 	'deleted_by'
 ] as const satisfies ReadonlyArray<keyof Account | keyof AccountWithPasswordHash>;
 
-/**
- * `ACCOUNT_COLUMNS` less `password_hash` — what every read returning an
- * `Account` projects, derived so the hash stays off it by construction.
- */
+/** What every read returning an `Account` projects. Derived, so the hash stays off it by construction. */
 const ACCOUNT_READ_COLUMNS = omit_columns(ACCOUNT_COLUMNS, 'password_hash');
 
 /**
@@ -92,9 +93,9 @@ const ACCOUNT_SUMMARY_COLUMNS = [
 ] as const satisfies ReadonlyArray<keyof SessionAccount>;
 
 /**
- * The full `actor` column set — the same fail-loud discipline as
- * `ACCOUNT_COLUMNS` (this module owns both tables). Keep in sync with
- * `Actor` and the `actor` DDL in `auth/migrations/full_auth_schema.sql`.
+ * The full `actor` column set, named for the reason `ACCOUNT_COLUMNS` is. Keep in sync with
+ * `Actor` and the migrations. Twin of the Rust `ACTOR_COLUMNS`
+ * (`fuz_auth/src/actor_queries.rs`).
  */
 export const ACTOR_COLUMNS = [
 	'id',
@@ -107,13 +108,7 @@ export const ACTOR_COLUMNS = [
 	'deleted_by'
 ] as const satisfies ReadonlyArray<keyof Actor>;
 
-/**
- * The timestamp override both tables this module owns share (`ACTOR_COLUMNS`
- * carries the same triple); every read here is on the bare table. Actor
- * timestamps never reach the wire (the summaries carry `{id, name}` only —
- * see `actor_lookup_action_specs.ts` on timing-oracle avoidance), but `Actor`
- * declares them as strings, so the projection makes the row honest there too.
- */
+/** The timestamp projection of a read on the bare `account` or `actor` table, which share these three columns. */
 const account_actor_expr = iso8601_timestamp_expr(ACCOUNT_COLUMNS, [
 	'created_at',
 	'updated_at',
@@ -121,12 +116,16 @@ const account_actor_expr = iso8601_timestamp_expr(ACCOUNT_COLUMNS, [
 ])('');
 
 /**
- * Create a new account.
+ * Create an account, without an actor (`query_create_account_with_actor` makes both).
  *
- * @param deps - query dependencies
- * @param input - the account fields
- * @returns the created account
- * @mutates `account` table - inserts the new row
+ * Pass a `username` parsed by `Username` and an `email` parsed by `Email`. Nothing here
+ * refuses a username with an `@` or an email without one, and the login lookup rests on
+ * both (`query_account_with_password_hash`). A username that isn't lowercase throws the
+ * driver's check violation, not its unique one.
+ *
+ * A username another account holds, or an email another holds in any case, throws the
+ * driver's unique violation (`is_pg_unique_violation`). A tombstoned account still holds
+ * its own.
  */
 export const query_create_account = async (
 	deps: QueryDeps,
@@ -142,16 +141,9 @@ export const query_create_account = async (
 };
 
 /**
- * Find an **active** account by id (`deleted_at IS NULL`), as its identity
- * pair — the `AccountRow` a request context holds.
- *
- * This is the auth-resolution workhorse (every credential leg reads the
- * account through it) and the admin-target lookup, so it
- * deliberately excludes soft-deleted accounts: a tombstoned account must
- * not authenticate (`delete` = soft, `purge` = hard). Purge, which must operate on
- * soft-deleted rows too, uses `query_purge_account` directly. Projects
- * `id, username` only, so no handler holding a context account holds the
- * password hash. Twin of the Rust `query_account_by_id`.
+ * Find a live account by id, its `id` and `username` alone. `undefined` when there is none
+ * or it is tombstoned: every credential resolves its account through this, and a tombstoned
+ * account must not authenticate.
  */
 export const query_account_by_id = async (
 	deps: QueryDeps,
@@ -163,17 +155,7 @@ export const query_account_by_id = async (
 	);
 };
 
-/**
- * Load the client-safe summary of a live account (`deleted_at IS NULL`),
- * for `/status` and `account_verify` — the `SessionAccount` fields, never the
- * hash or the audit columns. A tombstoned account reads as gone, as a purged
- * one does: both callers answer an account removed since its credential was
- * read as the dead credential. Twin of the Rust `query_account_summary`.
- *
- * @param deps - query dependencies
- * @param id - the account id
- * @returns the summary, or `undefined` when the account is gone or tombstoned
- */
+/** The client-safe summary of a live account, or `undefined` when it is gone or tombstoned. */
 export const query_account_summary = async (
 	deps: QueryDeps,
 	id: string
@@ -185,7 +167,8 @@ export const query_account_summary = async (
 };
 
 /**
- * Find an account by username (case-insensitive).
+ * Find an account by username, case-insensitively, tombstoned or not: a tombstoned account
+ * keeps its username reserved.
  */
 export const query_account_by_username = async (
 	deps: QueryDeps,
@@ -198,7 +181,8 @@ export const query_account_by_username = async (
 };
 
 /**
- * Find an account by email (case-insensitive).
+ * Find an account by email, case-insensitively, tombstoned or not: a tombstoned account
+ * keeps its email reserved.
  */
 export const query_account_by_email = async (
 	deps: QueryDeps,
@@ -211,25 +195,11 @@ export const query_account_by_email = async (
 };
 
 /**
- * Find an **active** account by username **or** email (case-insensitive),
- * with its password hash — the login lookup, the one account read that
- * returns the hash, for a single login field accepting either identifier.
+ * Find a live account by username or email, case-insensitively, with its password hash: the
+ * login lookup. `undefined` when there is none or it is tombstoned.
  *
- * One `OR` query: the two value spaces are disjoint on `@` (the `Username`
- * creation grammar forbids it, and an email always holds one), so at most one
- * row matches either identifier and no lookup order can change the answer.
- * The creation paths that bypass `Username` — `seed_dev_account` and the
- * testing fixtures — refuse `@` (`assert_username_not_email_shaped`).
- *
- * Excludes soft-deleted accounts (`deleted_at IS NULL`): a tombstoned account
- * must not authenticate. `query_account_by_username` / `query_account_by_email`
- * stay unfiltered because the invite-collision checks need to see soft-deleted
- * accounts (usernames and emails stay reserved after a soft-delete). Twin of
- * the Rust `query_account_with_password_hash`.
- *
- * @param deps - query dependencies
- * @param username_or_email - username or email address
- * @returns the matching active account's id, username and hash, or `undefined`
+ * At most one account matches as long as every email holds an `@` and no username does,
+ * which the caller of `query_create_account` sees to.
  */
 export const query_account_with_password_hash = async (
 	deps: QueryDeps,
@@ -244,32 +214,18 @@ export const query_account_with_password_hash = async (
 };
 
 /**
- * Update the password hash for an account, conditional on the current
- * stored hash matching `expected_hash` — the verify-write atomic guard.
+ * Replace a live account's password hash, if the stored one is still `expected_hash`.
  *
- * The condition closes the race where two concurrent password changes both
- * verify against the pre-update hash (loaded by the authorization phase
- * outside the route's transaction) and would otherwise both UPDATE,
- * silently clobbering whichever lands first. With the conditional WHERE,
- * the second UPDATE matches zero rows; the route reads the boolean
- * return and surfaces 401 instead of pretending success.
+ * The condition closes the race between verifying a password and writing the new hash: of
+ * two changes verified against one hash, the second updates nothing.
  *
- * Pass the same hash the verify ran against — the password change reads it
- * through its own session (`query_session_live_password_hash`).
+ * It revokes no session or token: the caller does, in the same transaction.
+ * `updated_by` is left as it was: the account makes this change, not an actor.
  *
- * A tombstoned account matches nothing either: a delete can commit between
- * the authorization and the UPDATE, and a waiting UPDATE rereads the row the
- * delete committed, so the change never lands on a deleted account. Twin of
- * the Rust `query_update_account_password`.
- *
- * @returns `true` if the row was updated, `false` if `expected_hash` no
- *   longer matched (concurrent change won — caller should treat as a
- *   stale-credential failure) or the account is deleted.
- * `updated_by` is left as it was: a password change is account-grain, done by
- * the account rather than an actor, so it names no editor.
- *
- * @mutates `account` row - updates `password_hash` and `updated_at` only when
- *   the account is live and its stored hash equals `expected_hash`
+ * @param expected_hash - the hash the current password was verified against, not one read again since
+ * @returns `false`, with nothing written, when the stored hash is another or the account is
+ *   gone or tombstoned. Treat it as a failed verify
+ * @mutates `account` row - sets `password_hash` and `updated_at`
  */
 export const query_update_account_password = async (
 	deps: QueryDeps,
@@ -287,45 +243,22 @@ export const query_update_account_password = async (
 };
 
 /**
- * Lock an account row for a credential mint, when the account is live and
- * still holds the password hash its authorization verified.
+ * Lock a live account's row for a session mint, if it still holds the password hash the
+ * login verified.
  *
- * A login verifies the password outside any transaction, so a password change
- * or an account delete can commit between the verify and the session insert —
- * and revoke "every session" before the new one exists. Run first in the
- * mint's transaction, this read waits on the row lock either writer holds and
- * then rereads the row as they committed it, so the mint is refused when the
- * hash changed or the tombstone landed; and once it holds the lock, either
- * writer waits for the mint to commit and then revokes what it minted. Both
- * writers write the account row before they revoke, which is what makes the
- * lock order them.
+ * A login verifies outside any transaction, so a password change or a delete can commit
+ * before the session is inserted, and its revoke-all then misses the session. Run this
+ * first in the mint's transaction, and mint nothing on `false`. A change that committed
+ * first is seen here, and a later one waits for the mint and then revokes the session.
  *
- * `FOR NO KEY UPDATE`, the strength of their `UPDATE`s, so it also conflicts
- * with itself: the mints of one account take turns. The session cap needs
- * that. A mint inserts its session and evicts the oldest past the cap in one
- * transaction, and two mints running together each count without the other's
- * uncommitted row — both commit above the cap — while their evictions lock
- * the same old rows in orders the query plan picks, and can deadlock. Taken
- * in turn, the second mint runs its statements after the first commits and
- * counts its row. The foreign-key `FOR KEY SHARE` of a row inserted under the
- * account does not conflict with it, so no write that merely references the
- * account waits on a login. Besides the writers it orders against, it
- * conflicts with `query_account_lock_live` (the token mint, the same
- * strength), the `FOR SHARE` of `query_account_lock_live_many` (a write that
- * knows its account ids) and `query_account_lock_live_parties` (a write naming
- * parties by actor or account: an offer, invite, assign or cell grant
- * create), an offer accept's locks
- * (`query_account_lock_for_offer_accept`, the recipient's at this strength, a
- * grantor's shared), and the last-admin guard's `FOR NO KEY UPDATE`. None of
- * those waits on an account row while holding a session row, and once a mint
- * holds the lock it waits on nothing but the session rows its eviction
- * deletes, so no cycle runs through it. Twin of the Rust
- * `fuz_auth::account_queries::query_account_lock_verified`.
+ * `FOR NO KEY UPDATE`, which conflicts with itself, so the mints of one account take turns.
+ * The session cap needs that: two mints running together don't count each other's
+ * uncommitted session, and both commit above the cap. An insert that only references the
+ * account doesn't wait on it.
  *
  * @param deps - query dependencies (must be the mint's transaction)
- * @param id - the account the credential is for
  * @param password_hash - the hash the password was verified against
- * @returns `true` when the row is locked and current, `false` when it was deleted, tombstoned, or its hash changed
+ * @returns `false` when the account is gone or tombstoned, or its hash changed
  */
 export const query_account_lock_verified = async (
 	deps: QueryDeps,
@@ -342,30 +275,22 @@ export const query_account_lock_verified = async (
 };
 
 /**
- * Lock a live account row for a credential mint authorized by a credential
- * the account already holds (`account_token_create`).
+ * Lock a live account's row, for a write authorized by a credential read before the write's
+ * transaction, or for the account's soft delete.
  *
- * The request's credential was resolved outside the mint's transaction, so an
- * account delete can commit between that read and the insert, revoking every
- * token before the new one exists. Run first in the mint's transaction, this
- * read waits on the delete's row lock and then sees its tombstone; once it
- * holds the lock, a delete waits for the mint to commit and then revokes the
- * token. The password is not re-checked: the mint verified none. Taken
- * `FOR NO KEY UPDATE` for the token cap, as the login's lock is for the session
- * cap — `query_account_lock_verified` has why, and what it conflicts with; a
- * token mint and a login of one account take turns too. A write that only
- * needs ordering against a delete takes `query_account_lock_live_parties`
- * (parties named by actor or account) or `query_account_lock_live_many`
- * (account ids known), which let such writes run together. A delete takes it too, after its last-admin
- * guard and before the guards' second pass (`account_delete` in
- * `admin_actions.ts`): the guard reads whether the target is an admin
- * unlocked. And `self_service_role_set` takes it first, so a toggle is refused
- * on a removed account, or a removal waits for it. Twin of the Rust
- * `fuz_auth::account_queries::query_account_lock_live`.
+ * A delete can commit between that read and the write. Run this first in the transaction,
+ * and refuse on `false`. A delete that committed first is seen here, and a later one waits
+ * for the write. It doesn't show that the credential itself is still live: a write that
+ * needs that reads it next, under the lock (`query_session_is_live`). A soft delete takes
+ * it after its last-admin guard, never before (`docs/security.md` §Last-admin guard).
  *
- * @param deps - query dependencies (must be the mint's, the delete's, or the toggle's transaction)
- * @param id - the account the credential is for, or the account the delete removes
- * @returns `true` when the row is locked and not tombstoned, `false` when it was deleted or tombstoned
+ * `FOR NO KEY UPDATE`, as `query_account_lock_verified` is and for the same reason: the
+ * token cap needs one account's mints to take turns. A write that needs only to be ordered
+ * against a delete takes `query_account_lock_live_parties` or
+ * `query_account_lock_live_many`, whose holders don't wait on each other.
+ *
+ * @param deps - query dependencies (must be the write's transaction)
+ * @returns `false` when the account is gone or tombstoned
  */
 export const query_account_lock_live = async (deps: QueryDeps, id: string): Promise<boolean> => {
 	const row = await deps.db.query_one<{ id: string }>(
@@ -376,36 +301,26 @@ export const query_account_lock_live = async (deps: QueryDeps, id: string): Prom
 };
 
 /**
- * The key of the advisory lock every purge takes
- * (`query_account_purge_advisory_lock`): the ASCII of `fuz_` and `purg`.
+ * The key of the advisory lock every purge takes (`query_account_purge_advisory_lock`): the
+ * ASCII of `fuz_` and `purg`.
  *
- * The two-`int4` form, `pg_advisory_xact_lock(int4, int4)`, a key space apart
- * from the single `bigint` key the migration runner's per-namespace
- * `pg_advisory_xact_lock(bigint)` takes, so no namespace's hash can collide with it.
- * Its first half is reserved to this lock; the scope locks take `fuzs`
- * (`SCOPE_ADVISORY_LOCK_CLASS` in `auth/role_grant_queries.ts`).
- * Twin of the Rust `fuz_auth::account_queries::ACCOUNT_PURGE_ADVISORY_LOCK_KEY`.
+ * Two-`int4` keys are a key space apart from the single `bigint` key the migration runner
+ * takes. The first half is reserved to this lock, and the scope locks have their own
+ * (`SCOPE_ADVISORY_LOCK_CLASS`). Twin of the Rust
+ * `fuz_auth::account_queries::ACCOUNT_PURGE_ADVISORY_LOCK_KEY`.
  */
 export const ACCOUNT_PURGE_ADVISORY_LOCK_KEY: readonly [number, number] = [
 	0x6675_7a5f, 0x7075_7267
 ];
 
 /**
- * Take, for a purge, the transaction-scoped advisory lock every purge takes,
- * so two purges take turns.
+ * Take the advisory lock that makes purges take turns, until the transaction ends. Run it
+ * first in a purge's transaction, holding no row.
  *
- * Two purges' cascades write rows both reach — the offers each account made to
- * the other, accepted and declined as well as pending, and the invites each
- * issued and the other claimed — in whatever order their plans walk them, and
- * no row lock a purge takes ahead of its cascade covers every such row. Held
- * from the purge's first statement, the lock makes a second purge wait before
- * it holds any row. Only purges take it, and a purge takes it holding nothing,
- * so it orders purges against each other and nothing else: every other writer
- * meets a purge at the rows it locks after this — the last-admin guard's (an
- * admin target's only), its account row (`query_account_lock_for_purge`), its
- * offers. Released when the transaction ends. Run first in the purge's
- * transaction. Twin of the Rust
- * `fuz_auth::account_queries::query_account_purge_advisory_lock`.
+ * Two purges' cascades can reach the same rows, such as the offers between the two
+ * accounts, each in its own order, and no row lock taken before the cascade covers them all.
+ * It orders purges against each other only. A writer that takes the account's row meets a
+ * purge there (`query_account_lock_for_purge`).
  *
  * @param deps - query dependencies (must be the purge's transaction)
  */
@@ -414,28 +329,19 @@ export const query_account_purge_advisory_lock = async (deps: QueryDeps): Promis
 };
 
 /**
- * Lock the account row of a revoke's revokee, by its actor, tombstoned or not,
- * `FOR NO KEY UPDATE`.
+ * Lock the account row of the actor a grant is revoked from, tombstoned or not,
+ * `FOR NO KEY UPDATE`. Locks nothing when there is no such actor.
  *
- * Every revoke of a grant takes it, before it locks the offers it supersedes
- * and before it updates the grant. It keeps those offers from growing: an offer
- * to or from the account takes the row `FOR SHARE`
- * (`query_account_lock_live_parties`), so none is made while the revoke runs, and
- * an accept by the account takes it `FOR NO KEY UPDATE`
- * (`query_account_lock_for_offer_accept`), so none claims one. And it is the
- * lock an accept of an offer from the revokee is ordered by: the accept reads
- * its grantor's authority under the grantor's account row, and a revoke of that
- * authority takes the row here whether or not its last-admin guard ran (its
- * refusal applies only while the account holds an active global `admin`). A revoke
- * of a global `admin` grant takes it after the guard's first count, which
- * holds it already among the admins' rows in id order when the account is an
- * active admin, and reads whether it is one under it: a tombstoned revokee's
- * row is taken here, before the read, so an undelete (whose `UPDATE` holds the row)
- * commits before the read or waits for the revoke. Twin of the Rust
- * `fuz_auth::account_queries::query_account_lock_for_revoke`.
+ * `query_revoke_role_grant` takes it before the offers and the grant. A caller that reads
+ * or locks something of the revokee's ahead of that query takes it first itself, after the
+ * last-admin guard's first count when the grant is a global `admin`
+ * (`docs/security.md` §Last-admin guard).
+ *
+ * While it is held, no offer to or from the account is made, and the account accepts none.
+ * An accept of an offer the revokee made waits too, so it reads the revokee's authority
+ * either before the revoke or after it (`query_account_lock_for_offer_accept`).
  *
  * @param deps - query dependencies (must be the revoke's transaction)
- * @param actor_id - the revokee actor
  */
 export const query_account_lock_for_revoke = async (
 	deps: QueryDeps,
@@ -450,30 +356,18 @@ export const query_account_lock_for_revoke = async (
 };
 
 /**
- * Lock an account row for its purge, tombstoned or not.
+ * Lock an account's row for its purge, tombstoned or not, `FOR UPDATE`.
  *
- * Every writer of an account takes the account row before its other rows — a
- * credential mint its lock, a password change or a delete its `UPDATE` — and a
- * purge takes it first as well, ahead of the credential rows its revokes and
- * its cascade delete. A purge reaching the row only at its `DELETE` would hold
- * the account's sessions and tokens while waiting on a writer that holds the
- * row and goes on to those same rows: a login evicting at the cap, a password
- * change or a delete revoking. `FOR UPDATE`, the lock the purge's `DELETE`
- * takes anyway: it conflicts with every other lock on the row, so a writer
- * holding one is waited out, and a writer arriving later waits for the purge
- * and then finds no row. No `deleted_at` filter — a purge removes a tombstoned
- * account too. Run after `query_account_purge_advisory_lock` and, for an admin
- * target, the last-admin guard, which takes the row `FOR NO KEY UPDATE` among
- * every admin's in id order, so for an admin this only strengthens a lock the
- * purge already holds. The guards run again after it: they read whether the
- * target is an admin unlocked, and a non-admin target's row is the first the
- * purge holds of it, so an accept making it an admin commits before this lock
- * is granted. Twin of the Rust
- * `fuz_auth::account_queries::query_account_lock_for_purge`.
+ * Run it before the purge writes or deletes anything of the account's. A purge that
+ * reached the row only at its `DELETE` would already hold the account's sessions and
+ * tokens, and could deadlock with a writer that holds the row and goes on to them, such as
+ * a login evicting at the cap.
+ *
+ * It comes after `query_account_purge_advisory_lock` and the removal guards, which then run
+ * again under it (`docs/security.md` §Last-admin guard).
  *
  * @param deps - query dependencies (must be the purge's transaction)
- * @param id - the account to purge
- * @returns `true` when the row is locked, `false` when there is no such account
+ * @returns `false` when there is no such account
  */
 export const query_account_lock_for_purge = async (
 	deps: QueryDeps,
@@ -487,37 +381,20 @@ export const query_account_lock_for_purge = async (
 };
 
 /**
- * Lock live account rows in one statement, in id order, for a write that must
- * be ordered against a delete of any of them — a write that locks accounts it
- * already knows by id.
+ * Lock the rows of whichever of these accounts are live, for a write that must be ordered
+ * against a delete of any of them.
  *
- * A write that names its parties by actor, or needs their actors read under
- * the lock, takes `query_account_lock_live_parties` instead, which takes the
- * same lock: the spine's offer, invite, assign and cell grant creates do. A
- * caller may also take this one first, over an account a later query of
- * theirs locks again (`query_create_invite`).
+ * To name the accounts by their actors, or to read their actors under the lock, take
+ * `query_account_lock_live_parties`, which takes the same lock.
  *
- * `FOR SHARE`: the weakest lock that conflicts with a delete's `UPDATE` of the
- * row, so these writes don't wait on one another. It also waits on a
- * credential mint's `FOR NO KEY UPDATE` (`query_account_lock_verified`), and a
- * mint waits on it — but a mint holding its lock waits on no row these writes
- * hold.
- *
- * The rows are locked as the sort returns them, so every caller takes them in
- * id order, as the last-admin guard
- * (`query_count_active_accounts_with_global_role_locked`) takes its
- * account rows: two transactions locking two of the same accounts never wait
- * on each other in opposite orders. Taken one statement per account, an offer
- * between two admins could hold one party's row while the guard held the
- * other's, each waiting on the other. Ids never change, so the sort key a
- * concurrent update could move is not one of them. As with
- * `query_account_lock_live`, a delete committed before the read is waited for
- * and its tombstone seen; one after it waits for the caller's commit. Twin of
- * the Rust `fuz_auth::account_queries::query_account_lock_live_many`.
+ * `FOR SHARE` is the weakest lock that conflicts with a soft delete's `UPDATE`, so these
+ * writes don't wait on each other. The rows are locked in one statement in id order, as the
+ * last-admin guard (`query_count_active_accounts_with_global_role_locked`) takes them:
+ * locked one statement at a time, two of the same accounts could be taken in opposite orders
+ * and deadlock.
  *
  * @param deps - query dependencies (must be the write's transaction)
- * @param ids - the accounts to lock
- * @returns the ids locked: those of the accounts neither deleted nor tombstoned
+ * @returns the ids locked, those of the accounts neither gone nor tombstoned
  */
 export const query_account_lock_live_many = async (
 	deps: QueryDeps,
@@ -587,34 +464,18 @@ export class LockedParties {
 }
 
 /**
- * Lock the live account rows of a write's parties — accounts named by id and
- * the accounts of actors named by id — in one statement in id order, then
- * read the parties' actors under the lock.
+ * Lock the live account rows of a write's parties, named by account or by actor, and read
+ * their actors under the lock. The lock is `query_account_lock_live_many`'s, taken for the
+ * same reasons.
  *
- * The lock is `query_account_lock_live_many`'s, which has why it is
- * `FOR SHARE` and taken in id order: an actor's account is resolved inside
- * the locking statement, and an actor's account never changes, so the
- * snapshot that resolution reads under decides nothing. Accounts named twice,
- * directly or through an actor, are locked once.
+ * It refuses nothing: ask the result whether each party is live. Run it before the
+ * transaction locks a row of any other table, since account rows come first
+ * (`docs/security.md` §Row Locks).
  *
- * The actors are read in a second statement after the lock: a statement that
- * waited on a row lock rechecks only the rows it locked, so actor rows read in
- * it would be the pre-wait snapshot's, while a fresh statement sees the actor
- * tombstones of a delete it waited on. A named actor is read whatever its
- * liveness (`LockedParties.actor_account_id`); every actor of every locked
- * account is read too (`LockedParties.account_live_actor_ids`). No actor row
- * is locked: actors are tombstoned and restored only under their account's
- * row lock, which this holds.
- *
- * Run it in the write's transaction, before it locks any actor, grant, offer
- * or cell grant row — the last-admin guard's order
- * (`query_count_active_accounts_with_global_role_locked`). Both lists empty
- * runs no statement. Twin of the Rust
- * `fuz_auth::account_queries::query_account_lock_live_parties`.
+ * No actor row is locked. An actor is tombstoned or restored only under its account's row
+ * lock (`query_actor_soft_delete`), which this holds for the live accounts.
  *
  * @param deps - query dependencies (must be the write's transaction)
- * @param input - the accounts and the actors whose accounts to lock
- * @returns what was locked, and the parties' actors as read after the lock
  */
 export const query_account_lock_live_parties = async (
 	deps: QueryDeps,
@@ -642,6 +503,9 @@ export const query_account_lock_live_parties = async (
 	if (actor_ids.length === 0 && live_account_ids.size === 0) {
 		return new LockedParties(live_account_ids, []);
 	}
+	// A second statement: one that waited on a row lock rechecks only the rows it
+	// locked, so actors read in the locking statement would miss the tombstones of
+	// a delete it waited on.
 	const actors = await deps.db.query<LockedPartyActor>(
 		`SELECT id, account_id, deleted_at IS NULL AS live FROM actor
 		 WHERE id = ANY($1::uuid[]) OR account_id = ANY($2::uuid[])
@@ -652,49 +516,22 @@ export const query_account_lock_live_parties = async (
 };
 
 /**
- * Lock the account rows an offer accept is ordered by, in id order: the
- * recipient's `FOR NO KEY UPDATE`, and the grantor's `FOR SHARE` — the
- * grantor's authority the offer must still carry is re-checked under it.
+ * Lock the two account rows an offer accept is ordered by: the recipient's
+ * `FOR NO KEY UPDATE`, and the grantor's `FOR SHARE`.
  *
- * The recipient's lock is a credential mint's strength
- * (`query_account_lock_verified`), so it conflicts with itself: two accepts
- * by one recipient take turns, and the second claims after the first has
- * superseded its siblings. It conflicts with a delete's or a purge's first
- * write of the account (the soft-delete `UPDATE`,
- * `query_account_lock_for_purge`, the last-admin guard), so a removal of
- * the recipient waits here or is waited for whole, and never meets the accept
- * at its offers or its actor; with a revoke's `query_account_lock_for_revoke`,
- * so a revoke of the recipient's grant and the accept take turns; and with
- * `query_account_lock_live_parties`, so no offer to the recipient is made or
- * refreshed while the accept holds it. Cost: an accept waits behind the
- * recipient's own logins and token mints, which take the same lock.
+ * The recipient's lock makes one account's accepts take turns, so the second claims after
+ * the first has superseded the sibling offers. A removal of the recipient, a revoke of one
+ * of its grants, and a new offer to it wait there too, as do its logins and token mints.
  *
- * The grantor's share lock is what the grantor's authority is read under (an
- * unlocked read after this one, `query_actor_authority_context`): every write
- * that ends a grantor's grant takes the grantor's account row first — a revoke of the grant through
- * `query_account_lock_for_revoke` (whether or not its last-admin guard ran), a
- * delete through its write of the row, a purge through the last-admin guard
- * and `query_account_lock_for_purge` — so it either commits before the read,
- * which sees it, or waits for the accept to commit. The one exception is a
- * scope teardown, which ends the grants at its scope under the scope lock
- * exclusive: an accept of an offer at that scope holds that lock shared, and
- * the teardown supersedes every offer at its scope. A share lock on the
- * account, not on the grant: every removal takes the account first, so it
- * waits there holding nothing the accept needs.
- *
- * Two statements, as the two strengths can't share one locking clause, the
- * lower id first — the order the last-admin guard
- * (`query_count_active_accounts_with_global_role_locked`) and
- * `query_account_lock_live_parties` take account rows in — so an accept and a
- * guard over an admin recipient and its grantor never wait on each other in
- * opposite orders. Neither is filtered on the grantor's tombstone: the
- * authority read judges it. Twin of the Rust
- * `fuz_auth::account_queries::query_account_lock_for_offer_accept`.
+ * The grantor's authority is re-read after this, unlocked. A revoke of the grantor's grant,
+ * or a removal of the grantor, takes the grantor's row first, so it commits before that read
+ * or waits for the accept. A scope teardown doesn't: the accept holds the scope lock
+ * shared against it (`query_scope_lock_shared`).
  *
  * @param deps - query dependencies (must be the accept's transaction)
  * @param recipient_id - the accepting account
- * @param grantor_id - the grantor's account
- * @returns `true` when the recipient's row is locked and live, `false` when it was deleted or tombstoned
+ * @param grantor_id - the grantor's account, locked whether or not it is tombstoned
+ * @returns `false` when the recipient's account is gone or tombstoned
  */
 export const query_account_lock_for_offer_accept = async (
 	deps: QueryDeps,
@@ -704,6 +541,9 @@ export const query_account_lock_for_offer_accept = async (
 	const lock_grantor = async (): Promise<void> => {
 		await deps.db.query(`SELECT id FROM account WHERE id = $1 FOR SHARE`, [grantor_id]);
 	};
+	// Two strengths can't share a locking clause, so two statements, the lower id
+	// first: the order the last-admin guard and `query_account_lock_live_parties`
+	// take, so neither waits on an accept in the opposite order.
 	if (grantor_id < recipient_id) await lock_grantor();
 	const recipient = await deps.db.query_one<{ id: string }>(
 		`SELECT id FROM account WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
@@ -714,8 +554,8 @@ export const query_account_lock_for_offer_accept = async (
 };
 
 /**
- * Identifying values snapshotted into a deletion/purge audit event so the
- * identity behind a now-orphaned `audit_log` id isn't lost. Mirrors the
+ * The identifying values an account's delete, undelete, or purge audit event keeps, so that
+ * the id in an `audit_log` row can still be named once the account is gone. Mirrors the
  * Rust `AccountIdentitySnapshot`.
  */
 export interface AccountIdentitySnapshot {
@@ -724,18 +564,14 @@ export interface AccountIdentitySnapshot {
 }
 
 /**
- * Soft-delete an account — the reversible tombstone (`delete` = soft).
+ * Soft-delete an account, the tombstone `query_account_undelete` clears. Returns its
+ * identity, or `undefined` when it is gone or already tombstoned.
  *
- * Stamps `deleted_at` + `deleted_by` (the initiator's actor) on the active
- * row — paired like `role_grant`'s `revoked_at` / `revoked_by`, and
- * deliberately leaving `updated_at` / `updated_by` untouched (deletion
- * isn't a content edit). Returns the identity snapshot for the
- * `account_delete` audit event, or `undefined` when no active row matched
- * (missing or already soft-deleted). Auth resolution
- * (`query_account_by_id`) already excludes soft-deleted accounts; the
- * caller revokes sessions/tokens.
+ * It writes the account's row alone: the caller tombstones the actors, revokes the sessions
+ * and tokens, and ends the offers and invites. `updated_at` and `updated_by` stay as they
+ * were, since a deletion isn't an edit.
  *
- * @mutates `account` row - sets `deleted_at` + `deleted_by` on one active row
+ * @param deleted_by - the actor deleting it
  */
 export const query_account_soft_delete = async (
 	deps: QueryDeps,
@@ -751,19 +587,19 @@ export const query_account_soft_delete = async (
 };
 
 /**
- * Hard-purge an account — irreversible cascading removal (`purge` = hard).
+ * Hard-delete an account, tombstoned or not. **Irreversible**, and nothing here checks the
+ * caller: restrict it to the keeper credential and confirm explicitly at the call site.
+ * Returns the account's identity, or `undefined` when there is no such account.
  *
- * Physically deletes the row, cascading to actors, role_grants, sessions,
- * and tokens. Operates on active OR already-soft-deleted rows. Returns the
- * identity snapshot for the `account_purge` audit event, or `undefined`
- * when no row matched. The `audit_log` identity columns carry no FK, so
- * the purged id survives on historical rows for forensic correlation back
- * to the purge event.
+ * Run it after `query_account_lock_for_purge`, and after locking the account's offers
+ * (`query_role_grant_offer_lock_for_account_removal`) and revoking its sessions and tokens.
+ * The cascade takes those rows in no set order, which can deadlock with a write that takes
+ * several of them in id order.
  *
- * **Keeper-gated, loud, irreversible** — restrict to the keeper credential
- * and confirm explicitly at the call site. The `purge` name flags the danger.
- *
- * @mutates `account` table and downstream FK rows - DELETE cascades through actors/role_grants/sessions/tokens
+ * The delete cascades to rows such as the account's actors, grants, offers, sessions, and
+ * tokens. The cells and invites its actors created survive with no creator. An unclaimed
+ * invite still admits a signup, so delete those first
+ * (`query_invite_delete_unclaimed_by_creators`). `audit_log` rows keep the purged ids.
  */
 export const query_purge_account = async (
 	deps: QueryDeps,
@@ -776,11 +612,12 @@ export const query_purge_account = async (
 };
 
 /**
- * Soft-delete one actor (sets `deleted_at` + `deleted_by`). Returns `true`
- * when an active row flipped, `false` when none matched. Emitted per actor
- * alongside the account-level soft-delete.
+ * Soft-delete one actor. Returns `false` when it is gone or already tombstoned.
  *
- * @mutates `actor` row - sets `deleted_at` + `deleted_by` on one active row
+ * Hold its account's row in the same transaction, by a lock or a write:
+ * `query_account_lock_live_parties` reads actors' tombstones resting on that.
+ *
+ * @param deleted_by - the actor deleting it
  */
 export const query_actor_soft_delete = async (
 	deps: QueryDeps,
@@ -797,17 +634,12 @@ export const query_actor_soft_delete = async (
 };
 
 /**
- * Reactivate a soft-deleted account — clears the `deleted_at` /
- * `deleted_by` tombstone (the inverse of `query_account_soft_delete`).
+ * Clear an account's tombstone, the inverse of `query_account_soft_delete`. Returns the
+ * account's identity, or `undefined` when it is gone or not tombstoned.
  *
- * Operates only on a currently soft-deleted row (`deleted_at IS NOT NULL`)
- * and returns the identity snapshot for the `account_undelete` audit
- * event, or `undefined` when no soft-deleted row matched (missing or
- * already active). Reactivation does **not** restore the revoked
- * sessions/tokens — the account is live again but its principals re-auth
- * fresh. `updated_at` / `updated_by` stay untouched.
- *
- * @mutates `account` row - clears `deleted_at` + `deleted_by` on one soft-deleted row
+ * It writes the account's row alone: the caller restores the actors
+ * (`query_actor_undelete`), and what the delete revoked stays revoked. `updated_at` and
+ * `updated_by` stay as they were.
  */
 export const query_account_undelete = async (
 	deps: QueryDeps,
@@ -822,11 +654,8 @@ export const query_account_undelete = async (
 };
 
 /**
- * Reactivate one soft-deleted actor (clears `deleted_at` / `deleted_by`).
- * Returns `true` when a soft-deleted row flipped back, `false` when none
- * matched. Emitted per actor alongside the account-level reactivation.
- *
- * @mutates `actor` row - clears `deleted_at` + `deleted_by` on one soft-deleted row
+ * Clear one actor's tombstone. Returns `false` when it is gone or not tombstoned. Hold its
+ * account's row, as for `query_actor_soft_delete`.
  */
 export const query_actor_undelete = async (deps: QueryDeps, id: string): Promise<boolean> => {
 	const row = await deps.db.query_one<{ id: string }>(
@@ -838,9 +667,7 @@ export const query_actor_undelete = async (deps: QueryDeps, id: string): Promise
 	return row !== undefined;
 };
 
-/**
- * Check if any account exists.
- */
+/** Whether any account exists, tombstoned ones included. */
 export const query_account_has_any = async (deps: QueryDeps): Promise<boolean> => {
 	const row = await deps.db.query_one<{ exists: boolean }>(
 		`SELECT EXISTS(SELECT 1 FROM account) AS exists`
@@ -848,15 +675,6 @@ export const query_account_has_any = async (deps: QueryDeps): Promise<boolean> =
 	return row?.exists ?? false;
 };
 
-/**
- * Create a new actor for an account.
- *
- * @param deps - query dependencies
- * @param account_id - the owning account
- * @param name - display name (defaults to account username)
- * @returns the created actor
- * @mutates `actor` table - inserts the new row
- */
 export const query_create_actor = async (
 	deps: QueryDeps,
 	account_id: string,
@@ -870,15 +688,8 @@ export const query_create_actor = async (
 };
 
 /**
- * List every actor on an account, ordered by `created_at`, **including
- * soft-deleted (tombstoned) rows**.
- *
- * Used by the admin/snapshot handlers (`account_delete` / `account_purge` /
- * `account_undelete`) that must enumerate every actor that ever existed on
- * the account to snapshot names into per-actor audit events. For the
- * acting-actor resolution path — which must never resolve a tombstoned
- * actor — use `query_active_actors_by_account`. For lookups by id, use
- * `query_actor_by_id` instead.
+ * Every actor of an account, tombstoned ones included, oldest first. To resolve who a
+ * request acts as, use `query_active_actors_by_account`.
  */
 export const query_actors_by_account = async (
 	deps: QueryDeps,
@@ -891,15 +702,8 @@ export const query_actors_by_account = async (
 };
 
 /**
- * List **active** (non-tombstoned) actors on an account, ordered by
- * `created_at`.
- *
- * Filters `deleted_at IS NULL` so a soft-deleted actor can never be resolved
- * as the acting actor (and carry its `role_grants` into the role gate). Used
- * by `resolve_acting_actor` to resolve the acting actor for a request: 1
- * actor picks transparently, multiple require an explicit `acting` field on
- * the request payload. The admin/snapshot handlers that legitimately need
- * tombstoned rows stay on the unfiltered `query_actors_by_account`.
+ * The actors of an account that aren't tombstoned, oldest first. The account's own tombstone
+ * isn't checked.
  */
 export const query_active_actors_by_account = async (
 	deps: QueryDeps,
@@ -911,9 +715,7 @@ export const query_active_actors_by_account = async (
 	);
 };
 
-/**
- * Find an actor by id.
- */
+/** Find an actor by id, tombstoned or not. */
 export const query_actor_by_id = async (
 	deps: QueryDeps,
 	id: string
@@ -925,16 +727,8 @@ export const query_actor_by_id = async (
 };
 
 /**
- * Whether actor `actor_id` belongs to account `account_id`. A soft-deleted
- * actor still belongs to its account: what this answers is authorship, which
- * outlives the actor's removal.
- *
- * Twin of the Rust `fuz_auth::actor_queries::query_actor_on_account`.
- *
- * @param deps - query dependencies
- * @param actor_id - the actor
- * @param account_id - the account
- * @returns whether the actor is the account's
+ * Whether an actor belongs to an account. A tombstoned actor still does: this answers
+ * authorship, which outlives the actor's removal.
  */
 export const query_actor_on_account = async (
 	deps: QueryDeps,
@@ -949,15 +743,11 @@ export const query_actor_on_account = async (
 };
 
 /**
- * Create an account and its actor in a single operation.
+ * Create an account and its first actor, named for the username (`query_create_account` has
+ * what it asks of the input, and what a taken username or email throws).
  *
- * The account gets one actor, named for the username; an account may host
- * more actors, added later.
- *
- * @param deps - query dependencies
- * @param input - the account fields
- * @returns the created account and actor
- * @mutates `account` and `actor` tables - inserts one row in each
+ * Run it in a transaction: it is two inserts, and a failed second one otherwise leaves an
+ * account with no actor.
  */
 export const query_create_account_with_actor = async (
 	deps: QueryDeps,
@@ -968,10 +758,7 @@ export const query_create_account_with_actor = async (
 	return { account, actor };
 };
 
-/**
- * `ROLE_GRANT_COLUMNS` minus the revocation + provenance columns — the
- * active-grant summary the admin listing projects (`RoleGrantWithActorId`).
- */
+/** `ROLE_GRANT_COLUMNS` less the revocation columns and `source_offer_id`: the active-grant summary the admin listing projects (`RoleGrantWithActorId`). */
 const ADMIN_ROLE_GRANT_COLUMNS = omit_columns(
 	ROLE_GRANT_COLUMNS,
 	'revoked_at',
@@ -1014,53 +801,40 @@ interface PendingOfferRow {
 	expires_at: string;
 }
 
-/** Options for `query_admin_account_list`. */
 export interface AdminAccountListOptions {
 	/**
-	 * Max accounts to return. Defaults to `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT`
-	 * when omitted; pass `null` explicitly to disable the limit (unbounded
-	 * fetch — for trusted internal callers / scripts; the RPC schema bounds
-	 * wire callers to `[1, ADMIN_ACCOUNT_LIST_LIMIT_MAX]`).
+	 * Max accounts to return, `null` for no limit. A wire caller's is bounded by
+	 * `ADMIN_ACCOUNT_LIST_LIMIT_MAX` in the action's schema, not here.
+	 *
+	 * @default ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT
 	 */
 	limit?: number | null;
-	/** Pagination offset. Defaults to 0. */
+	/**
+	 * Accounts to skip.
+	 *
+	 * @default 0
+	 */
 	offset?: number | null;
 	/**
-	 * Include soft-deleted (tombstoned) accounts. Defaults to `false` —
-	 * the listing shows active accounts only, matching auth resolution.
-	 * Set `true` for the admin UI's "show deleted" view, which offers
-	 * reactivation via `account_undelete`.
+	 * Whether to list tombstoned accounts beside the live ones.
+	 *
+	 * @default false
 	 */
 	include_deleted?: boolean | null;
 }
 
 /**
- * List accounts with their actors, active role_grants, and pending inbound
- * role_grant offers for admin display.
+ * The accounts for the admin listing, oldest first, each with its oldest actor (tombstoned
+ * or not, `null` for none), that actor's active role grants, and the pending, unexpired
+ * offers made to the account. Its other actors and their grants aren't shown.
  *
- * Pages the accounts query (one round-trip), then fans out three parallel
- * lookups scoped to the page's `account_ids` (one round-trip). The role_grants
- * and offers queries use a subquery on `actor.account_id` so the page bound
- * pushes through to the DB without round-tripping `actor.id`s back to the
- * application. Pending offers surface the "offer pending — awaiting
- * acceptance" UX; `message` is intentionally excluded (cross-admin
- * visibility of grantor notes would expand beyond what the audit log
- * discloses).
+ * An offer's `message` is left out on purpose: it would show every admin the grantors'
+ * notes, which the audit log doesn't.
  *
- * Every list is ordered as the Rust spine orders it, on data keys rather than
- * the random `id` alone: accounts by `created_at, username`, each entry's
- * role_grants by `created_at, role, scope_id`, its pending offers by
- * `expires_at, role, scope_id` (`id` last, for a tie no data key breaks). The
- * order is deterministic on each engine, so rows written in one transaction
- * (one `created_at`) list stably. Two backends holding the same rows list
- * them alike only under the same text collation: a bytewise compare (pglet)
- * and a locale one (Postgres `en_US.UTF-8`, which passes over `_` and `-` at
- * first) can order the text keys differently.
- *
- * @param deps - query dependencies
- * @param options - optional `{limit, offset}`. Default limit is
- *   `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT`; pass `limit: null` to disable.
- * @returns admin account entries sorted by creation date (oldest first)
+ * The order is the Rust spine's: accounts by `created_at, username`, grants by
+ * `created_at, role, scope_id, id`, offers by `expires_at, role, scope_id, id`. The text
+ * keys compare under the database's collation, so two backends can order the same rows
+ * differently.
  */
 export const query_admin_account_list = async (
 	deps: QueryDeps,
@@ -1069,8 +843,6 @@ export const query_admin_account_list = async (
 	const limit =
 		options?.limit === null ? null : (options?.limit ?? ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT);
 	const offset = options?.offset ?? 0;
-	// Active-only by default; the admin UI's "show deleted" view passes
-	// `include_deleted` to surface tombstoned rows for reactivation.
 	const where = options?.include_deleted ? '' : 'WHERE deleted_at IS NULL';
 	const account_query =
 		limit == null
@@ -1116,14 +888,9 @@ export const query_admin_account_list = async (
 		)
 	]);
 
-	// Index actors by account_id, the first one winning: actors arrive in
-	// `created_at, name, id` order, so an account's row carries its oldest actor
-	// (and that actor's grants). Multi-actor TODO: an account hosting more
-	// than one actor shows only that one — when multi-actor lands, the admin
-	// row shape must change from "account → one actor" to "account →
-	// Array<Actor>" (or split into a separate per-actor row). The JSON shape
-	// change will ripple into the admin UI; bundle that with the multi-actor
-	// session-actor-selector work.
+	// The first actor wins, the oldest in `created_at, name, id` order.
+	// TODO show every actor of a multi-actor account, which changes `AdminAccountEntryJson`
+	// and the admin UI
 	const actor_by_account = new Map<Uuid, Actor>();
 	for (const actor of actors) {
 		if (!actor_by_account.has(actor.account_id)) actor_by_account.set(actor.account_id, actor);

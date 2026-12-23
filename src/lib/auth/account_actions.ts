@@ -1,29 +1,11 @@
 /**
- * Account RPC action handlers — self-service operations for the authenticated
- * account.
+ * The handlers of the self-service account actions (`auth/account_action_specs.ts`). Login,
+ * logout, and password change are REST routes (`auth/account_routes.ts`).
  *
- * Seven `request_response` actions bound to handlers:
- *
- * - Session reads: `account_verify`, `account_session_list`.
- * - Session mutations: `account_session_revoke`, `account_session_revoke_all`.
- * - API token management: `account_token_create`, `account_token_list`,
- *   `account_token_revoke`.
- *
- * The action specs themselves live in `auth/account_action_specs.ts`. Every spec
- * declares `auth: {account: 'required', actor: 'none'}` so the dispatcher
- * enforces account-grain auth before the handler runs. Revoke operations are
- * account-scoped (via
- * `query_session_revoke_for_account` / `query_revoke_api_token_for_account`)
- * so passing another account's session or token id returns `revoked: false`
- * rather than revealing whether the id exists.
- *
- * Every handler that ends a credential closes the connections it opened,
- * after the handler's transaction commits (`queue_connection_close` on
- * `deps.connection_closer`): the two session revokes, the token revoke, and
- * `account_token_create` for the tokens its cap evicts.
- *
- * Counterpart to `auth/account_routes.ts`, which keeps the cookie-lifecycle flows
- * (`login`, `logout`, `password`, `signup`, `bootstrap`) on REST.
+ * A handler that ends a credential closes the connections it opened, once its transaction
+ * commits (`queue_connection_close`). That includes `account_token_create`, for the tokens
+ * its cap evicts. `account_session_revoke_all` closes all of the account's connections,
+ * those an API token opened included.
  *
  * @module
  */
@@ -83,28 +65,19 @@ import {
 	type TokenRevokeOutput
 } from './account_action_specs.ts';
 
-/** Options for `create_account_actions`. */
 export interface AccountActionOptions {
 	/**
-	 * Max API tokens per account. When set, `account_token_create` enforces the
-	 * cap via `query_api_token_enforce_limit` inside the same transaction —
-	 * the oldest others are evicted once the cap is exceeded, never the token
-	 * just minted. Default `DEFAULT_MAX_TOKENS`; pass `null` to disable the cap.
-	 * Anything but `null` or a positive safe integer throws at construction.
+	 * Max API tokens per account, a positive safe integer, or `null` for no cap. A create
+	 * past it evicts the oldest others, never the token it mints.
+	 *
+	 * @default DEFAULT_MAX_TOKENS
 	 */
 	max_tokens?: number | null;
 }
 
 /**
- * Create the self-service account RPC actions.
+ * Create the self-service account RPC actions, to spread into a `create_rpc_endpoint` call.
  *
- * @param deps - `RevokingActionFactoryDeps` (`log`, `audit`,
- *   `connection_closer`). `audit.emit` writes a success row in the request
- *   transaction and a failure row via the captured pool; the bound emitter encapsulates `on_audit_event` fan-out and the
- *   optional `AuditLogConfig`. `connection_closer` closes a revoked
- *   credential's live connections after the revocation commits.
- * @param options - per-factory configuration
- * @returns the `RpcAction` array to spread into a `create_rpc_endpoint` call
  * @throws Error when `max_tokens` is neither `null` nor a positive safe integer
  */
 export const create_account_actions = (
@@ -119,10 +92,11 @@ export const create_account_actions = (
 	}
 	const { connection_closer } = deps;
 
-	// The account's summary read, live: the answer is the account itself, so
-	// one deleted or purged since the credential leg is the dead credential's
-	// 401, not a description of a removed account. The credential's own row is
-	// the identity pair alone. Twin of the Rust verify's summary read.
+	/**
+	 * Reads the account again, live, since the answer is the account itself: one deleted or
+	 * purged since the credential was resolved answers the dead credential's 401. Twin of the
+	 * Rust verify's summary read.
+	 */
 	const verify_handler = async (
 		_input: VerifyInput,
 		ctx: ActionAuthContext
@@ -159,13 +133,8 @@ export const create_account_actions = (
 			input.session_id,
 			ctx.auth.account.id
 		);
-		// Close the connections this session opened, once the revoke has
-		// committed — queued, so it never runs before the commit or for a
-		// revoke that rolled back, and it does not depend on the audit write
-		// below. Only on success: a failed revoke carries a caller-supplied
-		// session_id, and closing on it would let any account close another's
-		// connections by guessing a hash. The audit listener repeats the close
-		// on the announced row; closing is idempotent.
+		// Only on success: the caller supplies `session_id`, and closing on a miss would let
+		// any account close another's connections by naming its session hash.
 		if (revoked) {
 			queue_connection_close(ctx, connection_closer, {
 				kind: 'session',
@@ -188,10 +157,8 @@ export const create_account_actions = (
 		ctx: ActionAuthContext
 	): Promise<SessionRevokeAllOutput> => {
 		const count = await query_session_revoke_all_for_account(ctx, ctx.auth.account.id);
-		// Post-commit close — see session_revoke_handler. Queued regardless of
-		// `count` (today `count >= 1` always — the caller is using a session
-		// it is revoking), symmetric with the admin revoke-all handlers in
-		// `admin_actions.ts`, where `count: 0` is a real outcome.
+		// Queued whatever `count` is: it is 0 when a concurrent revoke ended the
+		// caller's last session first.
 		queue_connection_close(ctx, connection_closer, {
 			kind: 'account',
 			account_id: ctx.auth.account.id
@@ -210,9 +177,6 @@ export const create_account_actions = (
 		ctx: ActionAuthContext
 	): Promise<TokenCreateOutput> => {
 		const { token, id, token_hash } = generate_api_token();
-		// `input.scope` is required by `TokenCreateInput` — default-deny at mint.
-		// There is deliberately no permissive fallback here: an omitted scope is
-		// a validation error upstream, not a full-authority token.
 		const scope = token_scope_from_input(input.scope);
 		// Over the stored-document cap is a malformed request, refused before
 		// any write (the insert would otherwise throw it as a 500), with the
@@ -225,16 +189,11 @@ export const create_account_actions = (
 				reason: ERROR_TOKEN_SCOPE_INVALID
 			});
 		}
-		// `input.lifetime` is required for the same reason — an omitted lifetime
-		// is a validation error, never an eternal token.
 		const expires_at = token_lifetime_to_expires_at(input.lifetime);
-		// The session that authorized this was read before the transaction. A
-		// delete or a password change committed since mints nothing — refused as
-		// the dead session it now is, the two losers one answer — and one still
-		// to commit waits on the account lock and then revokes the token: both
-		// write the account row before they revoke (`query_account_lock_live`,
-		// then `query_session_is_live`, which sees a revoke committed before
-		// the lock was granted).
+		// The session that authorized this was read before the transaction. If a
+		// delete, a password change, or a revoke has ended it since, nothing is
+		// minted. A delete or a password change still to commit waits on the
+		// account lock, then revokes the token.
 		const session_hash = ctx.session_hash;
 		if (
 			!(await query_account_lock_live(ctx, ctx.auth.account.id)) ||
@@ -256,10 +215,7 @@ export const create_account_actions = (
 		);
 		if (max_tokens != null) {
 			const evicted = await query_api_token_enforce_limit(ctx, ctx.auth.account.id, id, max_tokens);
-			// The cap deleted the evicted rows; the connections they opened end
-			// only when closed, and only after the commit — the same post-commit
-			// close the revocations use. No audit row: there is no eviction
-			// event, and `token_create` records the mint that caused it.
+			// No audit row for an eviction: `token_create` records the mint that caused it.
 			for (const api_token_id of evicted) {
 				queue_connection_close(ctx, connection_closer, { kind: 'token', api_token_id });
 			}
@@ -310,7 +266,7 @@ export const create_account_actions = (
 			input.token_id,
 			ctx.auth.account.id
 		);
-		// Post-commit close, on success only — see session_revoke_handler.
+		// On success only, as in `session_revoke_handler`.
 		if (revoked) {
 			queue_connection_close(ctx, connection_closer, {
 				kind: 'token',

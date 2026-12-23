@@ -1,9 +1,7 @@
 /**
- * Account RPC action specs — declarative contract for self-service account
- * operations. Import this module for the specs, Input/Output schemas, and
- * the `all_account_action_specs` registry. Handlers live in
- * `auth/account_actions.ts` so consumers doing typed-client codegen or surface
- * reporting don't transitively drag in server-only query code.
+ * The self-service account actions' specs, schemas, and error reasons.
+ *
+ * Client-safe: the handlers and their query imports are in `auth/account_actions.ts`.
  *
  * @module
  */
@@ -41,24 +39,17 @@ import { ApiTokenId } from './api_token.ts';
 
 // -- Input/output schemas ---------------------------------------------------
 
-/** Input for `account_verify`, fuz_schema's `void`. No parameters — the caller is the subject. */
 export const VerifyInput = fuz_void;
 export type VerifyInput = Infer<typeof VerifyInput>;
 
-/** Input for `account_session_list`, fuz_schema's `void`. No parameters. */
 export const SessionListInput = fuz_void;
 export type SessionListInput = Infer<typeof SessionListInput>;
 
-/** Output for `account_session_list`, a `@fuzdev/fuz_schema` schema. */
 export const SessionListOutput = object({
 	sessions: array(AuthSessionJson)
 });
 export type SessionListOutput = Infer<typeof SessionListOutput>;
 
-/**
- * Input for `account_session_revoke`, a `@fuzdev/fuz_schema` schema.
- * `session_id` is the blake3 hash.
- */
 export const SessionRevokeInput = object({
 	session_id: meta(SessionId, {
 		id_access: { kind: 'own', grain: 'account' },
@@ -67,24 +58,17 @@ export const SessionRevokeInput = object({
 });
 export type SessionRevokeInput = Infer<typeof SessionRevokeInput>;
 
-/**
- * Output for `account_session_revoke`, a `@fuzdev/fuz_schema` schema.
- * `revoked` is `false` for IDOR misses.
- */
+/** Output for `account_session_revoke`. `revoked` is `false` when the account has no such session, whether or not another account does. */
 export const SessionRevokeOutput = object({
 	ok: literal(true),
 	revoked: boolean
 });
 export type SessionRevokeOutput = Infer<typeof SessionRevokeOutput>;
 
-/** Input for `account_session_revoke_all`, fuz_schema's `void`. No parameters. */
 export const SessionRevokeAllInput = fuz_void;
 export type SessionRevokeAllInput = Infer<typeof SessionRevokeAllInput>;
 
-/**
- * Output for `account_session_revoke_all`, a `@fuzdev/fuz_schema` schema.
- * `count` is the number of sessions revoked.
- */
+/** Output for `account_session_revoke_all`. `count` is the number of sessions revoked, the caller's own included. */
 export const SessionRevokeAllOutput = object({
 	ok: literal(true),
 	count: pipe(number, integer, min_value(0))
@@ -100,31 +84,23 @@ export type SessionRevokeAllOutput = Infer<typeof SessionRevokeAllOutput>;
 export const API_TOKEN_NAME_LENGTH_MAX = 255;
 
 /**
- * `error.data.reason` on any refusal of `account_token_create`'s `scope` —
- * missing, `null`, an unknown `kind` or key, a malformed `methods`, an
- * over-cap document. The field's declared `invalid_reason`.
+ * The `error.data.reason` when `account_token_create` refuses its `scope`: missing,
+ * malformed, or too large to store. With other faults in the input the reason can be another
+ * or none (`resolve_issues_invalid_reason`).
  */
 export const ERROR_TOKEN_SCOPE_INVALID = 'token_scope_invalid' as const;
 
 /**
- * `error.data.reason` on any refusal of `account_token_create`'s `lifetime` —
- * missing, `null`, an unknown `kind` or key, a `days` out of range. The
- * field's declared `invalid_reason`.
+ * The `error.data.reason` when `account_token_create` refuses its `lifetime`: missing,
+ * malformed, or out of range. With other faults in the input the reason can be another or
+ * none (`resolve_issues_invalid_reason`).
  */
 export const ERROR_TOKEN_LIFETIME_INVALID = 'token_lifetime_invalid' as const;
 
 /**
- * Input for `account_token_create`, a `@fuzdev/fuz_schema` schema.
- *
- * `scope` is **required** — default-deny at mint. There is deliberately no
- * permissive default: a caller who wants full authority spells
- * `{kind: 'full'}`, and the stored document records that they did. That is the
- * reversal of the 2026-02 design, where the field existed but nothing depended
- * on it. Because `scope` has no default, the object as a whole has none.
- *
- * `lifetime` follows the same rule — a never-expiring token is
- * `{kind: 'eternal'}`, spelled out, so `expires_at IS NULL` always means
- * "deliberately eternal" (see `auth/token_lifetime.ts`).
+ * Input for `account_token_create`. `scope` and `lifetime` are required on purpose, so that
+ * no caller gets full authority or a token that never expires by omission. One who wants
+ * them spells `{kind: 'full'}` and `{kind: 'eternal'}`.
  */
 export const TokenCreateInput = object({
 	name: meta(with_default(bounded_string({ max: API_TOKEN_NAME_LENGTH_MAX }), 'CLI token'), {
@@ -147,10 +123,6 @@ export const TokenCreateInput = object({
 });
 export type TokenCreateInput = Infer<typeof TokenCreateInput>;
 
-/**
- * Output for `account_token_create`, a `@fuzdev/fuz_schema` schema. `token`
- * is returned exactly once.
- */
 export const TokenCreateOutput = object({
 	ok: literal(true),
 	token: meta(string, { description: 'Raw token — shown once, store securely.' }),
@@ -162,17 +134,14 @@ export const TokenCreateOutput = object({
 });
 export type TokenCreateOutput = Infer<typeof TokenCreateOutput>;
 
-/** Input for `account_token_list`, fuz_schema's `void`. No parameters. */
 export const TokenListInput = fuz_void;
 export type TokenListInput = Infer<typeof TokenListInput>;
 
-/** Output for `account_token_list`, a `@fuzdev/fuz_schema` schema. Hashes are excluded. */
 export const TokenListOutput = object({
 	tokens: array(ClientApiTokenJson)
 });
 export type TokenListOutput = Infer<typeof TokenListOutput>;
 
-/** Input for `account_token_revoke`, a `@fuzdev/fuz_schema` schema. */
 export const TokenRevokeInput = object({
 	token_id: meta(ApiTokenId, {
 		id_access: { kind: 'own', grain: 'account' },
@@ -181,10 +150,7 @@ export const TokenRevokeInput = object({
 });
 export type TokenRevokeInput = Infer<typeof TokenRevokeInput>;
 
-/**
- * Output for `account_token_revoke`, a `@fuzdev/fuz_schema` schema.
- * `revoked` is `false` for IDOR misses.
- */
+/** Output for `account_token_revoke`. `revoked` is `false` when the account has no such token, whether or not another account does. */
 export const TokenRevokeOutput = object({
 	ok: literal(true),
 	revoked: boolean
@@ -217,9 +183,10 @@ export const account_session_list_action_spec = {
 	description: 'List auth sessions for the current account.'
 } satisfies RequestResponseActionSpec;
 
-// `credential_types: ['session']` — see `docs/security.md` §Credential-channel gating.
-// A leaked bearer can otherwise compose `account_session_list` + N×revoke to
-// reach the same effect as `account_session_revoke_all`.
+/**
+ * Session-only (`docs/security.md` §Credential-channel gating): a leaked API token could
+ * otherwise list the sessions and revoke each, which is `account_session_revoke_all`.
+ */
 export const account_session_revoke_action_spec = {
 	method: 'account_session_revoke',
 	kind: 'request_response',
@@ -233,7 +200,7 @@ export const account_session_revoke_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-// `credential_types: ['session']` — see `docs/security.md` §Credential-channel gating.
+/** Session-only (`docs/security.md` §Credential-channel gating). */
 export const account_session_revoke_all_action_spec = {
 	method: 'account_session_revoke_all',
 	kind: 'request_response',
@@ -248,14 +215,11 @@ export const account_session_revoke_all_action_spec = {
 } satisfies RequestResponseActionSpec;
 
 /**
- * `credential_types: ['session']` — see `docs/security.md` §Credential-channel gating.
+ * Session-only (`docs/security.md` §Credential-channel gating).
  *
- * `rate_limit: 'account'` bounds the burn rate of API-token creates. The
- * outstanding-token count is already capped by `max_tokens` (via
- * `query_api_token_enforce_limit`), but the per-account *rate* of churn
- * is not — without this cap, a caller could rotate tokens in a tight
- * loop to amplify `token_create` audit churn or attempt to provoke
- * downstream rate-limit hot spots.
+ * `rate_limit: 'account'` bounds how fast tokens are created, which `max_tokens` doesn't: a
+ * create past the cap evicts an old token and succeeds, and each writes a `token_create`
+ * audit row.
  */
 export const account_token_create_action_spec = {
 	method: 'account_token_create',
@@ -282,7 +246,7 @@ export const account_token_list_action_spec = {
 	description: 'List API tokens for the current account. Hashes are never returned.'
 } satisfies RequestResponseActionSpec;
 
-// `credential_types: ['session']` — see `docs/security.md` §Credential-channel gating.
+/** Session-only (`docs/security.md` §Credential-channel gating). */
 export const account_token_revoke_action_spec = {
 	method: 'account_token_revoke',
 	kind: 'request_response',
@@ -296,11 +260,7 @@ export const account_token_revoke_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-/**
- * All self-service account action specs — a codegen-ready registry.
- * Consumers spread this into their own action-spec array to include
- * account methods in a typed client surface.
- */
+/** The self-service account action specs, for codegen and frontend registries. */
 export const all_account_action_specs: Array<RequestResponseActionSpec> = [
 	account_verify_action_spec,
 	account_session_list_action_spec,
