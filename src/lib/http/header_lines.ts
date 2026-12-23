@@ -4,13 +4,14 @@
  * already folded them into one string.
  *
  * The credential readers (`auth/credential_headers.ts`) and the gate readers
- * (`http/request_headers.ts`) decide on the lines: a credential header sent
- * twice is discarded, an `Origin` or `Host` sent twice is refused, and that
- * takes knowing it was sent twice. `Headers.get` joins repeated lines with
- * `, `, and `@hono/node-server` builds a WebSocket upgrade's `Headers` from
- * Node's deduplicated view, which keeps only the first `Authorization`,
- * `Host`, `Referer` or `Content-Type` line and drops every empty one — so on
- * that path neither the join nor an empty line shows.
+ * (`http/request_headers.ts`) decide on the lines: an `Authorization` or
+ * `X-Daemon-Token` sent twice is discarded, an `Origin` or `Host` sent twice is
+ * refused, and that takes knowing it was sent twice. `Headers.get` joins
+ * repeated lines into one value. On a WebSocket upgrade it hides more:
+ * `@hono/node-server` builds those `Headers` from Node's
+ * `IncomingMessage.headers`, which keeps only the first line of some headers
+ * (`Authorization` and `Host` among them), and it leaves out a header whose
+ * value is empty.
  *
  * @module
  */
@@ -36,9 +37,6 @@ const to_node_raw_headers = (env: unknown): ReadonlyArray<string> | null => {
  * Strip HTTP optional whitespace — SP and HTAB, nothing else — from both ends
  * of a field value or a part of one. `String.prototype.trim` strips more: a
  * header byte 0xA0 reaches a handler as U+00A0, which it counts as whitespace.
- *
- * @param text - a field value, or a part of one
- * @returns `text` without its leading and trailing SP and HTAB
  */
 export const trim_optional_whitespace = (text: string): string => {
 	let start = 0;
@@ -60,7 +58,6 @@ const is_optional_whitespace = (code: number): boolean => code === 0x20 || code 
  * joined (`; ` for `Cookie`, `, ` otherwise), and a caller that must tell a
  * repeat from one line reads a grammar that refuses the join.
  *
- * @param c - the request context
  * @param name - the header name, in any case
  * @returns the header's field values, outer SP and HTAB stripped, in the order sent — `[]` when the request carries no such header
  */

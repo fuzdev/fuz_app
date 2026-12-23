@@ -15,12 +15,10 @@
  * reuses the origin matchers, so `http://localhost:*` or `https://*.fuz.dev`
  * admit the hosts they'd admit as origins.
  *
- * A request without a `Host` header passes: browsers always send one, so its
- * absence means a non-browser client, which the auth stack governs. An empty
- * `Host` and more than one `Host` are refused (RFC 9112 §3.2), read from the
- * lines the client sent (`get_header_lines`) — on `@hono/node-server` a
- * WebSocket upgrade's own `Headers` keep only the first `Host` line, and on a
- * runtime that joins repeated lines (`a, b`) the comma names no host.
+ * A request without a `Host` header passes: over HTTP/1.1 a browser always
+ * sends one, so its absence there means a non-browser client, which the auth
+ * stack governs. An empty `Host` and more than one `Host` are refused (RFC 9112
+ * §3.2), read with `get_header_lines`.
  *
  * The gate is on by default (`AppServerOptions.host_gate`). A refusal is said
  * in the log as well as answered: the first in each
@@ -58,19 +56,17 @@ export const HOST_REFUSAL_WARN_INTERVAL_MS = 60_000;
 /** The longest excerpt of a refused `Host` a warning quotes. */
 const HOST_EXCERPT_MAX = 200;
 
-/** A port: decimal digits, at most 65535. */
+/** A port's digits. Its bound, 65535, is checked apart. */
 const PORT_DIGITS = /^[0-9]+$/;
 
 /**
  * True when `host` (a `Host` header value, `name[:port]`) names a loopback
- * address: `localhost`, an IPv4 address in `127.0.0.0/8`, or `[::1]`.
+ * address: `localhost`, an IPv4 address in `127.0.0.0/8`, or the IPv6 loopback
+ * (`[::1]`).
  *
  * Anything after the name but a `:` and a port (decimal digits, at most 65535)
  * makes it not loopback: `[::1]junk`, `localhost:abc`, and `localhost: 1` are
- * refused. Twin of the Rust `is_loopback_host`.
- *
- * @param host - one `Host` header value
- * @returns whether it names a loopback address
+ * refused.
  */
 export const is_loopback_host = (host: string): boolean => {
 	let name: string;
@@ -98,11 +94,9 @@ export const is_loopback_host = (host: string): boolean => {
 
 /**
  * Check one `Host` value: loopback, or named by an allowed origin on either
- * scheme. Twin of the Rust `AllowedOrigins::allows_host`.
+ * scheme.
  *
- * @param host - one `Host` header value
  * @param allowed_patterns - the matchers `parse_allowed_origins` built
- * @returns whether the server answers to it
  */
 export const allows_host = (host: string, allowed_patterns: ReadonlyArray<RegExp>): boolean => {
 	if (is_loopback_host(host)) return true;
@@ -118,12 +112,10 @@ export const allows_host = (host: string, allowed_patterns: ReadonlyArray<RegExp
  * Host check for a request's `Host` lines — true when there are none, or one
  * (`read_host` of `http/request_headers.ts`: printable ASCII, no space or
  * comma) that passes `allows_host`. An empty line, more than one line (RFC
- * 9112 §3.2), and a byte outside that set are refused. Twin of the Rust
- * `AllowedOrigins::allows_request_hosts`.
+ * 9112 §3.2), and a byte outside that set are refused.
  *
  * @param hosts - the request's `Host` lines, `[]` for none
  * @param allowed_patterns - the matchers `parse_allowed_origins` built
- * @returns whether the request passes the host gate
  */
 export const allows_request_hosts = (
 	hosts: ReadonlyArray<string>,
@@ -141,13 +133,12 @@ export const allows_request_hosts = (
 };
 
 /**
- * The refusal warning's text. Twin of the Rust `format_host_refusal_warning`.
+ * The refusal warning's text.
  *
  * @param host - the refused `Host` as the request carried it — several lines
  *   joined with `, `
  * @param allowed_origins_var - the env var the allowlist was read from
  * @param held_back - the refusals held back since the last warning
- * @returns one log line
  */
 export const format_host_refusal_warning = (
 	host: string,
@@ -193,24 +184,26 @@ export const create_host_refusal_warnings = (): HostRefusalWarnings => {
 	};
 };
 
-/** Options for `create_host_gate_middleware`. */
 export interface HostGateOptions {
 	/** The matchers `parse_allowed_origins` built — the server's allowlist. */
 	allowed_origins: ReadonlyArray<RegExp>;
 	/** Where the refusal warning goes. */
 	log: Logger;
-	/** The env var the allowlist was read from, named in the warning. Defaults to `ALLOWED_ORIGINS_VAR`. */
+	/**
+	 * The env var the allowlist was read from, named in the warning.
+	 * @default ALLOWED_ORIGINS_VAR
+	 */
 	allowed_origins_var?: string;
-	/** The clock the warning's rate limit reads, in milliseconds. Defaults to `Date.now`. */
+	/**
+	 * The clock the warning's rate limit reads, in milliseconds.
+	 * @default Date.now
+	 */
 	now?: () => number;
 }
 
 /**
  * Middleware enforcing `allows_request_hosts`, refusing with `403`
  * `{"error": "forbidden_host"}` and warning (rate-limited, module doc).
- *
- * @param options - the allowlist, the log, and the warning's clock
- * @returns the Hono middleware
  */
 export const create_host_gate_middleware = (options: HostGateOptions): MiddlewareHandler => {
 	const { allowed_origins, log, allowed_origins_var = ALLOWED_ORIGINS_VAR } = options;
@@ -243,9 +236,6 @@ export const host_gate_middleware_shape = {
 /**
  * The host gate as a middleware spec on every path (`HOST_MIDDLEWARE_PATH`),
  * declaring its `403`, so the surface and each route's error map carry it.
- *
- * @param options - the allowlist, the log, and the warning's clock
- * @returns the spec
  */
 export const create_host_gate_middleware_spec = (options: HostGateOptions): MiddlewareSpec => ({
 	...host_gate_middleware_shape,

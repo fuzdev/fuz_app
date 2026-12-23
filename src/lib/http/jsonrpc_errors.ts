@@ -1,19 +1,11 @@
 /**
- * JSON-RPC error infrastructure for fuz_app routes.
+ * JSON-RPC errors as handlers throw them and the catch layers answer them: the
+ * codes, their named constructors, `ThrownJsonrpcError`, and the maps between
+ * a code, its name and its HTTP status.
  *
- * Provides error types, named constructors, and HTTP status mapping
- * for the throw/catch error pattern used by `apply_route_specs`.
- * Core error codes (5 standard + 10 general application). Domain-specific
- * codes stay in consumers — add by casting `as JsonrpcErrorCode`, and
- * declare each one's HTTP status with `register_jsonrpc_error_code`.
- *
- * The `JsonrpcErrorCode` and `JsonrpcErrorObject` types are inferred from
- * the schemas of `http/jsonrpc.ts` — this module re-uses those as the single
- * source of truth.
- *
- * Complementary to `http/error_schemas.ts`: that module is declarative
- * (schemas for surface introspection), this one is runtime
- * (throw + catch + map).
+ * REST routes throw them too: `apply_route_specs` answers one with its HTTP
+ * status and a flat body. `http/error_schemas.ts` is the declarative half, the
+ * error schemas a route lists on its surface.
  *
  * @module
  */
@@ -67,16 +59,12 @@ export type JsonrpcErrorName =
 	| 'request_cancelled';
 
 /**
- * Standard JSON-RPC error codes (5) plus general application codes (10).
+ * The standard JSON-RPC error codes plus general application codes, which use
+ * the -32000 to -32099 range the JSON-RPC spec reserves for servers.
  *
- * Extensible — consumers add domain-specific codes to their own objects
- * by casting `as JsonrpcErrorCode`, and declare each one's HTTP status with
- * `register_jsonrpc_error_code`. Application codes use the -32000 to
- * -32099 range reserved by the JSON-RPC spec.
- *
- * Frozen with `Object.freeze` to convert accidental mutation (test
- * cross-contamination, cast escapes) into loud TypeErrors. Spread into
- * a fresh object to extend.
+ * Frozen. A consumer adds a domain-specific code in an object of its own,
+ * spread from this one and cast `as JsonrpcErrorCode`, and declares its HTTP
+ * status with `register_jsonrpc_error_code`.
  */
 export const JSONRPC_ERROR_CODES = Object.freeze({
 	// Standard JSON-RPC errors — values from jsonrpc.ts
@@ -93,10 +81,6 @@ export const JSONRPC_ERROR_CODES = Object.freeze({
 	 * @see https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status#client_error_responses
 	 */
 	unauthenticated: -32001 as JsonrpcErrorCode,
-	/**
-	 * Named to match HTTP 403 — avoids confusion with 401 which
-	 * is incorrectly named "unauthorized" in HTTP.
-	 */
 	forbidden: -32002 as JsonrpcErrorCode,
 	not_found: -32003 as JsonrpcErrorCode,
 	conflict: -32004 as JsonrpcErrorCode,
@@ -109,11 +93,12 @@ export const JSONRPC_ERROR_CODES = Object.freeze({
 	service_unavailable: -32007 as JsonrpcErrorCode,
 	timeout: -32008 as JsonrpcErrorCode,
 	/**
-	 * Backpressure — a buffer refused a new request because it was full: on the
-	 * client an outbound buffer (e.g. `FrontendWebsocketClient`'s disconnected
-	 * request queue), on the server a WebSocket already running
-	 * `MAX_INBOUND_DISPATCHES_PER_CONNECTION` requests. Distinct from
-	 * `rate_limited`, which signals a server-side policy over time.
+	 * Backpressure: a request refused because too much is already pending. On the
+	 * client that is a full outbound buffer, such as `FrontendWebsocketClient`'s
+	 * disconnected request queue. On the server it is a limit on what is in
+	 * flight, such as a WebSocket's `MAX_INBOUND_DISPATCHES_PER_CONNECTION` or the
+	 * byte budgets of `http/inbound_budget.ts`. Distinct from `rate_limited`,
+	 * which signals a server-side policy over time.
 	 */
 	queue_overflow: -32009 as JsonrpcErrorCode,
 	/**
@@ -127,10 +112,10 @@ export const JSONRPC_ERROR_CODES = Object.freeze({
 /**
  * Call `get` and return its value in development, return `undefined` in
  * production without calling it — so `JSON.stringify` drops the field from the
- * response, and production pays nothing to build it.
+ * response.
  *
- * The single gate for keeping internal diagnostic detail out of production
- * error responses. Two classes flow through it:
+ * For internal diagnostic detail, which stays out of production error
+ * responses:
  *
  * - **Validation `issues`** — the issues array exposes field names, types, and
  *   constraints, enough to reverse-engineer an input schema (including on
@@ -139,28 +124,24 @@ export const JSONRPC_ERROR_CODES = Object.freeze({
  *   `issues` field on flat REST error bodies.
  * - **Raw exception messages** — an unhandled handler error's `message` can
  *   carry paths, SQL, or secrets. Gate it so production returns the generic
- *   `internal_error` and development keeps the real message for DX.
- *
- * A legitimate caller only ever needs the error code and a stable message.
+ *   `internal_error` and development keeps the real message.
  *
  * A thunk rather than a value because the detail costs work to build — mapping
  * a failed parse's issues walks the input — and a caller must not be able to
  * make production pay for, or trip on, that work.
  *
- * @param get - builds the diagnostic detail, called only in development
- * @returns the detail in development, `undefined` in production
  * @nodocs
  */
 export const dev_only = <T>(get: () => T): T | undefined => (DEV ? get() : undefined);
 
 /**
- * Named constructors for `JsonrpcErrorObject` values.
+ * Named constructors for `JsonrpcErrorObject` values, each with its code and a
+ * default message.
  *
- * Each function creates a JSON-RPC error object with the correct
- * code and a sensible default message. Used by the catch layer in
- * `apply_route_specs` to build response bodies.
- *
- * Frozen so tests must compose new objects rather than monkey-patch.
+ * The arguments differ, and the type doesn't check them. `parse_error` and
+ * `invalid_request` take `(data?)` and keep a fixed message. `method_not_found`
+ * takes `(method?, data?)` and `not_found` takes `(resource?, data?)`, a name to
+ * put in the message. The rest take `(message?, data?)`.
  */
 export const jsonrpc_error_messages = Object.freeze({
 	parse_error: (data?: unknown): JsonrpcErrorObject => ({
@@ -264,8 +245,8 @@ export const jsonrpc_error_messages = Object.freeze({
 }) as Readonly<Record<JsonrpcErrorName, (...args: Array<any>) => JsonrpcErrorObject>>;
 
 /**
- * The message a failed pool checkout or a timed-out statement answers with, on
- * both spines — the
+ * The message of the `service_unavailable` a JSON-RPC request gets when the
+ * database can't serve it (`is_db_unavailable_error`), on both spines — the
  * Rust `fuz_http::DB_UNAVAILABLE_MESSAGE`.
  */
 export const DB_UNAVAILABLE_MESSAGE = 'database unavailable';
@@ -287,9 +268,7 @@ const THROWN_JSONRPC_ERROR_BRAND: unique symbol = Symbol.for('@fuzdev/fuz_app/Th
 
 /**
  * Error class carrying a JSON-RPC error code — thrown by handlers, read by
- * `to_thrown_jsonrpc_error`, and mapped to HTTP status + JSON-RPC error response.
- *
- * Named for what it is: an error with a JSON-RPC error code that gets thrown.
+ * `to_thrown_jsonrpc_error`. `jsonrpc_errors` has a constructor for each base code.
  */
 export class ThrownJsonrpcError extends Error {
 	code: JsonrpcErrorCode;
@@ -305,29 +284,17 @@ export class ThrownJsonrpcError extends Error {
 Object.defineProperty(ThrownJsonrpcError.prototype, THROWN_JSONRPC_ERROR_BRAND, { value: true });
 
 /**
- * The JSON-RPC error a thrown value carries: a `ThrownJsonrpcError` from any
- * copy of fuz_app, recognized by its realm-global brand rather than
- * `instanceof` (two resolved copies of fuz_app in one process have two
- * classes), whose `code` is a JSON-RPC error code. Anything else is no
- * JSON-RPC error — a foreign error class carrying a JSON-RPC-shaped `code`
- * (another library's RPC error), or a `ThrownJsonrpcError` whose `code` was
- * cast outside the JSON-RPC set — so each caller masks it.
+ * The JSON-RPC error a thrown value carries, or `null` when it carries none.
  *
- * A failed pool checkout, a timed-out statement, a deadlock, or a capability at capacity
- * (`is_service_unavailable_error`, `http/service_unavailable.ts`) is the server
- * unavailable for now: `service_unavailable` with
- * `DB_UNAVAILABLE_MESSAGE` and no `data` (HTTP 503), the Rust spine's
- * `fuz_http::db_unavailable`.
- *
- * The one thrown → wire conversion: the REST catch layer
- * (`apply_route_specs`), the RPC dispatch core (`perform_action`),
- * `create_jsonrpc_error_response_from_thrown`, the frontend HTTP and
- * WebSocket transports, and `ActionEvent`'s handler-throw normalization all
- * read a thrown error through it, each keeping its own masking of everything
- * else.
- *
- * @param err - the thrown value
- * @returns the error object (`data` present only when the error carries one), or `null` when `err` is no JSON-RPC error
+ * - A `ThrownJsonrpcError`, from any copy of fuz_app, gives its own code,
+ *   message and `data`.
+ * - An error that says the server can't serve the request for now
+ *   (`is_service_unavailable_error`) is `service_unavailable` with no `data`.
+ *   Its message is `DB_UNAVAILABLE_MESSAGE` when the database is the cause, and
+ *   the error's own when a capability is at capacity.
+ * - Anything else is `null`, such as a foreign error class with a
+ *   JSON-RPC-shaped `code`, or a `ThrownJsonrpcError` whose `code` was cast
+ *   outside the JSON-RPC set.
  */
 export const to_thrown_jsonrpc_error = (err: unknown): JsonrpcErrorObject | null => {
 	if (!(err instanceof Error)) return null;
@@ -362,9 +329,13 @@ const create_error_thrower =
 	};
 
 /**
- * Named constructors for `ThrownJsonrpcError`.
+ * Named constructors for `ThrownJsonrpcError`, each taking the arguments of its
+ * namesake in `jsonrpc_error_messages`.
  *
- * Usage: `throw jsonrpc_errors.not_found('user')` or `throw jsonrpc_errors.forbidden()`.
+ * @example
+ * ```ts
+ * throw jsonrpc_errors.not_found('user'); // message: 'user not found'
+ * ```
  */
 export const jsonrpc_errors = {
 	parse_error: create_error_thrower(jsonrpc_error_messages.parse_error),
@@ -437,16 +408,16 @@ const BASE_JSONRPC_ERROR_CODE_SET: ReadonlySet<number> = new Set(
  * caller gets. Twin of the Rust spine's `parse_inbound_error` (`fuz_http`).
  *
  * The peer is untrusted, so the read is lenient and always yields a base-set
- * error: a `code` that isn't one of `JSONRPC_ERROR_CODES` (a consumer's code
- * included — the wire carries no HTTP status to rebuild one with — and any
- * non-integer) is `internal_error` (an integral float spelling, `-32002.0`, is
- * its integer, as on the Rust spine); a `message` that isn't a string is
- * `'peer error'`; and an own `data` passes through as sent, `null` included.
+ * error:
+ *
+ * - `code` is the one sent when `JSONRPC_ERROR_CODES` has it, else
+ *   `internal_error`. A consumer's code is lost too: the wire carries no HTTP
+ *   status to rebuild one with.
+ * - `message` is the string sent, else `'peer error'`.
+ * - `data` passes through as sent, `null` included.
+ *
  * An `error` that isn't an object (`null`, an array) is read as one with none
  * of the three.
- *
- * @param error - the reply's `error` member, of any shape
- * @returns the error object the caller sees
  */
 export const parse_inbound_jsonrpc_error = (error: unknown): JsonrpcErrorObject => {
 	const obj =
@@ -474,11 +445,9 @@ export const parse_inbound_jsonrpc_error = (error: unknown): JsonrpcErrorObject 
  * import is then a side effect, so list it in the package's `sideEffects`.
  * Registering the same code again with the same status is a no-op, so a
  * module evaluated twice (a duplicated dependency, a test reload) is fine.
- * A registered code joins neither `HTTP_STATUS_TO_JSONRPC_ERROR_CODE` (a bare
- * status carries no consumer meaning, e.g. a proxy's envelope-less 502) nor
- * `JSONRPC_ERROR_CODE_TO_NAME` (its name lives in the consumer's own
- * taxonomy), matching the Rust spine's `ConsumerErrorCode`, which carries a
- * code and a status only.
+ * A registered code gets a status and no name, as the Rust spine's
+ * `ConsumerErrorCode` does: `jsonrpc_error_code_to_name` reads it as
+ * `'internal_error'`, and `http_status_to_jsonrpc_error_code` never returns it.
  *
  * @param code - a new code in the -32099 to -32000 server-error range
  * @param http_status - the 4xx or 5xx status the code answers
@@ -527,9 +496,8 @@ export const register_jsonrpc_error_code = (code: JsonrpcErrorCode, http_status:
  * base set only — built once at module load, before any consumer code is
  * registered, and frozen.
  *
- * When multiple error codes map to the same HTTP status (e.g. parse_error
- * and invalid_request both map to 400), the last one wins. Use for
- * best-effort HTTP → JSON-RPC translation.
+ * A best-effort translation where several codes share a status: 400 is
+ * `invalid_params`, 404 is `not_found`, and 429 is `rate_limited`.
  */
 export const HTTP_STATUS_TO_JSONRPC_ERROR_CODE: Readonly<Record<number, JsonrpcErrorCode>> =
 	Object.freeze(
@@ -544,27 +512,22 @@ export const HTTP_STATUS_TO_JSONRPC_ERROR_CODE: Readonly<Record<number, JsonrpcE
 /**
  * Map a JSON-RPC error code to an HTTP status code.
  *
- * Returns 500 for unrecognized codes (a consumer code never passed to
- * `register_jsonrpc_error_code` answers internal server error). The return
- * is narrowed to Hono's `ContentfulStatusCode` so call sites can
- * pass the result to `c.json(body, status)` without `as any` —
- * 499 (nginx "client closed request") is non-standard and gets
- * absorbed by the cast here rather than at every dispatcher branch.
+ * Returns 500 for unrecognized codes, a consumer code never passed to
+ * `register_jsonrpc_error_code` among them.
  */
 export const jsonrpc_error_code_to_http_status = (code: JsonrpcErrorCode): ContentfulStatusCode =>
+	// cast because Hono's type leaves out the non-standard 499
 	(jsonrpc_error_code_http_statuses.get(code) ?? 500) as ContentfulStatusCode;
 
 /**
- * The HTTP headers a JSON-RPC error derives from itself over HTTP: a
- * `rate_limited` error carrying a `data.retry_after` (seconds) whose ceiling is
- * a whole number from 0 to `Number.MAX_SAFE_INTEGER` answers
- * `Retry-After: ceil(retry_after)`, as REST's 429 does. A WS frame has no
- * headers and carries `data.retry_after` alone. Twin of the Rust spine's
- * `jsonrpc_error_http_response` (`fuz_http`), which takes the same range.
+ * The HTTP headers a JSON-RPC error adds to its response: `Retry-After` for a
+ * `rate_limited` whose `data.retry_after` (seconds) is from 0 to
+ * `Number.MAX_SAFE_INTEGER`, rounded up as REST's 429 does, and none for
+ * anything else.
  *
- * @param error - the error the envelope carries
- * @returns the headers to add; empty for any other error, and for a
- *   `rate_limited` without a `retry_after` in range
+ * A WS frame has no headers and carries `data.retry_after` alone. Twin of the
+ * Rust spine's `jsonrpc_error_http_response` (`fuz_http`), which takes the same
+ * range.
  */
 export const jsonrpc_error_http_headers = (error: JsonrpcErrorObject): Record<string, string> => {
 	if (error.code !== JSONRPC_ERROR_CODES.rate_limited) return {};
@@ -578,9 +541,9 @@ export const jsonrpc_error_http_headers = (error: JsonrpcErrorObject): Record<st
 };
 
 /**
- * Map an HTTP status code to a JSON-RPC error code.
- *
- * Returns `internal_error` (-32603) for unrecognized status codes.
+ * Map an HTTP status code to a JSON-RPC error code, or to `internal_error` when
+ * no base code answers that status. `HTTP_STATUS_TO_JSONRPC_ERROR_CODE` says
+ * which code a shared status gets.
  */
 export const http_status_to_jsonrpc_error_code = (status: number): JsonrpcErrorCode =>
 	HTTP_STATUS_TO_JSONRPC_ERROR_CODE[status] ?? JSONRPC_ERROR_CODES.internal_error;
@@ -588,15 +551,8 @@ export const http_status_to_jsonrpc_error_code = (status: number): JsonrpcErrorC
 /**
  * Reverse map of `JSONRPC_ERROR_CODES` — JSON-RPC error code → name.
  *
- * Used by REST emitters that need a stable string identifier for the
- * code in their flat-shape error body (`{error: '<name>', ...}`)
- * without inventing a separate vocabulary. Built once at module load
- * from the canonical `JSONRPC_ERROR_CODES` map so the two cannot drift.
- *
- * Consumer-defined codes outside the standard taxonomy are not present —
- * registering one with `register_jsonrpc_error_code` gives it a status, not
- * a name; `jsonrpc_error_code_to_name` falls back to `'internal_error'` so the
- * REST shape always carries some reason rather than `undefined`.
+ * A consumer's code is absent: `register_jsonrpc_error_code` gives it a status,
+ * not a name. `jsonrpc_error_code_to_name` reads the map with a fallback.
  */
 export const JSONRPC_ERROR_CODE_TO_NAME: Readonly<Record<number, JsonrpcErrorName>> = Object.freeze(
 	Object.fromEntries(
@@ -608,9 +564,9 @@ export const JSONRPC_ERROR_CODE_TO_NAME: Readonly<Record<number, JsonrpcErrorNam
 
 /**
  * Map a JSON-RPC error code to its canonical name (`'not_found'`,
- * `'forbidden'`, etc.). Falls back to `'internal_error'` for codes
- * outside the standard taxonomy so REST emitters that read this for
- * their `error` field always have a stable string to emit.
+ * `'forbidden'`, etc.), the `error` of a flat REST body. A code
+ * `JSONRPC_ERROR_CODES` doesn't define, a consumer's included, is
+ * `'internal_error'`.
  */
 export const jsonrpc_error_code_to_name = (code: JsonrpcErrorCode): JsonrpcErrorName =>
 	JSONRPC_ERROR_CODE_TO_NAME[code as number] ?? 'internal_error';

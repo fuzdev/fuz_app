@@ -1,10 +1,6 @@
 /**
  * JSON-RPC message builders, type guards, and converters.
  *
- * Used by the SAES runtime (ActionEvent, ActionDispatcher, transports) and
- * the RPC endpoint dispatcher. Complements `http/jsonrpc.ts` (schemas) and
- * `http/jsonrpc_errors.ts` (error infrastructure).
- *
  * @module
  */
 
@@ -35,7 +31,6 @@ import { to_wire_issues } from '../schema_issues.ts';
 
 // --- Message builders ---
 
-/** Creates a JSON-RPC request message. */
 export const create_jsonrpc_request = (
 	method: JsonrpcMethod,
 	params: JsonrpcRequestParams | undefined,
@@ -52,7 +47,6 @@ export const create_jsonrpc_request = (
 	return message;
 };
 
-/** Creates a JSON-RPC success response message. */
 export const create_jsonrpc_response = (
 	id: JsonrpcRequestId,
 	result: JsonrpcResult
@@ -62,7 +56,6 @@ export const create_jsonrpc_response = (
 	result
 });
 
-/** Creates a JSON-RPC notification message (no id, no response expected). */
 export const create_jsonrpc_notification = (
 	method: JsonrpcMethod,
 	params: JsonrpcNotificationParams | undefined
@@ -77,7 +70,6 @@ export const create_jsonrpc_notification = (
 	return message;
 };
 
-/** Creates a JSON-RPC error response message. */
 export const create_jsonrpc_error_response = (
 	id: JsonrpcErrorResponse['id'],
 	error: JsonrpcErrorResponse['error']
@@ -88,12 +80,12 @@ export const create_jsonrpc_error_response = (
 });
 
 /**
- * Creates a JSON-RPC error response from any error.
- * Handles a thrown JSON-RPC error — a `ThrownJsonrpcError` from any copy of
- * fuz_app, recognized by its brand (`to_thrown_jsonrpc_error`) — by
- * preserving its code/message/data, and maps any other `Error`, a foreign
- * class carrying a JSON-RPC `code` included, to internal_error, with its
- * message and stack in DEV.
+ * Creates a JSON-RPC error response from any thrown value.
+ *
+ * What `to_thrown_jsonrpc_error` recognizes keeps the code, message and data it
+ * reads. Anything else is an `internal_error` with a generic message and no
+ * data, a foreign error class carrying a JSON-RPC `code` included. In DEV it
+ * carries the message of a thrown `Error`, and its stack as `data.stack`.
  */
 export const create_jsonrpc_error_response_from_thrown = (
 	id: JsonrpcRequestId | null,
@@ -144,19 +136,23 @@ export const is_jsonrpc_object = (
 	'jsonrpc' in message &&
 	message.jsonrpc === JSONRPC_VERSION;
 
-/** Checks if a value is a JSON-RPC request (has method + id). */
+/**
+ * Checks if a value is a JSON-RPC request, by the keys `method` and `id`, their
+ * types unchecked: `id: null` passes. `classify_jsonrpc_message` validates the
+ * envelope.
+ */
 export const is_jsonrpc_request = (message: unknown): message is JsonrpcRequest =>
 	is_jsonrpc_object(message) && 'method' in message && 'id' in message;
 
-/** Checks if a value is a JSON-RPC notification (has method, no id). */
+/** Checks if a value is a JSON-RPC notification, by a `method` key, its type unchecked, and no `id`. */
 export const is_jsonrpc_notification = (message: unknown): message is JsonrpcNotification =>
 	is_jsonrpc_object(message) && 'method' in message && !('id' in message);
 
-/** Checks if a value is a JSON-RPC success response (has result + id). */
+/** Checks if a value is a JSON-RPC success response, by the keys `result` and `id`, types unchecked. */
 export const is_jsonrpc_response = (message: unknown): message is JsonrpcResponse =>
 	is_jsonrpc_object(message) && 'result' in message && 'id' in message;
 
-/** Checks if a value is a JSON-RPC error response (has error + id). */
+/** Checks if a value is a JSON-RPC error response, by the keys `error` and `id`, types unchecked. */
 export const is_jsonrpc_error_response = (message: unknown): message is JsonrpcErrorResponse =>
 	is_jsonrpc_object(message) && 'error' in message && 'id' in message;
 
@@ -177,7 +173,8 @@ export const to_jsonrpc_message_id = (message_or_id: unknown): JsonrpcRequestId 
 
 /**
  * Normalizes input to JSON-RPC params format.
- * Returns `undefined` for null/undefined, wraps primitives in `{value}`.
+ * Returns `undefined` for null/undefined, an object as is, and wraps anything
+ * else, an array included, in `{value}`.
  */
 export const to_jsonrpc_params = (input: unknown): Record<string, any> | undefined => {
 	if (input === undefined || input === null) {
@@ -216,29 +213,22 @@ export type ClassifiedJsonrpcMessage =
 	| { kind: 'invalid'; id: JsonrpcRequestId | null; error: JsonrpcErrorObject };
 
 /**
- * Classify a parsed JSON value as a JSON-RPC message, in the Rust twin's
- * order: version, then the `method` axis (none, or a non-string one: a
- * response or invalid), then `id` (none: a notification), then the request
- * envelope (`JsonrpcRequest` — string or number `id`, `params` absent or an
- * object).
+ * Classify a parsed JSON value as a JSON-RPC message
+ * (`ClassifiedJsonrpcMessage`), in the Rust twin's order: version, `method`,
+ * `id`, then the `JsonrpcRequest` envelope.
  *
- * The `method` axis is string-typed like the twin, whose
- * `obj.get("method").and_then(Value::as_str)` reads a present non-string
- * `method` as absent — so `{id, method: 123, result}` is a response on both
- * sides. The `result` / `error` exclusive-or refuses a frame carrying both.
+ * A non-string `method` is read as absent when the frame is otherwise a
+ * response, so `{id, method: 123, result}` is one.
  *
- * A `request` carries the frame as given — validated, never re-built — so
- * `params` reaches the action's input schema with every own key the client
- * sent, `__proto__` included, as on the GET path and the Rust twin.
+ * A `request` carries the frame as given, validated and never re-built, so
+ * `params` keeps every own key the client sent. An own `__proto__` is among
+ * them, for `perform_action` to refuse.
  *
  * Every `invalid` is `invalid_request`. Its `id` is the frame's own when the
  * frame is an object carrying a string or number one, else `null` — a
  * non-object frame (an array included) has none. A refused request envelope
  * carries the schema's issues in DEV, as `data.issues`; nothing else carries
  * data.
- *
- * @param json - the parsed frame or body, of any shape
- * @returns the classification
  */
 export const classify_jsonrpc_message = (json: unknown): ClassifiedJsonrpcMessage => {
 	// an array falls through to the version check, with no `id` to echo

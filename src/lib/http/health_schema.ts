@@ -8,9 +8,8 @@
 
 import { literal, object, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
-/** The public liveness route both spines mount. */
+/** The path of the public liveness route, which a server opts into (`create_health_route_spec`). */
 export const HEALTH_PATH = '/health';
 
-/** The liveness route's response body, a `@fuzdev/fuz_schema` `object`. */
 export const HealthResponse = object({ status: literal('ok') });
 export type HealthResponse = Infer<typeof HealthResponse>;

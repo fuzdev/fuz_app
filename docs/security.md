@@ -824,9 +824,10 @@ caller is bounded too:
   message's worst charge at its cap where that is more; past it a request is
   answered `queue_overflow` and the socket stays open.
 - **Per process**: one 128 MiB budget per server, shared by the WebSocket
-  endpoints, `/rpc` and REST bodies, charged after the scan and before the
-  parse and held until the response; past it the request is shed, never
-  queued: `queue_overflow` on a frame, 503 `service_unavailable` over HTTP.
+  endpoints, `/rpc` and REST bodies, charged after the scan (over HTTP before
+  the parse, on a WebSocket after it) and held until the response; past it the
+  request is shed, never queued: `queue_overflow` on a frame, 503
+  `service_unavailable` over HTTP.
   Assembly throws on a body or message cap whose one message couldn't fit.
 
 The twins differ in three places:
@@ -2562,9 +2563,10 @@ check never sees them. The `Host` header still names the attacker's domain.
 The host gate (`http/host.ts`, the Rust spine's `fuz_http::host`) refuses a
 request whose `Host` is neither a loopback name (`localhost`, `127.0.0.0/8`,
 `[::1]`, any port) nor a host an `FUZ_ALLOWED_ORIGINS` entry names, with 403
-`{"error": "forbidden_host"}`. A request with no `Host` passes (no browser
-sends one); an empty `Host`, and more than one, is refused. It runs on every path, after the body
-cap and ahead of the origin check, and is **on by default** on both spines —
+`{"error": "forbidden_host"}`. A request with no `Host` passes (over
+HTTP/1.1 a browser always sends one); an empty `Host`, and more than one, is
+refused. It runs on every path, after the body cap and ahead of the origin
+check, and is **on by default** on both spines —
 `host_gate: false` (`AppServerOptions`, `StackOptions`, `BrowserGateSpec`)
 turns it off for a server reached by names its allowlist doesn't hold.
 
@@ -2815,11 +2817,11 @@ Where each row is written and when listeners hear it: `auth/audit_emitter.ts`'s
 module TSDoc.
 
 The audit log's identity columns (`actor_id`, `account_id`, `target_account_id`,
-`target_actor_id`) carry **no foreign key**: an append-only historical record
+`target_actor_id`) carry **no foreign key**: a historical record
 keeps a purged account's raw id for forensic correlation rather than nulling
 it, and a delete or purge snapshots the account's `username` / `email` and
 each actor's `name` into the event's metadata, so the identity behind an
-orphaned id survives. The db-admin browser can't break append-only:
+orphaned id survives. The db-admin browser can't delete from it:
 `audit_log` is one of its `NON_DELETABLE_TABLES` (the trail, and part of how
 revocation propagates, since the revocation guard listens to audit events),
 and its reads stop at the `NON_BROWSABLE_TABLES` credential floor — `account`

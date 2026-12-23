@@ -27,7 +27,7 @@ The categories are root ../../../CLAUDE.md §AppDeps Vocabulary. What auth adds:
 
 - `auth/keyring.ts` — `Keyring`; `create_keyring` validates and is the one way to build one.
 - `auth/session_cookie.ts` — the signed session cookie, named by a bare `session_cookie_name` (`SESSION_COOKIE_NAME`, `__Host-fuz_session`, the default), as on the Rust spine; `create_app_server` refuses a name without `HOST_COOKIE_PREFIX` (`__Host-`), so no other host can set or shadow it: `parse_session_from_cookies` reads it off the `Cookie` lines as `SessionCookieRead` — `absent`, `invalid` (a present cookie that fails to verify, the empty value included) or `valid` with its token and signed expiry; no refresh, the lifetime is an absolute cap signed at mint — and the `Set-Cookie` writers for a route's result (`sign_session_cookie` over a minted token, `format_session_clear_cookie`). The attributes are fixed (`SESSION_COOKIE_ATTRIBUTES`, no option weakens them), and the writers throw on a name or value outside RFC 6265's grammar. The strings and names match the Rust spine's byte for byte.
-- `auth/credential_headers.ts` — the grammar of the three credential headers as pure readers over header lines (`read_session_cookie_value`, `read_bearer_token`, `read_daemon_token`; a credential header sent twice is discarded). Hono-free; twin of the Rust `fuz_auth::credential_headers`, both held to `testing/cross_backend/credential_conformance.json`.
+- `auth/credential_headers.ts` — the grammar of the three credential headers as pure readers over header lines (`read_session_cookie_value`, `read_bearer_token`, `read_daemon_token`; an `Authorization` or `X-Daemon-Token` sent twice is discarded). Hono-free; twin of the Rust `fuz_auth::credential_headers`, both held to `testing/cross_backend/credential_conformance.json`.
 - `auth/password.ts` — `Password` (creation and change) vs `PasswordProvided` (login and verify): split so tightening creation rules never locks out an existing account. Both carry `sensitivity: 'secret'`.
 - `auth/password_argon2.ts` — `argon2_password_deps` (Argon2id at OWASP parameters, every call behind a bounded `WorkGate` whose refusal is a 503, a stored hash off those parameters refused); `verify_dummy` equalizes timing on an account-lookup miss. Rules: ../../../docs/security.md §Password Hashing.
 - `auth/api_token.ts` — the API token format: the `secret_fuz_token_` prefix exists for secret scanning; the public id (`ApiTokenId`, `to_api_token_id`) is derived from the token; storage is the blake3 hash; the raw token is returned once. `is_api_token_shaped` is the precheck that keeps a malformed bearer from costing a query.
@@ -48,7 +48,7 @@ output.
 - `auth/scope_kind_schema.ts`, `auth/credential_type_schema.ts`, `auth/grant_path_schema.ts` — the other open name registries (§Open-registry composition) and their builtins. A `scope_kind` is copied into the row and its audit metadata; the grammar keeps out the partial unique indexes' `'GLOBAL'` token. Each scope kind carries a required `exists` resolver, which the grant verbs run (`auth/grant_scope.ts`).
 - `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so `expires_at IS NULL` always means deliberately eternal.
 - `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). Not an open registry — ../../../docs/security.md §Token scoping says why.
-- `auth/audit_log_schema.ts` — `AUDIT_EVENT_TYPES` (the builtins; read the frozen constant, not a copy), `AuditEventTypeName`, `audit_metadata_schemas`, `AuditLogEvent` (its `actor_id` / `target_actor_id` TSDoc is the per-event table), `create_audit_log_config`, `role_grant_audit_metadata` (the one shape of a `role_grant_create` / `role_grant_revoke` row's metadata, twin of the Rust spine's), the revocation scopes (§Audit emitter), and the wire rows. The table's `seq BIGSERIAL` is for cursor-based gap fill (`create_db` parses int8 so `seq` reads as a number).
+- `auth/audit_log_schema.ts` — `AUDIT_EVENT_TYPES` (the builtins; read the frozen constant, not a copy), `AuditEventTypeName`, `audit_metadata_schemas`, `AuditLogEvent` (its `actor_id` / `target_actor_id` TSDoc has the rules by event), `create_audit_log_config`, `role_grant_audit_metadata` (the one shape of a `role_grant_create` / `role_grant_revoke` row's metadata, twin of the Rust spine's), the revocation scopes (§Audit emitter), and the wire rows. The table's `seq BIGSERIAL` is for cursor-based gap fill (`create_db` parses int8 so `seq` reads as a number).
 - `auth/invite_schema.ts`, `auth/app_settings_schema.ts` (a single-row table, `CHECK (id = 1)`) — rows and wire shapes.
 - `auth/role_grant_offer_schema.ts` — `RoleGrantOffer`, `RoleGrantOfferJson`, `to_role_grant_offer_json`.
 - `auth/role_grant_offer_sql.ts` — `ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID` / `ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN` (what the partial unique indexes read a null scope as, so an `ON CONFLICT` target names them), `ROLE_GRANT_OFFER_COLUMNS` and the shared `ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT` CTE tail (homed here, not with the queries, because `role_grant_queries.ts` writes offer rows too and must not import the offer queries).
@@ -87,7 +87,7 @@ state, the caller owns scoping. Signup scopes the invite claim with
 written", "When listeners hear about a row"); in short:
 
 - `emit` is async — always `await` it. A **success** row is written in the
-  transaction of the change it reports, last before the commit; a refused
+  transaction of the change it reports; a refused
   INSERT fails the change, and with no transaction open `emit` throws. A
   **failure** row is a fail-open pool write that survives the rollback.
 - Listeners hear a failure row when it is written and a success row only
@@ -343,12 +343,14 @@ differently — `create_audit_log_config({extra_events})` into the emitter.
 ### Audit `target_*_id` rules
 
 **`target_actor_id` is set when the event subject is bound to a specific
-actor**; `target_account_id` whenever there is an account subject. The full
-per-event table is the `AuditLogEvent.actor_id` / `target_actor_id` TSDoc.
+actor**; `target_account_id` names the account it targets (its TSDoc says
+when it is null). The rules by event are in the `AuditLogEvent.actor_id` /
+`target_actor_id` TSDoc.
 The pattern across emit sites:
 
 - **Role-grant-shape events** populate both targets — the grantee actor is
-  the subject whoever initiated. Use `audit.emit_role_grant_target`.
+  the subject whoever initiated (a refused assign that names no actor leaves
+  `target_actor_id` null). Use `audit.emit_role_grant_target`.
 - **Offer-shape events** populate `target_actor_id` only when the offer was
   actor-targeted (`role_grant_offer.to_actor_id` set).
 - **Account-shape events** (login, logout, signup, bootstrap, password
@@ -482,8 +484,7 @@ a mounting surface; protocol specs excluded.
   `admin_token_revoke_all`, `account_lockout_clear`, account delete / purge and
   `invite_delete` write
   a failure row on a missing target, the probed id in metadata
-  (`attempted_account_id`, `attempted_invite_id`), since a target column
-  names only a row acted on.
+  (`attempted_account_id`, `attempted_invite_id`).
 - **Closure state.** `grantable_roles` is derived once from
   `options.roles?.role_specs ?? builtin_role_specs`. App settings are read and
   written in the database; signup reads `open_signup` fresh per request, so

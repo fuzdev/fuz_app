@@ -4,23 +4,19 @@
  * `JSON.parse` accepts three things `serde_json` refuses: an escaped lone
  * surrogate (`"\ud800"`, in a string or a key), a number out of `f64` range
  * (`1e400`, which `JSON.parse` reads as `Infinity`), and nesting 128 deep or
- * more. Accepted, they don't survive storage: a lone surrogate is written to a
- * text column as U+FFFD and refused by a `jsonb` one, and `Infinity`
- * serializes as `null`. `parse_json_text` refuses all three, so a request body
- * or frame gets the same verdict on both spines (`invalid_json_body` for a
- * REST body, `parse_error` for a JSON-RPC body or frame, `invalid_params` for
- * `GET /rpc`'s `params`).
+ * more. Accepted, the first two don't survive storage: a lone surrogate is
+ * written to a text column as U+FFFD and refused by a `jsonb` one, and
+ * `Infinity` serializes as `null`. `parse_json_text` refuses all three, so a
+ * request body or frame gets the same verdict on both spines
+ * (`invalid_json_body` for a REST body, `parse_error` for a JSON-RPC body or
+ * frame, `invalid_params` for `GET /rpc`'s `params`).
  *
- * The check is one linear pass over the text after `JSON.parse` accepts it
- * (`is_serde_json_text`): a few milliseconds a MiB, whatever the text holds.
- *
- * Before any parse, every site counts the text's tokens (`count_json_tokens`)
- * and refuses past `MAX_JSON_TOKENS` with the answer an unparseable text gets,
- * since a parsed tree costs many times its text; the count also prices the
- * text against the server's in-flight budget (`http/inbound_budget.ts`). A
- * request's body and `GET /rpc` `?params=` are charged through the request's
- * binding (`bind_inbound_json_budget`, which `apply_route_specs` makes), held
- * until the response; a WebSocket frame by its socket.
+ * Before it parses a client's JSON, the server counts the text's tokens
+ * (`count_json_tokens`) and refuses past `MAX_JSON_TOKENS` with the answer an
+ * unparseable text gets, since a parsed tree costs many times its text. The
+ * count also prices the text against the server's in-flight budget
+ * (`http/inbound_budget.ts`): an HTTP request's before the parse
+ * (`bind_inbound_json_budget`), a WebSocket request's by its socket, after it.
  *
  * `"\u0000"` is not refused here: both parsers accept it. Postgres refuses it,
  * so the input steps do, as an invalid value rather than invalid JSON
@@ -138,9 +134,6 @@ const is_serde_json_text = (text: string): boolean => {
  * text (an unclosed string, stray characters) is counted as far as it goes and
  * left for the parse to refuse. Every token starts with an ASCII character, so
  * the count over the decoded text is the count over its bytes.
- *
- * @param text - the JSON text, unparsed
- * @returns the token count, or `null` past `MAX_JSON_TOKENS`
  */
 export const count_json_tokens = (text: string): number | null => {
 	let tokens = 0;
@@ -210,9 +203,6 @@ const utf8_byte_length = (text: string): number => {
 /**
  * The charge of JSON `text` against an in-flight budget (`inbound_charge`): its
  * UTF-8 bytes plus the per-token estimate, or `null` past `MAX_JSON_TOKENS`.
- *
- * @param text - the JSON text, unparsed
- * @returns the charge in bytes, or `null` when the text is past the token cap
  */
 export const json_text_charge = (text: string): number | null => {
 	const tokens = count_json_tokens(text);
@@ -224,8 +214,6 @@ export const json_text_charge = (text: string): number | null => {
  * an escaped lone surrogate, a number out of `f64` range, and nesting
  * `JSON_DEPTH_LIMIT` deep or more.
  *
- * @param text - the JSON text
- * @returns the parsed value
  * @throws SyntaxError when `JSON.parse` throws or the text has one of the three
  */
 export const parse_json_text = (text: string): unknown => {
@@ -237,17 +225,18 @@ export const parse_json_text = (text: string): unknown => {
 };
 
 /**
- * Why a request's JSON text was refused: `invalid_json` — past
- * `MAX_JSON_TOKENS`, or not JSON text `parse_json_text` accepts (each site's
- * unparseable answer); `server_busy` — the server's in-flight budget can't hold
- * it now (a 503).
+ * Why a request's JSON text was refused:
+ *
+ * - `invalid_json` — past `MAX_JSON_TOKENS`, not JSON text `parse_json_text`
+ *   accepts, or a body that couldn't be read. Each site gives its unparseable
+ *   answer.
+ * - `server_busy` — the server's in-flight budget can't hold it now, a 503.
+ *   Decided before the parse, so malformed text can get it too.
  */
 export type JsonTextRefusal = 'invalid_json' | 'server_busy';
 
-/** A request body read as JSON by `read_json_body`: the value, or a refusal. */
 export type JsonBodyResult = { ok: true; value: unknown } | { ok: false; refusal: JsonTextRefusal };
 
-/** Whether a request's JSON text was admitted (`admit_request_json_text`). */
 export type JsonTextAdmission = { ok: true } | { ok: false; refusal: JsonTextRefusal };
 
 /** The request a body is read from: Hono's `c.req`, structurally, so this module stays hono-free. */
@@ -280,7 +269,6 @@ const inbound_json_bindings: WeakMap<Request, InboundJsonBinding> = new WeakMap(
  * A request already bound keeps its binding, and its owner's release: the
  * one returned here does nothing.
  *
- * @param request - the raw request
  * @param budget - the server's budget (`AppServerContext.inbound_budget`)
  * @returns the release: credits every charge the request holds; a charge taken after it is credited at once
  */
@@ -334,7 +322,6 @@ const admit = (
  * (`bind_inbound_json_budget`). What `GET /rpc` runs on `?params=`.
  *
  * @param request - the raw request, bound by `apply_route_specs`
- * @param text - the JSON text the request carries
  * @returns whether to go on to the parse
  * @throws Error when `request` is bound to no budget
  */
@@ -346,16 +333,17 @@ export const admit_request_json_text = (request: Request, text: string): JsonTex
  * phase's `acting` read and input validation share the one read. The text is
  * scanned and charged to the request's in-flight budget
  * (`admit_request_json_text`) — its raw byte length, as the Rust spine charges
- * it — then parsed through `parse_json_text`. Reads the body's bytes
- * (`c.req.arrayBuffer()`) and decodes them as the Fetch spec's `text()` does (UTF-8, one
- * leading BOM dropped, invalid bytes replaced), as both read the text and not
- * a parsed value. A body a consumer middleware already read through Hono
- * (`c.req.text()` or `c.req.json()`) comes back re-encoded from Hono's cache,
- * so it is charged and read as re-encoded, not as the raw bytes.
+ * it — then parsed through `parse_json_text`. The bytes are decoded as the
+ * Fetch spec's `text()` does: UTF-8, one leading BOM dropped, invalid bytes
+ * replaced.
+ *
+ * A body a consumer middleware already read through Hono (`c.req.text()` or
+ * `c.req.json()`) comes back re-encoded from Hono's cache, so it is charged and
+ * read as re-encoded, not as the raw bytes.
  *
  * @param req - the request, Hono's `c.req`, bound by `apply_route_specs`
- * @returns the parsed body, or why it was refused
- * @throws Error when the request is bound to no budget
+ * @returns the parsed body, or why it was refused, a failed read of the body included (`invalid_json`)
+ * @throws Error when the request is bound to no budget, from the call itself and not as a rejection
  */
 export const read_json_body = (req: JsonBodyRequest): Promise<JsonBodyResult> => {
 	const binding = get_binding(req.raw, 'read_json_body');

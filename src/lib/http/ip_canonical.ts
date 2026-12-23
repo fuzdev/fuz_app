@@ -1,42 +1,14 @@
 /**
- * IP address canonicalization — collapse equivalent string forms into a
- * single key per RFC 5952 (IPv6) plus the dotted form for IPv4-mapped
- * IPv6 addresses.
+ * IP address canonicalization: one string for every spelling of an address,
+ * in RFC 5952 form for IPv6 and plain dotted form for IPv4-mapped IPv6.
  *
- * **Why this exists.** Without canonicalization, the four representations
- * `::1`, `::01`, `::0001`, and `0:0:0:0:0:0:0:1` are the same IPv6 address
- * but produce four distinct strings — so an attacker rotating
- * equivalent forms behind a trusted-passthrough proxy could defeat
- * per-IP rate limiting (each form gets a fresh bucket) and pollute
- * `audit_log.ip` forensics. The collision can extend to IPv4-mapped
- * IPv6 forms (`::ffff:127.0.0.1` vs `0:0:0:0:0:ffff:7f00:1` vs the
- * bare `127.0.0.1`) — three keys for one address.
+ * Without it, `::1`, `::0001` and `0:0:0:0:0:0:0:1` are three strings for one
+ * address, as are `::ffff:127.0.0.1`, `::ffff:7f00:1` and `127.0.0.1`. An
+ * attacker who can choose the spelling (behind a proxy that forwards it as
+ * sent) would get a fresh rate-limit bucket for each, and pollute the audit
+ * log's IPs.
  *
- * Canonicalization runs through `canonicalize_ip` which:
- *
- * 1. Lowercases and char-set filters (`IP_LITERAL_CHARS`) — non-IP
- *    strings (`'unknown'`, `'attacker:controlled'`, `'::1\n'`) pass
- *    through unchanged so downstream strict validators can still
- *    reject them.
- * 2. Parses with `parse_ipv4_bits` / `parse_ipv6_bits` — the grammar of
- *    Rust's `IpAddr::from_str`, which the spine parses with.
- * 3. Re-emits the canonical RFC 5952 string (lowercase hex,
- *    longest-zero-run compressed, IPv4-mapped emitted in the dotted
- *    form mandated by RFC 5952 §5).
- * 4. Strips the `::ffff:` prefix from dotted IPv4-mapped forms so the
- *    bucket collapses to plain IPv4 — the strip moves AFTER
- *    canonicalization because the dotted form is the only form the
- *    strip can recognize symmetrically.
- *
- * Mirrors the Rust spine's `fuz_http::normalize_ip`, which uses the same
- * parse-then-canonicalize-then-strip ordering for the same
- * rate-limit-key-poisoning surface.
- *
- * `rate_limit_ip_key` is the bucket key an IP-keyed rate limiter uses: an
- * IPv6 address collapses to its `/64`, the smallest block a host is commonly
- * assigned, so rotating through one's own subnet buys no fresh budget. Only
- * the limiter call sites apply it — the client IP stays the full address
- * everywhere else (audit rows, token `last_used_ip`, `REMOTE_ADDR`).
+ * `canonicalize_ip` is the twin of the Rust spine's `fuz_http::normalize_ip`.
  *
  * The module imports nothing: the action dispatcher keys its IP limiter
  * through it, so it must not pull the optional `hono` peer.
@@ -123,46 +95,34 @@ export const parse_ipv6_bits = (ip: string): bigint | null => {
 /**
  * Allowed character set for a bare IP literal.
  *
- * Covers the union of IPv4 (digits + `.`), IPv6 (hex digits + `:`), and
- * IPv4-mapped IPv6 forms (`::ffff:127.0.0.1`). Anything outside this
- * set — brackets, whitespace, control bytes, letters g–z — disqualifies
- * the input from parsing.
+ * Hex digits, `.` and `:`. It refuses what a bare literal never holds, such as
+ * brackets, whitespace and a zone's `%`. A match is not a valid address:
+ * `999.1` and `dead` both match.
  *
- * Same regex `http/proxy.ts`'s `validate_ip_strict` uses; exported here so
- * both modules can share one source of truth.
+ * `validate_ip_strict` (`http/proxy.ts`) filters with it too, so a looser set
+ * weakens that check.
  */
 export const IP_LITERAL_CHARS = /^[0-9a-fA-F.:]+$/;
 
 /**
  * Canonicalize an IP address string.
  *
- * Returns the RFC 5952 canonical form for parseable IPv4 or IPv6
- * input. Returns the input unchanged (only lowercased) when the input
- * is non-IP (`'unknown'`), malformed (`'attacker:controlled'`,
- * `'::1\n'`), or any string the strict char-set filter rejects.
+ * An IPv6 address comes back in RFC 5952 form, and an IPv4-mapped one as plain
+ * IPv4. Anything that isn't a bare IP literal, one with a port, a zone or
+ * brackets included, comes back lowercased and otherwise as given, for a
+ * strict validator (`validate_ip_strict`) to refuse.
  *
- * **Idempotent.** `canonicalize_ip(canonicalize_ip(x)) === canonicalize_ip(x)`
- * for every input.
- *
- * **Order-safe for IPv4-mapped IPv6.** The `::ffff:` prefix strip
- * runs AFTER the canonical emit because the canonical form of an
- * IPv4-mapped IPv6 address is the dotted form (`::ffff:127.0.0.1`,
- * not `::ffff:7f00:1`). Stripping before canonicalize would miss the
- * full-hex form. Closes the
- * `normalize_ipv4_mapped_collapse_is_order_safe` test from the Rust
- * port.
+ * Idempotent.
  *
  * @example
- * canonicalize_ip('::0001')                    // → '::1'
- * canonicalize_ip('0:0:0:0:0:0:0:1')           // → '::1'
- * canonicalize_ip('2001:0DB8::0001')           // → '2001:db8::1'
- * canonicalize_ip('::ffff:127.0.0.1')          // → '127.0.0.1'
- * canonicalize_ip('0:0:0:0:0:ffff:7f00:1')     // → '127.0.0.1'
- * canonicalize_ip('::ffff:1')                  // → '::ffff:1' (NOT IPv4-mapped — group[5] is 0, not ffff)
- * canonicalize_ip('127.0.0.1')                 // → '127.0.0.1'
- * canonicalize_ip('not-an-ip')                 // → 'not-an-ip' (passes through)
- * canonicalize_ip('::1\n')                     // → '::1\n' (fails char-set; passes through)
- * canonicalize_ip('203.0.113.1:8080')          // → '203.0.113.1:8080' (passes through; validate_ip_strict rejects)
+ * ```ts
+ * canonicalize_ip('2001:0DB8::0001'); // => '2001:db8::1'
+ * canonicalize_ip('0:0:0:0:0:ffff:7f00:1'); // => '127.0.0.1'
+ * canonicalize_ip('::ffff:1'); // => '::ffff:1', not IPv4-mapped: that is 0:0:0:0:0:0:ffff:1
+ * canonicalize_ip('127.0.0.1'); // => '127.0.0.1'
+ * canonicalize_ip('203.0.113.1:8080'); // => '203.0.113.1:8080'
+ * canonicalize_ip('UNKNOWN'); // => 'unknown'
+ * ```
  */
 export const canonicalize_ip = (ip: string): string => {
 	const lowered = ip.toLowerCase();
@@ -178,7 +138,8 @@ export const canonicalize_ip = (ip: string): string => {
 	const bits = parse_ipv6_bits(lowered);
 	if (bits === null) return lowered;
 	const canonical = ipv6_bigint_to_canonical(bits);
-	// Strip `::ffff:` only when the canonical form is dotted IPv4-mapped
+	// Strip `::ffff:` after the canonical emit, which writes the full-hex
+	// spelling (`::ffff:7f00:1`) dotted too, and only when it is dotted IPv4-mapped
 	// (`::ffff:X.X.X.X`). Pure IPv6 values that happen to start with
 	// `::ffff:` (e.g. `::ffff:1` → `0:0:0:0:0:0:ffff:1`, where group[5] is 0
 	// not 0xffff) emit without the dot and are preserved.
@@ -191,21 +152,12 @@ export const canonicalize_ip = (ip: string): string => {
 /**
  * Convert a 128-bit IPv6 binary value into its RFC 5952 canonical string form.
  *
- * - IPv4-mapped (groups[0..5] = 0, groups[5] = 0xffff) emits the
- *   `::ffff:a.b.c.d` dotted form per RFC 5952 §5.
- * - Otherwise: lowercase hex with no leading zeros per group (§4.1),
- *   the longest run of consecutive zero groups (≥ 2 groups) is
- *   replaced with `::` (§4.2.1, §4.2.3), and on equal-length runs the
- *   first one wins (§4.2.3). Single-zero groups stay as `0` (§4.2.2).
+ * - An IPv4-mapped address keeps its prefix, in the dotted form
+ *   `::ffff:a.b.c.d`. `canonicalize_ip` is what strips it.
+ * - Any other is lowercase hex with no leading zeros in a group. `::` replaces
+ *   the longest run of two or more zero groups, the first of equal runs.
  *
- * Pure helper exported for the test suite to exercise the
- * canonicalization invariants directly without a full
- * `parse_ipv6_bits` round-trip.
- *
- * @param bits - the 128-bit IPv6 value as `bigint`. Must satisfy `0n <= bits < 2n ** 128n`;
- *   throws `RangeError` otherwise. Silent truncation would mask caller bugs since the
- *   bit-extraction loop only consumes the low 128 bits.
- * @throws {RangeError} when `bits` is negative or exceeds 128 bits
+ * @throws RangeError when `bits` is negative or exceeds 128 bits
  */
 export const ipv6_bigint_to_canonical = (bits: bigint): string => {
 	if (bits < 0n || bits >= 1n << 128n) {
@@ -238,8 +190,7 @@ export const ipv6_bigint_to_canonical = (bits: bigint): string => {
 	}
 
 	// Find longest run of consecutive zero groups for `::` compression.
-	// RFC 5952 §4.2.1: only compress runs of two or more.
-	// RFC 5952 §4.2.3: on ties, compress the first run.
+	// On ties, compress the first run.
 	let best_start = -1;
 	let best_len = 0;
 	let cur_start = -1;
@@ -260,7 +211,7 @@ export const ipv6_bigint_to_canonical = (bits: bigint): string => {
 
 	const to_hex = (g: number): string => g.toString(16);
 
-	// RFC 5952 §4.2.2 — never compress a single zero group.
+	// RFC 5952 never compresses a single zero group.
 	if (best_len < 2) {
 		return groups.map(to_hex).join(':');
 	}
@@ -281,20 +232,24 @@ const IPV6_PREFIX_64_MASK = ((1n << 64n) - 1n) << 64n;
  *
  * An IPv6 address keys its `/64`: the low 64 bits masked off, rendered in
  * RFC 5952 canonical form with a `/64` suffix (`2001:db8:1:2::/64`; the
- * all-zero prefix is `::/64`). A zone suffix (`%eth0`) is dropped first. An
- * IPv4 address — an IPv4-mapped IPv6 one included — keys its canonical form,
- * with no suffix. Anything that doesn't parse (`'unknown'` among them) is
- * returned unchanged. Twin of the Rust spine's `fuz_http::rate_limit_ip_key`.
+ * all-zero prefix is `::/64`). That is the smallest block a host is commonly
+ * assigned, so rotating through one's own subnet buys no fresh budget. A zone
+ * (a `%` and what follows) is dropped first. An IPv4 address — an IPv4-mapped
+ * IPv6 one included — keys its canonical form, with no suffix. Anything that
+ * doesn't parse (`'unknown'` among them) is returned unchanged. Twin of
+ * the Rust spine's `fuz_http::rate_limit_ip_key`.
  *
  * For limiter keys only: audit rows and every other record of the client
  * keep the full address.
  *
  * @example
- * rate_limit_ip_key('2001:db8:1:2::1')        // → '2001:db8:1:2::/64'
- * rate_limit_ip_key('2001:db8:1:2:8000::')    // → '2001:db8:1:2::/64'
- * rate_limit_ip_key('fe80::1%eth0')           // → 'fe80::/64'
- * rate_limit_ip_key('203.0.113.7')            // → '203.0.113.7'
- * rate_limit_ip_key('unknown')                // → 'unknown'
+ * ```ts
+ * rate_limit_ip_key('2001:db8:1:2::1'); // => '2001:db8:1:2::/64'
+ * rate_limit_ip_key('2001:db8:1:2:8000::'); // => '2001:db8:1:2::/64'
+ * rate_limit_ip_key('fe80::1%eth0'); // => 'fe80::/64'
+ * rate_limit_ip_key('203.0.113.7'); // => '203.0.113.7'
+ * rate_limit_ip_key('unknown'); // => 'unknown'
+ * ```
  */
 export const rate_limit_ip_key = (ip: string): string => {
 	const zone_at = ip.indexOf('%');
