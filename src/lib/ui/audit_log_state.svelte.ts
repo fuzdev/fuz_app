@@ -237,8 +237,10 @@ export class AuditLogState {
 	}
 
 	async fetch_role_grant_history(limit?: number, offset?: number): Promise<void> {
-		await this.role_grant_history.run(async () => {
+		await this.role_grant_history.run(async (signal) => {
 			const { events } = await this.#get_rpc().role_grant_history({ limit, offset });
+			// a superseded fetch must not overwrite a newer one's history
+			if (signal.aborted) return;
 			this.role_grant_history_events = events;
 		});
 	}

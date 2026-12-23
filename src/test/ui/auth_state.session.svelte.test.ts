@@ -11,6 +11,7 @@
  */
 
 import { describe, test, assert, vi, beforeEach, afterEach } from 'vitest';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import {
 	ACCOUNT_STATUS_PATH,
@@ -127,6 +128,52 @@ describe('check_session', () => {
 		release(json_response({ account: { id: 'acct-2', username: 'bob' }, role_grants: [] }));
 		assert.strictEqual(await login, true);
 		assert.strictEqual(state.account?.id, 'acct-2');
+	});
+});
+
+describe('verifying', () => {
+	test('stays true through a login that a check settles during', async () => {
+		const check = Promise.withResolvers<Response>();
+		const login = Promise.withResolvers<Response>();
+		fetch_mock.mockReturnValueOnce(check.promise).mockReturnValueOnce(login.promise);
+		const state = new AuthState();
+		const checking = state.check_session();
+		const logging_in = state.login('alice', 'wrong password');
+
+		check.resolve(json_response({}, 401));
+		await checking;
+		assert.strictEqual(state.verifying, true, 'the login is still in flight');
+
+		login.resolve(json_response({ error: 'invalid_credentials' }, 401));
+		await logging_in;
+		assert.strictEqual(state.verifying, false);
+	});
+
+	test('stays true until the last of two checks settles', async () => {
+		const first = Promise.withResolvers<Response>();
+		const second = Promise.withResolvers<Response>();
+		fetch_mock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const state = new AuthState();
+		const first_check = state.check_session();
+		const second_check = state.check_session();
+
+		second.resolve(json_response({}, 401));
+		await second_check;
+		assert.strictEqual(state.verifying, true, 'the first check is still in flight');
+
+		first.resolve(json_response({}, 401));
+		await first_check;
+		assert.strictEqual(state.verifying, false);
+	});
+
+	test('a check refused inside a derived is not counted as in flight', async () => {
+		const state = new AuthState();
+		const refused = $derived(state.check_session());
+		await assert_rejects(() => refused, /state_unsafe_mutation/);
+
+		fetch_mock.mockResolvedValueOnce(json_response({}, 401));
+		await state.check_session();
+		assert.strictEqual(state.verifying, false);
 	});
 });
 
@@ -558,6 +605,29 @@ describe('create_session_recheck', () => {
 		assert.strictEqual(valid, 0);
 		void recheck();
 		assert.strictEqual(rechecks, 2);
+	});
+
+	test('a bound past the longest timer delay still waits for the recheck', async () => {
+		vi.useFakeTimers();
+		const answer = Promise.withResolvers<SessionRecheck>();
+		let signal: AbortSignal | undefined;
+		let valid = 0;
+		const recheck = create_session_recheck({
+			recheck: (s) => {
+				signal = s;
+				return answer.promise;
+			},
+			on_valid: () => {
+				valid++;
+			},
+			timeout_ms: Infinity
+		});
+		const pending = recheck();
+		await vi.advanceTimersByTimeAsync(1000);
+		assert.strictEqual(signal?.aborted, false);
+		answer.resolve('valid');
+		await pending;
+		assert.strictEqual(valid, 1);
 	});
 
 	test('a throwing handler is logged, never rejected', async () => {

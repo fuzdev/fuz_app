@@ -53,20 +53,30 @@ export class AppSettingsState {
 
 	settings: AppSettingsWithUsernameJson | null = $state.raw(null);
 
+	#updates_sent = 0;
+	/** The latest update, by send order, whose answer was applied. */
+	#update_applied = 0;
+
 	constructor(options: AppSettingsStateOptions) {
 		this.#get_rpc = options.get_rpc;
 	}
 
 	async fetch(): Promise<void> {
-		await this.list.run(async () => {
+		await this.list.run(async (signal) => {
 			const { settings } = await this.#get_rpc().get();
+			// a superseded fetch must not overwrite a newer one's settings
+			if (signal.aborted) return;
 			this.settings = settings;
 		});
 	}
 
 	async update_open_signup(value: boolean): Promise<void> {
+		const seq = ++this.#updates_sent;
 		await this.update.run(async () => {
 			const { settings } = await this.#get_rpc().update({ open_signup: value });
+			// a superseded update still landed, so its answer counts unless a later one's was applied
+			if (seq < this.#update_applied) return;
+			this.#update_applied = seq;
 			this.settings = settings;
 		});
 	}

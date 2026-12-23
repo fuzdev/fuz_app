@@ -162,6 +162,28 @@ describe('AuditLogState.fetch_role_grant_history', () => {
 		assert.deepStrictEqual(calls.role_grant_history[0], { limit: 25, offset: 5 });
 	});
 
+	test('a superseded fetch does not overwrite the newer history', async () => {
+		const first = Promise.withResolvers<{ events: Array<RoleGrantHistoryEventJson> }>();
+		const rpc: AuditLogRpc = {
+			list: vi.fn(),
+			role_grant_history: vi
+				.fn()
+				.mockReturnValueOnce(first.promise)
+				.mockResolvedValueOnce({ events: [{ id: 'ph-new' }] })
+		};
+
+		const state = new AuditLogState({ get_rpc: () => rpc });
+		const stale = state.fetch_role_grant_history();
+		await state.fetch_role_grant_history(25);
+		first.resolve({ events: [{ id: 'ph-old' }] as Array<RoleGrantHistoryEventJson> });
+		await stale;
+
+		assert.deepStrictEqual(
+			state.role_grant_history_events.map((e) => e.id),
+			['ph-new']
+		);
+	});
+
 	test('sets error on rpc rejection', async () => {
 		const rpc: AuditLogRpc = {
 			list: vi.fn(),

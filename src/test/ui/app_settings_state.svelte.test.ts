@@ -50,6 +50,56 @@ describe('AppSettingsState.fetch', () => {
 	});
 });
 
+describe('superseded answers', () => {
+	test('a superseded fetch does not overwrite the newer settings', async () => {
+		const first = Promise.withResolvers<{ settings: AppSettingsWithUsernameJson }>();
+		const rpc = make_rpc({
+			get: vi
+				.fn()
+				.mockReturnValueOnce(first.promise)
+				.mockResolvedValueOnce({ settings: settings(true) })
+		});
+		const state = new AppSettingsState({ get_rpc: () => rpc });
+		const stale = state.fetch();
+		await state.fetch();
+		first.resolve({ settings: settings(false) });
+		await stale;
+
+		assert.isTrue(state.settings?.open_signup);
+	});
+
+	test('a superseded update does not overwrite the newer settings', async () => {
+		const first = Promise.withResolvers<{ ok: true; settings: AppSettingsWithUsernameJson }>();
+		const rpc = make_rpc({
+			update: vi
+				.fn()
+				.mockReturnValueOnce(first.promise)
+				.mockResolvedValueOnce({ ok: true, settings: settings(false) })
+		});
+		const state = new AppSettingsState({ get_rpc: () => rpc });
+		const stale = state.update_open_signup(true);
+		await state.update_open_signup(false);
+		first.resolve({ ok: true, settings: settings(true) });
+		await stale;
+
+		assert.isFalse(state.settings?.open_signup);
+	});
+
+	test('a superseded update still counts when the newer one is refused', async () => {
+		const first = Promise.withResolvers<{ ok: true; settings: AppSettingsWithUsernameJson }>();
+		const rpc = make_rpc({
+			update: vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('refused'))
+		});
+		const state = new AppSettingsState({ get_rpc: () => rpc });
+		const stale = state.update_open_signup(true);
+		await state.update_open_signup(false);
+		first.resolve({ ok: true, settings: settings(true) });
+		await stale;
+
+		assert.isTrue(state.settings?.open_signup);
+	});
+});
+
 describe('AppSettingsState.update_open_signup', () => {
 	test('sends the value and takes the server answer', async () => {
 		const rpc = make_rpc();

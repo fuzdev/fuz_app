@@ -49,6 +49,7 @@ import {
 	type SessionAccount
 } from '../auth/account_schema.ts';
 import { ROLE_ADMIN } from '../auth/role_schema.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 // type-only: `error_schemas.ts` builds its REST schemas eagerly, which the
 // browser needn't load for a few codes, so the literals below are checked
 // against its constants by type
@@ -267,6 +268,8 @@ export const auth_state_context = create_context<AuthState>();
  */
 export class AuthState {
 	#verifying = $state.raw(false);
+	/** The calls `verifying` covers, nested ones included. Not reactive, so an `$effect` can make one. */
+	#calls_in_flight = 0;
 	#verified = $state.raw(false);
 	#verify_error: AuthError | null = $state.raw(null);
 	#account: SessionAccount | null = $state.raw(null);
@@ -393,6 +396,17 @@ export class AuthState {
 		this.#clear_identity();
 	}
 
+	#begin_call(): void {
+		// throws inside a `$derived`, so it goes before the count
+		this.#verifying = true;
+		this.#calls_in_flight++;
+	}
+
+	#end_call(): void {
+		this.#calls_in_flight--;
+		this.#verifying = this.#calls_in_flight > 0;
+	}
+
 	/**
 	 * Whether the account holds an active global grant of `role` — reactive
 	 * when read in a `$derived` or the template. A scoped grant doesn't count;
@@ -425,7 +439,7 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async check_session(): Promise<void> {
-		this.#verifying = true;
+		this.#begin_call();
 		const seq = ++this.#reads_sent;
 		let status: AccountStatus;
 		try {
@@ -436,7 +450,7 @@ export class AuthState {
 		try {
 			if (seq > this.#identity_written_by) this.#apply_status(status, seq);
 		} finally {
-			this.#verifying = false;
+			this.#end_call();
 			this.#session_checked = true;
 		}
 	}
@@ -540,7 +554,7 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async login(username: string, password: string): Promise<boolean> {
-		this.#verifying = true;
+		this.#begin_call();
 		this.#verify_error = null;
 
 		try {
@@ -564,7 +578,7 @@ export class AuthState {
 			this.#verify_error = to_request_error(e);
 			return false;
 		} finally {
-			this.#verifying = false;
+			this.#end_call();
 		}
 	}
 
@@ -580,7 +594,7 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async bootstrap(token: string, username: string, password: string): Promise<boolean> {
-		this.#verifying = true;
+		this.#begin_call();
 		this.#verify_error = null;
 
 		try {
@@ -604,7 +618,7 @@ export class AuthState {
 			this.#verify_error = to_request_error(e);
 			return false;
 		} finally {
-			this.#verifying = false;
+			this.#end_call();
 		}
 	}
 
@@ -618,7 +632,7 @@ export class AuthState {
 	 * @mutates `this`
 	 */
 	async signup(username: string, password: string, email?: string): Promise<boolean> {
-		this.#verifying = true;
+		this.#begin_call();
 		this.#verify_error = null;
 
 		try {
@@ -644,7 +658,7 @@ export class AuthState {
 			this.#verify_error = to_request_error(e);
 			return false;
 		} finally {
-			this.#verifying = false;
+			this.#end_call();
 		}
 	}
 
@@ -694,8 +708,8 @@ export interface SessionRecheckOptions {
 	/**
 	 * Bounds the recheck: one still unanswered then is aborted and reads
 	 * `unknown`, so a hung request can't hold every later recheck, and its
-	 * answer, should it land after, is discarded. Default
-	 * `SESSION_RECHECK_TIMEOUT_MS`.
+	 * answer, should it land after, is discarded. Capped at
+	 * `PERIODIC_INTERVAL_MS_MAX`. Default `SESSION_RECHECK_TIMEOUT_MS`.
 	 */
 	readonly timeout_ms?: number;
 }
@@ -713,10 +727,11 @@ export interface SessionRecheckOptions {
  */
 export const create_session_recheck = (options: SessionRecheckOptions): (() => Promise<void>) => {
 	const { recheck, on_valid, timeout_ms = SESSION_RECHECK_TIMEOUT_MS } = options;
+	const bound_ms = Math.min(timeout_ms, PERIODIC_INTERVAL_MS_MAX);
 	let in_flight: Promise<void> | null = null;
 	const run = async (): Promise<void> => {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), timeout_ms);
+		const timer = setTimeout(() => controller.abort(), bound_ms);
 		try {
 			const result = await Promise.race([
 				recheck(controller.signal),
