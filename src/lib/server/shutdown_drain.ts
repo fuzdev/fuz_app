@@ -14,6 +14,7 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import type { RequestTracker } from '../http/pending_effects.ts';
 import type { AuditEmitter } from '../auth/audit_emitter.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 
 /**
  * Default bound on `AppServer.close`'s wait for the effects still in flight
@@ -68,7 +69,7 @@ export const shutdown_gave_up = (report: ShutdownDrainGivenUp): boolean =>
  * @param requests - the request tracker
  * @param audit - the audit emitter
  * @param upkeep - each upkeep task's stop, already requested; one still pending at the bound is counted
- * @param timeout_ms - the bound
+ * @param timeout_ms - the bound, capped at `PERIODIC_INTERVAL_MS_MAX`
  * @param log - where a give-up is logged
  * @returns what was given up on, every count `0` when everything settled
  */
@@ -79,6 +80,8 @@ export const drain_effects_on_shutdown = async (
 	timeout_ms: number,
 	log: Logger
 ): Promise<ShutdownDrainGivenUp> => {
+	// a timer past the longest delay fires at once, which would skip the wait
+	const bound_ms = Math.min(timeout_ms, PERIODIC_INTERVAL_MS_MAX);
 	let upkeep_pending = upkeep.length;
 	const drain = async (): Promise<void> => {
 		// the upkeep first, so a write a pass started is in the loop below
@@ -97,7 +100,7 @@ export const drain_effects_on_shutdown = async (
 	};
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timed_out = new Promise<void>((resolve) => {
-		timer = setTimeout(resolve, timeout_ms);
+		timer = setTimeout(resolve, bound_ms);
 	});
 	try {
 		await Promise.race([drain(), timed_out]);
@@ -111,7 +114,7 @@ export const drain_effects_on_shutdown = async (
 	};
 	if (!shutdown_gave_up(given_up)) return given_up;
 	log.error(
-		`create_app_server: shutdown gave up after ${timeout_ms}ms on work still running — ${given_up.requests} request(s) (handler, effect flush, or WS open), ${given_up.audit_writes} audit row write(s), ${given_up.upkeep} upkeep task(s)`
+		`create_app_server: shutdown gave up after ${bound_ms}ms on work still running — ${given_up.requests} request(s) (handler, effect flush, or WS open), ${given_up.audit_writes} audit row write(s), ${given_up.upkeep} upkeep task(s)`
 	);
 	return given_up;
 };

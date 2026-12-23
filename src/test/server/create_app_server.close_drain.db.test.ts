@@ -11,13 +11,14 @@
  * @module
  */
 
-import { assert, describe, test } from 'vitest';
+import { assert, describe, test, vi } from 'vitest';
 import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger, type LogConsole } from '@fuzdev/fuz_util/log.ts';
 
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
 import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { create_request_tracker } from '#lib/http/pending_effects.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '#lib/periodic.ts';
 import {
 	DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS,
 	drain_effects_on_shutdown,
@@ -287,6 +288,40 @@ describe('drain_effects_on_shutdown', () => {
 		assert.ok(Date.now() - started_at < 1_000, 'returned at the bound');
 		assert.strictEqual(errors.length, 1);
 		assert.include(errors[0], '1 upkeep task(s)');
+	});
+
+	test('a bound past the longest timer delay still waits for the work in flight', async () => {
+		const { log, errors } = capture_log();
+		const flushes = create_request_tracker();
+		flushes.accept()!.finish(wait(50));
+		const audit = { drain_inflight: async () => {}, inflight_count: () => 0 };
+
+		const given_up = await drain_effects_on_shutdown(flushes, audit, [], 2 ** 31, log);
+
+		assert.deepStrictEqual(given_up, { requests: 0, audit_writes: 0, upkeep: 0 });
+		assert.deepStrictEqual(errors, []);
+	});
+
+	test('a give-up at the capped bound names the time it waited', async () => {
+		expect_logged_error('create_app_server: shutdown gave up after');
+		vi.useFakeTimers();
+		try {
+			const { log, errors } = capture_log();
+			const never = new Promise<void>(() => {});
+			const audit = { drain_inflight: async () => {}, inflight_count: () => 0 };
+			const draining = drain_effects_on_shutdown(
+				create_request_tracker(),
+				audit,
+				[never],
+				2 ** 31,
+				log
+			);
+			await vi.advanceTimersByTimeAsync(PERIODIC_INTERVAL_MS_MAX);
+			assert.deepStrictEqual(await draining, { requests: 0, audit_writes: 0, upkeep: 1 });
+			assert.include(errors[0], `after ${PERIODIC_INTERVAL_MS_MAX}ms`);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test('waits for the upkeep before the requests, so a flush a pass started is drained', async () => {

@@ -95,10 +95,10 @@
  *
  * ## Untrusted-content hardening
  *
- * Fact bytes are served with a producer-supplied `content_type` emitted
- * verbatim, inline. To stop a fact stored as (or sniffable to) `text/html`
- * from executing as stored XSS for any reader of a referencing cell, **every**
- * served-fact response carries `X-Content-Type-Options: nosniff` +
+ * Fact bytes are served inline, with the `content_type` their producer
+ * supplied (`to_served_content_type`). To stop a fact stored as (or sniffable
+ * to) `text/html` from executing as stored XSS for any reader of a referencing
+ * cell, **every** served-fact response carries `X-Content-Type-Options: nosniff` +
  * `Content-Security-Policy: default-src 'none'; sandbox` (the
  * `FACT_SECURITY_HEADERS` set from `server/fact_security_headers.ts`,
  * byte-identical with the Rust twin `fuz_fact_serving`). The embedded and
@@ -183,6 +183,20 @@ export interface CreateServeFactRouteSpecOptions {
 	log: Logger;
 }
 
+/** The type of a fact stored without a `content_type`, or with one `to_served_content_type` can't use. */
+const DEFAULT_FACT_CONTENT_TYPE = 'application/octet-stream';
+
+/**
+ * The `Content-Type` to serve a fact with: the stored one, or
+ * `DEFAULT_FACT_CONTENT_TYPE` when it is `null`, blank, or not a value a header
+ * can carry. The fact stores don't check the type a producer gives.
+ */
+const to_served_content_type = (stored: string | null): string =>
+	// Node's rule for a header value, which is stricter than what a `Headers` refuses
+	stored !== null && /^[\t\x20-\x7e\x80-\xff]*$/.test(stored) && /[^\t ]/.test(stored)
+		? stored
+		: DEFAULT_FACT_CONTENT_TYPE;
+
 /** Serving config threaded into the shared byte-serving helper. */
 interface ServeFactConfig {
 	facts_dir: string;
@@ -218,7 +232,7 @@ const serve_fact_bytes = async (
 		return route_raw({ status: 404 });
 	}
 
-	const content_type = meta.content_type ?? 'application/octet-stream';
+	const content_type = to_served_content_type(meta.content_type);
 	const size = String(meta.size);
 
 	if (meta.external_url === null) {

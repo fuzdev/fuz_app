@@ -223,6 +223,28 @@ describe_db('serve_fact_route', (get_db) => {
 		assert.strictEqual(res.headers.get('content-disposition'), null);
 	});
 
+	test.each([
+		['an empty type', ''],
+		['a blank type', '  '],
+		['a type with a newline', 'text/plain\nx'],
+		['a type with a newline at its end', 'image/png\n'],
+		['a type with a control character', 'text/plain\u0001'],
+		['a type past Latin-1', 'text/plain; name=\u0100']
+	])('%s is served as application/octet-stream', async (_label, type) => {
+		const app = await create_cell_test_app(get_db);
+		const bytes = encode('typed bytes');
+		const hash = await put_embedded(bytes, type, app.backend.actor.id);
+		const cell = await create_cell(app, {
+			kind: 'image',
+			data: { cover: hash },
+			visibility: 'public'
+		});
+		const res = await get_cell_fact(app, cell.id, hash);
+		assert.strictEqual(res.status, 200);
+		assert.strictEqual(res.headers.get('Content-Type'), 'application/octet-stream');
+		assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
+	});
+
 	test('embedded fact via a private cell → anon/non-owner 404, owner 200', async () => {
 		const app = await create_cell_test_app(get_db);
 		const owner = await app.create_account({ username: 'fact_priv_owner' });
