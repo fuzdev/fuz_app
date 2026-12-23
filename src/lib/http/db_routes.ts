@@ -654,9 +654,12 @@ export const create_db_route_specs = (
 
 					return route_ok({ success: true });
 				};
-				return route.db.in_transaction
-					? delete_row(route)
-					: transaction_with_post_commit_rollback(route, delete_row);
+				if (route.db.in_transaction) return delete_row(route);
+				return transaction_with_post_commit_rollback(route, async (tx_ctx) => {
+					// the gate's `SET LOCAL` ran on the pool, outside this transaction
+					await set_statement_timeout(tx_ctx.db);
+					return delete_row(tx_ctx);
+				});
 			}
 		})
 	];

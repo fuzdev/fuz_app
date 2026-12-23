@@ -12,6 +12,7 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
 	create_db_route_specs,
+	DB_ADMIN_STATEMENT_TIMEOUT_MS,
 	type ColumnInfo,
 	type DbRouteDeps,
 	type DbRouteOptions
@@ -992,6 +993,44 @@ describe('DELETE audit emission', () => {
 		});
 		assert.strictEqual(res.status, 200);
 		assert.deepStrictEqual(in_transaction, [true]);
+	});
+
+	test('the delete runs under the statement timeout, in the route transaction or its own', async () => {
+		// on PGlite, as pglet doesn't read the setting back
+		const { PGlite } = await import('@electric-sql/pglite');
+		const { db: pglite_db, close } = create_pglite_db(new PGlite());
+		try {
+			await pglite_db.query(`CREATE TABLE int_pk_test (id BIGINT PRIMARY KEY)`);
+			await pglite_db.query(`INSERT INTO int_pk_test (id) VALUES (7), (8)`);
+			const timeouts: Array<string> = [];
+			const recording_deps: DbRouteDeps = {
+				audit: {
+					emit: async (ctx) => {
+						const row = await ctx.db.query_one<{ setting: string }>(
+							`SELECT setting FROM pg_settings WHERE name = 'statement_timeout'`
+						);
+						timeouts.push(row!.setting);
+					}
+				}
+			};
+			for (const { transaction, id } of [
+				{ transaction: true, id: 7 },
+				{ transaction: false, id: 8 }
+			]) {
+				const specs = create_db_route_specs(recording_deps, {
+					db_type: 'pglet-memory',
+					db_name: 'test',
+					browsable_tables: TEST_BROWSABLE
+				}).map((spec) => (spec.method === 'DELETE' ? { ...spec, transaction } : spec));
+				const app = create_test_app(specs, pglite_db);
+				const res = await app.request(`/tables/int_pk_test/rows/${id}`, { method: 'DELETE' });
+				assert.strictEqual(res.status, 200);
+			}
+			const expected = String(DB_ADMIN_STATEMENT_TIMEOUT_MS);
+			assert.deepStrictEqual(timeouts, [expected, expected]);
+		} finally {
+			await close();
+		}
 	});
 
 	test('the audited id is the canonical PK rendering, not the URL spelling', async () => {
