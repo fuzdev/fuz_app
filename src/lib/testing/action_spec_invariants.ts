@@ -1,31 +1,23 @@
 import './assert_dev_env.ts';
 
 /**
- * The invariants an action spec registry holds whatever its domain — the suite
- * a consumer runs over the generated registry its frontend client carries, so
- * a copied test can't drift from fuz_app's own.
+ * The invariants an action spec registry holds whatever its domain, as a suite
+ * a consumer runs over the registry its frontend client carries.
  *
  * - **Methods are unique.** The registry dispatches by method.
- * - **The generated method enum and collections match the specs.** They come
- *   from generators with their own source lists, so a spec group added to one
- *   and not the other typechecks and then throws "rpc method not found" at the
- *   call. Given, `method_enum` must name exactly the specs' methods and
- *   `collections` hold exactly the specs, each by identity.
- * - **An input accepting `{}` accepts `undefined`.** Codegen
- *   (`action_input_is_optional`) types an input accepting `{}` optional, so
- *   an adapter written `() => api.foo()` typechecks, and then trips
- *   `ActionEvent.parse` on the omitted input before the call reaches the
- *   wire when the schema refuses `undefined`. Two fixes: a default of
- *   `{}` at the schema root when `{}` is a meaningful call, or a check
- *   refusing `{}` when the caller must supply data.
+ * - **The generated method enum and collections match the specs.** Each comes
+ *   from a generator with its own source list, so a spec group added to some of
+ *   the lists typechecks, and a call can then throw "rpc method not found".
+ * - **An input accepting `{}` accepts `undefined`.** Codegen types an input
+ *   accepting `{}` as optional (`action_input_is_optional`), so `() => api.foo()`
+ *   typechecks. When the schema refuses `undefined`, that call fails in
+ *   `ActionEvent.parse`, before the wire. Default the schema root to `{}` when
+ *   `{}` is a meaningful call, or add a check refusing `{}` when the caller must
+ *   supply data.
  * - **The one exemption, by design:** an input marked
  *   `empty_input_handler_guarded` (`schema_meta.ts`) accepts `{}` and refuses
  *   `undefined`, because its handler refuses `{}` with a declared reason, and
  *   codegen keeps it required. The suite holds each marked input to that shape.
- *
- * Together the two input checks make codegen's typed surface agree with the
- * schema: `action_input_is_optional` types an input optional exactly when it
- * parses `undefined`.
  *
  * @module
  */
@@ -36,11 +28,10 @@ import { parse } from '@fuzdev/fuz_schema/schema.ts';
 import type { ActionSpecUnion } from '../actions/action_spec.ts';
 import { is_empty_input_handler_guarded } from '../schema_meta.ts';
 
-/** What `describe_action_spec_invariants` holds. */
 export interface ActionSpecInvariantsOptions {
 	/**
-	 * The registry — the specs the frontend client carries, protocol specs
-	 * included, so every method a caller can name is held.
+	 * The specs the frontend client carries, protocol specs included, so every
+	 * method a caller can name is held.
 	 */
 	readonly specs: ReadonlyArray<ActionSpecUnion>;
 	/** The generated method enum (`ActionMethod`); given, it names exactly the specs' methods. */
@@ -60,10 +51,9 @@ const diff_sets = (
 };
 
 /**
- * Register the registry invariant tests over `options.specs` in a
+ * Registers tests that an action spec registry holds the invariants
+ * `testing/action_spec_invariants.ts` lists, in a
  * `describe('action spec invariants')`.
- *
- * @param options - the specs, and the generated enum and collections to hold to them
  */
 export const describe_action_spec_invariants = (options: ActionSpecInvariantsOptions): void => {
 	const { specs, method_enum, collections } = options;

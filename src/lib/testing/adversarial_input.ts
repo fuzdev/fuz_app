@@ -98,11 +98,13 @@ const build_query_url = (path: string, query: Record<string, string>): string =>
 // --- Test runner ---
 
 /**
- * Generate adversarial input validation test suites.
+ * Registers the input body, params and query validation tests of every route not
+ * in `skip_routes`. Each request carries the auth its route requires, so the
+ * auth guards pass and the validation answers.
  *
- * Tests input body validation and params validation for all routes.
- * Uses correct auth credentials so auth guards pass and validation
- * middleware is actually exercised.
+ * @throws Error at collection when no valid body, params or query can be generated
+ *   for a route. Supply a path param in `param_values`, or list the route in
+ *   `skip_routes`.
  */
 export const describe_adversarial_input = (options: AdversarialTestOptions): void => {
 	const { surface_source, roles } = options;
@@ -161,6 +163,7 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 
 					const app = select_auth_app(apps, route.auth);
 					const base_url = resolve_valid_path(route.path, spec.params, options.param_values?.[key]);
+					// TODO dead: `apply_route_specs` refuses a `GET` with an input
 					const is_get = route.method === 'GET';
 
 					describe(key, () => {
@@ -168,7 +171,6 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 							test(tc.label, async () => {
 								let res: Response;
 								if (is_get) {
-									// GET routes with non-null input use ?params= query string (RPC convention)
 									const params_json = JSON.stringify(tc.body);
 									const url = `${base_url}?params=${encodeURIComponent(params_json)}`;
 									res = await app.request(url, { method: 'GET' });
@@ -185,8 +187,6 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 									`Expected 400 for ${key} [${tc.label}], got ${res.status}`
 								);
 								const body = await res.json();
-								// GET RPC: valid-but-wrong-shape JSON (e.g. array) fails schema validation
-								// (ERROR_INVALID_REQUEST_BODY), not JSON parsing (ERROR_INVALID_JSON_BODY)
 								const expected_error =
 									is_get && tc.expected_error === ERROR_INVALID_JSON_BODY
 										? ERROR_INVALID_REQUEST_BODY
@@ -196,7 +196,6 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 									expected_error,
 									`Expected ${expected_error} for ${key} [${tc.label}], got: ${body.error}`
 								);
-								// the status and code are the route's own, and the body its schema there
 								assert_error_schema_valid(route_error_maps, route, 400, body);
 							});
 						}
@@ -256,7 +255,6 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 										body.error
 									}`
 								);
-								// the status and code are the route's own, and the body its schema there
 								assert_error_schema_valid(route_error_maps, route, 400, body);
 							});
 						}
@@ -312,7 +310,6 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 										body.error
 									}`
 								);
-								// the status and code are the route's own, and the body its schema there
 								assert_error_schema_valid(route_error_maps, route, 400, body);
 							});
 						}

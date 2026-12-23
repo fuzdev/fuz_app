@@ -3,26 +3,10 @@ import './assert_dev_env.ts';
 /**
  * Standard admin integration test suite for fuz_app admin routes.
  *
- * `describe_standard_admin_integration_tests` creates a composable test suite
- * that exercises admin account listing, role_grant grant/revoke (via the RPC
- * surface — see `role_grant_offer_create` / `role_grant_revoke`), session/token
- * management, and audit log routes against a real database.
- *
- * Consumers call it with their route factory, session cookie name, role registry,
- * and RPC endpoint specs — all admin route tests come for free.
- *
- * Scope: admin *semantics* — cross-admin isolation, role_grant grant/revoke
- * flow, session/token revoke-all, audit writes. Output-schema conformance
- * for admin methods is **not** the concern of this suite; it lives in:
- *
- * - `describe_rpc_round_trip_tests` — every RPC method (admin methods
- *   included) is hit with a spec-generated valid body and the 2xx result
- *   is validated against `spec.output`.
- * - `describe_round_trip_validation` — every REST route is hit and
- *   validated against its declared `output` / error schemas (SSE routes
- *   skipped via `Content-Type: text/event-stream`).
- * - `describe_sse_route_tests` — SSE frames validated against their
- *   declared `EventSpec`.
+ * It holds admin *semantics* against a real database. Output-schema conformance
+ * belongs to `describe_rpc_round_trip_tests` for RPC methods,
+ * `describe_round_trip_validation` for REST routes, and `describe_sse_route_tests`
+ * for SSE frames.
  *
  * @module
  */
@@ -81,55 +65,41 @@ import {
 } from './cross_backend/setup.ts';
 import { to_route_content_type } from './schema_generators.ts';
 
-/**
- * How long a failure-audit read waits for the pool-routed row to land.
- */
+/** How long a failure-audit read waits for the pool-routed row to land, in milliseconds. */
 const AUDIT_FAILURE_ROW_TIMEOUT = 2000;
 
-/**
- * Gap between failure-audit read attempts.
- */
+/** Gap between failure-audit read attempts, in milliseconds. */
 const AUDIT_FAILURE_ROW_POLL_INTERVAL = 20;
 
-/**
- * Configuration for `describe_standard_admin_integration_tests`.
- */
 export interface StandardAdminIntegrationTestOptions {
-	/**
-	 * Per-test fixture-producing function. The admin suite calls this in
-	 * every `test()` body — auth_integration_truncate_tables clears
-	 * `account`, so each test re-bootstraps the keeper.
-	 */
+	/** Makes the fixture. Each test calls it once, for a fresh keeper. */
 	setup_test: SetupTest;
-	/**
-	 * App surface (with route specs + middleware specs) for route iteration
-	 * and the 401 probe's error schemas. Constructed in TS by the consumer (same
-	 * shape for in-process and cross-process tests).
-	 */
+	/** The app surface, read for its auth routes and for the 401 probe's routes and error schemas. */
 	surface_source: AppSurfaceSpec;
-	/** The session cookie's name — read for the session cookie and the factory-form `rpc_endpoints` resolution. */
+	/** The session cookie's name, the one the app under test uses. */
 	session_cookie_name: string;
-	/** Role registry from `create_role_registry()` — used to determine valid/invalid/web-grantable roles. */
+	/**
+	 * Role registry from `create_role_registry()`. The suite grants the first role,
+	 * admin aside, that admins may grant, or admin when there is none.
+	 */
 	roles: RoleRegistry;
 	/**
-	 * RPC endpoint specs — the source `RpcAction` arrays. Required; role_grant
-	 * grant/revoke are RPC-only and the suite hard-fails without them.
+	 * RPC endpoint specs, exactly one endpoint. The suite drives the admin actions
+	 * on it.
 	 */
 	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
-	 * Path prefix where admin routes are mounted (e.g., `'/api/admin'`).
-	 * Used by the 401 probe to scope to fuz_app admin
-	 * routes only, avoiding app-specific admin-gated routes that may use
-	 * stub deps. Default `'/api/admin'`.
+	 * Path prefix where the admin routes are mounted. The 401 probe sends nothing
+	 * to an admin-gated route outside it, since an app's own may use stub deps.
+	 *
+	 * @default '/api/admin'
 	 */
 	admin_prefix?: string;
 }
 
 /**
- * Pick a role for admin-grant testing, preferring a non-admin app-defined
- * role whose `RoleSpec.grant_paths` includes `'admin'` (the
- * `GRANT_PATH_ADMIN` constant). Falls back to `ROLE_ADMIN` when no
- * app-defined admin-grant-path role is registered.
+ * The first role, `ROLE_ADMIN` aside, whose `RoleSpec.grant_paths` includes
+ * `GRANT_PATH_ADMIN`, or `ROLE_ADMIN` when there is none.
  */
 const pick_grantable_role = (
 	role_specs: ReadonlyMap<string, { grant_paths?: ReadonlyArray<string> }>
@@ -137,29 +107,31 @@ const pick_grantable_role = (
 	for (const [name, spec] of role_specs) {
 		if (spec.grant_paths?.includes(GRANT_PATH_ADMIN) && name !== ROLE_ADMIN) return name;
 	}
-	return ROLE_ADMIN; // fallback
+	return ROLE_ADMIN;
 };
 
 /**
- * Standard admin integration test suite for fuz_app admin routes.
+ * Registers the admin integration tests: account listing, session and token
+ * management, audit log reads, the audit trail, admin-to-admin isolation, and
+ * the 401 of the admin REST routes.
  *
- * Exercises account listing, role_grant grant/revoke (via RPC), session
- * management, token management, audit log reads, admin-to-admin
- * isolation, and unauthenticated access (401) to the admin REST routes.
- * Output-schema conformance is not in scope — see the module docstring
- * for the suites that cover it.
+ * Some checks depend on the app:
+ * - The check that a keeper is no admin is skipped unless the fixture's
+ *   `extra_accounts` hold `NON_ADMIN_KEEPER_ACCOUNT`.
+ * - The audit completeness test is skipped unless the login, logout and password
+ *   routes are all on the surface. It leaves out, with no notice, the token revoke, session
+ *   revoke, invite and app settings actions the endpoint doesn't mount.
+ * - The 401 test is registered only when an admin route under `admin_prefix` has no
+ *   params and no required query.
  *
- * @throws Error at setup time when `options.rpc_endpoints` is empty — admin
- *   role_grant grant/revoke, session/token revoke-all, and audit-log reads
- *   are RPC-only. Hard-fails via `require_rpc_endpoint_path` so consumers
- *   see a clear setup error rather than `method not found` mid-suite.
+ * @throws Error at collection when `options.rpc_endpoints` doesn't hold exactly
+ *   one endpoint (`require_rpc_endpoint_path`), or its factory form isn't pure
+ *   (`resolve_rpc_endpoints_for_setup`)
  */
 export const describe_standard_admin_integration_tests = (
 	options: StandardAdminIntegrationTestOptions
 ): void => {
 	const route_specs = options.surface_source.route_specs;
-	// Hard-fail early so consumers see a clear setup error instead of a
-	// confusing test failure when `rpc_endpoints` is missing.
 	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
 		options.rpc_endpoints,
 		options.session_cookie_name
@@ -178,11 +150,7 @@ export const describe_standard_admin_integration_tests = (
 				...extra
 			});
 
-		/**
-		 * Suite-local wrapper around `role_grant_offer_and_accept` that closes
-		 * over `rpc_path` so call sites stay terse. See the shared helper for
-		 * the cross-suite contract.
-		 */
+		/** `role_grant_offer_and_accept` on the suite's `rpc_path`. */
 		const offer_and_accept = (args: {
 			app: RpcCallArgs['app'];
 			grantor: TestApp | TestAccount | TestFixture;
@@ -193,23 +161,11 @@ export const describe_standard_admin_integration_tests = (
 
 		/**
 		 * Read `audit_log_list` for `event_type` until a failure-outcome row
-		 * appears, or the deadline passes.
+		 * appears, and answer it, or `undefined` when the deadline passes.
 		 *
-		 * Failure audits are **pool-routed** on both spines — the write is
-		 * deliberately detached from the request transaction so the forensic row
-		 * survives the rollback that discards the attempted mutation. A single
-		 * read taken straight after the refusal therefore races that write. The
-		 * TS spine wins the race by construction (`create_test_app` sets
-		 * `await_pending_effects: true`, so the emit is awaited before the
-		 * response returns) and the first attempt succeeds; the Rust spine emits
-		 * from a detached task, so under load the row can land after the read —
-		 * observed as a load-dependent drop of the revoke-all failure-audit
-		 * cases in a busy cross-process run.
-		 *
-		 * The cross-backend conformance suites reach for the deterministic
-		 * `_testing_drain_effects` barrier instead. That action is test-binary
-		 * only, and this suite also runs against consumers' production RPC
-		 * surfaces where it isn't mounted — hence a bounded poll.
+		 * A failure row is written on the pool, outside the request's transaction,
+		 * so it can land after the response. It polls, since an endpoint need not mount
+		 * `_testing_drain_effects`, which would wait for the write.
 		 */
 		const read_failure_audit_event = async (
 			fixture: TestFixture,
@@ -236,21 +192,15 @@ export const describe_standard_admin_integration_tests = (
 			}
 		};
 
-		// --- 1. Admin account listing (RPC) ---
+		// --- Admin account listing (RPC) ---
 
 		describe('admin account listing', () => {
 			test('admin can list all accounts', async () => {
 				const fixture = await options.setup_test();
 				const user_two = await fixture.create_account({ username: 'user_two' });
 
-				// Request the max page size — cross-process the backend persists
-				// accounts across tests (`globalSetup` bootstraps once), so a
-				// long-running suite accumulates well past the default 50 and
-				// `user_two` (newest, `ORDER BY created_at ASC`) falls off the
-				// first page. The MAX (200) carries this suite as written; once
-				// the suite consistently grows past it, swap to an
-				// account-scoped admin RPC (search-by-id, ORDER BY DESC, etc.)
-				// rather than chase the limit upward.
+				// the max page, since the listing is oldest first and `user_two` is the
+				// newest, behind every account the setup seeded
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
@@ -271,8 +221,7 @@ export const describe_standard_admin_integration_tests = (
 
 			test('non-admin cannot list accounts', async () => {
 				const fixture = await options.setup_test();
-				// Mint a fresh no-roles account — fresh signups default to no
-				// roles, so the per-test account is non-admin by construction.
+				// no roles, so non-admin
 				const non_admin = await fixture.create_account({ username: 'non_admin_user' });
 
 				const res = await rpc_call_for_spec({
@@ -288,10 +237,9 @@ export const describe_standard_admin_integration_tests = (
 			});
 
 			// Probe the keeper-vs-admin separation specifically: a keeper-only
-			// account (no admin role) must still 403 on admin RPCs. ROLE_KEEPER
-			// is bootstrap-only-grantable, so the only way to seed this account
-			// is via `extra_accounts` at the test-binary bootstrap-equivalent
-			// step. `default_in_process_suite_options` seeds
+			// account (no admin role) must still 403 on admin RPCs. No offer can
+			// grant ROLE_KEEPER, so cross-process only `extra_accounts` can seed
+			// this account. `default_in_process_suite_options` seeds
 			// `NON_ADMIN_KEEPER_ACCOUNT` by default; a hand-built `setup_test`
 			// that leaves it out skips the probe, and the looser no-roles probe
 			// above carries the suite's "non-admin gets 403" assertion alone.
@@ -320,16 +268,7 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 2. Role grant create/revoke lifecycle ---
-		// Role grant create/revoke are RPC-only (see `role_grant_offer_create` /
-		// `role_grant_revoke`). End-to-end coverage lives in
-		// `describe_rpc_round_trip_tests` + fuz_app's own
-		// `role_grant_offer_actions.db.test.ts` /
-		// `role_grant_offer_actions.notifications.revoke.db.test.ts`. The
-		// audit/isolation groups below exercise them as preconditions for
-		// cross-cutting checks (event emission, admin-to-admin isolation).
-
-		// --- 3. Admin session management ---
+		// --- Admin session management ---
 
 		describe('admin session management', () => {
 			test('admin can list all active sessions', async () => {
@@ -419,7 +358,7 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 4. Admin token management ---
+		// --- Admin token management ---
 
 		describe('admin token management', () => {
 			test('admin can revoke all tokens for another account', async () => {
@@ -427,9 +366,9 @@ export const describe_standard_admin_integration_tests = (
 				const user_two = await fixture.create_account({ username: 'user_two' });
 
 				// Verify user_two's bearer token works via `account_verify` RPC.
-				// Fresh transport — admin's session cookie in `fixture.transport`'s
-				// jar would otherwise give a false 200 here, masking whether the
-				// bearer credential is the one being validated. `origin: null` so
+				// Fresh transport: cross-process, `fixture.transport` holds the
+				// keeper's cookie and throws on a bearer sent without a `Cookie`
+				// (`create_fetch_transport`). `origin: null` so
 				// the transport doesn't auto-add a default Origin (which would
 				// discard the bearer as browser-context cross-process).
 				const before = await rpc_call_for_spec({
@@ -471,7 +410,7 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 5. Audit log RPC reads ---
+		// --- Audit log RPC reads ---
 
 		describe('audit log RPC reads', () => {
 			test('admin can list audit log events', async () => {
@@ -548,19 +487,13 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 6. Admin audit trail ---
+		// --- Admin audit trail ---
 
 		describe('admin audit trail', () => {
 			test('role_grant revoke creates audit event', async () => {
 				const fixture = await options.setup_test();
 
 				const user_two = await fixture.create_account({ username: 'user_two' });
-				// Drive the production consent flow so the role_grant exists
-				// via the same code path real users go through. The
-				// audit_log_list filter below pulls only `role_grant_revoke`
-				// events so the extra `role_grant_offer_create` /
-				// `role_grant_offer_accepted` audits emitted upstream don't
-				// affect the assertion.
 				const { role_grant_id } = await role_grant_offer_and_accept({
 					app: { request: fixture.transport },
 					rpc_path,
@@ -681,8 +614,8 @@ export const describe_standard_admin_integration_tests = (
 				assert.strictEqual((res.error.data as { reason: string }).reason, 'account_not_found');
 
 				// Failure audit row should be visible on the audit-log feed.
-				// `target_account_id` is null (FK prevents referencing a missing id)
-				// — the probed id is preserved under `metadata.attempted_account_id`.
+				// `target_account_id` is null, since no live account has the id. The
+				// probed id is under `metadata.attempted_account_id`.
 				const failure = await read_failure_audit_event(fixture, 'session_revoke_all');
 				assert.ok(failure, 'Expected a failure-outcome session_revoke_all audit event');
 				assert.strictEqual(failure.target_account_id, null);
@@ -721,13 +654,12 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 7. Audit log completeness ---
+		// --- Audit log completeness ---
 
 		describe('audit log completeness', () => {
 			// skipped with the reason when a required route is missing (a consumer
 			// may not wire all routes). Token creation goes through the
-			// `account_token_create` RPC — always wired because `rpc_endpoints` is
-			// required at the suite level.
+			// `account_token_create` RPC, which the endpoint must mount.
 			const login_route = find_auth_route(route_specs, '/login', 'POST');
 			const logout_route = find_auth_route(route_specs, '/logout', 'POST');
 			const password_route = find_auth_route(route_specs, '/password', 'POST');
@@ -745,14 +677,8 @@ export const describe_standard_admin_integration_tests = (
 
 				const user_two = await fixture.create_account({ username: 'audit_user' });
 
-				// 1. login (user_two logs in) — fresh transport because the per-test
-				// session cookie in `fixture.transport`'s jar would otherwise be sent
-				// alongside this unauthenticated login attempt, and the route can
-				// reject the "already-authed" cookie-collision case with 401.
-				// Read the actual username off the returned account — the fresh-DB
-				// contract makes the supplied literal `'audit_user'` survive
-				// unchanged, but reading from `.account.username` is structurally
-				// robust against any future username-mangling at the mint layer.
+				// 1. login (user_two logs in) — fresh transport, so the new session
+				// cookie doesn't replace the keeper's in `fixture.transport`'s jar
 				const login_res = await fixture.fresh_transport()(login_route.path, {
 					method: 'POST',
 					headers: create_test_request_headers({
@@ -948,8 +874,6 @@ export const describe_standard_admin_integration_tests = (
 				}
 
 				// check that each operation produced at least one event.
-				// `role_grant_offer_create` fires on the admin RPC; `role_grant_create`
-				// fires when the recipient accepts (driven by offer_and_accept).
 				// No `signup` is expected: in-process, `create_account` inserts
 				// user_two directly, writing no audit row.
 				const expected_types = [
@@ -974,7 +898,7 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 8. Admin-to-admin isolation ---
+		// --- Admin-to-admin isolation ---
 
 		describe('admin-to-admin isolation', () => {
 			test('admin B revoking own role_grant via RPC succeeds', async () => {
@@ -1097,13 +1021,12 @@ export const describe_standard_admin_integration_tests = (
 			});
 		});
 
-		// --- 8a. Unauthenticated access to admin REST routes ---
+		// --- Unauthenticated access to admin REST routes ---
 
 		// `/api/admin` is nearly empty — admin reads and mutations live
 		// on the RPC endpoint behind spec-level role auth, whose refusals
-		// `describe_rpc_round_trip_tests` and `describe_rpc_attack_surface_tests`
-		// cover. Each admin REST route left answers 401 with its declared
-		// error schema.
+		// `describe_rpc_attack_surface_tests` covers. Each admin REST route left
+		// answers 401 with its declared error schema.
 		const prefix = options.admin_prefix ?? '/api/admin';
 		const admin_routes = route_specs.filter(
 			(s) =>

@@ -3,18 +3,15 @@ import './assert_dev_env.ts';
 /**
  * Bootstrapped app server factory for integration tests.
  *
- * Creates a keeper account, API token, and signed session cookie on a
- * database. By default one from the default factory, closed by `cleanup`: on
- * pglet-wasm a fork of a base migrated once per `init_schema` (once per run
- * under the `db` project's `isolate: false` + `fileParallelism: false`), on a
- * driver `set_default_db_factory` installed whatever that factory hands out;
- * pass `db` to use an existing database (any driver) instead.
+ * `create_test_app_server` makes an `AppBackend` with a bootstrapped keeper account,
+ * its API token, and its signed session cookie. By default it creates the database,
+ * on pglet-wasm a fork of a migrated base (`create_default_db_factory`), and
+ * `cleanup` closes it. Pass `db` to use an existing database on any driver.
  *
- * Vitest-free, so the spawned spine binary, the reset actions and a
- * consumer's test server build can import it — its import graph is held to
- * that by `src/test/vitest_free_modules.test.ts`, which is why the
- * vitest-bound database helpers live in `testing/describe_db.ts`. The fully
- * assembled Hono app (`create_test_app`) lives in `testing/test_app.ts`.
+ * Keep its import graph free of vitest, since a spawned test binary imports it
+ * outside a vitest run. The vitest-bound database helpers live in
+ * `testing/describe_db.ts` for that reason, and the assembled Hono app
+ * (`create_test_app`) in `testing/test_app.ts`.
  *
  * @module
  */
@@ -58,10 +55,8 @@ import { TEST_ORIGIN } from './test_origin.ts';
 import { create_request_tracker } from '../http/pending_effects.ts';
 
 /**
- * Fast password stub for tests that don't exercise login/password flows.
- *
- * Hashes are deterministic (`stub_hash_<password>`) and verify correctly,
- * so auth bootstrap and session creation work without Argon2 overhead.
+ * A password stub with no Argon2 cost. A hash is `stub_hash_<password>` and
+ * verifies by equality, so login and password changes work with it.
  */
 export const stub_password_deps: PasswordHashDeps = {
 	hash_password: async (p) => `stub_hash_${p}`,
@@ -70,36 +65,36 @@ export const stub_password_deps: PasswordHashDeps = {
 };
 
 /**
- * The test keeper's roles when none are given — keeper and admin, what a
- * production bootstrap (`bootstrap_account`) grants and the cross-process
- * `_testing_reset` seeds, so a test database starts in a state production
- * reaches. A test that needs a keeper without admin passes `roles`.
+ * The test keeper's roles when none are given: keeper and admin, what a
+ * production bootstrap (`bootstrap_account`) grants, so a test database starts
+ * in a state production reaches. The Rust `_testing_reset`
+ * (`fuz_testing/src/testing_reset.rs`) hardcodes the same two.
  */
 export const DEFAULT_TEST_KEEPER_ROLES: ReadonlyArray<string> = [ROLE_KEEPER, ROLE_ADMIN];
 
-/** 64-hex-char test cookie secret — deterministic, never used in production. */
+/** The cookie secret every test backend here signs with, a fixed and public value. */
 export const TEST_COOKIE_SECRET = 'a'.repeat(64);
 
 /**
  * The auth-only `init_schema` (`AUTH_MIGRATION_NS`) the shipped suites and
  * `create_test_app_server`'s fallback pass to `create_default_db_factory`.
  * One module-level function, so on pglet-wasm they share one migrated base.
- *
- * @param db - the database to migrate
  */
 export const init_test_auth_schema = async (db: Db): Promise<void> => {
 	await run_migrations(db, [AUTH_MIGRATION_NS]);
 };
 
-// Module-level default factory (pglet-wasm unless `set_default_db_factory` installed
-// another) for create_test_app_server when no db is provided. Its `init_schema` is
-// module-level too, so pglet-wasm migrates it once per loaded copy of `testing/db.ts`
-// and each create() is a fresh fork of that base.
+/**
+ * The factory `create_test_app_server` uses without `db` or extra namespaces. It is
+ * built at import, so `set_default_db_factory` has to run before this module loads.
+ */
 const fallback_db_factory = create_default_db_factory(init_test_auth_schema);
 
-// The default factories that migrate extra namespaces, one for each distinct list of them. A
-// list is matched by the namespace objects and their order, not their names: two namespaces
-// may share a name and hold different migrations.
+/**
+ * The default factories that migrate extra namespaces, one for each distinct list of them. A
+ * list is matched by the namespace objects and their order, not their names: two namespaces
+ * may share a name and hold different migrations.
+ */
 const fallback_factories_by_namespaces: Array<{
 	namespaces: ReadonlyArray<MigrationNamespace>;
 	factory: DbFactory;
@@ -108,11 +103,8 @@ const fallback_factories_by_namespaces: Array<{
 /**
  * Resolve the no-`db` default factory for the requested extra migration
  * namespaces. Empty / omitted → the shared auth-only `fallback_db_factory`;
- * otherwise a memoized factory whose `init` runs
- * `[AUTH_MIGRATION_NS, ...migration_namespaces]`. Each `create` returns a
- * fresh database (a fork, on pglet-wasm), the same per-test isolation as the
- * auth-only default. Mirrors `create_app_backend`'s `migration_namespaces`
- * seam at the test layer.
+ * otherwise a memoized factory whose `init_schema` runs
+ * `[AUTH_MIGRATION_NS, ...migration_namespaces]`.
  */
 const resolve_fallback_factory = (
 	migration_namespaces?: ReadonlyArray<MigrationNamespace>
@@ -135,30 +127,32 @@ const resolve_fallback_factory = (
 	return factory;
 };
 
-/**
- * Options for `bootstrap_test_keeper` and `create_test_account_with_credentials`.
- *
- * Same shape for both — the data inserted is identical; the only behavioral
- * difference is the lock flip on the keeper path.
- */
+/** Options for `bootstrap_test_keeper` and `create_test_account_with_credentials`. */
 export interface CreateTestAccountWithCredentialsOptions {
 	db: Db;
 	keyring: Keyring;
 	password: PasswordHashDeps;
+	/** @default 'keeper' */
 	username?: string;
+	/** @default DEFAULT_TEST_PASSWORD */
 	password_value?: string;
+	/**
+	 * Roles to grant. Omitted, `bootstrap_test_keeper` grants
+	 * `DEFAULT_TEST_KEEPER_ROLES` and `create_test_account_with_credentials` none.
+	 */
 	roles?: Array<string>;
 	/** Optional email stored on the account row — exercises the username-or-email login lookup. */
 	email?: string;
 	/**
-	 * The scope the account's API token is minted with — `token_scope_full()`
-	 * when omitted; `token_scope_methods([...])` for a narrowed token, as
-	 * `account_token_create` stores one.
+	 * The scope the account's API token is minted with, such as
+	 * `token_scope_methods([...])` for a narrowed one.
+	 *
+	 * @default token_scope_full()
 	 */
 	api_token_scope?: TokenScope;
 }
 
-/** The credentials `create_test_account_with_credentials` minted. */
+/** An account `create_test_account_with_credentials` inserted, and its credentials. */
 export interface TestAccountCredentials {
 	account: { id: Uuid; username: string };
 	actor: { id: Uuid };
@@ -171,20 +165,16 @@ export interface TestAccountCredentials {
 }
 
 /**
- * Create a test account with credentials. Use for additional accounts
- * minted alongside the keeper (e.g. `TestApp.create_account` for
- * cross-account / multi-user tests). Does NOT flip `bootstrap_lock` —
- * non-keeper accounts should not appear to the system as bootstrap
- * having happened.
+ * Creates an account with an actor, its roles, an API token, and a session with
+ * its signed cookie. For accounts beside the keeper: it leaves `bootstrap_lock`
+ * alone, which `bootstrap_test_keeper` flips.
  *
- * Creates an account with actor, grants roles, creates an API token,
- * creates a session, and signs a session cookie. The username is stored
- * lowercased, as every production creation path stores it, so the returned
- * `account.username` is the lowercase of `options.username`; one holding `@`
- * is refused (`assert_username_not_email_shaped`).
+ * The username is stored lowercased, as every production creation path stores
+ * it, so the returned `account.username` may differ from `options.username`.
  *
- * @mutates the underlying `options.db` — inserts rows into `account`, `actor`,
- *   `role_grant` (one per role), `api_token`, and `auth_session`.
+ * @throws Error when the username holds `@` (`assert_username_not_email_shaped`)
+ * @mutates `options.db` - inserts rows into `account`, `actor`, `role_grant`
+ *   (one per role), `api_token`, and `auth_session`
  */
 export const create_test_account_with_credentials = async (
 	options: CreateTestAccountWithCredentialsOptions
@@ -220,9 +210,8 @@ export const create_test_account_with_credentials = async (
 	const { token: api_token, id: token_id, token_hash } = generate_api_token();
 	await query_create_api_token(deps, token_id, account.id, 'test-cli', token_hash, api_token_scope);
 
-	// Create session (account-scoped — acting actor is per-request), through
-	// the production insert (`query_create_session`, the full lifetime on the
-	// database clock), as the Rust reset seeds through its production minter.
+	// Create session (account-scoped — acting actor is per-request), through the
+	// production insert: the full lifetime on the database clock
 	const session_token = generate_session_token();
 	await query_create_session({ db }, hash_session_token(session_token), account.id);
 	const session_cookie = await create_session_cookie_value(keyring, session_token);
@@ -236,35 +225,27 @@ export const create_test_account_with_credentials = async (
 	};
 };
 
-/** Options for `mint_test_session`. */
 export interface MintTestSessionOptions {
 	db: Db;
 	keyring: Keyring;
 	/** Account the minted session belongs to. */
 	account_id: string;
 	/**
-	 * Session lifetime offset in seconds applied to `NOW()` for the
-	 * `auth_session.expires_at` row. A negative value backdates the row so
-	 * the authoritative DB-row expiry gate (`query_session_get_valid` —
-	 * `WHERE expires_at > NOW()`) rejects it, while the returned cookie's
-	 * own signed payload stays valid (future). Resolution therefore passes
-	 * the cookie-payload check in `parse_session_from_cookies` and is refused at the
-	 * DB-row gate — the gate the in-process payload-expiry tests never
-	 * reach and the one that structurally needs a server-side mint.
+	 * Seconds from the database's `NOW()` to the row's `expires_at`. Negative for a
+	 * session already expired.
 	 */
 	expires_in_seconds: number;
 }
 
 /**
- * Mint a real `auth_session` row for an existing account and return a
- * validly-signed session cookie value referencing it, with the row's id (the
- * token's hash) for a caller that revokes it. Test-only: pass a negative
- * `expires_in_seconds` to produce an *expired server-side session* whose
- * signed cookie envelope is still well-formed — what the TS
- * `_testing_mint_session` action writes through, so its rows match the Rust
- * twin's.
+ * Inserts a session of any lifetime for an existing account, and returns its
+ * signed cookie value and its row id (the token's hash).
  *
- * @mutates `options.db` — inserts one `auth_session` row.
+ * The cookie itself doesn't expire with the row: with a negative
+ * `expires_in_seconds` it passes `parse_session_from_cookies`, and
+ * `query_session_get_valid` refuses the row.
+ *
+ * @mutates `options.db` - inserts one `auth_session` row
  */
 export const mint_test_session = async (
 	options: MintTestSessionOptions
@@ -278,21 +259,16 @@ export const mint_test_session = async (
 };
 
 /**
- * Bootstrap the test-DB keeper. Direct-query shortcut for the default
- * `create_test_app` path — bootstrap is not what most tests exercise, so
- * we skip the real `bootstrap_account` flow (no audit row, no
- * keeper set on a daemon-token state); the cross-backend harness drives the real
- * `POST /bootstrap` against every backend it spawns.
+ * Creates the test keeper with `create_test_account_with_credentials` and flips
+ * `bootstrap_lock`, as a real bootstrap does.
  *
- * Flips `bootstrap_lock.bootstrapped = true` so the post-insert DB state
- * matches a real bootstrap completion — production code can trust the
- * lock as the single signal without a belt-and-suspenders
- * `query_account_has_any` defense. Grants `options.roles`, or
- * `DEFAULT_TEST_KEEPER_ROLES` (keeper and admin, as a real bootstrap) when
- * omitted.
+ * Unlike a real bootstrap, it doesn't refuse a database already bootstrapped: a call
+ * with another username adds a second keeper. It reads and burns no token, writes no
+ * audit row, and sets no keeper on a daemon token state.
  *
- * @mutates the underlying `options.db` — inserts the account/actor/roles/
- *   API token/session_cookie rows AND flips `bootstrap_lock.bootstrapped`.
+ * @throws Error when the username holds `@`
+ * @mutates `options.db` - inserts the account's rows, and sets
+ *   `bootstrap_lock.bootstrapped`
  */
 export const bootstrap_test_keeper = async (
 	options: CreateTestAccountWithCredentialsOptions
@@ -301,21 +277,15 @@ export const bootstrap_test_keeper = async (
 		...options,
 		roles: options.roles ?? [...DEFAULT_TEST_KEEPER_ROLES]
 	});
-	// Lock flip — mirrors production `bootstrap_account` so test/prod write
-	// semantics stay in parity.
 	await options.db.query(
 		'UPDATE bootstrap_lock SET bootstrapped = true WHERE id = 1 AND bootstrapped = false'
 	);
 	return result;
 };
 
-/**
- * An `AppBackend` with a bootstrapped account, API token, and session cookie.
- */
+/** An `AppBackend` with a bootstrapped account, API token, and session cookie. */
 export interface TestAppServer extends AppBackend {
-	/** The bootstrapped account. */
 	account: { id: Uuid; username: string };
-	/** The actor linked to the account. */
 	actor: { id: Uuid };
 	/** Raw API token for Bearer auth. */
 	api_token: string;
@@ -325,61 +295,60 @@ export interface TestAppServer extends AppBackend {
 	session_cookie: string;
 	/** Keyring used for cookie signing — exposed for forging expired/tampered cookies in tests. */
 	keyring: Keyring;
-	/** Release test resources: closes the database it created (a pglet-wasm fork); a no-op for an injected `db`. */
+	/** Closes the database it created. A no-op for a supplied `db`. */
 	cleanup: () => Promise<void>;
 }
 
-/**
- * Configuration for `create_test_app_server`.
- */
 export interface TestAppServerOptions {
-	/** Existing database — skips internal DB creation when provided. Caller owns the DB lifecycle. */
+	/**
+	 * A database to use in place of a created one, with the auth schema migrated.
+	 * The caller closes it, and empties its account tables between tests: an
+	 * account left with the keeper's username fails the bootstrap.
+	 */
 	db?: Db;
-	/** Database driver type — only used when `db` is provided. Default: `'pglet-memory'`. */
+	/**
+	 * The driver the backend reports for a supplied `db`. Ignored without one.
+	 *
+	 * @default 'pglet-memory'
+	 */
 	db_type?: DbType;
 	/**
-	 * Extra migration namespaces run after the builtin auth namespace in the
-	 * auto-created in-memory database, mirroring `create_app_backend`'s
-	 * `migration_namespaces`. For suites whose backend needs tables beyond
-	 * auth — the cell parity suite passes `[CELL_MIGRATION_NS]`. The harness
-	 * builds + caches a fresh-per-test factory migrating
-	 * `[AUTH_MIGRATION_NS, ...migration_namespaces]`; the reset-on-`create`
-	 * gives the same fresh-db isolation as the auth-only default. Mutually
-	 * exclusive with `db` (which assumes the caller already migrated).
+	 * Migration namespaces to run after the auth one in the created database, for a
+	 * backend that needs tables beyond auth. A non-empty list beside `db` throws,
+	 * since the caller migrates a database it supplies.
+	 *
+	 * Pass the same namespace objects on each call: the migrated base is reused by
+	 * identity, so a new object migrates another.
 	 */
 	migration_namespaces?: ReadonlyArray<MigrationNamespace>;
-	/** Password implementation. Default: `stub_password_deps`. Pass `argon2_password_deps` for tests that exercise login. */
+	/**
+	 * Password implementation. Pass `argon2_password_deps` for a test of the real
+	 * hashing.
+	 *
+	 * @default stub_password_deps
+	 */
 	password?: PasswordHashDeps;
-	/** Username for the bootstrapped account. Default: `'keeper'`. */
+	/** @default 'keeper' */
 	username?: string;
-	/** Password for the bootstrapped account. Default: `DEFAULT_TEST_PASSWORD`. */
+	/** @default DEFAULT_TEST_PASSWORD */
 	password_value?: string;
 	/**
-	 * Roles to grant the bootstrapped keeper. Default:
-	 * `DEFAULT_TEST_KEEPER_ROLES` (`ROLE_KEEPER` and `ROLE_ADMIN`, as a
-	 * production bootstrap grants). Override only for a test that needs a
-	 * narrower keeper — one leaving no live admin breaks the
-	 * `bootstrapped_without_live_admin` database invariant.
+	 * Roles to grant the bootstrapped keeper. Roles without `ROLE_ADMIN` leave no
+	 * live admin, which breaks the `bootstrapped_without_live_admin` database
+	 * invariant.
+	 *
+	 * @default DEFAULT_TEST_KEEPER_ROLES
 	 */
 	roles?: Array<string>;
 	/**
-	 * Build the bound `AuditEmitter` used by the test backend. Defaults to
-	 * `default_audit_factory` (a no-listener `create_audit_emitter` over
-	 * the test backend's `{db, log}`). Pass a custom factory when a test
-	 * needs:
-	 * - to capture audit events (compose `on_audit_event` inside the body)
-	 * - to register consumer event-type schemas (pass `audit_log_config`)
-	 * - to instrument `emit` (`emit_decorator`)
-	 * - to wrap or replace the emitter for some other reason
+	 * Builds the backend's `AuditEmitter`. Pass one to give `create_audit_emitter`
+	 * an `on_audit_event`, an `audit_log_config` or an `emit_decorator`.
 	 *
-	 * Matches the production shape — `create_app_backend` requires an
-	 * `audit_factory` and `create_test_app_server` mirrors that contract
-	 * end-to-end.
+	 * @default default_audit_factory
 	 */
 	audit_factory?: AuditFactory;
 }
 
-/** Silent logger for tests — suppresses all output. */
 const test_log = new Logger('test', { level: 'off' });
 
 interface BuildTestBackendOptions {
@@ -387,18 +356,12 @@ interface BuildTestBackendOptions {
 	db_type?: DbType;
 	password?: PasswordHashDeps;
 	audit_factory?: AuditFactory;
-	/** Extra migration namespaces for the auto-created database; rejected when `db` is supplied. */
 	migration_namespaces?: ReadonlyArray<MigrationNamespace>;
 }
 
 /**
- * Backend-assembly path for `create_test_app_server`. Returns the raw
- * `AppBackend` + the keyring used to sign session cookies.
- *
- * Resets the auth singleton rows of a caller-supplied database
- * (`reset_auth_singletons`), so a prior test's `open_signup` doesn't leak;
- * `create_test_app_server` then lets `bootstrap_test_keeper` set the
- * `bootstrap_lock` again. The row tables are the caller's to reset.
+ * Assembles the backend of `create_test_app_server`, with no account yet, and the
+ * keyring that signs its session cookies.
  */
 const _build_test_backend = async (
 	options: BuildTestBackendOptions
@@ -427,19 +390,14 @@ const _build_test_backend = async (
 	let db_name: string;
 	let close_db: () => Promise<void>;
 	if (existing_db) {
-		// the singleton rows a previous test left (a no-op on a fresh database);
-		// the keeper bootstrap below sets the lock again
+		// so a prior test's `open_signup` doesn't leak; `bootstrap_test_keeper` sets
+		// the lock again
 		await reset_auth_singletons(existing_db);
 		db = existing_db;
 		db_name = 'test';
 		// the caller owns a supplied database
 		close_db = async () => {};
 	} else {
-		// In-memory default driver via a memoized factory: on pglet-wasm its schema is
-		// migrated once per loaded copy of `testing/db.ts` (under the `db` project's
-		// `isolate: false` + `fileParallelism: false`, once for the whole run) and each
-		// call forks that base, which the backend's close frees.
-		// `migration_namespaces` selects an auth+extras factory; auth-only is the default.
 		const factory = resolve_fallback_factory(migration_namespaces);
 		const created = await factory.create();
 		db = created;
@@ -453,14 +411,11 @@ const _build_test_backend = async (
 		return close_after_error(close_db, error);
 	}
 	const backend: AppBackend = {
-		// a supplied `db` reports the caller's `db_type`; the auto-created one names
-		// pglet unconditionally — a run that installs another default factory
-		// (`set_default_db_factory`) before this module loads gets that driver
-		// here, and no caller reads this field to pick behavior: it is reported,
-		// not dispatched on
+		// a created database names pglet even where `set_default_db_factory` installed
+		// another driver: the field is reported, not dispatched on
 		db_type: existing_db ? db_type : 'pglet-memory',
 		db_name,
-		// the factory's init ran the migrations, for a supplied `db` and the auto-created one alike
+		// nothing left to run: the caller or the factory's `init_schema` migrated
 		migration_results: [],
 		close: close_db,
 		deps: {
@@ -478,25 +433,17 @@ const _build_test_backend = async (
 };
 
 /**
- * Create an app server with a bootstrapped account for testing.
+ * Creates an app backend, on a fresh database or `options.db`, with a keeper
+ * bootstrapped on it (`bootstrap_test_keeper`). It mounts no routes: for the
+ * assembled Hono app call `create_test_app`.
  *
- * Sets up:
- * - Auth tables (via the cached default factory, or reuses existing `db`)
- * - A keeper account with hashed password
- * - Role grants for each role in `options.roles` (default
- *   `DEFAULT_TEST_KEEPER_ROLES`, keeper and admin)
- * - An API token for Bearer auth
- * - A session with a signed cookie value
+ * Call `cleanup` when done. When this throws, a database it created is already
+ * closed.
  *
- * Uses `stub_password_deps` by default — deterministic hashing that works
- * correctly for login/logout tests without Argon2 overhead.
- *
- * @param options - the database, the keeper's credentials and roles, and the audit factory
- * @returns a `TestAppServer` ready for HTTP testing
- * @mutates the underlying database — when `db` is supplied, first resets the
- *   `app_settings` and `bootstrap_lock` rows (`reset_auth_singletons`); in either
- *   branch inserts an account, actor, role role_grants, API token, and session
- *   row, and flips `bootstrap_lock.bootstrapped` (`bootstrap_test_keeper`).
+ * @throws Error when `db` comes with a non-empty `migration_namespaces`, or when
+ *   `audit_factory` or the keeper bootstrap fails
+ * @mutates `options.db` - resets the `app_settings` and `bootstrap_lock` rows
+ *   (`reset_auth_singletons`), then inserts the keeper's rows and sets the lock
  */
 export const create_test_app_server = async (
 	options: TestAppServerOptions

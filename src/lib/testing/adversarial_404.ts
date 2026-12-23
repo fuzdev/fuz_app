@@ -3,12 +3,8 @@ import './assert_dev_env.ts';
 /**
  * Adversarial 404 testing for routes with params and declared 404 error schemas.
  *
- * Creates stub handlers that return 404 with the declared error code and
- * fields generated from its body schema, fires requests with
- * valid-format-but-nonexistent params (nil UUIDs), and validates response
- * bodies against the route's declared 404.
- *
- * No DB needed — tests schema conformance of 404 responses, not real handlers.
+ * No DB needed: it tests the schema conformance of 404 responses from stub
+ * handlers, not the real handlers.
  *
  * @module
  */
@@ -32,17 +28,13 @@ import {
 } from './schema_generators.ts';
 
 /**
- * Generate adversarial 404 response validation tests.
+ * Registers a test for each route with `params` and a 404 definition of its own in
+ * `errors`. A stub handler answers the first such definition's code, with fields
+ * generated from its schema (`generate_valid_object`). The request carries valid
+ * params, the route's auth, and a valid body where it takes one. The response must
+ * be a 404 with that code, and a body the route's error map accepts at 404
+ * (`assert_error_schema_valid`).
  *
- * For each route with `params` and a 404 definition of its own in `errors`:
- * 1. Creates a stub handler returning 404 with the first such definition's
- *    code and its body's fields, generated from its schema (`generate_valid_object`)
- * 2. Fires a request with valid-format params (nil UUIDs for UUID params)
- * 3. Validates response status is 404
- * 4. Validates the code is one the route's error map (`resolve_route_error_map`)
- *    declares at 404, and the body parses against its 404 (`assert_error_schema_valid`)
- *
- * @param options - the app surface builder, roles, skips, and param values
  * @throws Error at collection when a definition's fields can't be generated
  *   to pass its body schema, naming the route
  */
@@ -127,7 +119,6 @@ export const describe_adversarial_404 = (options: AdversarialTestOptions): void 
 					error_code,
 					`Expected error '${error_code}' for ${key}, got: ${body.error}`
 				);
-				// the code is the route's own at 404, and the body its schema there
 				assert_error_schema_valid(route_error_maps, route, 404, body);
 			});
 		}
@@ -135,13 +126,10 @@ export const describe_adversarial_404 = (options: AdversarialTestOptions): void 
 };
 
 /**
- * The fields of a 404 body beside `error`, generated from the definition's
- * schema, so a definition requiring a field (a `message`) gets a body its
- * own schema accepts.
+ * The fields of a 404 body beside `error`, which `route_fail` adds, generated
+ * from the definition's schema.
  *
  * @param key - the route's `METHOD path`, named in the error
- * @param not_found - the route's 404 definition
- * @returns the body's fields, `error` left to `route_fail`
  * @throws Error when the generated body fails the definition's schema
  */
 const generate_not_found_fields = (

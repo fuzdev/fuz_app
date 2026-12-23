@@ -4,10 +4,7 @@ import './assert_dev_env.ts';
  * Schema-walk generation of adversarial inputs — payloads that must fail
  * validation.
  *
- * Focused cases: one representative wrong-type value and one null per field, the
- * format violations of a constrained field and of an array's constrained
- * items, one missing case per required field, plus whole-body structural
- * attacks (non-object body, extra unknown keys). Hono-free, so the
+ * `generate_input_test_cases` lists the cases of a body. Hono-free, so the
  * cross-process suites reuse the generators the in-process
  * `describe_adversarial_input` and `describe_rpc_attack_surface_tests` run.
  *
@@ -38,7 +35,7 @@ const accepts = (schema: AnySchema, value: unknown): boolean => parse(schema, va
 
 // --- Payload generation ---
 
-/** One wrong-type value per base type — one representative is sufficient. */
+/** A wrong-type value for a base type, or `null` for a kind with none, such as a union, a record or a single literal. */
 const wrong_type_for = (
 	base_type: SchemaFieldBaseType
 ): { label: string; value: unknown } | null => {
@@ -71,7 +68,8 @@ const WELL_FORMED_UUID = '3f8a1c2e-1234-4abc-9def-0123456789ab';
 
 /**
  * Format violation payloads by constraint type. A UUID's are junk and the
- * spellings a permissive parser takes (`Uuid::parse_str`, PostgreSQL).
+ * spellings a permissive parser takes (`Uuid::parse_str`). The params and query
+ * cases send only the first.
  */
 const format_violations = (format: string | null): Array<StringViolation> => {
 	switch (format) {
@@ -100,10 +98,11 @@ const flip_case = (char: string): string =>
 	char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase();
 
 /**
- * The near-misses of `valid`, a value `schema`'s pattern accepts: empty, one
- * character short, one long, and its first or last letter in the other case.
- * A last character with no case is an `a` first, where the pattern takes one,
- * so a run of hex digits has a letter to flip.
+ * Candidate near-misses of `valid`, a value `schema`'s pattern accepts: empty,
+ * one character short, one long, its first letter in the other case, and its
+ * last character in the other case. A last character with no case is an `a`
+ * first, where the pattern takes one, so a run of hex digits has a letter to
+ * flip. The schema may accept some, which `string_violations` drops.
  */
 const pattern_near_misses = (schema: AnySchema, valid: string): Array<StringViolation> => {
 	const chars = Array.from(valid);
@@ -145,9 +144,8 @@ const string_violations = (schema: AnySchema, valid: unknown): Array<StringViola
 };
 
 /**
- * `value` moved by `step`, up when that stays inside the field's numeric range
- * and down otherwise — a number off the integer grid that still meets the
- * range, so the integer check is the one a refusal names.
+ * `value` moved by `step`, up unless that passes the field's `maximum`, then
+ * down, even where that falls below the minimum (from 1 in a range of 1 to 1).
  */
 const off_grid_in_range = (json: Record<string, unknown>, value: number, step: number): number => {
 	const up = value + step;
@@ -164,9 +162,9 @@ const ITEM_FIELD: SchemaFieldInfo = {
 };
 
 /**
- * Arrays holding one item the item schema refuses, for an array of strings with
- * a format: a string violation of the item's, a number, and a null. The bad item
- * follows the items of `valid_value` (a generated one when it is empty), or
+ * Arrays each holding one item the item schema refuses, for an array of strings
+ * with a format: each string violation of the item's, a number, and a null. The
+ * bad item follows the items of `valid_value` (a generated one when it is empty), or
  * replaces the last where another would pass `max_items`. It is alone, with no
  * near-misses, where no valid item can be generated.
  */
@@ -200,9 +198,8 @@ export interface InputTestCase {
 	label: string;
 	body: unknown;
 	/**
-	 * The one top-level field the case breaks; absent on a whole-body case (a
-	 * non-object body, an undeclared key). An RPC refusal of the case owes
-	 * the field's declared `invalid_reason` (`expected_invalid_reason`).
+	 * The one top-level field the case breaks. Absent on a whole-body case (a
+	 * non-object body, an undeclared key).
 	 */
 	field?: string;
 	expected_error: typeof ERROR_INVALID_REQUEST_BODY | typeof ERROR_INVALID_JSON_BODY;
@@ -222,14 +219,11 @@ export interface QueryTestCase {
 
 // --- Input test case generation ---
 
-/** Options for `generate_input_test_cases`. */
 export interface InputTestCaseOptions {
 	/**
 	 * A valid body to build the cases from, in place of the generated one —
 	 * for an input whose valid shape the generator can't reach, or one whose
-	 * generated body the handler can't run. Each case is this body with one
-	 * field broken, so it must pass the input schema itself: one that doesn't
-	 * throws.
+	 * generated body the handler can't run. One the input schema refuses throws.
 	 */
 	base?: Record<string, unknown>;
 	/** Names the input in error messages — the RPC method or route it belongs to. */
@@ -239,10 +233,9 @@ export interface InputTestCaseOptions {
 /**
  * Generate the whole-body cases adding one key `input_schema` doesn't declare to
  * a valid `base`, each only when the schema refuses it: an arbitrary key, and a
- * well-formed `acting`. The dispatchers read `acting` themselves, so only the
- * input's strictness refuses one it doesn't declare.
+ * well-formed `acting`. The dispatchers ignore an `acting` the input doesn't
+ * declare, so only the input's strictness refuses it.
  *
- * @param input_schema - the input schema to attack
  * @param base - a valid body, or `{}` for a void input
  */
 export const generate_undeclared_key_cases = (
@@ -269,48 +262,39 @@ export const generate_undeclared_key_cases = (
 /**
  * Generate adversarial test cases for a route's input schema.
  *
- * Produces focused, non-redundant cases:
- * - Whole-body: send array instead of object, an extra unknown key, and a
- *   well-formed `acting` where the input declares none
+ * - An array in place of the object
+ * - An undeclared key, and an undeclared `acting`
+ *   (`generate_undeclared_key_cases`)
  * - Missing required fields (without defaults)
- * - One wrong-type value per field
+ * - A wrong-type value per field, but for the kinds that have none, such as a
+ *   union, a record or a single literal
  * - Null for every field that refuses it, optional ones included
  * - The format violations of a constrained field: junk, a UUID's permissive
  *   spellings, a pattern's near-misses (empty, one character short, one long,
- *   a letter in the other case)
+ *   its first letter or its last character in the other case)
  * - An array of constrained strings with one bad item: each of those
  *   violations, a number, and a null
  * - String length (empty, one under `minLength`, one over `maxLength`), numeric
- *   (out of range, non-integer) and array-length
- *   (empty, one under `minItems`, one over `maxItems`) boundaries
+ *   (out of range, non-integer) and array length (empty, one under `minItems`,
+ *   one over `maxItems`) boundaries
  *
  * Format and boundaries come from the field's input-side JSON Schema
  * (`to_field_json_schema`), so a field carrying a `transform` in a pipe and a
  * `nullable` field get them too. A bound only a `check` enforces generates
  * nothing — JSON Schema can't express it.
  *
- * Each per-field case is single-fault: valid except for the field it breaks.
- * It changes one field of a valid base body — `options.base` when given, else
- * one built by `generate_valid_object` — or, for a field that base omits, of
- * the valid body `generate_valid_object_with_field` builds around it, so a case
- * can't also break an object-level rule (adding `scope_kind` without its
- * paired `scope_id`, or `slug` beside an exactly-one-of `id`). A field no valid
- * body carries keeps its wrong-type and null cases on the base and gets no
- * format or boundary cases, which would test no bound. A per-field case is
- * emitted only when the field refuses its value, so no case is accidentally
- * valid.
+ * Each per-field case breaks one field of a valid body: `options.base`, or a
+ * generated one. A field that body omits is broken in a body generated around it
+ * (`generate_valid_object_with_field`), so the case doesn't also break an
+ * object-level rule, such as `slug` beside an exactly-one-of `id`. A field no valid
+ * body carries gets its wrong-type and null cases on the base, and no format or
+ * boundary cases. A value the field accepts makes no case.
  *
- * A void or null input takes no body and gets no cases; a value that is no
- * schema, or an input that is no object schema, throws rather than yielding
- * none.
+ * A void or null input takes no body and gets no cases.
  *
- * @param input_schema - the input schema to attack
- * @param options - a base body to seed the cases, and a label for errors
- * @throws Error if the input is no schema or is neither void, null,
- *   nor an object schema, or if the base body fails `input_schema` — a seeded
- *   base the schema refuses, or a generated one that surfaces broken
- *   generation logic — naming the issues rather than producing nonsense
- *   adversarial cases.
+ * @throws Error if the input is no schema or is neither void, null, nor an
+ *   object schema, or if the base body, seeded or generated, fails
+ *   `input_schema`, naming the issues
  */
 export const generate_input_test_cases = (
 	input_schema: AnySchema,
@@ -323,7 +307,6 @@ export const generate_input_test_cases = (
 	const { fields } = view;
 	const cases: Array<InputTestCase> = [];
 
-	// the base object every case breaks one field of — must pass validation itself
 	let base: Record<string, unknown>;
 	if (options?.base) {
 		base = { ...options.base };
@@ -357,17 +340,11 @@ export const generate_input_test_cases = (
 	for (const field of fields) {
 		const field_schema = view.field_schema(field.name)!;
 
-		// the valid body every case on this field changes only the field of: the
-		// base, or for a field the base omits, one that carries it — so the case
-		// can't also break an object-level rule (exactly one of, both or neither)
+		// `null` when no valid body carries the field
 		const field_base = generate_valid_object_with_field(input_schema, input_schema, base, field);
 
-		// every per-field case breaks the field, so the field itself must refuse
-		// its value — a candidate it accepts (a field that coerces a wrong type,
-		// a pattern that admits the violation string) is no invalid case.
-		// A type case (wrong type, null) on a field no valid body carries falls
-		// back to the base; a value case — a format or a bound — is built only on
-		// a body that is valid but for the field, or it tests no bound at all
+		// a type case (wrong type, null) falls back to the base where no valid body
+		// carries the field, and a value case (a format, a bound) is dropped there
 		const push_field_case = (label: string, value: unknown, kind: 'type' | 'value'): void => {
 			if (accepts(field_schema, value)) return;
 			const body_base = field_base ?? (kind === 'type' ? base : null);
@@ -415,7 +392,8 @@ export const generate_input_test_cases = (
 				push_field_case(`empty string: ${field.name}`, '', 'value');
 			}
 			// one short of the minimum, distinct from the empty string — a prefix of
-			// the valid value where there is one, so a pattern it met still holds
+			// the valid value where there is one, to keep to the field's pattern where
+			// it can
 			if (typeof json.minLength === 'number' && json.minLength > 1) {
 				const under = json.minLength - 1;
 				push_field_case(
@@ -467,8 +445,6 @@ export const generate_input_test_cases = (
 				push_field_case(`zero for positive-only: ${field.name}`, 0, 'value');
 				push_field_case(`negative for positive-only: ${field.name}`, -1, 'value');
 			}
-			// off the grid by half a step from the valid value, inside the range,
-			// so the integer check is the one that refuses
 			const valid_number = typeof valid_value === 'number' ? valid_value : 1;
 			if (json.type === 'integer') {
 				const value = off_grid_in_range(json, valid_number, 0.5);
@@ -516,11 +492,9 @@ export const generate_input_test_cases = (
  * The `error.data.reason` an RPC refusal of `test_case` owes: the declared
  * `invalid_reason` of the field it breaks, resolved as the dispatcher resolves
  * a failure on that field (`resolve_invalid_reason`), or `undefined` — no
- * reason — for an undeclared field or a whole-body case.
+ * reason — for a field that declares none or a whole-body case.
  *
  * @param input_schema - the input schema the case was generated from
- * @param test_case - a case `generate_input_test_cases` produced from it
- * @returns the owed reason, or `undefined` when the refusal carries none
  */
 export const expected_invalid_reason = (
 	input_schema: AnySchema,
@@ -538,8 +512,9 @@ export const expected_invalid_reason = (
  * it — checked against the whole schema, so a case changing one field breaks
  * that field only.
  *
- * @throws Error if a field with no supplied value has no string it accepts, or
- *   the record fails the schema, naming the issues and any supplied fields
+ * @throws Error if a field with no supplied value accepts no string
+ *   `generate_valid_string_param` tries, or the record fails the schema, naming
+ *   the issues and any supplied fields
  */
 const generate_string_record_base = (
 	schema: AnySchema,
@@ -580,10 +555,9 @@ const generate_string_record_base = (
 /**
  * Generate adversarial test cases for a route's params schema.
  *
- * Params are always strings from URL segments. Only generates cases for
- * format-constrained fields (uuid, pattern) since unconstrained string
- * params accept any string value, and only a violation the field refuses.
- * Each case breaks one field of a valid params record.
+ * One case per field with a format (uuid, email, date-time or pattern), a valid
+ * params record with one violation of that format in the field, where the field
+ * refuses it. A field with no format gets none.
  *
  * @param params_schema - the params schema, an object schema
  * @param param_values - values by param name for the valid record, each used in
@@ -617,12 +591,11 @@ export const generate_params_test_cases = (
 /**
  * Generate adversarial test cases for a route's query schema.
  *
- * Query params are always strings from the URL. Generates cases for:
- * - Missing required fields the field refuses to go without (a preprocessed
- *   field with a default accepts its absence)
- * - Format violations on constrained fields (uuid, pattern) the field refuses
- *
- * Each case breaks one field of a valid query record.
+ * Each case breaks one field of a valid query record:
+ * - A required field missing, where the field refuses to go without (a
+ *   preprocessed field with a default accepts its absence)
+ * - One violation of a field's format (uuid, email, date-time or pattern),
+ *   where the field refuses it
  *
  * @param query_schema - the query schema, an object schema
  * @throws Error if no valid query record can be generated, or `query_schema`

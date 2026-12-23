@@ -1,18 +1,13 @@
 import './assert_dev_env.ts';
 
 /**
- * Adversarial header attack test suite.
+ * Adversarial header tests for the proxy, origin and bearer middleware stack.
  *
- * Provides standard header injection test cases and a convenience wrapper
- * for exercising middleware stacks with adversarial headers.
- *
- * **Importing this module mocks query modules for the whole test file.** It
- * imports `testing/middleware.ts`, whose hoisted module-level `vi.mock` replaces
- * `api_token_queries`, `account_queries`, and `role_grant_queries` with
- * mocks in every file that imports it: the bearer-path queries become
- * `vi.fn()` stubs returning `undefined`, and any other export of those
- * modules throws on access — keep `describe_standard_adversarial_headers` in
- * its own test file.
+ * **Importing this module mocks query modules for the whole test file**, so
+ * keep `describe_standard_adversarial_headers` in a test file of its own. The
+ * hoisted `vi.mock` of `testing/middleware.ts` replaces `api_token_queries`,
+ * `account_queries`, and `role_grant_queries`: the queries bearer auth calls
+ * become stubs, and any other export of those modules throws on access.
  *
  * @module
  */
@@ -29,37 +24,35 @@ import {
 import { create_test_raw_api_token } from './entities.ts';
 
 /**
- * A well-formed bearer value — it passes the `is_api_token_shaped` precheck,
- * so a `not_called` case proves an earlier layer short-circuited, not that the
- * token's shape was refused.
+ * A well-formed bearer value. It passes the `is_api_token_shaped` precheck, so
+ * a `not_called` case that sends it was stopped by the origin check or the
+ * browser-context discard, not by the token's shape.
  */
 const ADVERSARIAL_BEARER_TOKEN = create_test_raw_api_token('adversarial');
 
 // --- Adversarial header attack types and runner ---
 
-/** A header-level attack case for middleware stack testing. */
+/** A request's headers, and what the middleware stack must answer. */
 export interface AdversarialHeaderCase {
 	name: string;
 	headers: Record<string, string>;
 	expected_status: number;
-	/** The error definition the JSON body must be — its code, and a body its schema accepts. */
+	/** The error definition the JSON body must be — its code, and a body its schema accepts. Omitted, a refusal's body isn't checked. */
 	expected_error?: RestErrorDef;
-	/** Whether the request should reach token validation or be short-circuited by earlier middleware. */
+	/** Whether the stack must look the bearer token up (`query_validate_api_token`). */
 	validate_expectation: 'called' | 'not_called';
 }
 
 // --- Standard adversarial header cases ---
 
 /**
- * 7 standard adversarial header cases applicable to any middleware stack.
+ * The standard adversarial header cases.
  *
- * Origin verification is Origin-only — fuz_app's `verify_request_source`
- * no longer falls back to `Referer` (matches `zzz_server::auth::is_request_origin_allowed`).
- * Bearer auth still treats a `Referer` header as a browser-context
- * indicator and silently discards the bearer token — so Referer-bearing
- * requests reach the route as unauthenticated rather than 403.
+ * A rogue `Referer` is not refused: the origin check (`verify_request_source`)
+ * reads `Origin` only, and bearer auth discards a token sent beside a `Referer`, so
+ * the request reaches the route unauthenticated.
  *
- * @param allowed_origin - an origin that passes the origin check
+ * @param allowed_origin - an origin the stack's `allowed_origins` admits
  */
 export const create_standard_adversarial_cases = (
 	allowed_origin: string
@@ -109,9 +102,6 @@ export const create_standard_adversarial_cases = (
 	},
 	{
 		name: 'bearer token with rogue Referer (no Origin) passes origin check, bearer silently discarded (browser-context indicator)',
-		// Origin-only verification ignores Referer entirely. Bearer auth still
-		// treats Referer presence as a browser-context indicator and discards
-		// the token, so the request reaches the route as unauthenticated.
 		headers: {
 			Authorization: `Bearer ${ADVERSARIAL_BEARER_TOKEN}`,
 			Referer: 'https://attacker.com/page'
@@ -133,19 +123,12 @@ export const create_standard_adversarial_cases = (
 // --- Convenience wrapper ---
 
 /**
- * Create a middleware stack app with standard adversarial header tests.
+ * Registers a test for each of `create_standard_adversarial_cases` and
+ * `extra_cases`, each over a fresh `create_test_middleware_stack_app`. Token
+ * lookup is mocked to find nothing, so no case can authenticate.
  *
- * Convenience wrapper combining `create_test_middleware_stack_app`
- * and `create_standard_adversarial_cases`. Generates one `test()` per case
- * inside a `describe()` block — asserts body content for both error and
- * success cases, and verifies that `mock_validate` was (or was not) reached
- * per the case's `validate_expectation` flag, ensuring earlier middleware
- * actually short-circuits before token validation in the rejection cases.
- *
- * @param suite_name - the describe block name
- * @param options - middleware stack configuration
- * @param allowed_origin - an origin that passes the origin check (used for standard cases)
- * @param extra_cases - additional cases appended after the 7 standard ones
+ * @param allowed_origin - an origin `options.allowed_origins` admits
+ * @param extra_cases - cases run after the standard ones
  */
 export const describe_standard_adversarial_headers = (
 	suite_name: string,
