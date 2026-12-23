@@ -21,13 +21,6 @@ import '../assert_dev_env.ts';
  * each backend's conformance leg already holds them; the differential holds
  * the two answers to each other.
  *
- * Every HTTP request asks for an uncompressed response
- * (`DIFFERENTIAL_REQUEST_HEADERS`): content negotiation is the transport's,
- * not the app's — a server may compress a response whose request accepts
- * gzip, as Node's `fetch` sends by default, while another sends it as is — so
- * letting a server choose would read as a `content-encoding` and `vary`
- * difference on every case.
- *
  * With a `db_state` probe on both backends (`create_db_state_probe`), each
  * case also compares what it left in the databases: each probe marks the
  * audit sequence before the case's fixture and reads the normalized state
@@ -37,22 +30,14 @@ import '../assert_dev_env.ts';
  * backends must then be on PostgreSQL the test process reaches.
  *
  * A difference that is tracked and accepted goes in the **known-divergence
- * ledger** (`KnownDivergence`), matched by case names or by methods, naming
- * the paths that differ (`what_differs`), each optionally with the value each
- * side must show there. A case may match several entries and differ at any
- * of their paths, with the declared values, and nowhere else: any other
- * difference fails like any other. The ledger cleans itself, with the
- * `xfail_until` semantics — red when a divergence closes, naming the entry to
- * delete: a case an entry names by `case_name` must still show it, checked in
- * that case's own test, and an entry matched by `method` must still show it on
- * at least one of its cases, checked by a closing test once they have all run.
- * The closing test also fails an entry that matches no case, or that names
- * a case that doesn't exist, and leaves an entry whose cases didn't all run
- * (a `-t` filter, a send that threw) unjudged rather than calling it closed.
+ * ledger** (`KnownDivergence`). A divergence that closes fails the run: in its
+ * case's own test for an entry naming cases, in a closing test for one naming
+ * methods. The closing test also fails an entry that names a case or a method no
+ * case has. It leaves a method entry unjudged when its cases didn't all run (a
+ * `-t` filter, a send that threw).
  *
  * Use the backends' cross-process fixtures — the differential needs two live
- * backends, so it runs in a dual-spawn project. fuz_app's own wiring is the
- * `cross_backend_parity` project's `differential.cross.test.ts`.
+ * backends, so it runs in a dual-spawn project.
  *
  * @module
  */
@@ -81,10 +66,10 @@ import type { SetupTest } from './setup.ts';
 import type { WsEndpointTarget } from './ws_endpoint.ts';
 
 /**
- * Headers every HTTP request the differential sends carries, beneath the
- * principal's: `accept-encoding: identity`, so each backend answers
- * uncompressed and a runtime's own compression (for a request that accepts
- * gzip) never reads as a header difference.
+ * Headers each case's HTTP request carries, beneath the principal's:
+ * `accept-encoding: identity`, so each backend answers uncompressed and a
+ * runtime's own compression (for a request that accepts gzip, as Node's
+ * `fetch` sends by default) never reads as a header difference.
  */
 export const DIFFERENTIAL_REQUEST_HEADERS: Readonly<Record<string, string>> = {
 	'accept-encoding': 'identity'
@@ -132,10 +117,10 @@ export type KnownDivergenceMatch =
  * fails. Omit a side to leave its value open. A bare string is a path with
  * both sides open.
  *
- * A pin is compared with the normalized leaf value at the differing path: a
- * placeholdered value never matches the raw one, an object pin must list its
- * keys sorted, and a pin on a parent path never matches, since diffs are
- * reported at their leaves.
+ * A pin is compared with the normalized value at the differing leaf, even when
+ * `path` is a parent. Pin a volatile value by its placeholder (`<uuid:1>` in a
+ * body, `<id:1>` under `db.`), since the raw one never matches. An object pin
+ * must list its keys sorted.
  */
 export interface KnownDivergencePath {
 	readonly path: string;
@@ -146,29 +131,24 @@ export interface KnownDivergencePath {
 /**
  * A tracked, accepted difference between the two backends.
  *
- * `what_differs` lists the normalized-response paths that differ
- * (`DifferentialDiff.path` — `status`, `headers.<name>`, `session_cookie`,
- * `body.error.data.reason`, and with `db_state` probes the database's,
- * `db.audit_log[0].metadata.reason`), each optionally with the value each side shows
- * (`KnownDivergencePath`). A matched case may differ there and nowhere else.
- * An entry naming cases must still differ on each of them; one naming
- * methods, on at least one of its cases.
- *
- * A pin is compared with the normalized leaf value at the differing path: a
- * placeholdered value never matches the raw one, an object pin must list its
- * keys sorted, and a pin on a parent path never matches, since diffs are
- * reported at their leaves.
+ * A case it matches may differ at the paths of `what_differs`, or of any other
+ * entry matching that case, and nowhere else. An entry naming cases must still
+ * differ on each of them; one naming methods, on at least one of its cases.
  */
 export type KnownDivergence = KnownDivergenceMatch & {
 	/** Tracking id of the divergence (a slug, as `xfail_until` takes). */
 	readonly tracking_id: string;
 	/** Why the divergence is accepted for now. */
 	readonly reason: string;
-	/** The normalized-response paths that differ, with any per-side values. */
+	/**
+	 * The paths that differ (`DifferentialDiff.path`), such as `status`,
+	 * `headers.<name>`, `session_cookie`, `body.error.data.reason`, and with
+	 * `db_state` probes `db.audit_log[0].metadata.reason`. A `KnownDivergencePath`
+	 * also pins the value a side shows there.
+	 */
 	readonly what_differs: ReadonlyArray<string | KnownDivergencePath>;
 };
 
-/** Options for `describe_differential_conformance_tests`. */
 export interface DifferentialConformanceOptions {
 	/** The cases to send to both backends, in order. */
 	readonly cases: ReadonlyArray<ConformanceCase>;
@@ -184,13 +164,21 @@ export interface DifferentialConformanceOptions {
 	 * (`resolve_conformance_rpc_endpoints`).
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
-	/** The session cookie's name — needed to resolve the `rpc_endpoints` factory form. */
+	/**
+	 * The session cookie's name on both backends. It is what the comparison reads
+	 * each response's `session_cookie` effect by, and what the `rpc_endpoints`
+	 * factory form is resolved with.
+	 */
 	readonly session_cookie_name: string;
 	/** Maps the `role_holder` / `wrong_role` principals to seeded usernames. */
 	readonly principals?: ConformancePrincipalConfig;
 	/** The tracked divergences these cases may show. */
 	readonly known_divergences?: ReadonlyArray<KnownDivergence>;
-	/** `describe` block label. Defaults to `'differential conformance'`. */
+	/**
+	 * `describe` block label.
+	 *
+	 * @default 'differential conformance'
+	 */
 	readonly suite_name?: string;
 }
 
@@ -217,8 +205,6 @@ const find_known_divergences = (
  * Needs no backend; the differential's closing test reports these, and a
  * consumer can check its ledger with it directly.
  *
- * @param cases - the cases the ledger is run against
- * @param ledger - the known divergences
  * @returns one message per problem, empty when the ledger names only real cases
  */
 export const check_known_divergence_ledger = (
@@ -282,9 +268,10 @@ const format_what_differs = (d: KnownDivergence): string =>
 /**
  * Register a `describe` block sending every case to both backends and
  * asserting their normalized responses are equal, or — for a case in the
- * known-divergence ledger — that they still differ, and only where listed.
+ * known-divergence ledger — that they differ only where listed. A closing test
+ * checks the ledger (module doc).
  *
- * @param options - the cases, the two backends, and the shared surface
+ * @throws Error when one backend sets `ws` or `db_state` and the other doesn't
  */
 export const describe_differential_conformance_tests = (
 	options: DifferentialConformanceOptions

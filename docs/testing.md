@@ -1080,9 +1080,10 @@ and on a declared flag no skip lacks.
 
 A family default (`rust_default_capabilities`, `ts_default_capabilities`)
 carries only what the family guarantees — the declared spine surface's
-flags and its reference runtime's behavior; a backend on another runtime
-(Bun) overrides those. The flags that describe a backend's own mounts
-(`MountFlag`) have no default, and neither does `testing_backdoors`:
+flags, the spine's fallback and host gate, and its reference runtime's
+behavior; a backend on another runtime (Bun) overrides the runtime's. The
+flags that describe a backend's own mounts (`MountFlag`) have no default, and
+neither does `testing_backdoors`:
 `capabilities` (a `ConsumerCapabilities`) is required and the family defaults
 omit them, so a config states each one, and one left out fails typecheck by
 name instead of silently skipping its suites:
@@ -1103,10 +1104,10 @@ The reference policies (`REFERENCE_POLICY_CAPABILITIES`: `cell_gated_create`,
 test authorizers, which the reference suites drive and no request can tell
 from your own authorizer over the same verbs.
 `ConsumerCapabilities` has no such flag, so stating one fails typecheck; the
-config builders set each `false`, and the spine declares their skips
-(`REFERENCE_POLICY_SKIP_REASONS`), so `expected_capability_skips` names none
-of them either — naming one throws. A backend mounting rooms or presence over
-its own authorizer tests them with its own suites.
+config builders set each `false`, and their skips need no declaration, so
+`expected_capability_skips` names none of them either — naming one throws. A
+backend mounting rooms or presence over its own authorizer tests them with its
+own suites.
 
 State each truthfully: the capability-mount suite
 (`describe_capability_mounts_cross_tests`, run by the one call and never
@@ -1289,7 +1290,7 @@ describe_spine_cross_suites(handle, {
 	// mount (`actor_lookup`, `actor_search`, `self_service_role_set`): it
 	// skips itself, and an exclude of it throws as redundant
 	// required: each capability flag this backend lacks, with its reason
-	// (never a reference policy: the spine declares those)
+	// (never a reference policy: those need no declaration)
 	expected_capability_skips: {
 		sse: 'no audit stream mounted'
 	},
@@ -1373,7 +1374,7 @@ options, each with its rules in its TSDoc there:
   lacks, once, with its reason; `{}` for none. It covers every case gated on
   the flag, and a case lacking several flags only when each is declared. A
   declared flag your config holds `true` throws at collection, as does a
-  reference policy (the spine declares those skips), and one no skip lacks
+  reference policy (those skips need no declaration), and one no skip lacks
   fails as stale. Write it out per backend — derived from the
   capabilities, it would declare a mistaken flag's skips for it:
 

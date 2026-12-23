@@ -4,16 +4,11 @@ import '../assert_dev_env.ts';
  * Canonical no-domain spine surface — the standard fuz_app
  * auth/account/admin/audit surface with no consumer domain layer on top.
  *
- * This is the single source of truth for "the standard spine surface",
- * shared by:
- *
- * - the Rust `testing_spine_stub` cross-process self-tests (which build the
- *   `AppSurfaceSpec` via `create_spine_surface_spec` and drive the binary's
- *   wire shape),
- * - the TS `testing_spine_server` cross-process binary (which feeds
- *   `create_spine_route_specs` + `spine_rpc_endpoints` into a live
- *   `create_app_server`), and
- * - the `cross_backend_ts_*` self-test projects.
+ * `create_spine_surface_spec` is the declared surface the suites validate a
+ * backend against, the Rust spine's included. It is built from
+ * `create_spine_route_specs` and `spine_rpc_endpoints`. A live server mounts
+ * more: `testing/cross_backend/full_spine_mount.ts` holds the RPC methods kept
+ * off this surface.
  *
  * @module
  */
@@ -37,9 +32,9 @@ import { create_test_app_surface_spec } from '../stubs.ts';
 
 // Pure path / role / fixture-URL constants live on the hono-free
 // `spine_surface_constants.ts` leaf so cross-process suite modules can import them
-// without dragging this module's eager in-process route handlers
-// (→ `audit_log_routes` → `hono/streaming`). Import only the constants this
-// module uses internally; callers that need a bare constant reach for the leaf.
+// without dragging this module's eager in-process route handlers. Import only the
+// constants this module uses internally; callers that need a bare constant reach
+// for the leaf.
 import {
 	SPINE_ACCOUNT_PATH_PREFIX,
 	SPINE_CELL_EDITOR_ROLE,
@@ -52,20 +47,16 @@ import {
 } from './spine_surface_constants.ts';
 
 /**
- * The spine's closed role registry: built-ins plus its app roles —
- * `SPINE_CELL_EDITOR_ROLE` (no grant path; the role-shaped-`cell_grant`
- * suite's bootstrap-seeded role), `SPINE_PARTICIPANT_ROLE`
- * (`grant_paths: ['admin']`; the role-gated-participation suite's
- * admin-grantable role), `SPINE_PARTICIPANT_LEAD_ROLE` (admin-grantable,
- * revoked with `participant`), `SPINE_SELF_SERVICE_ROLE` (admin and
- * self-service; the off-surface `self_service_role_set` toggles it) — those
- * two for `describe_self_service_role_cross_tests`. Threaded into the cell spec set's role-validity gate
- * **and** the auth grantability gates; the same membership is in the Rust
- * stub's `RoleRegistry` (which the cell spec set also reads). The `participant`
- * entry also gives the admin suite real app-role grant-path coverage
- * (`admin_account_list.grantable_roles` carries it on both spines). The
- * grantable roles apply at `SPINE_SCOPE_KIND`, whose scopes are live `space`
- * cells, so a `space` cell's delete tears its scope down.
+ * The spine's closed role registry: the builtins, `SPINE_CELL_EDITOR_ROLE`,
+ * `SPINE_PARTICIPANT_ROLE`, `SPINE_PARTICIPANT_LEAD_ROLE` and
+ * `SPINE_SELF_SERVICE_ROLE`.
+ *
+ * The two participant roles apply at `SPINE_SCOPE_KIND`, whose scopes are live
+ * `space` cells, so a `space` cell's delete tears its scope down. The
+ * self-service role is global only.
+ *
+ * Both the cell verbs' role check and the auth grant checks read this registry.
+ * The Rust `testing_spine_stub`'s `RoleRegistry` must hold the same roles.
  */
 export const spine_roles: RoleRegistry = create_role_registry(
 	[
@@ -95,15 +86,12 @@ export const spine_roles: RoleRegistry = create_role_registry(
 );
 
 /**
- * Factory-form RPC endpoints over the per-test `ctx.deps`. `create_app_server`
- * (in the binary) owns live dispatch; the surface builder invokes the factory
- * once with a stub ctx for setup-time path/method lookup, so the handler
- * closures are never called across the process boundary.
+ * The spine's declared RPC endpoint, over the server's `ctx.deps`:
+ * `create_standard_rpc_actions` at `SPINE_RPC_PATH`.
  *
- * Test binaries append their own `_testing_reset` action to this endpoint's
- * `actions` (see `testing/cross_backend/testing_reset_actions.ts`); it is intentionally excluded
- * here so it stays off the declared surface (the harness calls it directly
- * over the daemon-token channel).
+ * The `_testing_*` backdoors are left out on purpose, so they stay off the
+ * declared surface. A test binary mounts them itself
+ * (`testing/cross_backend/testing_reset_actions.ts`).
  */
 export const spine_rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpec> => [
 	{
@@ -118,26 +106,20 @@ export const spine_rpc_endpoints = (ctx: AppServerContext): Array<RpcEndpointSpe
 /**
  * Account REST + signup route specs under `/api/account` (bootstrap
  * auto-mounted by the surface builder / `create_app_server`), plus the
- * audit-log SSE stream under `/api/admin` **only when `ctx.audit_sse` is
- * set** (the TS spine binary passes `audit_log_sse: true`).
+ * audit-log SSE stream (`SPINE_SSE_PATH`) **only when `ctx.audit_sse` is
+ * set**, as a server built with `audit_log_sse` sets it.
+ * `create_spine_surface_spec` leaves it `null`, so the stream is off the
+ * declared surface though both spine binaries serve it.
  *
- * The shared `create_spine_surface_spec()` builds its ctx with
- * `audit_sse: null`, so the declared surface snapshot stays SSE-free and the
- * Rust `spine_stub` cross test is unaffected — only the live TS binary mounts
- * the stream at `SPINE_SSE_PATH`.
+ * The login rate limiters come from `ctx`. Signup has none, whatever `ctx`
+ * carries, and neither has a denial delay.
  */
 export const create_spine_route_specs = (ctx: AppServerContext): Array<RouteSpec> => [
 	...prefix_route_specs(SPINE_ACCOUNT_PATH_PREFIX, [
 		...create_account_route_specs(ctx.deps, {
 			session_cookie_name: SESSION_COOKIE_NAME,
-			// Honor the limiters the server was assembled with (on `AppServerContext`
-			// per the `login_ip_rate_limiter` / `login_account_rate_limiter` TSDoc)
-			// rather than hardcoding `null`. The standard spine binary passes `null`
-			// (the cross suites fire many loopback logins and must not trip a
-			// limiter), so this is behavior-preserving there; the dedicated
-			// login-security cross backend passes real limiters to exercise the 429 +
-			// `Retry-After` path and XFF-keyed bucketing over the wire (see
-			// `login_security.ts`).
+			// the server's own login limiters, so a binary that enables them is
+			// throttled here
 			login_ip_rate_limiter: ctx.login_ip_rate_limiter,
 			login_account_rate_limiter: ctx.login_account_rate_limiter,
 			login_success_rate_limiter: ctx.login_success_rate_limiter,
@@ -162,14 +144,9 @@ export const create_spine_route_specs = (ctx: AppServerContext): Array<RouteSpec
 ];
 
 /**
- * The spine's `/ready` route spec — the column-presence schema-drift deploy
- * gate, reading `SPINE_EXPECTED_SCHEMA_URL`. Mounted **live** by the TS
- * spine binary (in `build_spine_app`) and the in-process readiness parity leg,
- * but kept **off** the declared surface (`create_spine_surface_spec`) like the
- * fact-serving / ws / sse behaviors — `describe_ready_cross_tests` (gated on
- * `capabilities.ready`) is its explicit coverage, not the generic round-trip.
- *
- * @param log - optional logger for server-side drift diagnostics
+ * The spine's `/ready` route spec, the column-presence deploy gate, over the
+ * fixture at `SPINE_EXPECTED_SCHEMA_URL`. A server mounts it itself:
+ * `create_spine_surface_spec` leaves it off the declared surface.
  */
 export const create_spine_ready_route_spec = (log?: Logger): RouteSpec =>
 	create_ready_route_spec({ expected: load_expected_schema(SPINE_EXPECTED_SCHEMA_URL), log });
@@ -181,7 +158,7 @@ export const create_spine_ready_route_spec = (log?: Logger): RouteSpec =>
  * `POST /api/account/bootstrap`'s shape to match the binary (which wires
  * bootstrap for real); the harness's `globalSetup` already consumed the
  * live bootstrap, so the cross-process round-trip validates the binary's
- * 409 against the route's declared error schema.
+ * 403 `already_bootstrapped` against the route's declared error schema.
  */
 export const create_spine_surface_spec = (): AppSurfaceSpec =>
 	create_test_app_surface_spec({

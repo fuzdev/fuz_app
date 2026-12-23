@@ -9,9 +9,7 @@ import '../assert_dev_env.ts';
  * reaches no answer unless some test reads it back, so it is invisible there.
  * `create_db_state_probe` reads a backend's database over its own
  * connection (the backend must be on PostgreSQL the test process reaches),
- * after draining the backend's in-flight detached writes (audit rows; on the
- * Rust spine also the token touch and the bootstrap write), and
- * `normalize_db_state` maps the rows onto a form both backends share when
+ * and `normalize_db_state` maps the rows onto a form both backends share when
  * they wrote the same things:
  *
  * Every table of the `public` schema is read (`schema_version` aside), its
@@ -37,10 +35,11 @@ import '../assert_dev_env.ts';
  * - **Generated usernames** (`GENERATED_USERNAME_PATTERN`) become positional
  *   placeholders like ids; a username a test names stays as it is.
  * - **Timestamps** — a timestamp column's value, and a second-precision ISO
- *   string inside a JSON value — become their dense rank among every
- *   timestamp in the dump (`<t:3>`); `null` stays `null`. Two writes in one
- *   transaction share a rank, a later write ranks after, and a backend
- *   setting a column the other leaves `null` differs.
+ *   timestamp in any other string, JSON keys included — become their dense
+ *   rank among every timestamp in the dump (`<t:3>`); `null` stays `null`.
+ *   Equal instants share a rank, as two `NOW()` columns of one transaction do,
+ *   a later one ranks after, and a backend setting a column the other leaves
+ *   `null` differs.
  * - **A token's last use** — `api_token.last_used_at` — becomes `<set>` or
  *   stays `null`, and joins no rank: the touch is a detached write that runs
  *   concurrently with its own request's transaction on both spines, so its
@@ -53,12 +52,10 @@ import '../assert_dev_env.ts';
  * - **`seq`** becomes the offset from the dump's smallest, and the dump
  *   carries `audit_seq_advance`: how far the audit sequence moved between
  *   `mark` and the read, so an audit insert that rolled back — no row left,
- *   a sequence value spent — differs too. Rows of successive requests take
- *   `seq` in request order because fuz_app's two test binaries (the TS
- *   spine binary and `testing_spine_stub`) settle an HTTP answer's writes
- *   before answering (`await_pending_effects: true` on TS, the stub's
- *   `await_background_writes_layer`); in production a refusal's row is
- *   written after its answer, and the next request's row can land first.
+ *   a sequence value spent — differs too. A backend must settle an HTTP
+ *   answer's writes before answering, or a later request's row can take an
+ *   earlier `seq`: `await_pending_effects: true` on TS, and a layer like
+ *   `testing_spine_stub`'s `await_background_writes_layer` on Rust.
  *
  * `diff_db_states` lists every place two normalized states differ, as
  * `DifferentialDiff`s under `db.` (`db.audit_log[2].metadata.reason`,
@@ -66,9 +63,8 @@ import '../assert_dev_env.ts';
  *
  * Rows compare by position after the sort, so a row one backend writes and
  * the other doesn't shifts every later row of its table. Rows the sort can't
- * tell apart but for an id are ordered by that id's raw value, which differs
- * per backend; they then normalize equal unless something else references
- * them.
+ * tell apart are ordered by their raw values, which differ per backend, so
+ * they can normalize differently when something else references them.
  *
  * @module
  */
@@ -87,9 +83,10 @@ import {
 } from './setup.ts';
 
 /**
- * The order the canonical walk visits tables in, numbering their ids: each
- * row a later table references is numbered first. A table the database holds
- * and this list doesn't is walked after these, by name.
+ * The order the canonical walk visits tables in, numbering each id where it
+ * first meets it. Put a table after the ones its `DB_STATE_SORT_KEYS`
+ * reference: an id not yet numbered can't order rows. A table the database
+ * holds and this list doesn't is walked after these, by name.
  */
 export const DB_STATE_TABLES: ReadonlyArray<string> = [
 	'bootstrap_lock',
@@ -113,11 +110,10 @@ export const DB_STATE_TABLES: ReadonlyArray<string> = [
 ];
 
 /**
- * Per table, the columns its rows sort by, compared normalized (a reference
- * by the placeholder its row was numbered, a timestamp by rank) ahead of the
- * whole row. `audit_log` sorts by `seq`, numerically. Each table's natural
- * key, so rows tie only when they are alike but for an id — a tie falls back
- * to the raw row, whose order differs per backend.
+ * Per table, the columns its rows sort by ahead of the whole row, compared
+ * normalized (a reference by the placeholder its row was numbered, a timestamp
+ * by rank). Rows that tie on the whole row too fall back to the raw row, whose
+ * order differs per backend.
  */
 export const DB_STATE_SORT_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	account: ['username'],
@@ -180,7 +176,7 @@ export interface DbState {
 export interface DbStateProbe {
 	/** Where the audit sequence stands — call before the test's fixture. */
 	readonly mark: () => Promise<DbStateMark>;
-	/** Drain the backend's audit writes, then read and normalize the database. */
+	/** Drain the backend's detached writes, then read and normalize the database. */
 	readonly read: (mark: DbStateMark) => Promise<DbState>;
 	/** Close the probe's connection. */
 	readonly close: () => Promise<void>;
@@ -188,10 +184,11 @@ export interface DbStateProbe {
 
 const TIMESTAMP_UDTS = new Set(['timestamptz', 'timestamp']);
 
-/** A Postgres JSON timestamp (`2026-11-21T18:01:31.12+00:00`) or a wire one, as epoch microseconds. */
+/** A Postgres JSON timestamp (`2026-11-21T18:01:31.12+00:00`) or a wire one. */
 const COLUMN_TIMESTAMP_PATTERN =
 	/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}(?::?\d{2})?)?$/;
 
+/** Epoch microseconds, or `null` for a string `COLUMN_TIMESTAMP_PATTERN` doesn't match. */
 const timestamp_micros = (value: string): bigint | null => {
 	const m = COLUMN_TIMESTAMP_PATTERN.exec(value);
 	if (!m) return null;
@@ -206,7 +203,7 @@ const timestamp_micros = (value: string): bigint | null => {
 	return BigInt(ms - offset_minutes * 60_000) * 1000n + BigInt(Number(frac.padEnd(6, '0')));
 };
 
-/** Second-precision ISO timestamps inside a JSON string (`ISO8601_SECONDS`, unanchored). */
+/** Second-precision ISO timestamps anywhere in a string (`ISO8601_SECONDS`, unanchored). */
 const WIRE_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/g;
 
 const is_record = (value: unknown): value is Record<string, unknown> =>
@@ -238,12 +235,7 @@ const visit_strings = (
  */
 const EXPIRY_KEY = 'expires_at';
 
-/**
- * Columns compared as set or not, never ranked — each written by a detached
- * write. `api_token.last_used_at`: the bearer leg's touch runs concurrently
- * with its own request's transaction on both spines, so its order against
- * that request's writes is promised by neither.
- */
+/** Columns compared as set or not, never ranked: each is set by a detached write (module doc). */
 const SET_ONLY_COLUMNS: ReadonlySet<string> = new Set(['api_token.last_used_at']);
 
 /** The marker a non-null `SET_ONLY_COLUMNS` value becomes. */
@@ -285,14 +277,12 @@ const format_expiry_offset = (expires: bigint, created: bigint): string => {
 
 const compare_text = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 
-/** A sort key with its numbers (ranks, placeholders, offsets) padded, so they sort by value. */
+/** A sort key with each run of digits padded to 12 places, so `<t:10>` sorts after `<t:9>`. */
 const sortable = (key: string): string => key.replace(/\d+/g, (n) => n.padStart(12, '0'));
 
 /**
- * Normalize a dump (module doc). Pure; numbering restarts for every call.
- *
- * @param raw - the rows and column types `create_db_state_probe` read
- * @returns the normalized state
+ * Normalize a dump by the rules in the module doc. Pure; numbering restarts for
+ * every call.
  */
 export const normalize_db_state = (raw: RawDbState): DbState => {
 	// the timestamps' dense ranks, over every timestamp the dump holds
@@ -407,9 +397,9 @@ export const normalize_db_state = (raw: RawDbState): DbState => {
 			}
 			return out;
 		};
-		// the sort key: the table's sort columns, then the row with no id
-		// numbered yet, ranks and offsets padded so they sort as numbers; a tie
-		// falls back to the raw row, which differs per backend
+		// the sort key: the table's sort columns, then the whole row, with no new
+		// id numbered and its digits padded (`sortable`); a tie falls back to the
+		// raw row, which differs per backend
 		const sort_columns = DB_STATE_SORT_KEYS[table] ?? [];
 		const keyed = rows.map((row) => {
 			const normalized = normalize_row(row, false);
@@ -427,11 +417,8 @@ export const normalize_db_state = (raw: RawDbState): DbState => {
 
 /**
  * Every place two normalized states differ, under `db.`: each table's rows
- * by position, then `db.audit_seq_advance`.
- *
- * @param a - one backend's state
- * @param b - the other's
- * @returns the differences, empty when the states are equal
+ * by position, then `db.audit_seq_advance`. A table one state lacks is one
+ * difference (`db.memo`). Empty when the states are equal.
  */
 export const diff_db_states = (a: DbState, b: DbState): Array<DifferentialDiff> => [
 	...diff_differential_values('db', a.tables, b.tables),
@@ -448,15 +435,16 @@ const read_audit_seq = async (db: Db): Promise<number> => {
 };
 
 /**
- * A probe over a backend's database, read directly — the backend's
- * `env.DATABASE_URL` must be a PostgreSQL URL the test process reaches. The
- * read drains the backend's in-flight detached writes (audit rows; on the
- * Rust spine also the token touch and the bootstrap write) first
+ * A probe over a backend's database, read directly: the backend's
+ * `env.DATABASE_URL` must name a PostgreSQL database the test process reaches.
+ * It connects on the first `mark` or `read`; `close` it once its reads are
+ * done.
+ *
+ * Each read first drains the backend's in-flight detached writes
  * (`_testing_drain_effects`, on the daemon token), so a WebSocket mutation's
  * row has landed.
  *
- * @param handle - the backend
- * @returns the probe; `close` it once its reads are done
+ * @throws Error when `DATABASE_URL` is not a `postgres://` or `postgresql://` URL
  */
 export const create_db_state_probe = (
 	handle: ReconstructedBootstrappedBackendHandle

@@ -530,7 +530,7 @@ field a loose output schema passes on one spine, shows up as a difference.
   `describe_spine_cross_suites` doesn't run it: a backend calls it over its
   mounted method names. The Rust spine keeps an identical table
   (`fuz_testing::list_paging_census`).
-- `cross_backend/db_state_diff.ts` — `create_db_state_probe(handle)` reads every `public` table but `schema_version` from the backend's own database (its `DATABASE_URL`) after draining its audit writes; `normalize_db_state` makes ids, tokens and timestamps comparable; `diff_db_states` names differences `db.<table>[i].<column>`. The normalization rules are the module's TSDoc.
+- `cross_backend/db_state_diff.ts` — `create_db_state_probe(handle)` reads every `public` table but `schema_version` from the backend's own database (its `DATABASE_URL`) after draining its detached writes; `normalize_db_state` makes ids, tokens and timestamps comparable; `diff_db_states` names differences `db.<table>[i].<column>`. The normalization rules are the module's TSDoc.
 
 fuz_app's wiring (TS vs Rust under `cross_backend_parity`, Node vs Bun under
 `cross_backend_ts_differential`, both through
@@ -1448,8 +1448,8 @@ here never reaches it.
 - **`expected_capability_skips`** — `{[ConsumerGatingCapability]: reason}`:
   each flag the backend lacks, once. It covers every case gated on the flag
   (`requires`); a case lacking several is covered only when each is
-  declared, a reference policy covered by the spine. A declared flag the
-  backend's capabilities hold `true` throws at collection, as does a
+  declared, except a reference policy, which needs no declaration. A declared
+  flag the backend's capabilities hold `true` throws at collection, as does a
   reference policy; one no skip in the run lacks fails as stale.
 - **`expected_skips`** — `{[name path]: reason}`: the gated skips no flag
   explains — an option-derived predicate (`scope_kind !== null`), a gate whose

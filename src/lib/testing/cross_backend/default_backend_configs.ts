@@ -1,45 +1,24 @@
 import '../assert_dev_env.ts';
 
 /**
- * Family-shared `BackendConfig` builders for cross-process test backends.
- *
- * Two consumer-facing factories — `make_default_ts_backend_config`
- * and `make_default_rust_backend_config` — own the common shape
- * for the JS-runtime (Node, Bun) and Rust families respectively.
- * Per-backend factories in consumer projects compose a small
- * declaration against one of these and add consumer-specific env vars
- * via `extra_env`.
- *
- * Defaults baked in by family:
+ * `BackendConfig` builders for cross-process test backends:
+ * `make_default_ts_backend_config` for the JS runtimes (Node, Bun) and
+ * `make_default_rust_backend_config` for Rust binaries.
  *
  * Both give the backend a 30s startup window, so build a Rust binary before the
- * spawn (`cargo_binary.ts`). They tee its output into `backend.log` under its temp root,
- * and fail teardown on an error line no allowance names (`backend_log.ts`).
+ * spawn (`testing/cross_backend/cargo_binary.ts`). They tee its output into
+ * `backend.log` under its temp root, and teardown fails on an error line no
+ * allowance names (`testing/cross_backend/backend_log.ts`).
  * The allowances are `SPINE_CROSS_SUITE_BACKEND_ERRORS`; add what a consumer's
  * own suites provoke with `with_backend_log_allowances`.
  *
- * - **TS** — `'memory://'` (in-memory pglet), and `PUBLIC_LOG_LEVEL` set to
- *   `TS_BACKEND_LOG_LEVEL`, which the binary's root applies with fuz_util's
- *   `configure_log_from_env` (fuz_util 0.85 and later; earlier, the `Logger`
- *   reads it itself).
- * - **Rust** — a caller-supplied `postgres://` URL, the database the harness
- *   provisioned for it (`open_test_database`: a `pglet_server` of its own, or a
- *   PostgreSQL database under `FUZ_TEST_POSTGRES_URL`) — the binary connects
- *   over the wire, so the TS family's in-process `memory://` is out of its
- *   reach.
+ * Both fix the paths `/api/rpc`, `/api/ws`, `/health` and
+ * `/api/account/bootstrap`, and bootstrap with the secrets of
+ * `testing/cross_backend/default_secrets.ts`.
  *
- * Both builders default `port_env_var` to `'PORT'`. Consumers whose
- * binary reads a different name (e.g. zzz's `ZZZ_PORT`) override. Both bind
- * `HOST` to `DEFAULT_TEST_BACKEND_HOST` (`127.0.0.1`), and, given the name of
- * the binary's daemon-token directory env var (`daemon_token_dir_env`), set it
- * to the `{dir}` whose `{dir}/run/daemon_token` is the bootstrap's
- * `daemon_token_path` (`to_daemon_token_dir`).
- *
- * Common across both families: `/api/rpc`, `/api/ws`, `/health`,
- * `/api/account/bootstrap`, `cookie_name: '__Host-fuz_session'`, the standard
- * bootstrap block keyed off `default_test_*` constants. Builders call
- * `default_test_backend_paths(name)` (a repo-namespaced tmpdir) internally
- * when the optional `paths` is omitted.
+ * A TS backend defaults to pglet in its own process (`memory://`). A Rust
+ * binary connects over the wire, so it takes the URL of a database the harness
+ * provisioned (`open_test_database`).
  *
  * @module
  */
@@ -111,7 +90,6 @@ const daemon_token_dir_entry = (
 		? {}
 		: { [daemon_token_dir_env]: to_daemon_token_dir(bootstrap.daemon_token_path) };
 
-/** Options for `action_rate_limit_env`. */
 export interface ActionRateLimitEnvOptions {
 	readonly enable_action_rate_limit?: boolean;
 	readonly action_rate_limit_max_attempts?: number;
@@ -120,7 +98,7 @@ export interface ActionRateLimitEnvOptions {
 
 /**
  * The `extra_env` entries carrying the action rate-limit toggles, shared by the
- * TS and Rust backend configs so one option pair drives both impls.
+ * TS and Rust backend configs so the same options drive both impls.
  * `action_rate_limit_max_attempts` and `action_method_rate_limit_max_attempts`
  * are passed through even without the enable flag, so the binary refuses the
  * combination instead of the harness hiding it.
@@ -141,7 +119,6 @@ export const action_rate_limit_env = (
 		: {})
 });
 
-/** Options for `timing_env`. */
 export interface TimingEnvOptions {
 	/** The audit stream's keep-alive interval in ms (`AUDIT_SSE_KEEP_ALIVE_MS_ENV`). */
 	readonly audit_sse_keep_alive_ms?: number;
@@ -176,11 +153,11 @@ export const timing_env = (options: TimingEnvOptions): Record<string, string> =>
 });
 
 /**
- * Capabilities shared by TS-family backends — only what the family
- * guarantees: the declared spine surface's mounts and the behavior of its
- * reference runtime, Node. Carries no `MountFlag`, no reference policy, and no
- * `testing_backdoors`; each backend config states those itself
- * (`FamilyDefaultCapabilities`).
+ * Capabilities shared by TS-family backends — only what the family guarantees:
+ * the declared spine surface, the spine's fallback and host gate, and the
+ * behavior of its reference runtime, Node. Carries no `MountFlag`, no
+ * reference policy, and no `testing_backdoors` (`FamilyDefaultCapabilities`);
+ * each backend config states its mount flags and `testing_backdoors` itself.
  */
 export const ts_default_capabilities: FamilyDefaultCapabilities = Object.freeze({
 	// The account-lifecycle verbs are on the declared surface
@@ -212,9 +189,8 @@ export const ts_default_capabilities: FamilyDefaultCapabilities = Object.freeze(
 
 /**
  * Capabilities for the Rust family — only what the family guarantees, as with
- * `ts_default_capabilities`: the declared spine surface's mounts and the
- * behavior of hyper. Carries no `MountFlag`, no reference policy, and no
- * `testing_backdoors`.
+ * `ts_default_capabilities`, with hyper as the runtime. Carries no
+ * `MountFlag`, no reference policy, and no `testing_backdoors`.
  */
 export const rust_default_capabilities: FamilyDefaultCapabilities = Object.freeze({
 	// The account-lifecycle verbs are in the spine's admin action set, on the
@@ -268,7 +244,11 @@ export interface MakeDefaultTsBackendConfigOptions {
 	readonly port: number;
 	/** argv passed to the spawn (first entry is the binary). */
 	readonly start_command: ReadonlyArray<string>;
-	/** Defaults to `'memory://'` (in-memory pglet). */
+	/**
+	 * The `DATABASE_URL` the binary gets. The default is an in-memory pglet.
+	 *
+	 * @default 'memory://'
+	 */
 	readonly database_url?: string;
 	/** Merged on top of the generic env baseline; later keys win. */
 	readonly extra_env?: Readonly<Record<string, string>>;
@@ -283,17 +263,18 @@ export interface MakeDefaultTsBackendConfigOptions {
 	/** Pre-computed paths; defaults to `default_test_backend_paths(name)`. */
 	readonly paths?: TestBackendPaths;
 	/**
-	 * Env-var name the binary reads for its port. Defaults to `'PORT'`.
-	 * Consumers whose binary reads a different name (e.g. `'ZZZ_PORT'`)
-	 * override.
+	 * Env-var name the binary reads for its port.
+	 *
+	 * @default 'PORT'
 	 */
 	readonly port_env_var?: string;
 	/**
 	 * Session cookie name the binary's server is assembled with (`session_cookie_name`).
-	 * Defaults to `'__Host-fuz_session'`. Must match the consumer's session cookie name
-	 * — the harness threads the `_testing_reset`-returned keeper cookie into
-	 * its jar under this name, so a mismatch surfaces as 401s on the
-	 * `create_account` path (e.g. fuz_forge uses `'__Host-fuz_forge_session'`).
+	 * Must match the consumer's session cookie name — the harness sends the
+	 * keeper cookie `_testing_reset` returns under this name, so a mismatch
+	 * surfaces as 401s, `create_account`'s among them.
+	 *
+	 * @default '__Host-fuz_session'
 	 */
 	readonly cookie_name?: string;
 	/**
@@ -308,22 +289,18 @@ export interface MakeDefaultTsBackendConfigOptions {
 }
 
 /**
- * The `PUBLIC_LOG_LEVEL` a TS-family backend gets — `'warn'`, so its errors
- * and warnings reach its output without a line per request. Set through the
- * env, not a `Logger` level in `start_testing_server`, because the binary's
- * root passes its env to fuz_util's `configure_log_from_env` (fuz_util 0.85
- * and later; earlier, the `Logger` reads it itself), which makes it the
- * default level of every `Logger` the binary builds, the app's own included.
- * A root that doesn't call it logs at fuz_util's unconfigured default.
- * Override it with `extra_env`.
+ * The `PUBLIC_LOG_LEVEL` a TS-family backend gets, so its errors and warnings
+ * reach its output without a line per request. It takes effect only in a binary
+ * whose root calls fuz_util's `configure_log_from_env`. Override it with
+ * `extra_env`.
  */
 export const TS_BACKEND_LOG_LEVEL = 'warn';
 
 /**
  * Shared builder for TS-family backends (Node + Bun). Owns the common
- * env baseline (NODE_ENV, HOST, PORT, in-memory pglet, cookie keys,
- * bootstrap token path, `PUBLIC_LOG_LEVEL`) so per-backend factories only
- * declare what genuinely differs.
+ * env baseline (`NODE_ENV`, `HOST`, port, `DATABASE_URL`, cookie keys, allowed
+ * origins, bootstrap token path, `PUBLIC_LOG_LEVEL`) so per-backend factories
+ * only declare what differs.
  */
 export const make_default_ts_backend_config = (
 	opts: MakeDefaultTsBackendConfigOptions
@@ -400,20 +377,23 @@ export interface MakeDefaultRustBackendConfigOptions {
 	/** Pre-computed paths; defaults to `default_test_backend_paths(name)`. */
 	readonly paths?: TestBackendPaths;
 	/**
-	 * Env-var name the binary reads for its port. Defaults to `'PORT'`.
-	 * Consumers whose binary reads a different name (e.g. `'ZZZ_PORT'`)
-	 * override.
+	 * Env-var name the binary reads for its port.
+	 *
+	 * @default 'PORT'
 	 */
 	readonly port_env_var?: string;
 	/**
-	 * Initial value for `RUST_LOG`. Defaults to `'info'`. Consumers pass
-	 * their binary-specific module filter
-	 * (e.g. `'info,zzz_server=info,testing_zzz_server=info'`).
+	 * The `RUST_LOG` the binary gets, such as a filter on its own modules
+	 * (`'info,zzz_server=info,testing_zzz_server=info'`).
+	 *
+	 * @default 'info'
 	 */
 	readonly rust_log?: string;
 	/**
-	 * Session cookie name the binary uses. Defaults to `'__Host-fuz_session'`.
-	 * Must match the consumer's session cookie name (see the TS builder's note).
+	 * Session cookie name the binary uses. Must match the consumer's session
+	 * cookie name (`MakeDefaultTsBackendConfigOptions.cookie_name`).
+	 *
+	 * @default '__Host-fuz_session'
 	 */
 	readonly cookie_name?: string;
 	/**
@@ -429,8 +409,8 @@ export interface MakeDefaultRustBackendConfigOptions {
 
 /**
  * Shared builder for Rust-family backends. Owns the common env baseline
- * (RUST_LOG, HOST, port, the provisioned database, cookie keys, bootstrap
- * token path).
+ * (`RUST_LOG`, `HOST`, port, the provisioned database, cookie keys, allowed
+ * origins, bootstrap token path).
  */
 export const make_default_rust_backend_config = (
 	opts: MakeDefaultRustBackendConfigOptions

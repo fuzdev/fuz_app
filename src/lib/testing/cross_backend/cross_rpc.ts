@@ -1,14 +1,9 @@
 import '../assert_dev_env.ts';
 
 /**
- * JSON-RPC call-site primitives for the cross-backend suites.
- *
- * The stateful suites (the cell verbs, account lifecycle, role grants, tokens,
- * facts, audit reads) POST raw JSON-RPC envelopes over a cross-process
- * `FetchTransport`, threading ids and auth headers across calls, and parse
- * every success `result` against the verb's declared **output** schema —
- * the wire-shape parity gate. A TS↔Rust envelope drift, not just a payload
- * field drift, fails the assertion.
+ * JSON-RPC calls for the cross-backend suites: `cross_rpc_call` sends one over a
+ * `FetchTransport`, and `expect_output` parses a success `result` against the
+ * verb's output schema.
  *
  * @module
  */
@@ -23,6 +18,7 @@ import type { FetchTransport } from '../transports/fetch_transport.ts';
 export interface RpcResult {
 	/** The HTTP status the reply carried. */
 	readonly status: number;
+	/** Whether `status` is 2xx, not whether `error` is absent. */
 	readonly ok: boolean;
 	readonly result?: unknown;
 	readonly error?: { readonly code: number; readonly message: string; readonly data?: unknown };
@@ -32,17 +28,12 @@ export interface RpcResult {
 const BODY_HEAD_LENGTH = 200;
 
 /**
- * POST a JSON-RPC call over a cross-process `FetchTransport` with the given
- * auth headers. Distinct from `testing/rpc_helpers.ts`'s `app`-based `rpc_call`: this
- * variant drives the cookie-jar `FetchTransport` the cross-backend harness
- * spawns against, and returns the slim `RpcResult` the suites read.
+ * POST a JSON-RPC call over a `FetchTransport` with the given auth headers.
  *
- * @param transport - the transport to send on
- * @param path - the RPC endpoint path
- * @param method - the JSON-RPC method
- * @param params - the request params
+ * The reply's `result` and `error` aren't validated, unlike in `rpc_call`
+ * (`testing/rpc_helpers.ts`), which throws on an invalid envelope.
+ *
  * @param headers - auth and other headers, merged over the JSON defaults
- * @returns the response's HTTP `status`, `ok`, `result` and `error`
  * @throws Error when the reply is not a JSON object — naming the method, the
  *   HTTP status and the head of the body, so a proxy page or a crash reads
  *   as what it is
@@ -81,9 +72,8 @@ export const error_reason = (r: RpcResult): unknown =>
 		: undefined;
 
 /**
- * Assert the call succeeded and the `result` matches the verb's declared
- * output schema — the wire-shape parity gate.
- * Returns the parsed output.
+ * Assert the call answered 2xx with a `result` that parses against the verb's
+ * output schema, and return the parsed output.
  */
 export const expect_output = <T>(r: RpcResult, schema: Schema<T, any>): T => {
 	assert.ok(r.ok, `expected success, got ${JSON.stringify(r.error)}`);

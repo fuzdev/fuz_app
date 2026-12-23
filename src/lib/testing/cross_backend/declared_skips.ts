@@ -18,8 +18,8 @@ import '../assert_dev_env.ts';
  *
  * - a skip tagged with missing flags passes only when every one of them is
  *   declared in `expected_capability_skips` (flag → reason) — one line per
- *   capability gap, however many cases it skips — or is a reference policy,
- *   whose skip the spine declares (`REFERENCE_POLICY_SKIP_REASONS`);
+ *   capability gap, however many cases it skips — or is a reference policy
+ *   (`REFERENCE_POLICY_CAPABILITIES`), whose skip needs no declaration;
  * - a skip with none missing passes only when its test name path (describe
  *   titles and test name below that suite, joined with `' > '`) is in
  *   `expected_skips`.
@@ -32,12 +32,11 @@ import '../assert_dev_env.ts';
  *
  * An undeclared skip fails, as does a declaration covering nothing: a path
  * whose test was registered to run (stale), names no test, or names a
- * capability skip (declare its flags instead), and a flag no skip in the run
- * lacks (stale). A skip the backend didn't mean — a capability flipped by
- * mistake, a suite gating on a new flag — then fails the run rather than
- * passing as one more skipped test. The declarations are a backend's own,
- * kept apart from its capability config: a declared flag the config holds
- * `true` throws at collection.
+ * capability skip, and a flag no skip in the run lacks (stale). A skip the
+ * backend didn't mean — a capability flipped by mistake, a suite gating on a
+ * new flag — then fails the run rather than passing as one more skipped test.
+ * The declarations are a backend's own, kept apart from its capability config:
+ * a declared flag the config holds `true` throws at collection.
  *
  * @module
  */
@@ -56,9 +55,10 @@ import {
 export interface GatedSkip {
 	/**
 	 * The capability flags the backend lacks that skip the test, each declared
-	 * once in `expected_capability_skips`; empty for a skip held to
-	 * `expected_skips` by its path (an option-derived predicate, a capability
-	 * gate whose flags hold but whose residue doesn't, a skipped suite).
+	 * once in `expected_capability_skips` unless it is a reference policy; empty
+	 * for a skip that carries a `reason`, or one held to `expected_skips` by its
+	 * path (an option-derived predicate, a capability gate whose flags hold but
+	 * whose residue doesn't, a skipped suite).
 	 */
 	readonly missing: ReadonlyArray<GatingCapability>;
 	/**
@@ -83,7 +83,8 @@ declare module 'vitest' {
 
 /**
  * A backend's capability skip declarations: flag → the reason the backend
- * lacks it. No reference policy: the spine declares those skips.
+ * lacks it. No reference policy (`REFERENCE_POLICY_CAPABILITIES`): those skips
+ * need no declaration.
  */
 export type ExpectedCapabilitySkips = Readonly<Partial<Record<ConsumerGatingCapability, string>>>;
 
@@ -91,17 +92,16 @@ export type ExpectedCapabilitySkips = Readonly<Partial<Record<ConsumerGatingCapa
 export const DECLARED_SKIPS_CHECK_NAME = 'every gated skip is declared';
 
 /**
- * Register `fn` as a skipped test, tagged as a gated skip — the skip a backend
- * owes a declaration for (`check_declared_skips`). `test_if` registers its
- * skipped cases through it.
+ * Register `fn` as a skipped test, with the tag `check_declared_skips` reads.
+ * `test_if` registers its skipped cases through it.
  *
- * @param name - the test name
- * @param fn - the test body, never run
- * @param missing - the capability flags the backend lacks that skip it, so
- *   `expected_capability_skips` covers it; empty (the default) holds it to
- *   `expected_skips` by its path
+ * @param missing - the capability flags the backend lacks that skip it, which
+ *   hold it to `expected_capability_skips` (a reference policy needs no
+ *   entry); empty (the default) holds it to `expected_skips` by its path,
+ *   unless `reason` is given
  * @param reason - why the suite skips it, when it declares the skip itself
- *   (`GatedSkip.reason`); only with no missing flag
+ *   (`GatedSkip.reason`)
+ * @throws Error when `reason` is blank, or given with a missing flag
  */
 export const test_skip_gated = (
 	name: string,
@@ -118,11 +118,7 @@ export const test_skip_gated = (
 	test.skip(name, { meta: { fuz_gated_skip: tag } }, fn);
 };
 
-/**
- * The gated-skip tag `test_skip_gated` set on `task`, or `null` for any other test.
- *
- * @param task - a collected task
- */
+/** The gated-skip tag `test_skip_gated` set on `task`, or `null` for any other test. */
 export const read_gated_skip = (task: { readonly meta?: object }): GatedSkip | null => {
 	const tag = (task.meta as { fuz_gated_skip?: unknown } | undefined)?.fuz_gated_skip;
 	if (typeof tag !== 'object' || tag === null) return null;
@@ -134,11 +130,7 @@ export const read_gated_skip = (task: { readonly meta?: object }): GatedSkip | n
 	};
 };
 
-/**
- * Whether `task` was registered by `test_skip_gated`.
- *
- * @param task - a collected task
- */
+/** Whether `task` was registered by `test_skip_gated`. */
 export const is_gated_skip = (task: { readonly meta?: object }): boolean =>
 	read_gated_skip(task) !== null;
 
@@ -158,15 +150,15 @@ export interface DeclaredSkips {
 
 /**
  * Hold the collected tests' gated skips to `declared` — the pure half of
- * `check_declared_skips`. A flag counts as covering the skips that lack it,
- * so a declaration is judged only against the tests collected: a run over
- * some suites declares what those suites skip.
+ * `check_declared_skips`. Declarations are judged against `tests` alone: a
+ * declared flag none of them skips on is stale, so a run over some suites
+ * declares only what those suites skip.
  *
- * @param declared - the backend's path and capability declarations
  * @param tests - every collected test under the checked suite
  * @returns one line per problem: an undeclared skip (a path, or a missing
- *   flag), a path declared for a capability skip, a declared path registered
- *   to run or naming no test, and a declared flag no skip lacks
+ *   flag), a path declared for a capability skip or for one the suite declares
+ *   itself, a declared path registered to run or naming no test, and a declared
+ *   flag no skip lacks
  */
 export const find_declared_skip_problems = (
 	declared: DeclaredSkips,
@@ -237,7 +229,7 @@ export const find_declared_skip_problems = (
  *
  * @param expected - test name path to the reason it skips
  * @param label - who passed it, for the error
- * @throws Error - naming every entry with an empty reason
+ * @throws Error naming every entry with a blank reason
  */
 export const assert_declared_skip_reasons = (
 	expected: Readonly<Record<string, string>>,
@@ -252,17 +244,12 @@ export const assert_declared_skip_reasons = (
 };
 
 /**
- * Validate a backend's capability skip declarations against its config, at
- * collection: a flag the config holds `true` can skip nothing, so declaring
- * it is a contradiction between the two, not a stale entry.
+ * Validate a backend's capability skip declarations against its config.
  *
- * @param expected - flag to the reason the backend lacks it
- * @param capabilities - the backend's declared capabilities
  * @param label - who passed it, for the error
- * @throws Error - naming every entry with an empty reason, every key that is
- *   no boolean capability flag, is an `AnswerCapability`, or is a reference
- *   policy (the spine declares its skip), and every flag `capabilities` holds
- *   `true`
+ * @throws Error naming every entry with a blank reason, every key that is no
+ *   boolean capability flag, is an `AnswerCapability`, or is a reference
+ *   policy, and every flag `capabilities` holds `true`
  */
 export const assert_declared_capability_skips = (
 	expected: ExpectedCapabilitySkips,
@@ -340,8 +327,8 @@ const collect_tests = (
  *   `{}` when none may skip
  * @param capability_skips - the capability declarations and the config they
  *   are checked against; omitted, no capability skip is declared
- * @throws Error - at collection, on an entry with no reason, or a declared
- *   flag that is no capability flag or that the config holds `true`
+ * @throws Error at collection, on what `assert_declared_skip_reasons` and
+ *   `assert_declared_capability_skips` refuse
  */
 export const check_declared_skips = (
 	expected_skips: Readonly<Record<string, string>>,
@@ -375,9 +362,7 @@ export const check_declared_skips = (
  * `expected_skips` spreads in per cause, so the reason an option-derived
  * predicate skips several tests for is written once.
  *
- * @param reason - why each test skips on this backend
  * @param paths - test name paths, as `check_declared_skips` keys them
- * @returns each path mapped to `reason`
  */
 export const declare_skips = (
 	reason: string,

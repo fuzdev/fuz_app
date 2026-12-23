@@ -12,8 +12,8 @@ import {
  * conformance case to two backends, each over its own database with its own
  * keeper, so every id, timestamp and token differs between the two answers
  * even when the backends agree. `normalize_differential_response` maps a
- * response onto a canonical `{status, body, header_names}` that keeps what a
- * client can rely on and drops what is fresh per run:
+ * response onto a canonical `{status, body, header_names, session_cookie}` that
+ * keeps what a client can rely on and drops what is fresh per run:
  *
  * - **Positional placeholders.** Each volatile value is replaced by its kind
  *   and the order it was first seen in that response: the first UUID becomes
@@ -37,21 +37,14 @@ import {
  *   differ only in order normalize the same.
  * - **Array order does.** Arrays keep their order — a list's order is part of
  *   its contract.
- * - **Header names, not values.** `header_names` is the sorted set of response
- *   header names minus `VOLATILE_HEADER_NAMES`: framing and per-request
- *   headers (`date`, `content-length`, `transfer-encoding`, `connection`,
- *   `keep-alive`) that each HTTP server sets its own way. Values are not
- *   compared at all — `set-cookie` carries a fresh credential on every login,
- *   and the header values that are contracts are pinned per backend by the
- *   conformance table's `expect.headers` and its no-fingerprint floor. A
- *   header one backend sends and the other doesn't is still a difference.
- * - **The session cookie's effect, classified.** Since `set-cookie` values are
- *   not compared, a clear and a mint would both read as the one header name;
- *   `session_cookie` is what the response does to the session cookie
- *   (`classify_session_cookie_effect`, the reading the conformance table
- *   asserts `expect.set_cookie` with), so one backend clearing where the other
- *   mints, or clearing where the other sends nothing, differs at
- *   `session_cookie`.
+ * - **Header names, not values.** `header_names` leaves out
+ *   `VOLATILE_HEADER_NAMES`. Values aren't compared: `set-cookie` carries a
+ *   fresh credential on every login, and the conformance table pins the header
+ *   values that are contracts (`expect.headers`). A header one backend sends and
+ *   the other doesn't is still a difference.
+ * - **The session cookie's effect.** A clear and a mint both read as the header
+ *   name `set-cookie`, so `session_cookie` says which the response did
+ *   (`classify_session_cookie_effect`).
  *
  * `diff_differential_responses` lists every place two normalized responses
  * differ, one entry per leaf path, which is what a known-divergence ledger
@@ -61,10 +54,9 @@ import {
  * values repeat within a response, not which fixture entity each one is, so
  * two ids that appear once each and trade places normalize equal.
  *
- * Placeholder numbering is per response and per kind. Object keys are
- * normalized too, but sorted by their raw text, so a record keyed by ids would
- * order its entries by values that differ across backends — no conformance
- * response is shaped that way today.
+ * Object keys are normalized too, but sorted by their raw text. So a record
+ * keyed by ids orders its entries by values that differ across backends, and two
+ * that agree can read as different.
  *
  * @module
  */
@@ -120,8 +112,8 @@ export interface VolatileValuePattern {
 
 /**
  * The volatile values `normalize_differential_response` placeholders, applied
- * in order to every string (object keys included). Tokens come first, so the
- * random tail of a token is never read as a hash. A `blake3:<64 hex>` content
+ * in order to every string (object keys included). Tokens come first, so no
+ * part of one is read as another kind. A `blake3:<64 hex>` content
  * address matches none of them and is compared verbatim.
  */
 export const VOLATILE_VALUE_PATTERNS: ReadonlyArray<VolatileValuePattern> = [
@@ -132,7 +124,6 @@ export const VOLATILE_VALUE_PATTERNS: ReadonlyArray<VolatileValuePattern> = [
 	{ kind: 'uuid', pattern: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g },
 	// `ISO8601_SECONDS`, unanchored
 	{ kind: 'timestamp', pattern: /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/g },
-	// bare digests only — a `blake3:` content address is compared verbatim
 	{ kind: 'hash', pattern: /(?<!\w|blake3:)[0-9a-f]{64}(?!\w)/g }
 ];
 
@@ -140,9 +131,7 @@ export const VOLATILE_VALUE_PATTERNS: ReadonlyArray<VolatileValuePattern> = [
  * Normalize one response into its `DifferentialResponse`. Pure; numbering
  * restarts for every call.
  *
- * @param response - the raw status, header snapshot, `Set-Cookie` lines and JSON body
- * @param session_cookie_name - the session cookie's name, which `session_cookie` classifies
- * @returns the canonical form
+ * @param session_cookie_name - the cookie whose effect `session_cookie` classifies
  */
 export const normalize_differential_response = (
 	response: DifferentialRawResponse,
@@ -201,12 +190,13 @@ export const normalize_differential_response = (
  * One place two normalized responses differ. `path` is dotted from the
  * response root (`status`, `headers.x-example`, `session_cookie`,
  * `body.error.data.reason`, `body.result.accounts[0]`); `a` / `b` are the
- * values on each side,
- * `undefined` where a side has nothing there. A header one side sent and the
- * other didn't is `headers.<name>`, with `true` on the side that sent it.
+ * values on each side, `undefined` where a side has nothing there. A header one
+ * side sent and the other didn't is `headers.<name>`, with `true` on the side
+ * that sent it.
  * An object one side lacks is compared key by key, so each of its keys is its
  * own difference (`body.error.data.reason`, not the whole `body.error.data`);
  * an empty object against a missing one is a difference at the object's path.
+ * An array one side lacks is one difference, at the array's path.
  */
 export interface DifferentialDiff {
 	readonly path: string;
@@ -250,12 +240,7 @@ const diff_values = (path: string, a: unknown, b: unknown, out: Array<Differenti
  * Every place two JSON values differ, one entry per leaf path under `path`,
  * by the rules `DifferentialDiff` describes — what
  * `diff_differential_responses` runs over two bodies, for comparing any other
- * normalized value the same way.
- *
- * @param path - the root path the entries are named under
- * @param a - one side's value
- * @param b - the other's
- * @returns the differences, empty when the values are equal
+ * normalized value the same way. Empty when the values are equal.
  */
 export const diff_differential_values = (
 	path: string,
@@ -271,10 +256,6 @@ export const diff_differential_values = (
  * Every place two normalized responses differ, in a stable order: status,
  * then header names, then the session cookie's effect, then the body
  * depth-first with keys sorted. Empty when the responses are equal.
- *
- * @param a - one backend's normalized response
- * @param b - the other's
- * @returns the differences
  */
 export const diff_differential_responses = (
 	a: DifferentialResponse,
@@ -299,22 +280,12 @@ export const diff_differential_responses = (
 /**
  * Whether `path` is `covered` or lies under it — `body.error.data` covers
  * `body.error.data.reason` and `body.error.data[0]`, not `body.error.database`.
- *
- * @param covered - a declared path
- * @param path - a `DifferentialDiff` path
- * @returns `true` when `path` is `covered` or under it
  */
 export const differential_path_covers = (covered: string, path: string): boolean =>
 	path === covered ||
 	(path.startsWith(covered) && (path[covered.length] === '.' || path[covered.length] === '['));
 
-/**
- * Render diffs one per line for an assertion message.
- *
- * @param diffs - the differences
- * @param labels - names for the two sides
- * @returns one indented `path: a=… b=…` line per diff
- */
+/** Render diffs for an assertion message, an indented `path: a=… b=…` line for each. */
 export const format_differential_diffs = (
 	diffs: ReadonlyArray<DifferentialDiff>,
 	labels: { readonly a: string; readonly b: string }
