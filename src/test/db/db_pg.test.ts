@@ -212,6 +212,7 @@ describe('create_pg_pool — the session timeouts', () => {
 			'statement_timeout',
 			'lock_timeout',
 			'idle_in_transaction_session_timeout',
+			'options',
 			// percent-encoded, as pg's parser reads it
 			'%73tatement_timeout',
 			// the WHATWG parser drops these

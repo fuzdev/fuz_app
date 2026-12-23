@@ -37,7 +37,8 @@
  * as a closed connection (or its `25P03`, when the process was too busy to hear
  * the close first), a 500. The migration runner exempts
  * its transactions (`db/migrate.ts`). A URL that sets one is refused, since pg
- * lets a URL's parameter override the code's. Twin of the Rust
+ * lets a URL's parameter override the code's, and so is one that sets `options`,
+ * whose own timeouts these would override. Twin of the Rust
  * `fuz_db::SessionTimeouts`.
  *
  * Statically imports only `pg` types; the `pg` runtime is dynamically
@@ -94,8 +95,12 @@ export const DEFAULT_DB_SESSION_TIMEOUTS: Readonly<DbSessionTimeouts> = Object.f
 	idle_in_transaction_ms: 30_000
 });
 
-/** The session settings the pool states, which a URL may not. */
-const SESSION_TIMEOUT_PARAMS: ReadonlyArray<string> = [
+/**
+ * The startup parameters a URL may not set: the pool's session timeouts, and
+ * `options`, which can carry them.
+ */
+const POOL_STARTUP_PARAMS: ReadonlyArray<string> = [
+	'options',
 	'statement_timeout',
 	'lock_timeout',
 	'idle_in_transaction_session_timeout'
@@ -105,14 +110,14 @@ const SESSION_TIMEOUT_PARAMS: ReadonlyArray<string> = [
 const to_timeout_setting = (ms: number): number => Math.max(1, Math.ceil(ms));
 
 /**
- * Refuse a URL that sets one of the pool's session timeouts. The message names
+ * Refuse a URL that sets one of `POOL_STARTUP_PARAMS`. The message names
  * the parameter and nothing else of the URL, which may hold a password.
  */
-const refuse_session_timeout_params = (connection_string: string): void => {
+const refuse_pool_startup_params = (connection_string: string): void => {
 	// pg parses the URL with the WHATWG parser, which drops tabs and newlines
 	const query = /\?([^#]*)/.exec(connection_string.replace(/[\t\n\r]/g, ''))?.[1] ?? '';
 	const params = new URLSearchParams(query);
-	const refused = SESSION_TIMEOUT_PARAMS.find((name) => params.has(name));
+	const refused = POOL_STARTUP_PARAMS.find((name) => params.has(name));
 	if (refused !== undefined) {
 		throw new Error(`database URL parameter ${refused} is refused: the pool sets it`);
 	}
@@ -183,13 +188,13 @@ export interface CreatePgPoolOptions {
  * @param pg - the `pg` module (dynamically imported by the caller)
  * @param options - the URL, the checkout bound, and where connection loss is reported
  * @returns the pool
- * @throws Error when the URL sets one of the session timeouts
+ * @throws Error when the URL sets one of the session timeouts or `options`
  */
 export const create_pg_pool = (
 	pg: { Pool: typeof Pool },
 	options: CreatePgPoolOptions
 ): DbCheckoutPool => {
-	refuse_session_timeout_params(options.connection_string);
+	refuse_pool_startup_params(options.connection_string);
 	const session_timeouts = options.session_timeouts ?? DEFAULT_DB_SESSION_TIMEOUTS;
 	const config: PoolConfig = {
 		connectionString: options.connection_string,

@@ -225,8 +225,8 @@ export const check_transaction_isolation = (value: string): void => {
  * `REQUIRED_TRANSACTION_ISOLATION`. Twin of the Rust `ensure_read_committed`.
  *
  * One connection answers for all: every connection the pool opens has the
- * same server, database, role and startup options (a URL's `options`,
- * `PGOPTIONS`), and `create_db` adds no per-connection setting. It is read
+ * same server, database, role and startup options (`PGOPTIONS`), and
+ * `create_db` adds no per-connection setting but its timeouts. It is read
  * once, at boot; a setting changed while the server runs reaches new
  * connections unchecked until the next restart.
  *
