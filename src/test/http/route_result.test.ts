@@ -310,6 +310,15 @@ describe('route_fail', () => {
 		);
 	});
 
+	test('an `error` among the fields never replaces the code', () => {
+		// a wider object, whose extra key the types let through
+		const fields = { retry_after: 1, error: 'other' };
+		assert.strictEqual(
+			JSON.stringify(route_fail(REST_RATE_LIMIT_EXCEEDED, fields).body),
+			`{"error":"${ERROR_RATE_LIMIT_EXCEEDED}","retry_after":1}`
+		);
+	});
+
 	test('a failure from a helper is forwarded', async () => {
 		const missing = await app.request('/forward/missing');
 		assert.strictEqual(missing.status, 404);

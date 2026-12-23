@@ -17,6 +17,7 @@ import {
 	compile_route_path,
 	find_mounted_route,
 	format_route_error_check,
+	is_json_response,
 	to_mounted_routes
 } from '#lib/http/route_error_check.ts';
 
@@ -57,6 +58,20 @@ describe('check_route_error', () => {
 		assert.ok(check_route_error(errors, 503, { error: 'service_unavailable' }, false).ok);
 		assert.ok(!check_route_error(errors, 500, { error: 'boom' }, false).ok);
 		assert.ok(!check_route_error(errors, 503, { error: 'down' }, false).ok);
+	});
+});
+
+describe('is_json_response', () => {
+	test('reads the media type in any case', () => {
+		for (const [content_type, expected] of [
+			['application/json', true],
+			['Application/JSON; charset=UTF-8', true],
+			['text/plain', false]
+		] as const) {
+			const response = new Response('{}', { headers: { 'Content-Type': content_type } });
+			assert.strictEqual(is_json_response(response), expected, content_type);
+		}
+		assert.ok(!is_json_response(new Response(null)));
 	});
 });
 

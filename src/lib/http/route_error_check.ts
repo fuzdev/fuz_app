@@ -61,7 +61,7 @@ export const is_error_status = (status: number): boolean => status >= 400;
  * @param response - the response
  */
 export const is_json_response = (response: Response): boolean =>
-	response.headers.get('Content-Type')?.includes('application/json') ?? false;
+	response.headers.get('Content-Type')?.toLowerCase().includes('application/json') ?? false;
 
 /** What `check_route_error` found of an error response. */
 export type RouteErrorCheck =

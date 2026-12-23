@@ -193,7 +193,8 @@ export const route_ok = <
 
 /**
  * A failure: the route answers `{error: def.code, ...fields}` at `def.status`,
- * with the headers `def` derives from that body.
+ * with the headers `def` derives from that body. An `error` among `fields` is
+ * ignored.
  *
  * In a handler it must be one the route allows: a definition in its `errors`,
  * one its `auth` or `rate_limit` derives, or a catch layer's answer
@@ -210,14 +211,18 @@ export const route_ok = <
 export const route_fail = <TDef extends RestErrorDef>(
 	def: TDef,
 	...fields: RouteFailFields<TDef>
-): RouteFailOf<TDef> =>
-	({
+): RouteFailOf<TDef> => {
+	const body = { error: def.code, ...(fields[0] as object | undefined) };
+	// set again, as a wider object's own `error` types as fields
+	body.error = def.code;
+	return {
 		ok: false,
 		status: def.status,
 		code: def.code,
-		body: { error: def.code, ...(fields[0] as object | undefined) },
+		body,
 		def
-	}) as unknown as RouteFailOf<TDef>;
+	} as unknown as RouteFailOf<TDef>;
+};
 
 /**
  * A raw answer at any status, described as data: an empty body, bytes, a
