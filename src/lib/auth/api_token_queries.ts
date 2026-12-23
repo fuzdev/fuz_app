@@ -1,5 +1,13 @@
 /**
- * API token query functions for token CRUD and validation.
+ * API token queries, over rows that hold the token's blake3 hash and never the raw token.
+ *
+ * Deleting a token doesn't end the connections it opened. The caller closes them once the
+ * transaction commits (`queue_connection_close`).
+ *
+ * Nothing sweeps expired tokens. One stays listed, and counts toward the cap, until it is
+ * revoked or evicted, or its account is purged.
+ *
+ * Twin of the Rust `fuz_auth/src/api_token_queries.rs`.
  *
  * @module
  */
@@ -14,33 +22,23 @@ import { hash_api_token } from './api_token.ts';
 import { EXPIRES_IN_MS_SQL } from './credential_deadline.ts';
 import { type TokenScope, parse_stored_token_scope, serialize_token_scope } from './token_scope.ts';
 
-/**
- * A live `api_token` row as `query_validate_api_token` returns it: the stored
- * `scope` document already parsed, so a caller holds the narrowing the
- * credential was minted with and never decides what an unreadable one means.
- * The Rust twin's `ApiTokenRow` carries the parsed scope the same way.
- */
+/** A live `api_token` row with its stored `scope` parsed. */
 export type ValidatedApiToken = Omit<ApiToken, 'scope'> & {
 	scope: TokenScope;
 	/**
-	 * Milliseconds until the token expires — `expires_at - NOW()`, measured on
-	 * the database clock in the statement that found it live
-	 * (`EXPIRES_IN_MS_SQL`); `null` for an eternal token. The Rust twin's
-	 * `ApiTokenRow.expires_in`.
+	 * Milliseconds until the token expires, measured on the database clock by the query that
+	 * found it live. `null` for a token that never expires.
 	 */
 	expires_in_ms: number | null;
 };
 
-/** Extended deps for `query_validate_api_token` which needs a logger. */
 export interface ApiTokenQueryDeps extends QueryDeps {
 	log: Logger;
 }
 
 /**
- * The full `api_token` column set, named explicitly so a row read fails loud
- * on schema drift (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the
- * outage class; the Rust twin names columns at every token site). Keep in
- * sync with `ApiToken` and the migration chain's end state.
+ * The full `api_token` column set. Named columns make a read fail loud on schema drift.
+ * Keep in sync with `ApiToken` and the migrations.
  */
 export const API_TOKEN_COLUMNS = [
 	'id',
@@ -55,9 +53,8 @@ export const API_TOKEN_COLUMNS = [
 ] as const satisfies ReadonlyArray<keyof ApiToken>;
 
 /**
- * `API_TOKEN_COLUMNS` minus `token_hash` — the client-safe listing
- * projection, derived so a new column can't land on the wire un-reviewed
- * while the hash stays off it by construction.
+ * What the token list reads: every column but the hash. A column added to
+ * `API_TOKEN_COLUMNS` is read here too.
  */
 const API_TOKEN_CLIENT_COLUMNS = omit_columns(API_TOKEN_COLUMNS, 'token_hash');
 
@@ -69,30 +66,24 @@ const api_token_expr = iso8601_timestamp_expr(API_TOKEN_COLUMNS, [
 ])('');
 
 /**
- * The `WHERE` fragment that makes an `api_token` row **live**: not expired (an
- * eternal token has no expiry).
- *
- * One definition for every query that decides whether a token authenticates —
- * the resolve path's `query_validate_api_token` and the re-check's
- * `query_api_token_live_account` — so a condition added to one is added to
- * both, and the re-check can never admit a token resolution would refuse. A
- * new liveness condition (a `revoked_at`, a `disabled` flag) goes here. The
- * twin of the Rust spine's `API_TOKEN_IS_LIVE`.
+ * The `WHERE` fragment for a live `api_token` row: one not expired, or that never
+ * expires. `query_validate_api_token` and `query_api_token_live_account` share it, so put
+ * a new condition on a token's liveness here.
  */
 const API_TOKEN_IS_LIVE = '(expires_at IS NULL OR expires_at > NOW())';
 
 /**
- * Store a new API token (the hash, not the raw token).
+ * Store a new API token. Pass the `id` and `token_hash` of one `generate_api_token`.
  *
- * @param deps - query dependencies
- * @param id - the public token id (e.g. `tok_abC0_d-3xyzA`)
- * @param account_id - the owning account
- * @param name - human-readable name
- * @param token_hash - blake3 hash of the raw token
- * @param scope - the token's authority narrowing, stored as `jsonb`
- * @param expires_at - optional expiration
- * @returns the stored token record
- * @mutates `api_token` table - inserts the new row keyed by `id`
+ * First lock the account row in the same transaction, and store nothing when that answers
+ * `false` (`query_account_lock_live`). A token stored for a tombstoned account would work
+ * once the account is undeleted.
+ *
+ * Run `query_api_token_enforce_limit` after it, in the same transaction, to hold a
+ * per-account cap. This checks none.
+ *
+ * @param expires_at - absent or `null` for a token that never expires
+ * @throws Error when the scope's document is too large to store (`serialize_token_scope`)
  */
 export const query_create_api_token = async (
 	deps: QueryDeps,
@@ -120,18 +111,12 @@ export const query_create_api_token = async (
 };
 
 /**
- * Validate a raw API token and return the token record with its scope parsed.
+ * Look up a raw API token, its `scope` parsed. `undefined` when it is unknown or expired,
+ * or when its stored scope is unreadable, which is also logged as a warning.
  *
- * Hashes the token with blake3, looks up the hash, and checks
- * expiration, reading how long the token has left on the database clock in
- * the same statement. A row whose stored scope is unreadable is refused like an
- * unknown hash. Records no use: the caller touches the token
- * (`query_api_token_touch`) once it has also found the account live, so a
- * token on a tombstoned account records none — the Rust twin's order.
- *
- * @param deps - query dependencies with logger
- * @param raw_token - the raw API token from the Authorization header
- * @returns the token record with its parsed scope if valid, or `undefined`
+ * It doesn't check that the account is live, and records no use. The caller checks the
+ * account, then records the use (`query_api_token_touch`), so a token on a tombstoned
+ * account records none.
  */
 export const query_validate_api_token = async (
 	deps: ApiTokenQueryDeps,
@@ -147,10 +132,7 @@ export const query_validate_api_token = async (
 	);
 	if (!row) return undefined;
 
-	// **Fail-closed on an unreadable scope**: refuse the credential, the same
-	// outcome as an unknown token hash. The scope *is* the gate here, so a parse
-	// failure must not fall through to full authority — that would hand a
-	// narrowed token everything precisely when something is already wrong.
+	// fail closed: `null` must never read as full authority (`parse_token_scope`)
 	const scope = parse_stored_token_scope(row.scope);
 	if (scope === null) {
 		deps.log.warn(`api_token.scope is unreadable for ${row.id}; refusing the credential`);
@@ -161,15 +143,12 @@ export const query_validate_api_token = async (
 };
 
 /**
- * Record a use of an API token: `last_used_at` now, `last_used_ip` the
- * client's address (`null` when none resolved). The bearer leg runs it
- * fire-and-forget once the token has authenticated. Twin of the Rust
- * `fuz_auth::query_api_token_touch`.
+ * Record a use of an API token, setting its `last_used_at` to now. An `id` with no row
+ * does nothing.
  *
- * @param deps - query dependencies
  * @param id - the public token id
- * @param ip - the client IP address
- * @mutates `api_token` row - sets `last_used_at` and `last_used_ip`
+ * @param ip - the client's address, `undefined` to clear the `last_used_ip` of an earlier
+ *   use
  */
 export const query_api_token_touch = async (
 	deps: QueryDeps,
@@ -183,19 +162,14 @@ export const query_api_token_touch = async (
 };
 
 /**
- * Look up the owning account of a live API token — one that still exists and
- * has not expired — by its public id.
+ * The id of the account that owns a live API token, or `undefined` when the token is gone
+ * or expired. It re-checks a token that has already authenticated, by its public id, and
+ * records no use.
  *
- * The by-id counterpart of `query_validate_api_token`, for re-checking a token
- * that already authenticated (`revalidate_resolved_auth`): no hash, no scope
- * decode, and no touch of `last_used_at` / `last_used_ip` — a re-check is not
- * a use. "Live" is the same predicate in both (`API_TOKEN_IS_LIVE`). The scope
- * document is not re-read: the resolved credential carries the scope it was
- * admitted with, and nothing rewrites the column after the mint.
+ * It checks neither that the account is live nor that the stored scope is readable. The
+ * credential keeps the scope it was admitted with.
  *
- * @param deps - query dependencies
- * @param id - the public token id (e.g. `tok_abC0_d-3xyzA`)
- * @returns the owning account id, or `undefined` when the token is gone or expired
+ * @param id - the public token id
  */
 export const query_api_token_live_account = async (
 	deps: QueryDeps,
@@ -209,18 +183,11 @@ export const query_api_token_live_account = async (
 };
 
 /**
- * Revoke all tokens for an account.
+ * Revoke (delete) every API token of an account, and return how many there were, expired
+ * ones included. The connections they opened stay open (module doc).
  *
- * Locks its rows in id order before it deletes them (`ORDER BY id FOR
- * UPDATE`), as the cap's eviction (`query_api_token_enforce_limit`) does, so
- * the two reaching the same rows wait one on the other instead of
- * deadlocking in the opposite orders their plans would otherwise walk. Twin
- * of the Rust `fuz_auth::query_revoke_all_api_tokens_for_account`.
- *
- * @param deps - query dependencies
- * @param account_id - the account whose tokens to revoke
- * @returns the number of tokens revoked
- * @mutates `api_token` table - deletes every row for `account_id`
+ * Locks the rows in id order before it deletes them, so that two deletes of the same rows
+ * wait and don't deadlock (`docs/security.md` §Row Locks).
  */
 export const query_revoke_all_api_tokens_for_account = async (
 	deps: QueryDeps,
@@ -236,15 +203,11 @@ export const query_revoke_all_api_tokens_for_account = async (
 };
 
 /**
- * Revoke a token only if it belongs to the specified account.
+ * Revoke (delete) one API token of an account. `false` when the account has no such
+ * token, whether or not another account does. The connections it opened stay open (module
+ * doc).
  *
- * Prevents cross-account token revocation.
- *
- * @param deps - query dependencies
  * @param id - the public token id
- * @param account_id - the account that must own the token
- * @returns `true` if a token was revoked, `false` if not found or wrong account
- * @mutates `api_token` table - deletes the row when account ownership matches
  */
 export const query_revoke_api_token_for_account = async (
 	deps: QueryDeps,
@@ -259,8 +222,8 @@ export const query_revoke_api_token_for_account = async (
 };
 
 /**
- * List all tokens for an account, newest first — `API_TOKEN_CLIENT_COLUMNS`,
- * so `token_hash` never rides the listing.
+ * Every API token of an account, newest first, without its `token_hash`. Expired tokens
+ * are included.
  */
 export const query_api_token_list_for_account = async (
 	deps: QueryDeps,
@@ -274,46 +237,20 @@ export const query_api_token_list_for_account = async (
 };
 
 /**
- * Enforce a per-account token limit by evicting the oldest tokens, never the
- * one just minted.
+ * Enforce a per-account token cap by deleting the oldest tokens, never `keep_id`, the one
+ * just minted. It keeps `keep_id` and the newest `max_tokens - 1` others, so a cap below
+ * 1 keeps `keep_id` alone. Expired tokens count toward the cap.
  *
- * `keep_id` is the minted token, excluded from the eviction candidates: the
- * cap keeps it and the newest `max_tokens - 1` others. Excluding it by id
- * rather than trusting the order matters because `created_at` defaults to
- * `NOW()`, the transaction's start: a mint whose transaction began before
- * another's but took the account lock after it carries the older timestamp,
- * and newest-first ordering alone could evict the row it is about to answer
- * with. A `max_tokens` below 1 keeps `keep_id` alone (`create_account_actions`
- * refuses one at construction).
+ * Run it in the transaction that inserted the token, which first locks the account row
+ * (`query_account_lock_live`). Without the lock, two concurrent mints don't see each
+ * other's row, and both commit above the cap.
  *
- * Race safety: this function must run inside a transaction alongside the
- * INSERT that created the new token. The caller (the `account_token_create`
- * RPC handler) runs under the dispatcher's transaction path because the
- * spec declares `side_effects: true`, making one creator's INSERT +
- * enforce_limit pair atomic. That does **not** serialize concurrent creators:
- * under Read Committed, two transactions can't see each other's uncommitted
- * token row, so each would evict against a stale count and both commit above
- * `max_tokens`. The handler serializes them first, taking the account row
- * `FOR NO KEY UPDATE` (`query_account_lock_live`) — see the matching note on
- * `query_session_enforce_limit`.
+ * Close the returned tokens' connections once the transaction commits (module doc).
  *
- * Among the others, ordering carries the same `id DESC` stability
- * tie-breaker as `query_session_enforce_limit` — deterministic survivors
- * under a `created_at` tie. The victims are locked in id order before the
- * delete, as the revoke-all (`query_revoke_all_api_tokens_for_account`)
- * locks its rows.
- *
- * Deleting a token row does not end the connections it opened, so the
- * returned ids are what the caller closes once the transaction commits
- * (`queue_connection_close` with a `token` target) — `account_token_create`
- * does.
- *
- * @param deps - query dependencies (must be transaction-scoped)
- * @param account_id - the account to enforce the limit for
- * @param keep_id - the public id of the token just minted, never evicted
- * @param max_tokens - maximum number of tokens to keep, `keep_id` included
- * @returns the evicted tokens' ids, empty when nothing was evicted
- * @mutates `api_token` table - deletes the oldest rows past the cap, never `keep_id`
+ * @param keep_id - excluded by id because it may not be the newest by `created_at`, which
+ *   is the transaction's start: a mint that waited for the account lock can carry the
+ *   older time
+ * @returns the evicted tokens' public ids
  */
 export const query_api_token_enforce_limit = async (
 	deps: QueryDeps,
@@ -322,6 +259,9 @@ export const query_api_token_enforce_limit = async (
 	max_tokens: number
 ): Promise<Array<string>> => {
 	const rows = await deps.db.query<{ id: string }>(
+		// `id` breaks `created_at` ties, so the `OFFSET` keeps the same rows on each
+		// evaluation; the victims are then locked in id order
+		// (`query_revoke_all_api_tokens_for_account`)
 		`DELETE FROM api_token
 		 WHERE id IN (
 		   SELECT id FROM api_token

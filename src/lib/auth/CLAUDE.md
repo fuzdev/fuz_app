@@ -428,7 +428,7 @@ TSDoc carries their semantics. This section keeps what spans actions.
 
 `auth/all_action_spec_registries.ts` exposes
 `all_fuz_auth_action_spec_registries` for registry-wide invariant tests — not
-a mounting surface; protocol specs excluded.
+a mounting surface.
 
 ### Authorization patterns
 
@@ -495,8 +495,8 @@ a mounting surface; protocol specs excluded.
   `login_account_rate_limiter` option the factory requires (the one the account
   routes charge); a miss writes a failure row, as the revoke-alls do.
 - **Closes.** The revoke-alls and the account removals queue a close of the
-  target account's connections (`queue_connection_close`), after the commit
-  and independent of the audit row; failure outcomes queue none.
+  target account's connections (`queue_connection_close`), after the commit;
+  failure outcomes queue none.
 
 ### Role-grant-offer actions
 

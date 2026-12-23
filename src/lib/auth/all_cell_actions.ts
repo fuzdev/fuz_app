@@ -10,49 +10,34 @@ import { create_cell_member_actions } from './cell_member_actions.ts';
 import { create_cell_audit_actions } from './cell_audit_actions.ts';
 import type { RoleRegistry } from './role_schema.ts';
 
-/**
- * Dependencies for `create_all_cell_actions` — the CRUD factory's
- * `CellActionDeps` plus the grant factory's optional `authorize_grant_create`
- * and `authorize_grant_revoke`.
- */
 export type AllCellActionDeps = CellActionDeps & {
+	/**
+	 * Narrows the grants a manager may make (`CellGrantCreateAuthorize`). Omitted, only
+	 * `cell_grant_create`'s own checks apply.
+	 */
 	authorize_grant_create?: CellGrantCreateAuthorize;
+	/**
+	 * Lets a scope's steward revoke (`CellGrantRevokeAuthorize`). Omitted, only a manager
+	 * and an actor-shaped grant's own actor may.
+	 */
 	authorize_grant_revoke?: CellGrantRevokeAuthorize;
 };
 
-/**
- * Options for `create_all_cell_actions`.
- *
- * `roles` flows to the CRUD factory — `cell_delete` tears down a cell that is
- * a registered cell-backed scope (`cell_kind_is_scope`) — and to the
- * `cell_grant_*` sub-factory, which
- * role-validates actor-shaped grants against it, so callers thread their app's role schema (the same one
- * `create_standard_rpc_actions` takes).
- */
 export interface AllCellActionsOptions {
+	/**
+	 * The registry the server's other actions are built over. `cell_delete` reads its scope
+	 * kinds (`CellActionsOptions.roles`), and `cell_grant_create` refuses a role that isn't
+	 * in it.
+	 */
 	readonly roles: RoleRegistry;
 }
 
 /**
- * Build the full cell RPC action set — CRUD (`create_cell_actions`, which
- * also carries `cell_clone`) + grant ACL + field + member relations + per-cell
- * audit — as a single handler-bound bundle.
+ * Create the handlers of `all_cell_action_specs`: the cell verbs, `cell_clone` included,
+ * with the grant, field, member, and audit verbs.
  *
- * The handler-side twin of the `all_cell_action_specs` spec bundle and the
- * sibling of `create_standard_rpc_actions`. Assembling the cell factories
- * here means an HTTP-RPC mount and a WS mount (or two different backends)
- * can't silently diverge on which cell verbs they expose — the
- * `spine_method_coverage` reconciliation gate enforces that the spine's live
- * mount matches its coverage manifest, and this aggregator is the single list
- * every mount draws from.
- *
- * Distinct from `create_cell_actions` (the CRUD-only factory this bundles) —
- * reach for this whenever a backend mounts the complete cell layer.
- *
- * @param deps - `AllCellActionDeps` (`log`, `audit`, the optional `validate_data`,
- *   `authorize_create`, `authorize_grant_create`, and `authorize_grant_revoke`)
- * @param options - the role registry for the scope teardown, the reads, and grant validation
- * @returns every cell `RpcAction`, in mount order
+ * A server that mounts the whole cell layer, over HTTP or WebSocket, takes this and not
+ * the factories it combines, so that its mounts expose the same verbs.
  */
 export const create_all_cell_actions = (
 	deps: AllCellActionDeps,

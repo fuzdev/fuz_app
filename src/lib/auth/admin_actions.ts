@@ -1,31 +1,12 @@
 /**
- * Admin RPC action handlers — admin-only operations exposed on the JSON-RPC surface.
+ * The handlers of the admin actions (`auth/admin_action_specs.ts`): accounts and their
+ * credentials, the audit log, invites, and app settings.
  *
- * Four action categories:
+ * A mutation writes its success rows in its own transaction (`AuditEmitter.emit`). A
+ * not-found refusal writes a failure row, and so does refusing to remove a keeper account or
+ * the last admin. The other refusals here write none, such as an `invite_create` conflict.
  *
- * - Account management: `admin_account_list`, `admin_session_list`,
- *   `admin_session_revoke_all`, `admin_token_revoke_all`, and
- *   `account_lockout_clear` (the login failure buckets, after the commit).
- * - Audit log reads: `audit_log_list`, `audit_log_role_grant_history`.
- * - Invite CRUD: `invite_create`, `invite_list`, `invite_delete`.
- * - App settings: `app_settings_get`, `app_settings_update`. The update
- *   handler writes the `app_settings` row in the database; signup reads the
- *   `open_signup` toggle fresh from that row on every request, so no
- *   in-memory state is shared between this surface and signup.
- *
- * The action specs themselves live in `auth/admin_action_specs.ts`. Mutations
- * emit matching audit events via `deps.audit.emit`.
- *
- * Authorization is declared at the spec level (`auth: {role: 'admin'}`) so
- * the RPC dispatcher enforces it before the handler runs and the generated
- * surface accurately reports the requirement. `role_grant_revoke` in
- * `auth/role_grant_offer_actions.ts` uses the same spec-level pattern even though its
- * sibling methods are authenticated-but-not-admin — the dispatcher checks
- * auth per-spec, so mixed-auth endpoints compose cleanly. Handler-level
- * gates are reserved for input-dependent elevation (e.g.
- * `role_grant_offer_list`/`_history` elevate to admin only when the caller
- * passes an `account_id` other than their own — an input-dependent check
- * the spec can't express).
+ * Twin of the Rust `fuz_auth/src/admin_action_specs.rs`.
  *
  * @module
  */
@@ -169,39 +150,25 @@ import {
 	type AppSettingsUpdateOutput
 } from './admin_action_specs.ts';
 
-/** Options for `create_admin_actions`. */
 export interface AdminActionOptions {
 	/**
-	 * Role registry from `create_role_registry()`. Defaults to builtin
-	 * roles only. Used to derive `grantable_roles` (the subset whose
-	 * `RoleSpec.grant_paths` includes `'admin'`) returned by
-	 * `admin_account_list`.
+	 * The registry `admin_account_list` derives its `grantable_roles` from.
+	 *
+	 * @default builtin_role_registry
 	 */
 	roles?: RoleRegistry;
 	/**
-	 * The per-account failure limiter `account_lockout_clear` clears — the
-	 * `login_account_rate_limiter` the account routes charge
-	 * (`AppServerContext.login_account_rate_limiter`). Required, so a mount
-	 * can't answer a clear that cleared nothing: `null` only where the
-	 * account routes run with that limiter off too, and the clear is then
-	 * the no-op it reports.
+	 * The per-account failure limiter `account_lockout_clear` clears. Pass the one the
+	 * account routes charge (`AppServerContext.login_account_rate_limiter`), and `null` only
+	 * when they have none. With any other value the action still reports success, and the
+	 * lockout stays.
 	 */
 	login_account_rate_limiter: RateLimiter | null;
 }
 
 /**
- * Create the admin-only RPC actions.
- *
- * @param deps - `RevokingActionFactoryDeps` (`log`, `audit`,
- *   `connection_closer`). `log` drives RPC-internal error logging;
- *   `audit.emit` writes a success row in the request transaction and a
- *   failure row via the captured pool. The bound emitter
- *   encapsulates listener fan-out and the optional `AuditLogConfig`.
- *   `connection_closer` closes the target account's live connections after a
- *   revoke-all, delete, or purge commits.
- * @param options - role registry for `grantable_roles` derivation; the
- *   login failure limiter `account_lockout_clear` clears
- * @returns the `RpcAction` array to spread into a `create_rpc_endpoint` call
+ * Create the handlers of `all_admin_action_specs`, to spread into an RPC endpoint's
+ * actions. `create_standard_rpc_actions` includes them.
  */
 export const create_admin_actions = (
 	deps: RevokingActionFactoryDeps,
@@ -238,11 +205,7 @@ export const create_admin_actions = (
 				: null
 		);
 
-	/**
-	 * Revoke every credential of one kind on an account — the body
-	 * `session_revoke_all_handler` and `token_revoke_all_handler` share,
-	 * differing only in the audit event and the revoke query.
-	 */
+	/** Revoke every credential of one kind on an account, for the two revoke-all handlers. */
 	const revoke_all_for_account = async (
 		event_type: 'session_revoke_all' | 'token_revoke_all',
 		revoke: (deps: QueryDeps, account_id: string) => Promise<number>,
@@ -256,9 +219,7 @@ export const create_admin_actions = (
 				event_type,
 				outcome: 'failure',
 				account_id: auth.account.id,
-				// `target_account_id` is null: it names an account the event
-				// acted on, and a probed id names none. The probed value is
-				// preserved under `metadata.attempted_account_id` for forensics.
+				// no live account has the id, so it goes in the metadata alone
 				target_account_id: null,
 				ip: ctx.client_ip,
 				metadata: {
@@ -269,20 +230,13 @@ export const create_admin_actions = (
 			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
 		}
 		const count = await revoke(ctx, input.account_id);
-		// Close the target account's live connections once the revoke has
-		// committed — queued, so it never runs before the commit or on
-		// rollback, and it does not depend on the audit write below. Queued at
-		// every `count`, zero included. See
-		// `account_actions.ts::session_revoke_handler`.
+		// Queued at a zero `count` too: another kind of credential can have connections open.
 		queue_connection_close(ctx, connection_closer, {
 			kind: 'account',
 			account_id: input.account_id
 		});
-		// `audit_log` has no FK on its id columns, so a concurrent hard-delete
-		// of `input.account_id` between the pre-check above and this emit only
-		// leaves a success row naming an account that no longer exists; the
-		// username join in `query_audit_log_list_with_usernames` is by value and
-		// finds no username for it.
+		// `audit_log` has no FK on its id columns, so a purge since the check above
+		// can't fail this
 		await deps.audit.emit(ctx, {
 			event_type,
 			account_id: auth.account.id,
@@ -305,10 +259,6 @@ export const create_admin_actions = (
 	): Promise<AdminTokenRevokeAllOutput> =>
 		revoke_all_for_account('token_revoke_all', query_revoke_all_api_tokens_for_account, input, ctx);
 
-	// Clears the account's login and password-change failure buckets once the
-	// success row commits, so a rolled-back clear clears nothing. A tombstoned
-	// account is cleared like a live one; it still can't log in. The buckets
-	// are this process's.
 	const lockout_clear_handler = async (
 		input: AccountLockoutClearInput,
 		ctx: ActionActorContext
@@ -394,11 +344,8 @@ export const create_admin_actions = (
 			}
 		}
 
-		// The issuer's account was read before this transaction. A delete
-		// committed since creates nothing — refused as the dead credential it now
-		// is, as `account_token_create` refuses it — and one still to commit
-		// waits on the query's issuer lock, then deletes the invite with the
-		// account's other unclaimed ones. Twin of the Rust handler's.
+		// The issuer was read before this transaction. One removed since is refused
+		// as the dead credential it now is, as `account_token_create` does.
 		let invite;
 		try {
 			invite = await query_create_invite(ctx, {
@@ -449,11 +396,8 @@ export const create_admin_actions = (
 		const auth = ctx.auth;
 		const deleted = await query_invite_delete_unclaimed(ctx, input.invite_id);
 		if (!deleted) {
-			// The probe key is a UUID, so a failure row leaks nothing an admin's
-			// typo would (unlike `invite_create`'s email and username refusals,
-			// which write none), and a real admin aiming at a missing invite is
-			// forensic signal. Written through the pool, so it outlives the
-			// rollback this refusal causes. Twin of the Rust handler's row.
+			// a uuid probe leaks nothing, unlike the email or username of a refused
+			// `invite_create`, which writes no row
 			await deps.audit.emit(ctx, {
 				event_type: 'invite_delete',
 				outcome: 'failure',
@@ -474,22 +418,14 @@ export const create_admin_actions = (
 		return { ok: true };
 	};
 
-	// Shared removability guard for `account_delete` / `account_purge`,
-	// checked after auth + (for purge) confirm, before any mutation. Two
-	// protections, each emitting a forensic `outcome: 'failure'` audit row
-	// (fail-loud) before throwing 403:
-	//   1. **Keeper** — the keeper account is never API-removable: auth +
-	//      daemon-token resolution both pivot on it, so removing it bricks
-	//      keeper/daemon auth with no recovery (keeper role is non-web-
-	//      revocable and purge itself needs keeper auth). Out-of-band only.
-	//   2. **Last admin** — the sole remaining *active* admin is protected
-	//      (soft-deleted admins can't log in, so they don't count). The count
-	//      locks the rows it counted, so two removals racing for the last two
-	//      admins serialize and the second is refused — no web path re-grants
-	//      a lost admin. `role_grant_revoke` guards the admin grant the same way.
-	// A missing account holds neither role here and falls through to the
-	// handler's own not-found path. `event_type` selects the audit event so
-	// the failure row matches the operation in flight.
+	/**
+	 * Refuse to remove a keeper account or the last active admin, writing a failure row
+	 * (`ERROR_CANNOT_DELETE_KEEPER`, `ERROR_CANNOT_DELETE_LAST_ADMIN`). An account that
+	 * doesn't exist passes, and the caller's own not-found refusal answers it.
+	 *
+	 * For an admin target it locks every active admin's rows until the transaction ends.
+	 * `docs/security.md` §Last-admin guard has when to run it.
+	 */
 	const assert_account_removable = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid,
@@ -515,11 +451,9 @@ export const create_admin_actions = (
 		if (await query_account_has_global_role(ctx, target_account_id, ROLE_KEEPER)) {
 			await deny(ERROR_CANNOT_DELETE_KEEPER, `cannot ${verb} the keeper account`);
 		}
-		// `_active_` variant: a tombstoned admin is already excluded from the
-		// active count, so removing it can't drop the tally — guarding it would
-		// falsely block (cannot_delete_last_admin) the removal of a soft-deleted
-		// admin while another active admin exists. Keeper branch above stays
-		// unconditional; the last-admin branch fires only for an *active* target.
+		// The `_active_` variant: the count leaves out a tombstoned admin, so
+		// removing one can't lower it. The keeper check above counts tombstoned
+		// holders on purpose.
 		if (
 			(await query_account_has_active_global_role(ctx, target_account_id, ROLE_ADMIN)) &&
 			(await query_count_active_accounts_with_global_role_locked(ctx, ROLE_ADMIN)) <= 1
@@ -528,11 +462,11 @@ export const create_admin_actions = (
 		}
 	};
 
-	// One `role_grant_offer_supersede` row per offer an account removal ended,
-	// `reason: 'account_deleted'` and `cause_id` the removed account, whichever
-	// side of the offer the account was on, then the notification to the offer's
-	// other party — `audience`, the side the removed account is not on, with the
-	// `cause_id` that side is sent; the account's own connections close with it.
+	/**
+	 * Write the audit row of each offer an account removal superseded, then queue the
+	 * notification to the offer's other party, which `audience` names. The removed account
+	 * isn't told: its connections close.
+	 */
 	const emit_account_deleted_supersedes = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid,
@@ -543,10 +477,10 @@ export const create_admin_actions = (
 		queue_supersede_notifications(ctx, superseded, 'account_deleted', audience);
 	};
 
-	// Lock every pending offer the removal supersedes, both directions, in one
-	// id-ordered statement before either supersede writes — the order every
-	// multi-row offer write takes its rows in
-	// (`query_role_grant_offer_lock_for_account_removal` has why).
+	/**
+	 * Lock every pending offer the removal supersedes, before either supersede
+	 * (`query_role_grant_offer_lock_for_account_removal`).
+	 */
 	const lock_removed_account_offers = (
 		ctx: ActionActorContext,
 		target_account_id: Uuid,
@@ -558,12 +492,11 @@ export const create_admin_actions = (
 			actors.map((a) => a.id)
 		);
 
-	// Supersede every pending offer the removed account's actors made, audited
-	// — the cascade a revoke runs on the revokee's offers. An offer records no
-	// authority, so one outliving its grantor's account would still confer on
-	// accept. Each recipient is told, sent its grantor's actor as `cause_id` — an
-	// id it already holds, where the audit row's is the removed account's; the
-	// grantor is the removed account.
+	/**
+	 * Supersede every pending offer the removed account's actors made. Each recipient is sent
+	 * the grantor's actor id as `cause_id`, which it already holds. The audit row's `cause_id`
+	 * is the removed account's id.
+	 */
 	const cancel_outgoing_offers = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid,
@@ -579,12 +512,11 @@ export const create_admin_actions = (
 		});
 	};
 
-	// Supersede every pending offer made to the removed account, account- or
-	// actor-addressed, audited as the outgoing cascade is, each grantor told,
-	// sent the removed account as `cause_id` (the offer's `to_account_id`). An
-	// undelete restores a deleted account, so an offer left pending through the
-	// delete would come back with it and could be accepted; a purge's cascade
-	// would take the offers with no audit row and no word to their grantors.
+	/**
+	 * Supersede every pending offer made to the removed account or its actors. Left pending,
+	 * an offer would come back with an undelete
+	 * (`query_role_grant_offer_supersede_incoming`).
+	 */
 	const cancel_incoming_offers = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid
@@ -596,12 +528,10 @@ export const create_admin_actions = (
 		});
 	};
 
-	// Delete the unclaimed invites the removed account's actors issued, each
-	// audited as an `invite_delete` call is — the remover's actor and account.
-	// An invite records no authority, so one outliving its issuer's account
-	// would still admit a signup; deleted, it answers a signup as a revoked one
-	// does, and an undelete can't revive it.
-	// A claimed invite is untouched.
+	/**
+	 * Delete the unclaimed invites the removed account's actors issued, which would still
+	 * admit a signup. Each gets an `invite_delete` row, as the remover's.
+	 */
 	const void_unclaimed_invites = async (
 		ctx: ActionActorContext,
 		actors: ReadonlyArray<{ id: Uuid }>
@@ -621,16 +551,6 @@ export const create_admin_actions = (
 		}
 	};
 
-	// Soft-delete an account (reversible tombstone). Self-or-admin:
-	// deleting another account requires the admin role. A self-delete is
-	// session-only — enforced here, not on the spec, whose gate stays open so
-	// an admin deleting another account keeps any credential. Tombstones the
-	// account + its actor(s), supersedes the pending offers its actors made and
-	// the ones made to it (each offer's other party told), revokes
-	// sessions/tokens, deletes the unclaimed
-	// invites its actors issued, closes sockets, and
-	// emits `account_delete` + one `actor_delete` per soft-deleted actor —
-	// each carrying its identity snapshot. `delete` = soft.
 	const account_delete_handler = async (
 		input: AccountDeleteInput,
 		ctx: ActionActorContext
@@ -658,34 +578,28 @@ export const create_admin_actions = (
 		return { ok: true, deleted: true };
 	};
 
-	// The first phase of a soft delete: everything it locks before it writes.
-	// Twin of the Rust spine's `account_delete_lock`, which consumers' race
-	// tests run with `account_delete_apply`.
+	/**
+	 * What a soft delete locks before it writes: the removal guards' rows, then the target's,
+	 * with the guards run again under it (`docs/security.md` §Last-admin guard).
+	 */
 	const account_delete_lock = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid
 	): Promise<void> => {
-		// Keeper + last-admin guards (fail-loud, before the tombstone).
 		await assert_account_removable(ctx, target_account_id, 'account_delete');
-		// The target's row, then the guards again under it — as a purge does
-		// (`account_purge_lock` has why): the guard's read of whether the
-		// target is an admin took no lock, and an accept making it one can commit
-		// before the tombstone takes the row. A row already gone or tombstoned
-		// skips the second pass; the tombstone then finds nothing.
+		// An accept can have made the target an admin since the first pass. An
+		// account gone or tombstoned skips the second.
 		if (await query_account_lock_live(ctx, target_account_id)) {
 			await assert_account_removable(ctx, target_account_id, 'account_delete');
 		}
 	};
 
-	// The second phase of a soft delete, after `account_delete_lock` in the
-	// same transaction: the tombstone and its record. Twin of the Rust
-	// spine's `account_delete_apply`.
+	/** The writes of a soft delete, after `account_delete_lock` in the same transaction. */
 	const account_delete_apply = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid
 	): Promise<void> => {
 		const auth = ctx.auth;
-		// Snapshot actor names before the tombstone.
 		const actors = await query_actors_by_account(ctx, target_account_id);
 		const snapshot = await query_account_soft_delete(ctx, target_account_id, auth.actor.id);
 		if (!snapshot) {
@@ -739,8 +653,6 @@ export const create_admin_actions = (
 		}
 	};
 
-	// An `account_purge` refusal of an account the purge doesn't find, audited
-	// as the handler's own.
 	const refuse_purge_not_found = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid
@@ -756,42 +668,27 @@ export const create_admin_actions = (
 		throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
 	};
 
-	// The first phase of a purge: everything it locks before it writes. Twin of
-	// the Rust spine's `account_purge_lock`, which consumers' race tests run
-	// with `account_purge_cascade`, holding between the two.
+	/**
+	 * What a purge locks before it writes: the lock purges take turns on, the removal guards'
+	 * rows, then the target's, with the guards run again under it (`docs/security.md`
+	 * §Last-admin guard).
+	 */
 	const account_purge_lock = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid
 	): Promise<void> => {
-		// The purge lock first, holding nothing: two purges' cascades cross at
-		// rows no row lock ahead of them covers, so purges take turns
-		// (`query_account_purge_advisory_lock` has why). The last-admin guard then
-		// runs only for an admin target, in `assert_account_removable`.
+		// first, while the transaction holds no row
 		await query_account_purge_advisory_lock(ctx);
-		// Keeper + last-admin guards (fail-loud, before the cascade).
 		await assert_account_removable(ctx, target_account_id, 'account_purge');
-		// The account row before any write, as every writer of the account takes
-		// it — `query_account_lock_for_purge` has why.
+		// The account row before any write (`query_account_lock_for_purge` has why).
 		if (!(await query_account_lock_for_purge(ctx, target_account_id))) {
 			await refuse_purge_not_found(ctx, target_account_id);
 		}
-		// The guards again, under the row lock. The first read of whether the
-		// target is an admin took no lock, and a purge holds no row of a
-		// non-admin target before its own: an accept making it an admin, in
-		// flight then, has committed by now (it holds the row this lock waited
-		// on), and a revoke the accept's grant let pass may have ended every
-		// other admin. For a target that was an admin, this count re-locks the
-		// rows the first one holds; it reaches past them only for an admin made
-		// in the window, the target or another — out of the guards' id order. A
-		// deadlock error then rolls one of the two transactions back whole,
-		// removing nothing: this purge, or the other, which may be a removal
-		// that would have committed (it answers 503, `database unavailable`).
+		// An accept can have made the target an admin since the first pass.
 		await assert_account_removable(ctx, target_account_id, 'account_purge');
 	};
 
-	// The second phase of a purge, after `account_purge_lock` in the same
-	// transaction: the cascade and its record. Twin of the Rust spine's
-	// `account_purge_cascade`.
+	/** The writes of a purge, after `account_purge_lock` in the same transaction. */
 	const account_purge_cascade = async (
 		ctx: ActionActorContext,
 		target_account_id: Uuid
@@ -809,9 +706,9 @@ export const create_admin_actions = (
 		// Before the cascade too: `invite.created_by` is `ON DELETE SET NULL`, so
 		// the cascade would leave the account's unclaimed invites usable.
 		await void_unclaimed_invites(ctx, actors);
-		// Before the cascade as well: it would delete the account's sessions and
-		// tokens in its own plan's order, against a revoke or a sweep of the
-		// same rows taking them in id order — the order these take them in.
+		// Before the cascade as well, which would lock the sessions and tokens in
+		// its plan's order and could deadlock with a revoke or a sweep. These lock
+		// them in id order.
 		await query_session_revoke_all_for_account(ctx, target_account_id);
 		await query_revoke_all_api_tokens_for_account(ctx, target_account_id);
 		const snapshot =
@@ -849,13 +746,6 @@ export const create_admin_actions = (
 		}
 	};
 
-	// Hard-purge an account (keeper-only, irreversible). Fail-loud:
-	// requires `confirm: true` + emits a WARN. Supersedes the account's pending
-	// offers, both ways, as a delete does, before its cascade deletes the rows —
-	// the audit rows and the notifications are what remain of them. Snapshots identity into
-	// `account_purge` + per-actor `actor_purge` before the cascading delete
-	// removes the rows — the `audit_log` id columns carry no FK, so the
-	// purged ids survive on historical rows and the snapshots name them.
 	const account_purge_handler = async (
 		input: AccountPurgeInput,
 		ctx: ActionActorContext
@@ -871,21 +761,12 @@ export const create_admin_actions = (
 		return { ok: true, purged: true };
 	};
 
-	// Reactivate a soft-deleted account (clears the tombstone). Admin-only —
-	// the self path is unreachable (a tombstoned account can't authenticate).
-	// Clears `deleted_at` on the account + its soft-deleted actor(s) and
-	// emits `account_undelete` + one `actor_undelete` per reactivated actor.
-	// The inverse of `delete` for the account, its actors and its role grants —
-	// the delete leaves the grants as they were, inert while no credential of
-	// the account authenticates — and for nothing the delete ended: revoked
-	// sessions and tokens, superseded offers and deleted invites stay ended.
 	const account_undelete_handler = async (
 		input: AccountUndeleteInput,
 		ctx: ActionActorContext
 	): Promise<AccountUndeleteOutput> => {
 		const auth = ctx.auth;
-		// Snapshot actors (the listing includes soft-deleted rows) before
-		// clearing the tombstones so names land in the per-actor events.
+		// tombstoned actors are included
 		const actors = await query_actors_by_account(ctx, input.account_id);
 		const snapshot = await query_account_undelete(ctx, input.account_id);
 		if (!snapshot) {
