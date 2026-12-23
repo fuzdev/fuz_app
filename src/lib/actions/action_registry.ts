@@ -1,28 +1,24 @@
 /**
  * `ActionRegistry` — query and filter utility over `ActionSpecUnion[]`.
  *
- * Vocabulary (see the `docs/` directory):
- * - `*_handled_*` — request_response specs the named side **receives**
- *   (so the named side owns the handler). Used by codegen to emit typed
- *   handler maps.
- * - `*_relevant_to_*` — the loose "everything this side might encounter"
- *   set, used by the typed-Proxy method enums (`FrontendActionMethod`,
- *   `BackendActionMethod`).
- * - `broadcast_*` — kind-narrow `remote_notification` set with the
- *   `streams`-target exclusion. Today this matches what the broadcast
- *   API exposes.
- * - `backend_initiated_*` — forward-looking kind-agnostic version of the
- *   broadcast set. Same content today; will diverge when local_calls or
- *   backend `request_response` join the backend's typed surface.
+ * Vocabulary:
+ * - `*_handled_*` — the request_response specs the named side can receive, and
+ *   so owns the handler of.
+ * - `*_relevant_to_*` — a loose set by kind alone: every spec for the frontend,
+ *   every spec but the `local_call` ones for the backend, whatever the initiator.
+ * - `broadcast_*` — the `remote_notification` specs the backend can initiate,
+ *   less the methods another spec's `streams` names, which a handler sends with
+ *   `ctx.notify`.
+ * - `backend_initiated_*` — the `broadcast_*` rule over specs of every kind.
+ * - `frontend_to_backend_*`, `backend_to_frontend_*` — the specs the first side can
+ *   initiate, `local_call` ones and `streams` targets included.
  *
- * Cache discipline: `spec_by_method` (Map) and the internal streams-target
- * set lazy-memoize because the Map is consulted per-RPC dispatch
- * (`actions/frontend_rpc_client.ts` wires it into `lookup_action_spec`) and the
- * streams set is rebuilt by two public getters. Array-returning getters
- * recompute on each call so callers can mutate the result freely
- * (`.sort()`, `.push(injected)` on a copy, etc.) without affecting the
- * registry — codegen is a build-time path where the extra `.filter` /
- * `.map` work is negligible.
+ * An initiator of `'both'` counts for either side.
+ *
+ * Each getter that answers an array builds a new one on every read, so a
+ * caller can mutate the result. `spec_by_method` is built on the first read and
+ * kept, and so are the `streams` targets: a spec pushed onto `specs` later is
+ * missing from them.
  *
  * @module
  */
@@ -34,11 +30,6 @@ import type {
 	LocalCallActionSpec
 } from './action_spec.ts';
 import { is_public_auth } from '../http/auth_shape.ts';
-
-// The auth (`public_*`, `authenticated_*`) and initiator-direction
-// (`backend_to_frontend_*`, `frontend_to_backend_*`) getters are pre-built
-// API surface unused by codegen today; kept low-cost for future filtering
-// without a registry change.
 
 export class ActionRegistry {
 	readonly specs: Array<ActionSpecUnion>;
@@ -83,9 +74,7 @@ export class ActionRegistry {
 	}
 
 	// --- Loose "relevant to side" getters ---
-	// Backs the `FrontendActionMethod` / `BackendActionMethod` enums — the
-	// typed-Proxy method enums where every spec the side might encounter
-	// (call, receive, or execute) belongs in the union.
+	// Backs the `FrontendActionMethod` / `BackendActionMethod` enums.
 
 	get specs_relevant_to_frontend(): Array<ActionSpecUnion> {
 		return this.specs.slice();
@@ -104,7 +93,6 @@ export class ActionRegistry {
 	}
 
 	// --- Narrow handler-side getters (request_response only) ---
-	// "Handled" = this side **receives** (initiator excludes own side).
 	// Drives the `FrontendRequestResponseMethod` / `BackendRequestResponseMethod`
 	// enums.
 
@@ -125,11 +113,6 @@ export class ActionRegistry {
 	}
 
 	// --- Broadcast / backend-initiated getters ---
-	// Excludes `streams` targets (request-scoped progress notifications
-	// invoked via `ctx.notify` inside the parent handler). Today
-	// `broadcast_*` and `backend_initiated_*` return the same set;
-	// `backend_initiated_*` is the forward-looking name that will widen
-	// when local_calls or backend-initiated `request_response` join.
 
 	get broadcast_specs(): Array<RemoteNotificationActionSpec> {
 		const streams_targets = this.#get_streams_target_methods();
@@ -153,7 +136,7 @@ export class ActionRegistry {
 		return this.backend_initiated_specs.map((spec) => spec.method);
 	}
 
-	// --- Initiator-direction (pre-built, unused by codegen today) ---
+	// --- Initiator-direction ---
 
 	get backend_to_frontend_specs(): Array<ActionSpecUnion> {
 		return this.specs.filter((spec) => spec.initiator === 'backend' || spec.initiator === 'both');
@@ -171,12 +154,13 @@ export class ActionRegistry {
 		return this.backend_to_frontend_specs.map((spec) => spec.method);
 	}
 
-	// --- Auth (pre-built, unused by codegen today) ---
+	// --- Auth ---
 
 	get public_specs(): Array<ActionSpecUnion> {
 		return this.specs.filter((spec) => spec.auth !== null && is_public_auth(spec.auth));
 	}
 
+	/** The specs that need an account but no role or credential type. */
 	get authenticated_specs(): Array<ActionSpecUnion> {
 		return this.specs.filter(
 			(spec) =>

@@ -1,3 +1,23 @@
+/**
+ * Helpers for a consumer's `*.gen.ts` files. Each `generate_*` returns text and
+ * registers imports on an `ImportBuilder`, and `compose_gen_file` joins them into a
+ * file.
+ *
+ * The options they share:
+ * - `specs_module` (default `'./action_specs.ts'`) — the module imported as
+ *   `* as specs`. A spec is written as `specs.<method>_action_spec`, and `peer/ping`
+ *   as `specs.peer_ping_action_spec`.
+ * - `qualify_spec` — the expression that names a spec's export, for specs from several
+ *   modules (`create_namespace_qualifier` makes one). Given it, `specs_module` is
+ *   ignored and no namespace import is added.
+ * - `collections_path` (default `'./action_collections.ts'`) and `metatypes_path`
+ *   (default `'./action_metatypes.ts'`) — the generated files that hold the input,
+ *   output and event data types, and `ActionMethod`.
+ * - `include_protocol_actions` (default `false`) — keeps the `PROTOCOL_ACTION_METHODS`.
+ *
+ * @module
+ */
+
 import { UnreachableError } from '@fuzdev/fuz_util/error.ts';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 
@@ -9,31 +29,16 @@ import type { ActionSpecUnion, ActionEventPhase } from './action_spec.ts';
 import { ActionRegistry } from './action_registry.ts';
 
 /**
- * Method names of fuz_app's protocol actions — `heartbeat` (auth-aware client
- * liveness probe) and `cancel` (request-scoped abort signal). Consumers spread
- * this list when filtering backend request_response methods so the
- * dispatcher-owned protocol actions don't show up in
- * `BackendRequestResponseMethod` / handler maps. Pairs with `protocol_actions`
- * / `protocol_action_specs` from `actions/protocol.ts` (the runtime bundles).
+ * The methods of fuz_app's protocol actions (`protocol_actions` in
+ * `actions/protocol.ts`). Each `generate_*` helper that takes a list of specs leaves
+ * these out unless its `include_protocol_actions` is set.
  */
 export const PROTOCOL_ACTION_METHODS = ['heartbeat', 'cancel', 'peer/ping'] as const;
 
-/** Methods that ship from fuz_app, kept out of consumer-owned method enums + handler maps. */
 export type ProtocolActionMethod = (typeof PROTOCOL_ACTION_METHODS)[number];
 
 const PROTOCOL_METHOD_SET: ReadonlySet<string> = new Set(PROTOCOL_ACTION_METHODS);
 
-/**
- * Type predicate for filtering protocol-action methods out of a typed
- * `FrontendActionsApi` `method_filter`. Avoids the `(... as never)` cast
- * required to call `Array.prototype.includes` on the readonly tuple at narrow
- * string types.
- *
- * @example
- * generate_frontend_actions_api(specs, imports, {
- *   method_filter: (s) => !is_protocol_action_method(s.method),
- * });
- */
 export const is_protocol_action_method = (method: string): method is ProtocolActionMethod =>
 	PROTOCOL_METHOD_SET.has(method);
 
@@ -43,13 +48,11 @@ interface ImportItem {
 }
 
 /**
- * Manages imports for generated code, building them on demand.
- * Automatically optimizes type-only imports to use `import type` syntax.
+ * Collects a generated file's imports and writes them as statements.
  *
- * Why this matters:
- * - `import type` statements are completely removed during compilation
- * - Mixed imports like `import { type A, B }` cannot be safely removed
- * - This ensures optimal tree-shaking and smaller bundle sizes
+ * Modules come in the order first added. A module's names share one statement,
+ * values before types and sorted within each, and it is an `import type` when all of
+ * them are types. A namespace import gets a statement of its own.
  *
  * @example
  * ```typescript
@@ -60,7 +63,7 @@ interface ImportItem {
  * imports.add('./action_specs.ts', '* as specs');
  *
  * // Generates:
- * // import type {Foo, Bar} from './types.ts';
+ * // import type {Bar, Foo} from './types.ts';
  * // import {helper, type HelperOptions} from './utils.ts';
  * // import * as specs from './action_specs.ts';
  * ```
@@ -69,26 +72,17 @@ export class ImportBuilder {
 	imports: Map<string, Map<string, ImportItem>> = new Map();
 
 	/**
-	 * Add a value import. Accepts `* as ns` strings as namespace imports.
-	 *
-	 * @returns `this` for chaining
-	 * @mutates this - inserts into the internal `imports` map
+	 * Add a value import, or a namespace import when `what` is `* as ns`. An empty
+	 * `what` is ignored.
 	 */
 	add(from: string, what: string): this {
-		// Handle namespace imports specially
 		if (what.startsWith('* as ')) {
 			return this.#add_import(from, what, 'namespace');
 		}
 		return this.#add_import(from, what, 'value');
 	}
 
-	/**
-	 * Add a type-only import.
-	 *
-	 * @returns `this` for chaining
-	 * @mutates this - inserts into the internal `imports` map (downgrade to
-	 *   type is suppressed if already registered as a value)
-	 */
+	/** Add a type-only import. A name also added as a value stays a value. */
 	add_type(from: string, what: string): this {
 		return this.#add_import(from, what, 'type');
 	}
@@ -129,11 +123,7 @@ export class ImportBuilder {
 		return this;
 	}
 
-	/**
-	 * Generate the import statements. When every import from a module is a
-	 * type, emits `import type {…}` so the whole statement disappears at
-	 * compile time.
-	 */
+	/** The import statements, one to a line, or `''` when there are none. */
 	build(): string {
 		return this.#generate_import_statements().join('\n');
 	}
@@ -142,6 +132,7 @@ export class ImportBuilder {
 		return this.imports.size > 0;
 	}
 
+	/** The number of modules imported from, not of names. */
 	get import_count(): number {
 		return this.imports.size;
 	}
@@ -151,12 +142,6 @@ export class ImportBuilder {
 		return this.#generate_import_statements();
 	}
 
-	/**
-	 * Clear all imports.
-	 *
-	 * @returns `this` for chaining
-	 * @mutates this - empties the internal `imports` map
-	 */
 	clear(): this {
 		this.imports.clear();
 		return this;
@@ -198,7 +183,10 @@ export class ImportBuilder {
 	}
 }
 
-/** Phases an executor can handle for the given spec — kind + initiator → set of phases. */
+/**
+ * The phases `executor` gets typed handlers for, by the spec's kind and initiator.
+ * Empty for a `local_call` only the other side initiates.
+ */
 export const get_executor_phases = (
 	spec: ActionSpecUnion,
 	executor: 'frontend' | 'backend'
@@ -219,6 +207,8 @@ export const get_executor_phases = (
 						// Add error phases for send/receive
 						phases.push('send_error', 'receive_error');
 					}
+					// TODO a frontend that only receives gets no `send_error` here, though
+					// `ActionDispatcher` runs a handler for it
 					if (can_receive) phases.push('receive_request', 'send_response');
 					break;
 				case 'backend':
@@ -263,19 +253,17 @@ export const get_executor_phases = (
 	return phases;
 };
 
-/** Default `collections_path` — every consumer's gen producers point at the sibling `action_collections.ts`. */
 const DEFAULT_COLLECTIONS_PATH = './action_collections.ts';
 
-/** Default `specs_module` — sibling `action_specs.ts` namespace bundled by the consumer. */
 const DEFAULT_SPECS_MODULE = './action_specs.ts';
 
-/** Default `metatypes_path` — sibling `action_metatypes.ts` carrying the generated `ActionMethod`. */
 const DEFAULT_METATYPES_PATH = './action_metatypes.ts';
 
 /**
- * Gets the handler return type for a specific phase and spec. Adds an
- * `ActionOutputs` import (from `collections_path`) when the phase carries an
- * output (request_response `receive_request`, local_call `execute`).
+ * The return type to write for a phase's handler: `ActionOutputs['<method>']` in
+ * `receive_request` and `execute`, whose import it registers from `collections_path`,
+ * and `void` in the rest. Each is also allowed as a promise, except in a sync
+ * `local_call`.
  */
 export const get_handler_return_type = (
 	spec: ActionSpecUnion,
@@ -303,22 +291,12 @@ export const get_handler_return_type = (
 };
 
 /**
- * Generates the phase handlers for an action spec using the unified ActionEvent type
- * with the new phase/step type parameters.
+ * Emit a spec's member of a handler map: `method?: {…}`, with an optional handler for
+ * each phase of `get_executor_phases`. Returns `''` when there are none.
  *
- * Returns `''` when the spec contributes no phases on the given executor side
- * (e.g. a backend-only `local_call` asked for `'frontend'`). Upstream wrappers
- * compose blocks with `.filter(Boolean)` so empty entries are dropped from the
- * generated handler map. The earlier shape was `${method}?: never`, which read
- * as "calling this here is a type error" but in practice produced useless rows
- * on `FrontendActionHandlers` for methods that don't belong on this side at
- * all — drop the row instead so the typed surface only carries methods the
- * executor actually handles.
- *
- * @param options.action_event_type - custom type name to use instead of `ActionEvent`
- *   (consumers can define a narrowed type that carries typed input/output via their codegen maps)
- * @param options.collections_path - Import path the side-effect `ActionOutputs` import
- *   resolves to. Defaults to `'./action_collections.ts'`.
+ * @param options.action_event_type - the type each handler's argument is written
+ *   as, taking `<method, phase, 'handling'>`. Only the default, `ActionEvent`, is
+ *   imported: a type of your own has to be in the file's scope
  */
 export const generate_phase_handlers = (
 	spec: ActionSpecUnion,
@@ -336,14 +314,12 @@ export const generate_phase_handlers = (
 	const action_event_type = options?.action_event_type ?? 'ActionEvent';
 	const collections_path = options?.collections_path ?? DEFAULT_COLLECTIONS_PATH;
 
-	// Only add the default ActionEvent import if using the default type name
 	if (action_event_type === 'ActionEvent') {
 		imports.add_type('@fuzdev/fuz_app/actions/action_event.ts', 'ActionEvent');
 	}
 
 	const phase_handlers = phases
 		.map((phase: ActionEventPhase) => {
-			// Pass imports to get_handler_return_type so it can add necessary imports
 			const return_type = get_handler_return_type(spec, phase, imports, collections_path);
 			return `${phase}?: (
 			action_event: ${action_event_type}<'${method}', '${phase}', 'handling'>
@@ -380,15 +356,12 @@ const to_action_property_key = (method: string): string =>
 	/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(method) ? method : `'${method}'`;
 
 /**
- * Whether a caller may omit an action's input: its schema accepts `undefined`,
- * or accepts `{}` (what an omitted input is validated as) and is not marked
- * `empty_input_handler_guarded` (read by `is_empty_input_handler_guarded`).
- * The rule codegen emits `input?:` by and the input-shape invariant tests
- * read, parsed with `parse`.
- *
- * @param spec - the action spec
- * @returns whether the typed surface makes the input optional
+ * Whether codegen types an action's input as optional (`input?:`), null schemas
+ * aside: it accepts `undefined`, or accepts `{}` (what a receiver reads absent params
+ * as, `to_input_params`) and is not marked `empty_input_handler_guarded`.
  */
+// TODO an input that accepts `{}` and not `undefined` is typed optional, but the client
+// of `create_rpc_client` parses an omitted one as `undefined` and refuses it
 export const action_input_is_optional = (spec: Pick<ActionSpecUnion, 'input'>): boolean => {
 	if (parse(spec.input, undefined).ok) return true;
 	if (is_empty_input_handler_guarded(spec.input)) return false;
@@ -399,68 +372,24 @@ export const action_input_is_optional = (spec: Pick<ActionSpecUnion, 'input'>): 
  * Throw unless a spec's input or output is a `@fuzdev/fuz_schema` schema,
  * naming the method and the slot — codegen reads specs nothing has
  * registered, so it checks them itself.
- *
- * @throws Error naming the method and the slot when it is no schema
  */
 const assert_spec_schema = (spec: ActionSpecUnion, which: 'input' | 'output'): void => {
 	assert_validation_schema(spec[which], `action '${spec.method}' ${which}`);
 };
 
 /**
- * Generates one method line of the typed `FrontendActionsApi` interface for a
- * single spec. Encapsulates the input/options/return-type signature shape so
- * the surface evolves in one place when fields like `signal` or
- * `transport_name` are added to per-call options.
+ * One method line of `FrontendActionsApi`, registering only the imports it uses.
  *
- * Async methods (`request_response`, `remote_notification`, async
- * `local_call`) get an optional second `options?: RpcClientCallOptions` arg
- * (`{signal?, transport_name?, queue?}`) and a `Promise<Result<...>>` return
- * type. Sync `local_call` methods omit the options arg — `signal` can't
- * cooperatively interrupt a synchronous handler and there's no transport to
- * select. `remote_notification` is async because
- * `create_remote_notification_method` returns a Promise that resolves to a
- * `Result<{value: void}>` (success) or `Result<{error}>` (transport send
- * failure). Earlier emit shapes declared notifications as `=> void` —
- * regenerate consumer typed clients to pick up the corrected return.
+ * - **Input** is typed by `ActionCallInputs`, what the caller passes before the
+ *   parse, so a defaulted field is optional at the call while the handler reads it
+ *   filled in (`ActionInputs`). `action_input_is_optional` decides `input?:`. A void
+ *   or null input is `input?: void`.
+ * - **Options** (`RpcClientCallOptions`) are on every method but a sync
+ *   `local_call`, which has no transport to select and can't be interrupted.
+ * - **Return** is `Promise<Result<{value}, {error}>>` for an async method, a
+ *   notification included, whose error is a failed send. A sync `local_call` returns
+ *   its value, or a `Result` with `sync_returns_value: false`.
  *
- * The input is typed by `ActionCallInputs` — the schema's input type, what
- * the caller passes before the parse — so a defaulted field is optional at the
- * call while the handler reads it filled in (`ActionInputs`).
- *
- * Registers exactly the imports the emitted line references on `imports`:
- * `ActionCallInputs` (when the spec has input), `ActionOutputs` (always),
- * `RpcClientCallOptions` (async only), and `Result` + `JsonrpcErrorObject`
- * (any return shape that wraps the value in `Result<{value}, {error}>` —
- * every async method, plus sync `local_call` when `sync_returns_value:
- * false`). Mirrors the leaf-level pattern `get_handler_return_type` already
- * follows, so a wrapper registers only the imports its specs' emits use.
- *
- * **Optional-input detection.** The emitted parameter is `input?:` (caller
- * may omit the argument) when either (a) the schema accepts `undefined` —
- * `optional(object(...))` and similar wrappers — or (b) the schema accepts
- * the empty object `{}` — `object({acting: ActingActor})` and other
- * all-optional-fields strict objects. The second probe mirrors the
- * dispatcher's HTTP convention (`raw_params ?? {}` for non-void schemas in `actions/action_rpc.ts` / `http/route_spec.ts`):
- * if a request with no params reaches the handler, this is the value the
- * schema is asked to validate. A schema with required fields fails both
- * probes and stays `input:` (required at the typed surface). Checks and
- * transforms run as part of the parse (`parse`), so their accept/reject
- * decisions feed into the optional/required choice naturally. An input
- * marked `empty_input_handler_guarded` is the exception: its schema accepts
- * `{}` but the handler refuses it, so it stays `input:`
- * (`action_input_is_optional` is the one rule).
- *
- * **No-input detection.** A void or null input — `literal(undefined)`
- * (`s.void`) or `literal(null)`, read by shape (`is_void_schema`, `is_null_schema`) — emits `input?: void`
- * and no `ActionCallInputs` import.
- *
- * @param options.sync_returns_value - When true (default), sync `local_call`
- *   methods return the output value directly; when false they're wrapped in
- *   `Result<{value, error}>` like async methods. Set to `false` if your
- *   `FrontendActionsApi` treats every method uniformly.
- * @param options.collections_path - Import path that `ActionCallInputs` /
- *   `ActionOutputs` resolve to. Defaults to `'./action_collections.ts'`.
- * @returns one line like `foo: (input: ActionCallInputs['foo'], options?: RpcClientCallOptions) => Promise<Result<...>>;`
  * @throws Error naming the method when the input is no schema
  */
 const generate_actions_api_method_signature = (
@@ -505,22 +434,7 @@ const generate_actions_api_method_signature = (
 
 // --------------------------------------------------------------------------
 // High-level codegen helpers — compose the lower-level primitives above into
-// the literal blocks consumer `*.gen.ts` producers emit. Tier 1 consumers
-// (HTTP-only, e.g. tx) call the value-side helpers; Tier 2 (`TypedActionEvent`-
-// aware, e.g. zzz) also call the typed-event + frontend-handlers helpers.
-//
-// **Multi-source consumers.** Helpers that reference specs at runtime
-// (`generate_action_specs_record`, `generate_action_inputs_outputs`,
-// `generate_backend_actions_api`) default to a single `* as specs from
-// specs_module` namespace import and emit `specs.{method}_action_spec`. Pass
-// `qualify_spec?: (spec) => string` to emit a per-spec qualified identifier
-// (e.g. `admin_specs.account_list_action_spec`) for consumers stitching local
-// specs together with multiple upstream sources (`all_admin_action_specs` /
-// `all_role_grant_offer_action_specs` / `all_account_action_specs` /
-// `all_self_service_role_action_specs` from fuz_app). When `qualify_spec` is
-// set, the helper does NOT add a `* as specs` import — the consumer manages
-// the multiple `* as ns` imports itself — and `specs_module` is ignored.
-// `create_namespace_qualifier` automates the source-table → qualifier wiring.
+// the literal blocks consumer `*.gen.ts` producers emit.
 // --------------------------------------------------------------------------
 
 /**
@@ -570,13 +484,9 @@ const action_method_enum_kinds_all: ReadonlySet<ActionMethodEnumKind> = new Set(
 ]);
 
 /**
- * Filter the protocol actions (`heartbeat`, `cancel`, `peer/ping`) out of
- * `specs` unless the consumer opts back in.
- * Protocol actions ship from fuz_app and are spread into every consumer's
- * `actions` array at registration time (via `protocol_actions` from
- * `actions/protocol.ts`) — they should not appear in consumer-owned typed
- * surfaces (`ActionMethod`, `FrontendActionsApi`, `ActionInputs`, etc.) by
- * default.
+ * Leave out the protocol actions unless the consumer opts back in. They ship from
+ * fuz_app and join a consumer's `actions` at registration (`protocol_actions` in
+ * `actions/protocol.ts`), so its own typed surfaces don't name them by default.
  */
 const filter_protocol_actions = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -585,17 +495,9 @@ const filter_protocol_actions = (
 	include_protocol_actions ? specs : specs.filter((s) => !is_protocol_action_method(s.method));
 
 /**
- * Resolve a per-spec identifier qualifier with the standard default-vs-callback
- * dance. When `qualify_spec` is set, returns the caller's callback verbatim
- * and registers no imports — the caller owns its namespace setup (the
- * multi-source case where specs come from several modules). Otherwise,
- * registers `* as specs from specs_module` (defaulting to
- * `'./action_specs.ts'`) on `imports` and returns
- * `(spec) => 'specs.' + to_action_spec_identifier(spec.method)`.
- *
- * Used by every multi-source-aware helper in this module
- * (`generate_action_specs_record`, `generate_action_inputs_outputs`,
- * `generate_backend_actions_api`).
+ * The function that names a spec's export in generated code: `qualify_spec` when
+ * given, whose caller owns the imports, else `specs.<method>_action_spec`, after
+ * registering `* as specs` from `specs_module` on `imports`.
  */
 const resolve_spec_qualifier = (
 	imports: ImportBuilder,
@@ -611,25 +513,17 @@ const resolve_spec_qualifier = (
 };
 
 /**
- * Emit one or more `@fuzdev/fuz_schema` `literals([...])` declarations for
- * action method names —
+ * Emit a `@fuzdev/fuz_schema` `literals([...])` of method names for each kind, with an
+ * `Infer` type of the same name. In the order of `ActionMethodEnumKind`:
  * `ActionMethod`, `RequestResponseActionMethod`, `RemoteNotificationActionMethod`,
  * `LocalCallActionMethod`, `FrontendActionMethod`, `BackendActionMethod`,
  * `FrontendRequestResponseMethod`, `BackendRequestResponseMethod`,
- * `BroadcastActionMethod`. Pairs each runtime const with an `Infer` type
- * alias under the same identifier. A const's `def` is its array of methods.
+ * `BroadcastActionMethod`.
  *
- * Protocol-action methods (`heartbeat`, `cancel`, `peer/ping`) are filtered out by
- * default — pass `include_protocol_actions: true` if a consumer genuinely
- * wants them on their typed surface. Empty kinds are skipped, so every
- * emitted const names at least one method.
- *
- * Adds `import {literals, type Infer} from '@fuzdev/fuz_schema/schema.ts';` to
- * `imports` only when at least one block is emitted (idempotent).
+ * A kind with no methods is skipped, and the result is `''` when every one is. The
+ * module comment of `actions/action_registry.ts` says which specs each set holds.
  *
  * @param options.emit - subset of enums to emit; defaults to every kind
- * @param options.include_protocol_actions - when true, retains `heartbeat` /
- *   `cancel` in the emitted enums. Default `false`.
  */
 export const generate_action_method_enums = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -679,8 +573,7 @@ export const generate_action_method_enums = (
 		registry.local_call_methods,
 		'Names of all local_call actions.'
 	);
-	// Loose: every spec the side might encounter (call, receive, or execute).
-	// Drives the typed-Proxy method enum keyed by FrontendActionsApi.
+	// Loose: by kind alone, so more than `FrontendActionsApi` has methods for.
 	emit_block(
 		'frontend',
 		'FrontendActionMethod',
@@ -721,16 +614,12 @@ export const generate_action_method_enums = (
 };
 
 /**
- * Emit the fixed-shape `TypedActionEvent` alias used by `FrontendActionHandlers`
- * to narrow `ActionEvent.data` against the consumer's generated `ActionEventDatas`
- * map. Registers the four fuz_app type imports it needs (`ActionEvent`,
- * `ActionEventPhase`, `ActionEventStep`, `ActionEventDatas`) plus the
- * `ActionMethod` type import — sourced from `collections_path` and
- * `metatypes_path` respectively.
+ * Emit the `TypedActionEvent` alias: `ActionEvent` with its `data` narrowed by the
+ * consumer's `ActionEventDatas`. It isn't exported, so emit it into the same file as
+ * `generate_frontend_action_handlers`, whose output names it.
  *
- * Pair with `generate_action_method_enums` (emits `ActionMethod` into
- * `metatypes_path`) and `generate_action_event_datas` (emits
- * `ActionEventDatas` into `collections_path`).
+ * It imports `ActionMethod` from `metatypes_path` (`generate_action_method_enums`)
+ * and `ActionEventDatas` from `collections_path` (`generate_action_event_datas`).
  */
 export const generate_typed_action_event_alias = (
 	imports: ImportBuilder,
@@ -752,25 +641,8 @@ type TypedActionEvent<
 };
 
 /**
- * Emit the `ActionSpecs` runtime const + type + the `action_specs:
- * Array<ActionSpecUnion>` value bundling every spec. Adds the `* as specs`
- * namespace import + the `ActionSpecUnion` type import.
- *
- * The const is annotated with the type, whose members are `readonly` like an
- * `as const` literal's. Inferred, its type is every spec's schema types
- * written out, and a consumer compiled with `declaration: true` hits TS7056
- * once its spec list is long enough; declared, it serializes as the type's
- * name. The type is an alias and not an interface: an alias has an implicit
- * index signature, so `Object.values(ActionSpecs)` stays typed by the specs
- * and `action_specs` checks each against `ActionSpecUnion`, where over an
- * interface it is `any[]`.
- *
- * @param options.qualify_spec - per-spec qualified identifier callback for
- *   multi-source consumers (e.g. ``(s) => `admin_specs.${s.method}_action_spec` ``).
- *   When set, the helper emits the callback's return value instead of
- *   ``specs.${method}_action_spec`` and skips the default `* as specs`
- *   import — the consumer manages its own namespace imports. `specs_module`
- *   is ignored when `qualify_spec` is set. Single-source consumers omit it.
+ * Emit the `ActionSpecs` runtime const and type, keyed by method, and the
+ * `action_specs: Array<ActionSpecUnion>` value bundling every spec.
  */
 export const generate_action_specs_record = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -799,6 +671,15 @@ export const action_specs: Array<ActionSpecUnion> = Object.values(ActionSpecs);`
 
 	const qualify = resolve_spec_qualifier(imports, options);
 
+	// The const is annotated with the type, whose members are `readonly` like an
+	// `as const` literal's. Inferred, its type is every spec's schema types
+	// written out, and a consumer compiled with `declaration: true` hits TS7056
+	// once its spec list is long enough; declared, it serializes as the type's
+	// name. The type is an alias and not an interface: an alias has an implicit
+	// index signature, so `Object.values(ActionSpecs)` stays typed by the specs
+	// and `action_specs` checks each against `ActionSpecUnion`, where over an
+	// interface it is `any[]`.
+
 	const value_lines = filtered
 		.map((s) => `\t${to_action_property_key(s.method)}: ${qualify(s)},`)
 		.join('\n');
@@ -821,11 +702,8 @@ export const action_specs: Array<ActionSpecUnion> = Object.values(ActionSpecs);`
 };
 
 /**
- * Emit the `ActionInputs`, `ActionCallInputs` and `ActionOutputs`
- * interfaces, each member a type over `specs.{method}_action_spec.input` /
- * `.output`. Types only: the schemas are read off the specs themselves
- * (`ActionSpecs`), and a type reference stays a reference in a declaration
- * file, where an unannotated const's inferred type is written out whole.
+ * Emit the `ActionInputs`, `ActionCallInputs` and `ActionOutputs` interfaces, keyed
+ * by method. They are types only: the schemas are read off the specs (`ActionSpecs`).
  *
  * The two sides of a call see different types for one input schema, so the
  * interfaces split by side:
@@ -840,14 +718,6 @@ export const action_specs: Array<ActionSpecUnion> = Object.values(ActionSpecs);`
  * - `ActionOutputs` types each output as its schema's output, what a caller
  *   receives.
  *
- * Adds `import type {Infer, InferInput} from '@fuzdev/fuz_schema/schema.ts';`
- * and the `* as specs` namespace import.
- *
- * @param options.qualify_spec - per-spec qualified identifier callback for
- *   multi-source consumers. The helper appends `.input` / `.output` to the
- *   callback's return value. When set, the helper skips the default
- *   `* as specs` import — the consumer manages its own namespace imports —
- *   and `specs_module` is ignored. Single-source consumers omit it.
  * @throws Error naming the method when an input or output is no schema
  */
 export const generate_action_inputs_outputs = (
@@ -932,18 +802,9 @@ ${outputs_type}
  * - `remote_notification` → `ActionEventRemoteNotificationData<method, input>`
  * - `local_call` → `ActionEventLocalCallData<method, input, output>`
  *
- * Adds the per-kind data type imports (only the kinds that appear in `specs`).
- *
- * @param options.same_file - when `true` (default), assumes `ActionInputs` /
- *   `ActionOutputs` are in the same module as the emitted `ActionEventDatas`
- *   and adds no import (the zzz pattern, where `generate_action_inputs_outputs`
- *   and this helper feed the same `action_collections.ts` output). When
- *   `false`, adds `ActionInputs` / `ActionOutputs` type imports from
- *   `collections_path`.
- * @param options.collections_path - import path used when `same_file: false`.
- *   Defaults to `'./action_collections.ts'`. Ignored when `same_file: true`
- *   — `same_file` is the file-layout switch; `collections_path` is just the
- *   path the import resolves to.
+ * @param options.same_file - whether `ActionInputs` and `ActionOutputs` are in the
+ *   file this is emitted into. When `true` (default) they aren't imported; when
+ *   `false` they are, from `collections_path`
  */
 export const generate_action_event_datas = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -994,22 +855,17 @@ ${lines.join('\n')}
 };
 
 /**
- * Emit the `FrontendActionsApi` interface — one method signature per spec the
- * frontend may call: a spec whose `initiator` is `'backend'` (a pushed
- * `remote_notification`, a server→client `request_response`) is left out, as
- * it's the frontend's to receive through `FrontendActionHandlers`. Optionally
- * filter the spec set further (e.g. omit additional methods alongside the
- * default protocol-action filter) via `method_filter`.
+ * Emit the `FrontendActionsApi` interface: a method for each spec the frontend can
+ * initiate. An async one, a notification included, returns a promise of a `Result` and
+ * takes `RpcClientCallOptions`.
  *
- * Imports are registered per emitted line — only what the spec set actually references shows up on
- * `imports`. A spec set with no async methods skips `RpcClientCallOptions`;
- * one with no inputs skips `ActionCallInputs`; sync `local_call` methods with
- * `sync_returns_value: true` (the default) skip `Result` / `JsonrpcErrorObject`.
- *
- * The interface name is fixed at `FrontendActionsApi` — the symmetric counterpart
- * of `BackendActionsApi` — so the side of the wire is visible at every call
- * site. If a consumer needs a different name they hand-roll the interface (the
- * helper's job is the standard symmetric shape).
+ * @param options.method_filter - keeps the specs it returns `true` for, among those
+ *   left once the backend's and the protocol actions are out
+ * @param options.sync_returns_value - whether a sync `local_call` is typed as
+ *   returning its value (default `true`) or a `Result`. It changes the type alone:
+ *   `create_rpc_client` returns the value and throws on failure, so `false` is for a
+ *   client of your own
+ * @throws Error naming the method when an input is no schema
  */
 export const generate_frontend_actions_api = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -1021,8 +877,6 @@ export const generate_frontend_actions_api = (
 		include_protocol_actions?: boolean;
 	}
 ): string => {
-	// a spec only the backend initiates (a pushed notification, a server→client
-	// request) is the frontend's to receive, never to call
 	const callable = filter_protocol_actions(specs, options?.include_protocol_actions).filter(
 		(s) => s.initiator !== 'backend'
 	);
@@ -1062,10 +916,11 @@ ${lines}
 };
 
 /**
- * Emit the `FrontendActionHandlers` interface — wraps `generate_phase_handlers`
- * with the `TypedActionEvent` action-event type and standard 1-tab per-method
- * indentation. Pairs with `generate_typed_action_event_alias` (emits the
- * matching `TypedActionEvent` alias) — call both in the same gen producer.
+ * Emit the `FrontendActionHandlers` interface: each method's optional handlers by
+ * phase (`generate_phase_handlers`), without the methods that have no frontend phase.
+ *
+ * The handlers take a `TypedActionEvent`, which isn't imported: emit
+ * `generate_typed_action_event_alias` into the same file.
  */
 export const generate_frontend_action_handlers = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -1105,35 +960,13 @@ ${lines};
 };
 
 /**
- * Emit BOTH the typed `BackendActionsApi` interface AND the
- * `broadcast_action_specs` runtime array. The interface is shaped for
- * `create_broadcast_api`: backend-initiated `remote_notification` methods,
- * each `(input) => Promise<void>`. The array bundles the matching specs as a
- * `ReadonlyArray<ActionSpecUnion>`.
+ * Emit what `create_broadcast_api` takes: the `BackendActionsApi` interface for its type
+ * parameter, and the `broadcast_action_specs` array for its `specs`. Each method is
+ * `(input) => Promise<void>`.
  *
- * Filter: `kind === 'remote_notification' && initiator !== 'frontend'`,
- * additionally excluding methods that are the target of another spec's
- * `streams` field. Streams targets (e.g. `completion_progress`,
- * `ollama_progress`) are request-scoped notifications invoked via
- * `ctx.notify` inside their parent handler — they're never callable through
- * the broadcast API. The discriminator is `ActionSpec.streams`, not a manual
- * exclusion list.
- *
- * Adds the `* as specs` namespace import (from `specs_module`), the
- * `ActionCallInputs` type import (from `collections_path`), and the
- * `ActionSpecUnion` type import.
- *
- * Method signature shape today is `(input) => Promise<void>` — matches the
- * fire-and-forget runtime of `create_broadcast_api`. Generalizing it per kind,
- * as `FrontendActionsApi` signatures are, is deferred until a second
- * backend runtime constructor lands.
- *
- * @param options.qualify_spec - per-spec qualified identifier callback for
- *   multi-source consumers. When set, the helper emits the callback's return
- *   value instead of ``specs.${method}_action_spec`` in the broadcast array
- *   and skips the default `* as specs` import — the consumer manages its own
- *   namespace imports. `specs_module` is ignored when `qualify_spec` is set.
- *   Single-source consumers omit it.
+ * They hold the `remote_notification` specs the backend can initiate, except a
+ * method another spec's `streams` names: that one is request-scoped, sent with
+ * `ctx.notify` inside its parent's handler. With none left, both are emitted empty.
  */
 export const generate_backend_actions_api = (
 	specs: ReadonlyArray<ActionSpecUnion>,
@@ -1194,12 +1027,9 @@ export const broadcast_action_specs: ReadonlyArray<ActionSpecUnion> = [${array_b
 // --------------------------------------------------------------------------
 
 /**
- * One source in a multi-source consumer's namespace map. `ns` is the local
- * alias used inside the generated file; `module` is the import path; `specs`
- * is the runtime spec array, each spec exported from `module` as
- * `<method>_action_spec` (characters outside an identifier as `_`), the name
- * the qualifier emits — fuz_app's own specs, notifications included, follow
- * it. `create_namespace_qualifier` consumes a list of these.
+ * A module of specs for `create_namespace_qualifier`, imported in the generated file as
+ * `ns`. `module` has to export each of `specs` as `<method>_action_spec`, with each run
+ * of characters outside `[A-Za-z0-9_$]` as one `_`.
  */
 export interface SpecSource {
 	ns: string;
@@ -1208,19 +1038,14 @@ export interface SpecSource {
 }
 
 /**
- * Multi-source consumer helper. Takes a list of `{ns, module, specs}` rows,
- * registers `import * as ns from module` for each on `imports`, builds the
- * `method_to_ns` lookup with duplicate-method detection, and returns
- * `{qualify_spec, all_specs}` ready to thread through the high-level
- * helpers.
+ * Name specs from several modules in one generated file. Registers
+ * `import * as ns from module` for each source on `imports`, and returns `all_specs`,
+ * the sources' specs in order, with the `qualify_spec` to pass to the helpers that
+ * take one.
  *
- * A per-call `qualify_spec` callback alone leaves each consumer the import
- * registration and the duplicate-method check; this does both.
+ * `qualify_spec` throws an `Error` on a method that is in no source.
  *
- * @throws Error if two sources contain the same method name (same-method
- *   detection is the consumer's primary debugging signal). Also throws if
- *   the returned `qualify_spec` is later called with a method not registered
- *   in any source.
+ * @throws Error if a method appears twice, in two sources or in one
  *
  * @example
  * ```ts
@@ -1229,18 +1054,9 @@ export interface SpecSource {
  *   {ns: 'admin_specs', module: '@fuzdev/fuz_app/auth/admin_action_specs.ts', specs: all_admin_action_specs},
  * ];
  *
- * export const gen: Gen = ({origin_path}) => {
- *   const imports = new ImportBuilder();
- *   const {qualify_spec, all_specs} = create_namespace_qualifier(sources, imports);
- *   return compose_gen_file({
- *     origin_path,
- *     imports,
- *     blocks: [
- *       generate_action_specs_record(all_specs, imports, {qualify_spec}),
- *       generate_action_inputs_outputs(all_specs, imports, {qualify_spec}),
- *     ],
- *   });
- * };
+ * const imports = new ImportBuilder();
+ * const {qualify_spec, all_specs} = create_namespace_qualifier(sources, imports);
+ * generate_action_specs_record(all_specs, imports, {qualify_spec});
  * ```
  */
 export const create_namespace_qualifier = (
@@ -1284,12 +1100,8 @@ export const create_namespace_qualifier = (
 };
 
 /**
- * Wrap the per-`*.gen.ts` boilerplate (banner + `imports.build()` +
- * blocks join + template literal) into one call. Returns the full file body
- * as a string ready to return from a `Gen` function.
- *
- * Each consumer producer collapses to one `compose_gen_file` call wrapping
- * the helper invocations.
+ * Join the import statements and the blocks into a generated file's text, between
+ * two "DO NOT EDIT" banners naming `origin_path`. Empty blocks are dropped.
  *
  * @example
  * ```ts
@@ -1306,9 +1118,6 @@ export const create_namespace_qualifier = (
  *   });
  * };
  * ```
- *
- * Empty blocks (`''`) are filtered out so helpers that short-circuit on
- * empty spec sets don't introduce stray double blank lines.
  */
 export const compose_gen_file = (input: {
 	origin_path: string;

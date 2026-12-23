@@ -11,20 +11,14 @@
 import type { ActionSpec } from './action_spec.ts';
 import type { EventSpec } from '../realtime/sse.ts';
 
-/** Options for deriving an `EventSpec` from an `ActionSpec`. */
 export interface ActionEventOptions {
 	channel?: string;
 }
 
 /**
- * Derive an `EventSpec` from an `ActionSpec`.
+ * The `EventSpec` a `remote_notification` action is pushed as over SSE.
  *
- * Only `remote_notification` actions can become push events.
- *
- * @param spec - the action spec (must have `kind: 'remote_notification'`)
- * @param options - optional event-specific options (channel)
- * @returns an `EventSpec` ready for `create_validated_broadcaster`
- * @throws Error if `spec.kind` is not `'remote_notification'`
+ * @throws Error if `spec` is of another kind
  */
 export const create_action_event_spec = (
 	spec: ActionSpec,

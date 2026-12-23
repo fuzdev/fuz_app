@@ -1,8 +1,7 @@
 /**
- * ActionDispatcher — symmetric send/receive for JSON-RPC actions.
- *
- * Wraps a `Transports` registry and `ActionEventEnvironment` to provide
- * bidirectional action dispatch via JSON-RPC 2.0.
+ * `ActionDispatcher` sends JSON-RPC messages over a `Transports` registry, and
+ * dispatches inbound ones to the handlers of an `ActionEventEnvironment`. Sending runs
+ * no handler: the client from `create_rpc_client` does that around `send`.
  *
  * @module
  */
@@ -43,12 +42,8 @@ import {
 // this does receiving but only part of sending, and some deeper changes may be needed
 
 /**
- * Per-call options for `ActionDispatcher.send`. Extends `TransportSendOptions`
- * with `transport_name` for per-call transport selection. The peer-wide
- * default for any field lives on `ActionDispatcherOptions.default_send_options` —
- * set `queue: true` there once for client-authoritative peers and override
- * per-call for exceptions (e.g. high-frequency position sync where stale
- * replays are wrong).
+ * Per-call options for `ActionDispatcher.send`. An unset `transport_name` or
+ * `queue` takes the dispatcher's `default_send_options`; `signal` has no default.
  */
 export interface ActionDispatcherSendOptions extends TransportSendOptions {
 	transport_name?: TransportName;
@@ -57,20 +52,26 @@ export interface ActionDispatcherSendOptions extends TransportSendOptions {
 export interface ActionDispatcherOptions {
 	environment: ActionEventEnvironment;
 
-	// For sending - optional because some peers may be receive-only
+	/**
+	 * The transports `send` picks from. Omitted, it is an empty registry, enough for
+	 * a dispatcher that only receives: a send answers `service_unavailable` until a
+	 * transport is registered.
+	 */
 	transports?: Transports;
 
-	// Default send options. `signal` is excluded — signals are inherently
-	// per-call (a shared signal would abort every subsequent call after the
-	// first trip), and peer-level fallback wouldn't be applied anyway.
+	/**
+	 * Defaults for the calls that don't set their own. A client-authoritative peer
+	 * sets `queue: true` here, and turns it off per call where a stale replay would
+	 * be wrong. `signal` is left out because one shared signal would abort every
+	 * later call.
+	 */
 	default_send_options?: Omit<ActionDispatcherSendOptions, 'signal'>;
 }
 
 /**
  * The protocol faults among the codes answering 4xx: a malformed message, an
  * unknown method, or params the remote refuses mean the two sides disagree
- * (twin drift, version skew), not a refusal
- * the caller expects.
+ * (twin drift, version skew), not a refusal the caller expects.
  */
 const PROTOCOL_FAULT_CODES: ReadonlySet<number> = new Set([
 	JSONRPC_ERROR_CODES.parse_error,
@@ -84,9 +85,8 @@ const PROTOCOL_FAULT_CODES: ReadonlySet<number> = new Set([
  * result: a code answering 4xx (`unauthenticated`, `forbidden`, `not_found`,
  * `conflict`, `validation_error`, `rate_limited`, `queue_overflow`,
  * `request_cancelled`, a consumer code registered with a 4xx status) other
- * than a protocol fault (`PROTOCOL_FAULT_CODES`). Anything else, a protocol
- * fault or a server or connection failure (5xx), is a fault. A consumer code can't reuse a base code, and an unregistered
- * one answers 500, so it's never a refusal.
+ * than a protocol fault (`PROTOCOL_FAULT_CODES`). An unregistered consumer code
+ * answers 500, so it's never a refusal.
  */
 const is_refusal_code = (code: JsonrpcErrorCode): boolean =>
 	!PROTOCOL_FAULT_CODES.has(code) && jsonrpc_error_code_to_http_status(code) < 500;
@@ -113,28 +113,24 @@ export class ActionDispatcher {
 	}
 
 	/**
-	 * Resolve a transport (per-call name → default name → registry default)
-	 * and forward the message. Catches unexpected throws and converts them
-	 * to JSON-RPC error responses — this method never throws.
+	 * Send a message over the preferred transport, or any ready one when that can't take
+	 * it (`Transports.get_transport`). The preferred is the call's `transport_name`, else
+	 * the one in `default_send_options`, else the first registered.
 	 *
-	 * A request's `queue` (per call, else `default_send_options.queue`) is
-	 * resolved once and drives both the transport choice and the send: with it
-	 * set, a disconnected transport that `queues` is chosen and the request
-	 * waits in its durable queue for the reconnect — or until its `signal`
-	 * aborts; the queue is size-bounded, not timed. A WebSocket transport
-	 * `queues` only while its connection will reopen on its own
-	 * (`will_reconnect`); after a close that schedules no reconnect, the
-	 * request goes to a ready transport (HTTP) instead. A notification never
-	 * queues.
+	 * Never throws. With no transport to take the message it answers
+	 * `service_unavailable`, and an unexpected throw becomes an error response too.
+	 *
+	 * With `queue` set (per call, else `default_send_options.queue`, else off), a request
+	 * whose preferred transport is disconnected waits there for the reconnect, if that
+	 * transport `queues`. The wait has no timeout. It ends in an error response when the
+	 * `signal` aborts or the connection rejects its queue, as on `disconnect`. A
+	 * notification never queues.
 	 *
 	 * A failed send is logged at `debug` when the error is a refusal the
-	 * caller handles from the result (`is_refusal_code`), else at `error`. A
-	 * proxy's envelope-less 404 reads as `not_found` and logs at `debug`; a
-	 * 2xx page that isn't JSON-RPC logs at `error`.
+	 * caller handles from the result (`is_refusal_code`), else at `error`.
 	 *
-	 * @returns the response envelope for requests, or `null` for successful
-	 *   notifications (`JsonrpcErrorResponse` if the notification's transport
-	 *   send failed)
+	 * @returns the response to a request; for a notification, `null` once sent, or
+	 *   an error response if the send failed
 	 */
 	// TODO the transport type option here may be bad magic
 	async send(
@@ -197,13 +193,15 @@ export class ActionDispatcher {
 	}
 
 	/**
-	 * Dispatch an inbound JSON-RPC message — request, notification, or
-	 * malformed envelope. Never throws; unexpected failures become
-	 * JSON-RPC error responses.
+	 * Dispatch an inbound JSON-RPC message of any shape to its action's handlers.
+	 * Never throws; unexpected failures become JSON-RPC error responses.
 	 *
-	 * @returns the response to a request, `null` for a notification, or an
-	 *   `invalid_request` error for anything else, such as a request whose `id`
-	 *   isn't a string or number, or a JSON-RPC response
+	 * @returns the response to a request, whose `result` is `null` when the
+	 *   `receive_request` handler returned nothing or there is none, whatever
+	 *   `spec.output` says. An `invalid_request` error for anything that is neither a
+	 *   request nor a notification, such as a request whose `id` isn't a string or
+	 *   number, or a JSON-RPC response. A notification answers `null` even when its
+	 *   method is unknown or it fails, which is only logged
 	 */
 	async receive(message: unknown): Promise<JsonrpcMessageFromServerToClient | null> {
 		try {

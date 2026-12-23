@@ -1,8 +1,7 @@
 /**
- * ActionEvent — state machine for action lifecycle management.
- *
- * Manages an action through its phases (send_request → receive_response, etc.)
- * and steps (initial → parsed → handling → handled/failed).
+ * `ActionEvent`, the state machine that takes one action through its phases (such as
+ * `send_request` → `receive_response`), and through the steps of each (`initial` →
+ * `parsed` → `handling` → `handled`, or `failed`).
  *
  * @module
  */
@@ -61,10 +60,10 @@ import {
 export const ERROR_RESPONSE_OUTPUT_INVALID = 'response_output_invalid' as const;
 
 /**
- * `error.data` for a local input parse failure: the issues as `WireIssue`s,
- * and the declared `invalid_reason` of the first issue's field — the reason
- * the server would answer the same input with, so a caller matching
- * `data.reason` reads one value whichever side refused.
+ * `error.data` for an input parse failure: the issues as `WireIssue`s, and the
+ * reason `resolve_issues_invalid_reason` finds, which is the one the server would
+ * answer the same input with, so a caller matching `data.reason` reads one value
+ * whichever side refused.
  */
 const to_local_invalid_params_data = (
 	input: AnySchema,
@@ -84,7 +83,16 @@ export type ActionEventChangeObserver<TMethod extends string = string> = (
 ) => void;
 
 /**
- * Action event that manages the lifecycle of an action through its state machine.
+ * One action's run through its phases, as one side sees it.
+ *
+ * In each phase call `parse`, then `handle_async` or `handle_sync`, then
+ * `transition` to the next phase if there is one. In a phase that receives, set the
+ * message first (`set_request`, `set_response`, `set_notification`).
+ *
+ * A failure doesn't throw. It lands in `data.error`, and the event is `failed` or moves
+ * to an error phase. An error phase starts at `parsed`, so there call only
+ * `handle_async`. Stop once the event is `failed`: parsing or setting a message then
+ * throws, as either does at any step but `initial`.
  */
 export class ActionEvent<
 	TMethod extends string = string,
@@ -103,11 +111,8 @@ export class ActionEvent<
 
 	readonly environment: ActionEventEnvironment;
 	/**
-	 * `method` narrows to `TMethod` so consumers passing a typed `TApi` to
-	 * `create_rpc_client` get `event.spec.method` typed as the union of
-	 * their API's method names rather than plain `string`. The runtime
-	 * value comes from `lookup_action_spec(method)` keyed off the Proxy
-	 * get trap, so the narrowing matches the dispatched method.
+	 * The action's spec. `method` is cast to `TMethod`, not checked, so an event
+	 * typed by a generated API reads it as that API's method names.
 	 */
 	readonly spec: ActionSpecUnion & { method: TMethod };
 
@@ -135,11 +140,9 @@ export class ActionEvent<
 	// TODO rethink the reactivity of this class, maybe just use `$state` or `$state.raw`?
 	// does that have any negative implications when used on the backend?
 	/**
-	 * Subscribe a listener fired on every `data` transition.
+	 * Subscribe to every change of `data`, by a step, a phase, or a setter.
 	 *
-	 * @param listener - called with `(new_data, old_data, event)` after each mutation
 	 * @returns unsubscribe function
-	 * @mutates this - adds `listener` to the internal observer set
 	 */
 	observe(listener: ActionEventChangeObserver<TMethod>): () => void {
 		this.#listeners.add(listener);
@@ -147,9 +150,8 @@ export class ActionEvent<
 	}
 
 	/**
-	 * Replace the event's `data` and notify observers.
-	 *
-	 * @mutates this - sets `data` and fires every registered observer in insertion order
+	 * Replace `data` and call each observer in the order they subscribed. The new
+	 * step and phase aren't checked against the old ones.
 	 */
 	set_data(new_data: ActionEventDataUnion<TMethod>): void {
 		const old_data = this.#data;
@@ -179,8 +181,8 @@ export class ActionEvent<
 	 * `invalid_params`). Every other input is parsed strictly.
 	 *
 	 * @returns `this` for chaining with `handle_async` / `handle_sync`
-	 * @mutates this - transitions step from `initial` to `parsed` (or to
-	 *   `failed` / `receive_error` on validation or response error)
+	 * @mutates this - moves the step from `initial` to `parsed`, or to `failed`, or
+	 *   the phase to `receive_error`
 	 * @throws Error if called from a step other than `initial`
 	 */
 	parse(): this {
@@ -191,7 +193,6 @@ export class ActionEvent<
 		// Check for error in response - transition to receive_error instead of failing
 		if (is_jsonrpc_error_response(this.#data.response)) {
 			if (this.#data.kind === 'request_response' && this.#data.phase === 'receive_response') {
-				// Transition to receive_error instead of failing
 				this.#transition_to_error_phase('receive_error', this.#data.response.error);
 				return this;
 			}
@@ -224,7 +225,7 @@ export class ActionEvent<
 				}
 				return this;
 			}
-			// Output was validated when the handler completed in `receive_request`.
+			// Any output the handler returned was validated in `receive_request`.
 			if (this.#data.phase === 'send_response') {
 				this.#transition_step('parsed');
 				return this;
@@ -233,7 +234,7 @@ export class ActionEvent<
 
 		// A pushed notification is the remote's data like a response's result:
 		// keys a newer remote added are dropped, so it doesn't break an older
-		// tab. Every other input (a call's own, a received request's) is strict.
+		// tab.
 		const parsed =
 			this.#data.kind === 'remote_notification' && this.#data.phase === 'receive'
 				? safe_parse_dropping_unknown_keys(this.spec.input, this.#data.input)
@@ -241,10 +242,8 @@ export class ActionEvent<
 		if (parsed.ok) {
 			this.#transition_step('parsed', { input: parsed.value });
 		} else {
-			// Input validation errors fail immediately without transitioning to error phases.
-			// Design decision: Input validation failures are client-side programming errors
-			// that should be caught during development, not runtime errors requiring error handlers.
-			// Handler errors (network, server, business logic) DO transition to error phases.
+			// Input that doesn't parse, this side's own or a remote's, is a bug in the
+			// caller, so it fails at once with no error phase for a handler to act on.
 			this.#fail(
 				// no need to protect this info
 				jsonrpc_error_messages.invalid_params(
@@ -258,15 +257,27 @@ export class ActionEvent<
 	}
 
 	/**
-	 * Execute the handler for the current phase.
+	 * Run the handler for the current phase, if one is registered, and move the step to
+	 * `handled`. In `send_request` and `send` it first builds the message for the caller
+	 * to send, `data.request` or `data.notification`.
 	 *
-	 * @mutates this - transitions step `parsed → handling → handled`, or to
-	 *   `failed` / `send_error` / `receive_error` on handler throw. No-op
-	 *   when already `failed`.
-	 * @throws Error if called from a step other than `parsed` (or `failed`,
-	 *   which no-ops). Handler-thrown `ThrownJsonrpcError` is caught and
-	 *   routed through error phases; other throws are wrapped as
-	 *   `internal_error` carrying the thrown message (see `#to_handler_error`).
+	 * The return value becomes `output` in `receive_request`, `receive_response` and
+	 * `execute`, and the event is `failed` when it doesn't parse as `spec.output`.
+	 * `undefined` isn't checked and leaves `output` as it was. Other phases ignore the
+	 * return value.
+	 *
+	 * A handler's throw isn't rethrown. `data.error` holds what
+	 * `to_thrown_jsonrpc_error` reads from it, else an `internal_error`, whose message
+	 * a remote caller is told only in development. Then:
+	 *
+	 * - in `send_request` or `receive_request`, the event moves to `send_error`, and
+	 *   in `receive_response` to `receive_error`, at `parsed`: call this again to run
+	 *   that phase's handler
+	 * - in any other phase the event is `failed`
+	 *
+	 * No-op when already `failed`.
+	 *
+	 * @throws Error if called from a step other than `parsed` or `failed`
 	 */
 	// TODO add timeout support
 	// TODO add cancellation support
@@ -297,7 +308,6 @@ export class ActionEvent<
 			if (this.#data.phase === 'send_error' || this.#data.phase === 'receive_error') {
 				this.#fail(error_json);
 			} else {
-				// Transition to appropriate error phase
 				const error_phase = this.#get_error_phase_for_current_phase();
 				if (error_phase) {
 					this.#transition_to_error_phase(error_phase, error_json);
@@ -309,12 +319,10 @@ export class ActionEvent<
 	}
 
 	/**
-	 * Execute handler synchronously (only for sync `local_call` actions).
+	 * `handle_async` for a sync `local_call`, with the outcomes it gives in `execute`.
 	 *
-	 * @mutates this - transitions step `parsed → handling → handled`, or to
-	 *   `failed` on handler throw. No-op when already `failed`.
 	 * @throws Error if the spec is not a sync `local_call`, or if called
-	 *   from a step other than `parsed` (or `failed`, which no-ops).
+	 *   from a step other than `parsed` (or `failed`, which no-ops)
 	 */
 	handle_sync(): void {
 		if (this.spec.kind !== 'local_call' || this.spec.async) {
@@ -347,15 +355,14 @@ export class ActionEvent<
 	}
 
 	/**
-	 * Transition to a new phase.
+	 * Move to the next phase (`action_event_phase_transitions`), at its `initial` step.
+	 * No-op when `failed`.
 	 *
-	 * @param phase - the next phase to transition into
-	 * @mutates this - replaces `data` with a fresh phase-initial record,
-	 *   carrying forward `request` and `output`, and building `response`, as
-	 *   appropriate for the kind/phase pair
-	 * @throws Error if called from a step other than `handled` (or
-	 *   `failed`, which no-ops), or if the phase transition is illegal for
-	 *   the current phase
+	 * @mutates this - replaces `data`, keeping `input` and `request`. Into
+	 *   `send_response` it also keeps `output` and builds `response` from it, unless
+	 *   `set_request` was never called
+	 * @throws Error if called from a step other than `handled` or `failed`, or if
+	 *   `phase` isn't the next one
 	 */
 	transition(phase: ActionEventPhase): void {
 		if (this.#data.step === 'failed') {
@@ -419,13 +426,12 @@ export class ActionEvent<
 	}
 
 	/**
-	 * Normalize a handler throw. A `ThrownJsonrpcError` (from any fuz_app copy,
-	 * via `to_thrown_jsonrpc_error`) keeps its code, message, and data;
-	 * anything else becomes `internal_error` with the thrown message.
-	 * When the event answers a remote caller, in its `send_error` phase too, the
-	 * raw message is kept only in development — the same `dev_only` gate the
-	 * server dispatch uses, so paths or secrets in an exception message never
-	 * cross the wire in production, where the error is logged here instead.
+	 * Normalize a handler throw. What `to_thrown_jsonrpc_error` recognizes keeps the
+	 * code, message, and data it reads; anything else becomes `internal_error` with
+	 * the thrown message. When the event answers a remote caller, in its `send_error`
+	 * phase too, that raw message is kept only in development — the same `dev_only`
+	 * gate the server dispatch uses, so paths or secrets in it never cross the wire in
+	 * production, where the error is logged here instead.
 	 */
 	#to_handler_error(error: unknown): JsonrpcErrorObject {
 		const thrown = to_thrown_jsonrpc_error(error);
@@ -466,9 +472,7 @@ export class ActionEvent<
 		);
 	}
 
-	/**
-	 * Determine which error phase to transition to based on current phase.
-	 */
+	/** The error phase a handler's throw moves to, or `null` where the event just fails. */
 	#get_error_phase_for_current_phase(): 'send_error' | 'receive_error' | null {
 		if (this.#data.kind !== 'request_response') return null;
 
@@ -483,9 +487,7 @@ export class ActionEvent<
 		}
 	}
 
-	/**
-	 * Transition to an error phase instead of failing.
-	 */
+	/** Move to an error phase, at `parsed` for its handler to run, with `output` cleared. */
 	#transition_to_error_phase(
 		phase: 'send_error' | 'receive_error',
 		error: JsonrpcErrorObject
@@ -596,8 +598,11 @@ export class ActionEvent<
 
 // TODO not sure about this helper's design/location (should it be internal to the class constructor? a static method?)
 /**
- * Create an action event from a spec and initial input.
+ * Create an action event at the `initial` step, its `input` not yet parsed.
  *
+ * @param initial_phase - the phase to start in, required on the side that
+ *   receives and not checked against the spec. Defaults to the phase that initiates
+ *   the action (`get_initial_phase`)
  * @throws Error if `initial_phase` is omitted and the executor cannot
  *   initiate the action (per `spec.initiator`)
  */

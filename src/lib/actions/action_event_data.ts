@@ -1,10 +1,6 @@
 /**
  * Action event data types — discriminated union for state machine data.
  *
- * A discriminated union across the action kinds (request_response,
- * remote_notification, local_call). Each variant narrows the data shape
- * by kind, phase, and step.
- *
  * @module
  */
 
@@ -19,7 +15,10 @@ import {
 } from '../http/jsonrpc.ts';
 import { ActionExecutor, ActionEventStep } from './action_event_types.ts';
 
-// Base schema for all action event data
+/**
+ * The loose shape of any action event's data: which fields are `null` in which
+ * state is `ActionEventDataUnion`'s to say.
+ */
 export const ActionEventData = object({
 	kind: ActionKind,
 	phase: ActionEventPhase,
@@ -37,7 +36,6 @@ export const ActionEventData = object({
 });
 export type ActionEventData = Infer<typeof ActionEventData>;
 
-// Discriminated union types for narrowing
 export type ActionEventRequestResponseData<
 	TMethod extends string = string,
 	TInput = unknown,
@@ -323,7 +321,7 @@ export type ActionEventRequestResponseData<
 			response: JsonrpcResponseOrError;
 			notification: null;
 	  }
-	// send_error phase (when send_request fails)
+	// send_error phase (when a `send_request` or `receive_request` handler throws)
 	| {
 			kind: 'request_response';
 			phase: 'send_error';
@@ -380,7 +378,8 @@ export type ActionEventRequestResponseData<
 			response: null;
 			notification: null;
 	  }
-	// receive_error phase (when receive_response contains error)
+	// receive_error phase (when the response is an error or its result fails
+	// `spec.output`, or a `receive_response` handler throws)
 	| {
 			kind: 'request_response';
 			phase: 'receive_error';
@@ -656,7 +655,17 @@ export type ActionEventLocalCallData<
 			notification: null;
 	  };
 
-// Union type for all action event data
+/**
+ * An action event's data, discriminated by `kind`, `phase` and `step`. Two states an
+ * event can reach are missing: `send_error` and `receive_error` at `failed`, where the
+ * handler of that phase threw.
+ *
+ * An inbound message is typed as present from the `initial` step of its phase, but
+ * is `null` until its setter runs: `request` in `receive_request`
+ * (`ActionEvent.set_request`), `response` in `receive_response`
+ * (`ActionEvent.set_response`), and `notification` in `receive`
+ * (`ActionEvent.set_notification`).
+ */
 export type ActionEventDataUnion<
 	TMethod extends string = string,
 	TInput = unknown,

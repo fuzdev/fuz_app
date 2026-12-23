@@ -130,14 +130,14 @@ registry-only.
 This is the home of the codegen docs; signatures and options are on each
 function's TSDoc. The typed surfaces come in pairs: `FrontendActionsApi`
 (what the frontend can call, the typed Proxy from `create_rpc_client`; a spec
-only the backend initiates is left out, the frontend's to receive) and
+only the backend initiates is left out) and
 `BackendActionsApi` (what the backend can call, from `create_broadcast_api`).
 
 `ActionRegistry` is a query/filter wrapper over `ActionSpecUnion[]`. The
 getter groups codegen reads (each pairs `_specs` with `_methods`): kind-narrow
 (the `*ActionMethod` enums), `*_handled` (the `*RequestResponseMethod` enums),
-`specs_relevant_to_*` (the typed-Proxy method enums), and `broadcast`
-(`remote_notification`, not frontend-initiated, streams excluded —
+`specs_relevant_to_*` (`FrontendActionMethod` and `BackendActionMethod`), and
+`broadcast` (`remote_notification`, not frontend-initiated, streams excluded —
 `BackendActionsApi`).
 
 The helpers, used by consumer `*.gen.ts` producers, not the runtime:
@@ -821,8 +821,8 @@ reactive client tracks an action through; `validate_step_transition` and
 `validate_phase_transition` throw on illegal moves. Per-symbol semantics on
 TSDoc. The rules a reader would miss:
 
-- **Input validation fails immediately**, without an error phase — a
-  client-side programming error. Handler errors route through `send_error` /
+- **Input validation fails immediately**, without an error phase — a bug in
+  the caller, this side or a remote. Handler errors route through `send_error` /
   `receive_error`, whose handler then runs: a throw in `receive_response`
   reaches `receive_error` as a throw in `send_request` reaches `send_error`.
 - **A handler's invalid output is this side's fault**: `internal_error`, never

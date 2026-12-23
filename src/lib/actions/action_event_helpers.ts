@@ -79,6 +79,7 @@ export const validate_phase_transition = (from: ActionEventPhase, to: ActionEven
 	}
 };
 
+/** The phase `executor` starts an action in, or `null` when it can't initiate one. */
 export const get_initial_phase = (
 	kind: ActionKind,
 	initiator: ActionInitiator,
@@ -100,6 +101,10 @@ export const should_validate_output = (kind: ActionKind, phase: ActionEventPhase
 	(kind === 'request_response' && (phase === 'receive_request' || phase === 'receive_response')) ||
 	(kind === 'local_call' && phase === 'execute');
 
+/**
+ * Whether an action has run its course: `failed`, or `handled` in a phase with
+ * none after it. A `send_request` at `handled` still awaits its response.
+ */
 export const is_action_complete = (data: ActionEventData): boolean => {
 	if (data.step === 'failed') return true;
 	if (data.step !== 'handled') return false;
@@ -131,29 +136,23 @@ export const create_initial_data = (
 });
 
 /**
- * Pull the terminal `Result` from an action event.
+ * The `Result` of an action event: its error whenever it holds one, else its
+ * output once `handled`.
  *
- * `data.error` populated → error path (covers both explicit `failed` and
- * the unhandled `receive_error` / `send_error` case where no handler was
- * registered for the error phase). `step === 'handled'` → success path.
+ * An error phase keeps its error through `handled`, with or without a handler for
+ * it, so a caller needs no `receive_error` handler to see the failure.
  *
- * @throws Error if the event is in a non-terminal state (programming error —
- *   callers should check `is_action_complete` first)
+ * Check `is_action_complete` first: a `send_request` at `handled`, whose response
+ * hasn't come, reads as `{ok: true, value: null}`.
+ *
+ * @throws Error if the event holds no error and isn't `handled`
  */
 export const extract_action_result = (
 	event: ActionEvent
 ): Result<{ value: ActionEventData['output'] }, { error: JsonrpcErrorObject }> => {
 	const { data } = event;
 
-	// `data.error` populated → error path. This covers two cases:
-	// 1. `step === 'failed'` — explicit terminal failure.
-	// 2. `phase === 'receive_error' | 'send_error'` reached `step === 'handled'`
-	//    because no handler was registered for the error phase. The dispatcher
-	//    silently transitions to `handled` in that case but leaves `data.error`
-	//    populated. Reading `step === 'handled'` first would return
-	//    `{ok: true, value: null}` and surprise every caller that doesn't
-	//    register an error-phase handler. Preferring `data.error` lets
-	//    consumers skip the boilerplate `receive_error` rethrow stub.
+	// before `handled`: an error phase ends `handled` with its error still set
 	if (data.error) {
 		return { ok: false, error: data.error };
 	}
@@ -162,7 +161,5 @@ export const extract_action_result = (
 		return { ok: true, value: data.output };
 	}
 
-	// `step === 'failed'` with `data.error === null` is a malformed event;
-	// type narrowing accepts it, runtime never produces it.
 	throw new Error(`cannot extract result: event in non-terminal state (step: ${data.step})`);
 };

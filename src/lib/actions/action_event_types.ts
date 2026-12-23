@@ -46,6 +46,11 @@ export const action_event_phase_by_kind: Record<ActionKind, ReadonlyArray<Action
 	local_call: ['execute']
 };
 
+/**
+ * The phase `ActionEvent.transition` moves to from each, or `null` from a terminal
+ * one. `send_error` and `receive_error` are nobody's next phase: a failure moves an
+ * event there.
+ */
 export const action_event_phase_transitions: Record<ActionEventPhase, ActionEventPhase | null> = {
 	send_request: 'receive_response',
 	receive_request: 'send_response',
@@ -66,9 +71,10 @@ export interface ActionEventEnvironment {
 	) => ((event: any) => any) | undefined;
 	lookup_action_spec: (method: string) => ActionSpecUnion | undefined;
 	/**
-	 * Where dispatch diagnostics go — failed sends, rejected or failing inbound
-	 * notifications and requests. Unset falls back to `console_action_log`;
-	 * `null` silences them.
+	 * Where dispatch diagnostics go, such as failed sends, and inbound messages with an
+	 * unknown method or an input that doesn't parse. A throw in a `receive_request`
+	 * handler goes into the reply, and is logged only when production hides its
+	 * message there. Unset falls back to `console_action_log`; `null` silences them.
 	 */
 	readonly log?: ActionLog | null;
 }
@@ -78,8 +84,8 @@ export type ActionLog = Pick<Logger, 'error' | 'warn' | 'debug'>;
 
 /**
  * Fallback log for environments that leave `log` unset: warnings and errors
- * go to `console`, so a notification that fails to parse or a handler that
- * throws is visible rather than silently dropped; per-message debug chatter
+ * go to `console`, so a notification that fails to parse, or whose handler
+ * throws, is visible rather than silently dropped; per-message debug chatter
  * is discarded. A plain `console` adapter rather than a `Logger` so it's safe
  * in any runtime, the browser included.
  */
