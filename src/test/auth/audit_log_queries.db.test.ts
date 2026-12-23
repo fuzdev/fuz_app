@@ -640,6 +640,27 @@ describe_db('AuditLogQueries', (get_db) => {
 		}
 	});
 
+	test('an event_type named like an inherited object property has no schema unless one is registered', async () => {
+		reset_audit_unknown_event_type_failures();
+		const error_spy = vi.spyOn(log, 'error').mockImplementation(() => {});
+		try {
+			const input = { event_type: 'constructor', metadata: { anything: true } };
+			// registered without a schema: written, nothing to report
+			const config = create_audit_log_config({ extra_events: { constructor: null } });
+			const registered = await query_audit_log(deps, input, config);
+			assert.deepEqual(registered.metadata, { anything: true });
+			assert.strictEqual(get_audit_unknown_event_type_failures(), 0);
+			assert.strictEqual(error_spy.mock.calls.length, 0);
+			// unregistered: counted, and written anyway
+			const unregistered = await query_audit_log(deps, input);
+			assert.deepEqual(unregistered.metadata, { anything: true });
+			assert.strictEqual(get_audit_unknown_event_type_failures(), 1);
+		} finally {
+			error_spy.mockRestore();
+			reset_audit_unknown_event_type_failures();
+		}
+	});
+
 	test('registered consumer event_type does not increment the unknown-event-type counter', async () => {
 		reset_audit_unknown_event_type_failures();
 		try {

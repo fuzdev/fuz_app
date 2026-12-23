@@ -144,7 +144,10 @@ export const query_audit_log = async <T extends string>(
 		);
 	}
 	if (input.metadata != null) {
-		const schema = config.metadata_schemas[input.event_type];
+		// an own entry only: `constructor` is a valid event type, and inherited
+		const schema = Object.hasOwn(config.metadata_schemas, input.event_type)
+			? config.metadata_schemas[input.event_type]
+			: undefined;
 		if (schema) {
 			const result = parse(schema, input.metadata);
 			if (!result.ok) {
