@@ -408,22 +408,24 @@ const create_pg_transaction =
  */
 export const create_pg_db = (pool: DbCheckoutPool): DbDriverResult => {
 	const transaction = create_pg_transaction(pool);
+	const with_checkout_timeout = (timeout_ms: number): Db =>
+		new Db({
+			client: {
+				query: <T>(text: string, values?: Array<unknown>) =>
+					pool.query_with_checkout_timeout<T>(timeout_ms, text, values)
+			},
+			transaction,
+			query_prepared: <T>(sql: PreparedSql, values?: Array<unknown>) =>
+				pool.query_with_checkout_timeout<T>(timeout_ms, sql, values),
+			with_checkout_timeout
+		});
 	return {
 		db: new Db({
 			client: pool,
 			transaction,
 			query_prepared: <T>(sql: PreparedSql, values?: Array<unknown>) =>
 				query_named<T>(pool, sql, values),
-			with_checkout_timeout: (timeout_ms) =>
-				new Db({
-					client: {
-						query: <T>(text: string, values?: Array<unknown>) =>
-							pool.query_with_checkout_timeout<T>(timeout_ms, text, values)
-					},
-					transaction,
-					query_prepared: <T>(sql: PreparedSql, values?: Array<unknown>) =>
-						pool.query_with_checkout_timeout<T>(timeout_ms, sql, values)
-				})
+			with_checkout_timeout
 		}),
 		close: () => pool.end()
 	};

@@ -106,7 +106,7 @@ export interface StreamFactToDiskResult {
  * - **Cap enforcement.** Aborts with `FactPayloadTooLargeError` the moment the
  *   running byte count passes `max_bytes` — the mid-stream backstop for a
  *   chunked or mis-declared `Content-Length`.
- * - **Disk-full.** An `ENOSPC` from the temp-file write surfaces as
+ * - **Disk-full.** An `ENOSPC` from any step on disk surfaces as
  *   `FactStorageFullError`.
  *
  * @mutates `facts_dir` filesystem
@@ -199,8 +199,8 @@ export const stream_fact_to_disk = async (
 
 		const tmp_dir = join(facts_dir, FACT_TMP_DIRNAME);
 		const tmp_path = join(tmp_dir, `${generate_random_base64url(16)}.tmp`);
-		await deps.mkdir(tmp_dir, { recursive: true });
 		try {
+			await deps.mkdir(tmp_dir, { recursive: true });
 			await deps.write_file_stream(tmp_path, combined);
 		} catch (err) {
 			await deps.remove(tmp_path).catch(() => undefined);
@@ -242,11 +242,11 @@ export const write_fact_bytes_to_disk = async (
 ): Promise<FileFactUrl> => {
 	const tmp_dir = join(facts_dir, FACT_TMP_DIRNAME);
 	const tmp_path = join(tmp_dir, `${generate_random_base64url(16)}.tmp`);
-	await deps.mkdir(tmp_dir, { recursive: true });
 
 	// Write the temp first (mapping disk-full), then publish — the same
 	// write-then-commit shape as the streaming twin.
 	try {
+		await deps.mkdir(tmp_dir, { recursive: true });
 		await deps.write_file(tmp_path, bytes);
 	} catch (err) {
 		await deps.remove(tmp_path).catch(() => undefined);

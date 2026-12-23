@@ -1,6 +1,7 @@
 /**
- * Unit tests for `create_pg_db`'s transaction over a stub pool — no real
- * database needed (`db_pg.db.test.ts` runs the same cases on Postgres).
+ * Unit tests for `db/db_pg.ts` that connect to nothing: `create_pg_db` over a
+ * stub pool, and the config `create_pg_pool` builds (`db_pg.db.test.ts` runs
+ * the adapter on Postgres).
  *
  * @module
  */
@@ -171,6 +172,22 @@ describe('create_pg_db transaction', () => {
 		assert.strictEqual(err, original);
 		assert.deepStrictEqual(statements, ['BEGIN', 'ROLLBACK', 'release broken']);
 		assert.strictEqual(warnings.length, 2, 'the heard error and the failed rollback');
+	});
+});
+
+describe('create_pg_db with_checkout_timeout', () => {
+	test('each call sets the bound, one on a `Db` that already has its own included', async () => {
+		const bounds: Array<number> = [];
+		const pool = {
+			query_with_checkout_timeout: async (timeout_ms: number) => {
+				bounds.push(timeout_ms);
+				return { rows: [] };
+			}
+		} as unknown as DbCheckoutPool;
+		const short = create_pg_db(pool).db.with_checkout_timeout(100);
+		await short.with_checkout_timeout(5000).query('SELECT 1');
+		await short.query('SELECT 1');
+		assert.deepStrictEqual(bounds, [5000, 100]);
 	});
 });
 

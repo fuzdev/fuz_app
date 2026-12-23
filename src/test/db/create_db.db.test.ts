@@ -11,6 +11,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { describe, assert, test, beforeAll, afterAll } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
@@ -207,7 +208,33 @@ describe('create_db', () => {
 		}
 	}, 60_000);
 
+	test('a file:// URL whose directory cannot be made throws', async () => {
+		const temp_dir = await mkdtemp(join(tmpdir(), 'fuz-test-'));
+		try {
+			// two missing levels: PGlite makes only the last
+			await assert_rejects(() => create_db(`file://${temp_dir}/missing/db`), /ENOENT/);
+		} finally {
+			await rm(temp_dir, { recursive: true, force: true });
+		}
+	});
+
 	test('unsupported URL scheme throws', async () => {
 		await assert_rejects(() => create_db('ftp://localhost/db'), /Unsupported database URL scheme/);
+	});
+
+	test('a database URL without a scheme throws without its password', async () => {
+		for (const url of ['postgres:/u:hunter2@h/db', 'host=h user=u password=hunter2']) {
+			const err = await assert_rejects(() => create_db(url), /Unsupported database URL scheme/);
+			assert.notInclude(inspect(err), 'hunter2');
+		}
+	});
+
+	test('a Postgres URL `new URL` refuses throws without its password', async () => {
+		// an unencoded `/` ends the authority, leaving `hun` as the port
+		const err = await assert_rejects(
+			() => create_db('postgres://u:hun/ter2@localhost/db'),
+			/Invalid URL/
+		);
+		assert.notInclude(inspect(err), 'ter2');
 	});
 });

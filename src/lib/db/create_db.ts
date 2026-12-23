@@ -64,7 +64,7 @@ export interface CreateDbResult {
  * @param database_url - connection URL (`postgres://`, `postgresql://`, `file://`, or `memory://`)
  * @param options - the pool's checkout bound (Postgres only)
  * @returns database instance, close callback, type, and display name
- * @throws Error if `database_url` uses an unsupported scheme. Driver
+ * @throws Error if `database_url` has an unsupported scheme, or none. Driver
  *   construction (`pg.Pool`, `PGlite` or pglet) may also throw on bad connection
  *   parameters or missing peer-dependency packages.
  */
@@ -73,6 +73,8 @@ export const create_db = async (
 	options?: CreateDbOptions
 ): Promise<CreateDbResult> => {
 	if (is_pg_database_url(database_url)) {
+		// `new URL`'s own error carries the whole URL, password included
+		if (!URL.canParse(database_url)) throw new TypeError('Invalid URL');
 		const { default: pg } = await import('pg');
 		await register_pg_type_parsers();
 		const pool = create_pg_pool(pg, {
@@ -98,15 +100,18 @@ export const create_db = async (
 		const path = new URL(database_url).pathname;
 		const { PGlite } = await import('@electric-sql/pglite');
 		const pglite = new PGlite(path);
+		// a failed open rejects here, and unhandled would end the process
+		await pglite.waitReady;
 		const { db, close } = create_pglite_db(pglite);
 		return { db, close, db_type: 'pglite-file', db_name: path };
 	}
 
-	const scheme = database_url.split('://')[0] ?? database_url;
+	// only a scheme is printed: a string without one may hold a password
+	const scheme = /^[a-z][a-z\d+.-]*:\/\//i.exec(database_url)?.[0];
 	throw new Error(
-		`Unsupported database URL scheme: ${
-			scheme
-		}://. Expected postgres://, postgresql://, file://, or memory://`
+		`Unsupported database URL scheme${
+			scheme === undefined ? '' : `: ${scheme}`
+		}. Expected postgres://, postgresql://, file://, or memory://`
 	);
 };
 

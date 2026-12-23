@@ -29,6 +29,8 @@
  *   of the Rust `fuz_fact` §fsync posture)
  * - a repeat put of over-threshold bytes renames its verified temp over the CAS
  *   file, so a corrupt file on disk is replaced (streamed and buffered puts)
+ * - an `ENOSPC` creating the temp directory is `FactStorageFullError`, streamed
+ *   and buffered
  * - `sweep_orphan_temps` reaps stale `.tmp` files but spares fresh ones
  *
  * @module
@@ -48,8 +50,13 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { query_put_fact } from '#lib/db/fact_queries.ts';
 import { fact_disk_path, mint_file_fact_url } from '#lib/db/file_fact_url.ts';
-import { sweep_orphan_temps, FACT_TMP_DIRNAME } from '#lib/db/fact_disk_storage.ts';
-import { FactPayloadTooLargeError } from '#lib/db/fact_store_errors.ts';
+import {
+	FACT_TMP_DIRNAME,
+	stream_fact_to_disk,
+	sweep_orphan_temps,
+	write_fact_bytes_to_disk
+} from '#lib/db/fact_disk_storage.ts';
+import { FactPayloadTooLargeError, FactStorageFullError } from '#lib/db/fact_store_errors.ts';
 import { create_node_runtime } from '#lib/runtime/node.ts';
 import { describe_db } from '../fact_db_fixture.ts';
 
@@ -469,6 +476,26 @@ describe_db('pg_fact_store streaming', (get_db) => {
 		assert.equal(await store.put(bytes, { holder: null }), hash);
 		assert.deepEqual(await store.get(hash), bytes);
 	});
+});
+
+test('a disk too full for the temp directory is FactStorageFullError, streamed and buffered', async () => {
+	const facts_dir = await make_facts_dir();
+	const full = {
+		...runtime,
+		mkdir: () =>
+			Promise.reject(
+				Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+			)
+	};
+	const bytes = new Uint8Array(256);
+	const streamed = await assert_rejects(() =>
+		stream_fact_to_disk(full, facts_dir, stream_of(bytes), 1_000_000, 64)
+	);
+	assert.instanceOf(streamed, FactStorageFullError);
+	const buffered = await assert_rejects(() =>
+		write_fact_bytes_to_disk(full, facts_dir, fact_hash_bytes(bytes), bytes)
+	);
+	assert.instanceOf(buffered, FactStorageFullError);
 });
 
 test('sweep_orphan_temps reaps stale .tmp files but spares fresh ones', async () => {
