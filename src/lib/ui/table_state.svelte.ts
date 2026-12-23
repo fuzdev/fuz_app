@@ -96,13 +96,23 @@ export class TableState {
 	 * the route 400s on, single-sourced so the client guard can't drift into
 	 * sending a request the server refuses.
 	 *
+	 * Fetching another table clears the last one's rows at once, so none is shown, or offered
+	 * for deletion, under the new table's name. A superseded fetch changes nothing.
+	 *
 	 * @mutates `this`
 	 */
 	async fetch(table_name: string, offset = 0, limit = 100): Promise<void> {
+		if (table_name !== this.table_name) {
+			this.columns = [];
+			this.rows = [];
+			this.total = 0;
+			this.primary_key = null;
+			this.deletable = false;
+		}
 		this.table_name = table_name;
 		this.offset = offset;
 		this.limit = Math.max(1, Math.min(DB_TABLE_ROWS_LIMIT_MAX, limit));
-		await this.list.run(async () => {
+		await this.list.run(async (signal) => {
 			const response = await ui_fetch(
 				`/api/db/tables/${table_name}?offset=${this.offset}&limit=${this.limit}`
 			);
@@ -110,6 +120,7 @@ export class TableState {
 				throw new ThrownRequestError(await to_request_error_from_response(response));
 			}
 			const data = await response.json();
+			if (signal.aborted) return;
 			this.columns = data.columns ?? [];
 			this.rows = data.rows ?? [];
 			this.total = data.total ?? 0;
@@ -135,9 +146,10 @@ export class TableState {
 	 * @mutates `this`
 	 */
 	async delete_row(row: Record<string, unknown>): Promise<boolean> {
-		if (!this.can_delete || !this.primary_key) return false;
+		const { table_name, primary_key } = this;
+		if (!this.can_delete || !primary_key) return false;
 
-		const pk_value = row[this.primary_key];
+		const pk_value = row[primary_key];
 		if (pk_value === null || pk_value === undefined) return false;
 
 		const pk_str = format_value(pk_value);
@@ -146,16 +158,18 @@ export class TableState {
 
 		try {
 			const response = await ui_fetch(
-				`/api/db/tables/${this.table_name}/rows/${encodeURIComponent(pk_str)}`,
+				`/api/db/tables/${table_name}/rows/${encodeURIComponent(pk_str)}`,
 				{ method: 'DELETE' }
 			);
 			if (!response.ok) {
 				this.delete_error = await to_request_error_from_response(response);
 				return false;
 			}
-			// Remove from UI
-			this.rows = this.rows.filter((r) => r[this.primary_key!] !== pk_value);
-			this.total -= 1;
+			// a switch to another table since then already dropped the row
+			if (this.table_name === table_name) {
+				this.rows = this.rows.filter((r) => r[primary_key] !== pk_value);
+				this.total -= 1;
+			}
 			return true;
 		} catch (e) {
 			this.delete_error = to_request_error(e);

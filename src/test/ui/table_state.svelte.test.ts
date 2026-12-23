@@ -148,6 +148,96 @@ describe('TableState.fetch', () => {
 	});
 });
 
+describe('TableState switching tables', () => {
+	const page = (rows: Array<Record<string, unknown>>, primary_key: string): Response =>
+		json_response({
+			columns: [{ name: primary_key, type: 'text' }],
+			rows,
+			total: rows.length,
+			primary_key,
+			deletable: true
+		});
+	const accounts = (): Response => page([{ id: 'acct1' }], 'id');
+	const posts = (): Response => page([{ slug: 'post1' }, { slug: 'post2' }], 'slug');
+
+	test('a superseded answer that lands last changes nothing', async () => {
+		let answer_accounts!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise((resolve) => (answer_accounts = resolve)));
+		fetch_mock.mockResolvedValueOnce(posts());
+
+		const state = new TableState();
+		const first = state.fetch('accounts');
+		await state.fetch('posts');
+		answer_accounts(accounts());
+		await first;
+
+		assert.strictEqual(state.table_name, 'posts');
+		assert.deepStrictEqual(state.rows, [{ slug: 'post1' }, { slug: 'post2' }]);
+		assert.strictEqual(state.primary_key, 'slug');
+		assert.strictEqual(state.total, 2);
+	});
+
+	test("the old table's rows are gone while the new table loads, and can't be deleted", async () => {
+		fetch_mock.mockResolvedValueOnce(accounts());
+		const state = new TableState();
+		await state.fetch('accounts');
+		const [row] = state.rows;
+
+		let answer_posts!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise((resolve) => (answer_posts = resolve)));
+		const loading = state.fetch('posts');
+		assert.deepStrictEqual(state.rows, []);
+		assert.strictEqual(state.total, 0);
+		assert.strictEqual(state.can_delete, false);
+		assert.strictEqual(await state.delete_row(row!), false);
+		assert.strictEqual(fetch_mock.mock.calls.length, 2, 'no DELETE was sent');
+
+		answer_posts(posts());
+		await loading;
+		assert.strictEqual(state.rows.length, 2);
+		assert.strictEqual(state.can_delete, true);
+	});
+
+	test("a failed load leaves none of the old table's rows", async () => {
+		fetch_mock.mockResolvedValueOnce(accounts());
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'table_not_found' }, 404));
+		const state = new TableState();
+		await state.fetch('accounts');
+		await state.fetch('posts');
+
+		assert.deepStrictEqual(state.rows, []);
+		assert.strictEqual(state.can_delete, false);
+	});
+
+	test('another page of the same table keeps its rows while it loads', async () => {
+		fetch_mock.mockResolvedValueOnce(accounts());
+		const state = new TableState();
+		await state.fetch('accounts');
+		fetch_mock.mockResolvedValueOnce(page([{ id: 'acct2' }], 'id'));
+		const loading = state.fetch('accounts', 1);
+		assert.deepStrictEqual(state.rows, [{ id: 'acct1' }]);
+		await loading;
+		assert.deepStrictEqual(state.rows, [{ id: 'acct2' }]);
+	});
+
+	test('a delete that settles after a switch leaves the new table alone', async () => {
+		fetch_mock.mockResolvedValueOnce(page([{ id: 'same' }], 'id'));
+		const state = new TableState();
+		await state.fetch('accounts');
+
+		let answer_delete!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise((resolve) => (answer_delete = resolve)));
+		const deleting = state.delete_row(state.rows[0]!);
+		fetch_mock.mockResolvedValueOnce(page([{ id: 'same' }], 'id'));
+		await state.fetch('posts');
+		answer_delete(json_response({ ok: true }));
+
+		assert.strictEqual(await deleting, true);
+		assert.deepStrictEqual(state.rows, [{ id: 'same' }]);
+		assert.strictEqual(state.total, 1);
+	});
+});
+
 describe('TableState pagination', () => {
 	test('go_next advances offset by limit', () => {
 		const state = new TableState();
