@@ -254,6 +254,79 @@ describe('a loss told before its answer', () => {
 		assert.strictEqual(ctx.calls.length, 0, 'a seat the server ended is never rejoined');
 	});
 
+	test('events live before a seat moved are not replayed on a room made again', async () => {
+		const ctx = await setup();
+		const watched = ctx.room.watch();
+		await settle();
+		const late = member();
+		ctx.client.receive('room_member_joined', { room_id: ROOM, seq: 7, member: late });
+		ctx.client.receive('room_seat_lost', {
+			room_id: ROOM,
+			member_id: ctx.me.member_id,
+			reason: 'moved',
+			moved_to: 'room_2'
+		});
+		ctx.take('room_watch').resolve(occupancy(ROOM, 0, []));
+		await watched;
+		assert.deepStrictEqual(ctx.room.members, []);
+		const next = member();
+		ctx.client.receive('room_member_joined', { room_id: ROOM, seq: 1, member: next });
+		assert.deepStrictEqual(ctx.room.members, [next]);
+	});
+
+	test('events live before a seat left and then moved are not replayed on a room made again', async () => {
+		const ctx = await setup();
+		const watched = ctx.room.watch();
+		await settle();
+		const call = ctx.take('room_watch');
+		ctx.client.receive('room_member_joined', { room_id: ROOM, seq: 7, member: member() });
+		const left = ctx.room.leave();
+		ctx.client.receive('room_seat_lost', {
+			room_id: ROOM,
+			member_id: ctx.me.member_id,
+			reason: 'moved',
+			moved_to: 'room_2'
+		});
+		call.resolve(occupancy(ROOM, 0, []));
+		await settle();
+		ctx.take('room_leave').resolve({ ok: true, value: { left: false } });
+		await Promise.all([watched, left]);
+		assert.deepStrictEqual(ctx.room.members, []);
+		const next = member();
+		ctx.client.receive('room_member_joined', { room_id: ROOM, seq: 1, member: next });
+		assert.deepStrictEqual(ctx.room.members, [next]);
+	});
+
+	for (const leaves of [false, true]) {
+		test(`a seat ${leaves ? 'left and then ' : ''}moved after the watch was admitted keeps the events past its snapshot`, async () => {
+			const ctx = await setup();
+			const watched = ctx.room.watch();
+			await settle();
+			const call = ctx.take('room_watch');
+			const other = member();
+			const late = member();
+			ctx.client.receive('room_member_joined', { room_id: ROOM, seq: 7, member: late });
+			if (leaves) void ctx.room.leave();
+			// its own leaving, heard through the watch
+			ctx.client.receive('room_member_left', {
+				room_id: ROOM,
+				seq: 8,
+				member_id: ctx.me.member_id
+			});
+			ctx.client.receive('room_seat_lost', {
+				room_id: ROOM,
+				member_id: ctx.me.member_id,
+				reason: 'moved',
+				moved_to: 'room_2'
+			});
+			call.resolve(occupancy(ROOM, 6, [other, ctx.me]));
+			await settle();
+			if (leaves) ctx.take('room_leave').resolve({ ok: true, value: { left: false } });
+			await watched;
+			assert.deepStrictEqual(ctx.room.members, [other, late]);
+		});
+	}
+
 	test('a watch ended before its answer while seated keeps the seat and its members', async () => {
 		const ctx = setup_unseated();
 		const me = member();
@@ -404,6 +477,57 @@ describe('disconnect', () => {
 		assert.deepEqual(ctx.refused, [refused.error]);
 	});
 
+	test('a join made by a rejoin_refused listener has its own answer', async () => {
+		const ctx = await setup();
+		let again: ReturnType<typeof ctx.room.join> | undefined;
+		ctx.room.add_listener({
+			rejoin_refused: () => {
+				again = ctx.room.join();
+			}
+		});
+		ctx.set_connection({});
+		ctx.client.sync_connection();
+		await settle();
+		ctx.take('room_join').resolve(refusal(ERROR_ROOM_NOT_FOUND));
+		await settle();
+		const me = member();
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 1, [me]));
+		const result = await again;
+		assert.ok(result?.ok);
+		assert.strictEqual(result.value.member_id, me.member_id);
+	});
+
+	test('a join made by a rejoin_refused listener has its own answer when the refused rejoin’s connection closed', async () => {
+		const ctx = await setup();
+		let again: ReturnType<typeof ctx.room.join> | undefined;
+		ctx.room.add_listener({
+			rejoin_refused: () => {
+				again = ctx.room.join();
+			}
+		});
+		ctx.set_connection({});
+		ctx.client.sync_connection();
+		await settle();
+		const call = ctx.take('room_join');
+		const lost = member();
+		ctx.client.receive('room_seat_lost', {
+			room_id: ROOM,
+			member_id: lost.member_id,
+			reason: 'moved',
+			moved_to: 'room_2'
+		});
+		ctx.set_connection({});
+		call.resolve(join_output(ROOM, lost.member_id, 1, [lost]));
+		await settle();
+		const me = member();
+		const next = ctx.take('room_join');
+		assert.isUndefined(next.input.rejoin_of);
+		next.resolve(join_output(ROOM, me.member_id, 1, [me]));
+		const result = await again;
+		assert.ok(result?.ok);
+		assert.strictEqual(result.value.member_id, me.member_id);
+	});
+
 	test('a fresh join refused is the join’s answer, not a refused rejoin', async () => {
 		const ctx = setup_unseated();
 		const joined = ctx.room.join();
@@ -486,6 +610,41 @@ describe('disconnect', () => {
 		await settle();
 		assert.strictEqual(ctx.take('room_join').input.rejoin_of, ctx.me.member_id);
 	});
+
+	test('a join after a close not yet seen waits for the rejoin, never answering a null seat', async () => {
+		const ctx = await setup();
+		ctx.set_connection(null);
+		const joined = ctx.room.join({ state: 'muted' });
+		ctx.set_connection({});
+		ctx.client.sync_connection();
+		await settle();
+		const call = ctx.take('room_join');
+		assert.strictEqual(call.input.rejoin_of, ctx.me.member_id);
+		assert.strictEqual(call.input.state, 'muted');
+		const next = member();
+		call.resolve(join_output(ROOM, next.member_id, 1, [next]));
+		const result = await joined;
+		assert.ok(result.ok);
+		assert.strictEqual(result.value.member_id, next.member_id);
+	});
+
+	for (const [name, connection] of [
+		['down', null],
+		['open again', {}]
+	] as const) {
+		test(`a join whose sync has a listener dispose the client is refused, the socket ${name}`, async () => {
+			const ctx = await setup();
+			ctx.room.add_listener({ unseated: () => void ctx.client.dispose() });
+			ctx.set_connection(connection);
+			let result: Awaited<ReturnType<typeof ctx.room.join>> | undefined;
+			void ctx.room.join().then((r) => (result = r));
+			await settle();
+			assert.strictEqual(ctx.calls.length, 0);
+			assert.ok(result, 'the join settled');
+			assert.isFalse(result.ok);
+			assert.isFalse(ctx.room.want_seat);
+		});
+	}
 
 	test('a join answered after its connection closed is rejoined, not applied', async () => {
 		const fake = create_fake_room_rpc();

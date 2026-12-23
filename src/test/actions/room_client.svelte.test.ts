@@ -62,6 +62,15 @@ const join = async (ctx: ReturnType<typeof setup>, seq = 5, others = [member()])
 	return { me, others };
 };
 
+/** A live watch of `ROOM`, answered at `seq`. */
+const watch = async (ctx: ReturnType<typeof setup>, seq: number, members = [member()]) => {
+	const watched = ctx.room.watch();
+	await settle();
+	ctx.take('room_watch').resolve(occupancy(ROOM, seq, members));
+	await watched;
+	assert.isTrue(ctx.room.watching);
+};
+
 const joined_params = (seq: number, m = member()) => ({ room_id: ROOM, seq, member: m });
 const left_params = (seq: number, member_id: MemberId) => ({ room_id: ROOM, seq, member_id });
 const message_params = (seq: number, from: MemberId, to: MemberId | null, payload: string) => ({
@@ -202,6 +211,236 @@ describe('seq', () => {
 	});
 });
 
+describe('events heard as an answer is awaited', () => {
+	test('a leave while the watch is in flight keeps the events past its snapshot', async () => {
+		const ctx = setup();
+		const { others } = await join(ctx, 5);
+		const watched = ctx.room.watch();
+		await settle();
+		const call = ctx.take('room_watch');
+		const late = member();
+		ctx.client.receive('room_member_joined', joined_params(7, late));
+		const left = ctx.room.leave();
+		call.resolve(occupancy(ROOM, 6, others));
+		await settle();
+		ctx.take('room_leave').resolve({ ok: true, value: { left: true } });
+		await Promise.all([watched, left]);
+		assert.deepStrictEqual(ctx.room.members, [...others, late]);
+	});
+
+	test('an unwatch while the join is in flight keeps the events past its snapshot', async () => {
+		const ctx = setup();
+		const other = member();
+		const watched = ctx.room.watch();
+		await settle();
+		ctx.take('room_watch').resolve(occupancy(ROOM, 5, [other]));
+		await watched;
+		const joined = ctx.room.join();
+		await settle();
+		const call = ctx.take('room_join');
+		const late = member();
+		ctx.client.receive('room_member_joined', joined_params(7, late));
+		void ctx.room.unwatch();
+		const me = member();
+		call.resolve(join_output(ROOM, me.member_id, 6, [other, me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [other, me, late]);
+	});
+
+	test('an unwatch, then the watch ended, while the join is in flight: events are not replayed on a room made again', async () => {
+		const ctx = setup();
+		const watched = ctx.room.watch();
+		await settle();
+		ctx.take('room_watch').resolve(occupancy(ROOM, 5, [member()]));
+		await watched;
+		const joined = ctx.room.join();
+		await settle();
+		const call = ctx.take('room_join');
+		ctx.client.receive('room_member_joined', joined_params(7));
+		void ctx.room.unwatch();
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'room_closed' });
+		const me = member();
+		call.resolve(join_output(ROOM, me.member_id, 1, [me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [me]);
+	});
+
+	test('an unwatch, then the watch ended, after the join was admitted keeps the events past its snapshot', async () => {
+		const ctx = setup();
+		const other = member();
+		await watch(ctx, 5, [other]);
+		const joined = ctx.room.join();
+		await settle();
+		const call = ctx.take('room_join');
+		const me = member();
+		ctx.client.receive('room_member_joined', joined_params(6, me));
+		void ctx.room.unwatch();
+		const late = member();
+		ctx.client.receive('room_member_joined', joined_params(7, late));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		call.resolve(join_output(ROOM, me.member_id, 6, [other, me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [other, me, late]);
+	});
+
+	test('a live watch ended after the join was admitted keeps the events past its snapshot', async () => {
+		const ctx = setup();
+		const other = member();
+		await watch(ctx, 5, [other]);
+		const joined = ctx.room.join();
+		await settle();
+		const me = member();
+		const late = member();
+		ctx.client.receive('room_member_joined', joined_params(6, me));
+		ctx.client.receive('room_member_joined', joined_params(7, late));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 6, [other, me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [other, me, late]);
+	});
+
+	test('a watch of another client on the socket ended after the join was admitted keeps the events past its snapshot', async () => {
+		const ctx = setup();
+		const other = member();
+		const joined = ctx.room.join();
+		await settle();
+		const me = member();
+		const late = member();
+		ctx.client.receive('room_member_joined', joined_params(6, me));
+		ctx.client.receive('room_member_joined', joined_params(7, late));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 6, [other, me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [other, me, late]);
+	});
+
+	test('a live watch ended before the join was admitted: only the events since are replayed on a room made again', async () => {
+		const ctx = setup();
+		await watch(ctx, 5);
+		const joined = ctx.room.join();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(7));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		const me = member();
+		const next = member();
+		ctx.client.receive('room_member_joined', joined_params(2, next));
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 1, [me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [me, next]);
+	});
+
+	test('watches ended before and after the join was admitted: only the events since it are replayed', async () => {
+		const ctx = setup();
+		await watch(ctx, 5);
+		const joined = ctx.room.join();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(7));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		// the room made again, and watched by another client on the socket
+		const me = member();
+		const next = member();
+		ctx.client.receive('room_member_joined', joined_params(1, me));
+		ctx.client.receive('room_member_joined', joined_params(2, next));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 1, [me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [me, next]);
+	});
+
+	test('a watch ended during a refused join costs the next join no events', async () => {
+		const ctx = setup();
+		await watch(ctx, 5);
+		const refused = ctx.room.join();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(6));
+		ctx.client.receive('room_watch_ended', { room_id: ROOM, reason: 'removed' });
+		ctx.take('room_join').resolve(refusal(ERROR_ROOM_FULL));
+		assert.isFalse((await refused).ok);
+		const joined = ctx.room.join();
+		await settle();
+		const me = member();
+		const late = member();
+		ctx.client.receive('room_member_joined', joined_params(9, late));
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 8, [me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(ctx.room.members, [me, late]);
+	});
+
+	test('events live during a refused watch are not replayed on a room made again', async () => {
+		const ctx = setup();
+		await join(ctx, 5);
+		const watched = ctx.room.watch();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(7));
+		ctx.take('room_watch').resolve(refusal(ERROR_ROOM_NOT_FOUND));
+		await watched;
+		const left = ctx.room.leave();
+		await settle();
+		ctx.take('room_leave').resolve({ ok: true, value: { left: true } });
+		await left;
+		const { me, others } = await join(ctx, 1);
+		assert.deepStrictEqual(ctx.room.members, [...others, me]);
+	});
+
+	test('events live during a refused join are not replayed on a room made again', async () => {
+		const ctx = setup();
+		const watched = ctx.room.watch();
+		await settle();
+		ctx.take('room_watch').resolve(occupancy(ROOM, 5, [member()]));
+		await watched;
+		const joined = ctx.room.join();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(7));
+		ctx.take('room_join').resolve(refusal(ERROR_ROOM_FULL));
+		assert.isFalse((await joined).ok);
+		const unwatched = ctx.room.unwatch();
+		await settle();
+		ctx.take('room_unwatch').resolve({ ok: true, value: { unwatched: true } });
+		await unwatched;
+		const { me, others } = await join(ctx, 1);
+		assert.deepStrictEqual(ctx.room.members, [...others, me]);
+	});
+
+	test('events live during a join left before its answer are not replayed on a room made again', async () => {
+		const ctx = setup();
+		await watch(ctx, 5);
+		void ctx.room.join();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(7));
+		void ctx.room.leave();
+		const mine = member();
+		ctx.take('room_join').resolve(join_output(ROOM, mine.member_id, 6, [mine]));
+		await settle();
+		ctx.take('room_leave').resolve({ ok: true, value: { left: true } });
+		await settle();
+		const unwatched = ctx.room.unwatch();
+		await settle();
+		ctx.take('room_unwatch').resolve({ ok: true, value: { unwatched: true } });
+		await unwatched;
+		const { me, others } = await join(ctx, 1);
+		assert.deepStrictEqual(ctx.room.members, [...others, me]);
+	});
+
+	test('events live during a watch given up before its answer are not replayed on a room made again', async () => {
+		const ctx = setup();
+		await join(ctx, 5);
+		void ctx.room.watch();
+		await settle();
+		ctx.client.receive('room_member_joined', joined_params(7));
+		void ctx.room.unwatch();
+		ctx.take('room_watch').resolve(occupancy(ROOM, 6, []));
+		await settle();
+		ctx.take('room_unwatch').resolve({ ok: true, value: { unwatched: true } });
+		await settle();
+		const left = ctx.room.leave();
+		await settle();
+		ctx.take('room_leave').resolve({ ok: true, value: { left: true } });
+		await left;
+		const { me, others } = await join(ctx, 1);
+		assert.deepStrictEqual(ctx.room.members, [...others, me]);
+	});
+});
+
 describe('messages while watching', () => {
 	test('a message for the seat being left is not held for the next one', async () => {
 		const ctx = setup();
@@ -257,6 +496,24 @@ describe('messages while watching', () => {
 		assert.strictEqual(ctx.heard.at(-1), 'message third');
 	});
 
+	test('a message held for the seat is heard once when the watch is given up before the join answers', async () => {
+		const ctx = setup();
+		const a = member();
+		await watch(ctx, 5, [a]);
+		const joined = ctx.room.join();
+		await settle();
+		const me = member();
+		ctx.client.receive('room_member_joined', joined_params(6, me));
+		ctx.client.receive('room_message', message_params(7, a.member_id, null, 'one'));
+		void ctx.room.unwatch();
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 6, [a, me]));
+		assert.ok((await joined).ok);
+		assert.deepStrictEqual(
+			ctx.heard.filter((h) => h.startsWith('message')),
+			['message one']
+		);
+	});
+
 	test('messages held for a refused join are dropped', async () => {
 		const ctx = setup();
 		const a = member();
@@ -285,6 +542,32 @@ describe('messages while watching', () => {
 		await settle();
 		ctx.client.receive('room_message', message_params(2, member().member_id, null, 'p'));
 		assert.deepEqual(ctx.heard, []);
+	});
+});
+
+describe('listeners that call the verbs', () => {
+	test('a join made by a seated listener that left first is not answered with the seat left', async () => {
+		const ctx = setup();
+		let again: ReturnType<typeof ctx.room.join> | undefined;
+		ctx.room.add_listener({
+			seated: () => {
+				if (again) return;
+				void ctx.room.leave();
+				again = ctx.room.join();
+			}
+		});
+		void ctx.room.join();
+		await settle();
+		const first = member();
+		ctx.take('room_join').resolve(join_output(ROOM, first.member_id, 5, [first]));
+		await settle();
+		ctx.take('room_leave').resolve({ ok: true, value: { left: true } });
+		await settle();
+		const me = member();
+		ctx.take('room_join').resolve(join_output(ROOM, me.member_id, 9, [me]));
+		const result = await again;
+		assert.ok(result?.ok);
+		assert.strictEqual(result.value.member_id, me.member_id);
 	});
 });
 
@@ -588,6 +871,42 @@ describe('RoomState.set_state', () => {
 		await settle();
 		assert.strictEqual(ctx.calls.length, 0);
 		assert.ok(ctx.room.join_error);
+	});
+});
+
+describe('a state set heard through a watch', () => {
+	test('is heard once, whichever of its event and its answer comes first', async () => {
+		const ctx = setup();
+		const { me } = await join(ctx, 5);
+		const watched = ctx.room.watch();
+		await settle();
+		ctx.take('room_watch').resolve(occupancy(ROOM, 5, ctx.room.members.slice()));
+		await watched;
+		const set = ctx.room.set_state('a');
+		await settle();
+		const call = ctx.take('room_state_set');
+		ctx.client.receive('room_member_state', {
+			room_id: ROOM,
+			seq: 6,
+			member_id: me.member_id,
+			state: 'a'
+		});
+		call.resolve({ ok: true, value: { seq: 6 } });
+		await set;
+		const next = ctx.room.set_state('b');
+		await settle();
+		ctx.take('room_state_set').resolve({ ok: true, value: { seq: 7 } });
+		await next;
+		ctx.client.receive('room_member_state', {
+			room_id: ROOM,
+			seq: 7,
+			member_id: me.member_id,
+			state: 'b'
+		});
+		assert.deepStrictEqual(
+			ctx.heard.filter((h) => h.startsWith('state')),
+			[`state ${me.member_id} a`, `state ${me.member_id} b`]
+		);
 	});
 });
 

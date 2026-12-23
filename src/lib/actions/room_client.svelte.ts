@@ -339,8 +339,18 @@ export class RoomState {
 
 	/** The last applied `seq`, `null` while nothing is live. */
 	#seq: number | null = null;
-	/** Events that arrived before the first answer. */
+	/**
+	 * Events for the answer in flight to replay past its `seq`: every one that
+	 * arrived while nothing was live, and each member event applied live too.
+	 */
 	#buffer: Array<RoomEvent> = [];
+	/**
+	 * How many of `#buffer`'s first events came before the server ended a watch
+	 * while the join was in flight. They may be of a room since made again, so the
+	 * join's answer drops them, but for those after the caller's own
+	 * `room_member_joined`.
+	 */
+	#buffer_unsure = 0;
 	/** The join or watch in flight, whose answer will make the room live (the runner sends one request at a time). */
 	#in_flight: 'join' | 'watch' | null = null;
 	/** Messages that reached a live watch while the join was in flight, for the seat it takes. */
@@ -419,10 +429,12 @@ export class RoomState {
 	}
 
 	#join(options: RoomJoinOptions | undefined): Promise<WsRpcResult<RoomSeat>> {
+		if (options?.state !== undefined) this.local_state = options.state;
+		this.#host.live_connection(); // drops a seat whose connection has since closed
+		// after the sync, whose `unseated` listeners may dispose the client
 		if (this.#host.is_disposed()) {
 			return Promise.resolve({ ok: false, error: join_superseded_error(this.room_id) });
 		}
-		if (options?.state !== undefined) this.local_state = options.state;
 		if (this.seat && this.want_seat) {
 			this.#kick(); // a changed state
 			return Promise.resolve({ ok: true, value: this.seat });
@@ -534,6 +546,8 @@ export class RoomState {
 			return;
 		}
 		if (event.params.seq <= this.#seq) return;
+		// kept for the answer in flight, in case what is live is given up before it lands
+		if (this.#in_flight !== null && event.method !== 'room_message') this.#buffer.push(event);
 		this.#seq = event.params.seq;
 		if (
 			event.method === 'room_message' &&
@@ -550,21 +564,28 @@ export class RoomState {
 
 	#seat_lost(params: RoomSeatLostParams): void {
 		const seat = this.seat;
+		if (seat && seat.member_id !== params.member_id) return;
+		// a watch the server has admitted hears the seat leave before this, and its
+		// answer needs the buffer; without that the room may have been made again since
+		const watched = this.#buffer.some(
+			(e) => e.method === 'room_member_left' && e.params.member_id === params.member_id
+		);
 		if (!seat) {
 			// the answer seating it may still be on its way
 			if (this.#in_flight === 'join') this.#lost_in_flight = params;
+			else if (!watched) this.#buffer = [];
 			return;
 		}
-		if (seat.member_id !== params.member_id) return;
 		this.#unwant_seat();
 		this.ended = { reason: params.reason, moved_to: params.moved_to };
-		this.#end_seat(seat, params.reason);
+		this.#end_seat(seat, params.reason, watched);
 	}
 
 	#watch_ended(params: RoomWatchEndedParams): void {
 		if (!this.watching) {
 			// the answer admitting it may still be on its way
 			if (this.#in_flight === 'watch') this.#watch_ended_in_flight = params.reason;
+			else this.#buffer_unsure = this.#buffer.length;
 			return;
 		}
 		this.#end_watch(params.reason);
@@ -588,7 +609,9 @@ export class RoomState {
 		this.watching = false;
 		this.want_watch = false;
 		this.watch_ended = reason;
-		if (!this.seat) this.#reset_stream();
+		if (this.seat) return;
+		this.#buffer_unsure = this.#buffer.length;
+		this.#reset_stream(true);
 	}
 
 	/**
@@ -639,7 +662,7 @@ export class RoomState {
 		const seat = this.seat;
 		if (seat) {
 			this.#leave_owed = true;
-			this.#end_seat(seat, reason);
+			this.#end_seat(seat, reason, true);
 		}
 	}
 
@@ -648,7 +671,7 @@ export class RoomState {
 		if (!this.watching) return;
 		this.watching = false;
 		this.#unwatch_owed = true;
-		if (!this.seat) this.#reset_stream();
+		if (!this.seat) this.#reset_stream(true);
 	}
 
 	#apply(event: RoomEvent): void {
@@ -678,10 +701,17 @@ export class RoomState {
 		}
 	}
 
+	/**
+	 * Set a member's state. The caller's own comes from its answer, and from its
+	 * event too on a connection that watches, so the second changes nothing.
+	 *
+	 * @returns the member, or `null` when it isn't here or is the caller's own, unchanged
+	 */
 	#set_member_state(member_id: MemberId, state: string | null): RoomMember | null {
 		let updated: RoomMember | null = null;
 		this.members = this.members.map((m) => {
 			if (m.member_id !== member_id) return m;
+			if (m.state === state && member_id === this.seat?.member_id) return m;
 			updated = { ...m, state };
 			return updated;
 		});
@@ -702,10 +732,10 @@ export class RoomState {
 		for (const event of buffered) this.#event(event);
 	}
 
-	#end_seat(seat: RoomSeat, reason: RoomUnseatedReason): void {
+	#end_seat(seat: RoomSeat, reason: RoomUnseatedReason, keep_buffer = false): void {
 		this.seat = null;
 		this.#state_sent = null;
-		if (!this.watching) this.#reset_stream();
+		if (!this.watching) this.#reset_stream(keep_buffer);
 		this.#emit('unseated', seat, reason);
 	}
 
@@ -735,10 +765,18 @@ export class RoomState {
 		this.#retry_timer = null;
 	}
 
-	/** Nothing is live: forget the members and the stream position. */
-	#reset_stream(): void {
+	/**
+	 * Nothing is live: forget the members and the stream position.
+	 *
+	 * @param keep_buffer - whether the answer in flight may still need the buffer: the
+	 *   caller gave up the seat or watch, the server ended a seat whose
+	 *   connection's watch it had admitted, or it ended a watch (`#buffer_unsure`).
+	 *   Otherwise the room may have been deleted and its `seq` begun again, so the
+	 *   buffer is dropped.
+	 */
+	#reset_stream(keep_buffer = false): void {
 		this.#seq = null;
-		this.#buffer = [];
+		if (!keep_buffer) this.#buffer = [];
 		this.members = [];
 	}
 
@@ -839,6 +877,7 @@ export class RoomState {
 		const state = this.local_state ?? undefined;
 		const rejoin_of = this.rejoin_of ?? undefined;
 		this.#in_flight = 'join';
+		this.#buffer_unsure = 0;
 		this.#lost_in_flight = null;
 		let result: WsRpcResult<RoomJoinOutput>;
 		try {
@@ -859,18 +898,18 @@ export class RoomState {
 					this.#unwant_seat();
 					this.ended = { reason: lost.reason, moved_to: lost.moved_to };
 					this.join_error = error;
-					if (rejoin_heard) this.#emit('rejoin_refused', error);
 					this.#resolve_join_waiters({ ok: false, error });
+					if (rejoin_heard) this.#emit('rejoin_refused', error);
 				} else {
 					// seated on a connection that has since closed: the next one rejoins it
 					this.rejoin_of = result.value.member_id;
 				}
 			}
-			if (this.#seq === null) this.#buffer = [];
+			this.#buffer = [];
 			return true;
 		}
 		if (!result.ok) {
-			if (this.#seq === null) this.#buffer = [];
+			this.#buffer = [];
 			if (!this.want_seat) return true; // left meanwhile, already resolved
 			const wait_ms = this.rejoin_of !== null ? rate_limited_wait_ms(result.error) : null;
 			if (wait_ms !== null && this.#retry_attempts < ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX) {
@@ -889,15 +928,16 @@ export class RoomState {
 			if (error_data_reason(result.error) === ERROR_ROOM_SEAT_MOVED) {
 				this.ended = { reason: 'moved', moved_to: null };
 			}
-			if (rejoin_heard) this.#emit('rejoin_refused', result.error);
+			// before the listeners, whose own `join` waits for its own answer
 			this.#resolve_join_waiters({ ok: false, error: result.error });
+			if (rejoin_heard) this.#emit('rejoin_refused', result.error);
 			return true;
 		}
 		const { value } = result;
 		if (!this.want_seat) {
 			// left while the join was in flight
 			this.#leave_owed = true;
-			if (this.#seq === null) this.#buffer = [];
+			this.#buffer = [];
 			return true;
 		}
 		const seat: RoomSeat = {
@@ -911,12 +951,19 @@ export class RoomState {
 		this.#rejoin_heard = false;
 		this.join_error = null;
 		this.#state_sent = state ?? null;
+		// a watch live at the join hears the seat's own: what came before it is in the
+		// snapshot or of an earlier room, and what came after is of this one
+		const own_joined = this.#buffer.findIndex(
+			(e) => e.method === 'room_member_joined' && e.params.member.member_id === seat.member_id
+		);
+		this.#buffer.splice(0, own_joined === -1 ? this.#buffer_unsure : own_joined);
 		this.#apply_snapshot(value.seq, value.members);
 		this.seat = seat;
+		// before the listeners, whose own `join` waits for its own answer
+		this.#resolve_join_waiters({ ok: true, value: seat });
 		this.#emit('seated', seat, { rejoined });
 		this.#replay_buffer();
 		for (const event of held) this.#apply(event);
-		this.#resolve_join_waiters({ ok: true, value: seat });
 		// told before its answer: the seat ended as soon as it was taken
 		if (lost?.member_id === seat.member_id && this.seat === seat) this.#seat_lost(lost);
 		return true;
@@ -941,18 +988,18 @@ export class RoomState {
 				this.want_watch = false;
 				this.watch_ended = ended;
 			}
-			if (this.#seq === null) this.#buffer = [];
+			this.#buffer = [];
 			return true;
 		}
 		if (!result.ok) {
-			if (this.#seq === null) this.#buffer = [];
+			this.#buffer = [];
 			this.want_watch = false;
 			this.watch_error = result.error;
 			return true;
 		}
 		if (!this.want_watch) {
 			this.#unwatch_owed = true;
-			if (this.#seq === null) this.#buffer = [];
+			this.#buffer = [];
 			return true;
 		}
 		this.watch_error = null;
@@ -1000,7 +1047,7 @@ export class RoomClient {
 	/** Every room this client has touched, by id. */
 	readonly rooms: SvelteMap<RoomId, RoomState> = new SvelteMap();
 
-	/** Whether `dispose` was called; the verbs then do nothing. */
+	/** Whether `dispose` was called. After it a `join` is refused as `room_join_superseded`, and a `watch` does nothing. */
 	disposed: boolean = $state.raw(false);
 
 	/** The connection the rooms' seats and watches live on. */
