@@ -41,9 +41,11 @@ describe('to_cargo_binary_path', () => {
 		}
 	});
 
-	test('the dev profile builds into debug, every other profile into its own name', () => {
+	test('dev and test build into debug, release and bench into release, any other into its own name', () => {
 		assert.strictEqual(to_cargo_profile_dir('dev'), 'debug');
+		assert.strictEqual(to_cargo_profile_dir('test'), 'debug');
 		assert.strictEqual(to_cargo_profile_dir('release'), 'release');
+		assert.strictEqual(to_cargo_profile_dir('bench'), 'release');
 		assert.strictEqual(to_cargo_profile_dir('cross-test'), 'cross-test');
 	});
 });

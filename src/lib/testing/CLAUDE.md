@@ -1595,8 +1595,8 @@ to the spine's own roles — `cell_grant_role`'s `cell_editor`, the
 the holder each needs (set it there, not in `overrides`, which would leave the
 seed on the default). A backend with only the builtin roles passes
 `{cell_grant: ROLE_KEEPER, conferral: ROLE_ADMIN}`: keeper reach is not admin
-reach, so every `cell_grant_role` arm still turns on the grant, while an admin
-views and edits every cell — `describe_cell_grant_role_cross_tests` refuses
+reach, while an admin views and edits every cell without a grant —
+`describe_cell_grant_role_cross_tests` refuses
 `ROLE_ADMIN` — and every `actor_search` case, the scoped-assign case of `role_grant_participation` and
 the scoped-revoke case of `role_grant_offer_notification_ws` skip for a
 builtin, and `sse_round_trip`'s other-role keep case for `ROLE_ADMIN`. A
@@ -1761,7 +1761,7 @@ without.
 | `body_size` | the 1 MiB body cap: cap+1 → 413 `payload_too_large`, exactly the cap not size-rejected, an over-cap chunked body → 413, no upload racing the close | — |
 | `body_size_smuggling` | raw socket: an oversized `POST` + a pipelined `GET` → at most one response; `Content-Length` beside `Transfer-Encoding` → close (Bun 1.5.0 is the tested floor) | — |
 | `capability_mounts` | each mount flag a request observes (`ws`, `sse`, `cell_crud`, `cell_relations`, `fact_serving`, `fact_serving_admin_hash`, `ready`, `account_status`, `ws_account_actions`, `ws_role_gated`) probed once and held to its declaration both ways — `true` answers as mounted, `false` as unmounted; each flag's probe again as an unmounted control (its surface moved under `CAPABILITY_MOUNTS_ABSENT`) read as unmounted on every backend; every other flag a skipped test naming why (`UNPROBED_CAPABILITIES`); can't be excluded or overridden; probes the paths the gated suites send to; cross-process only | every probed flag (the declaration) |
-| `cell_crud` | the CRUD lifecycle + authz matrix, each response parsed against its output schema, `cell_list` cursor paging past hidden rows in each order, a row added between fetches, a cursor of another order or verb refused, an `ids` batch at its cap, `parent_id`, `updated_by` / `grant_count` by level, the account-grain filter refusals (`setup_test_multi_actor`), mistyped `data` | `cell_crud` (clone cases also `cell_relations`) |
+| `cell_crud` | the CRUD lifecycle + authz matrix, `cell_list` cursor paging past hidden rows in each order, a row added between fetches, a cursor of another order or verb refused, an `ids` batch at its cap, `parent_id`, `updated_by` / `grant_count` by level, the account-grain filter refusals (`setup_test_multi_actor`), mistyped `data` | `cell_crud` (clone cases also `cell_relations`) |
 | `cell_gated_create` | the parent-aware `CellCreateAuthorize` on creates: admin-only `space` root, the gated edges under a `space` or a `post`, 404 on a hidden parent vs 403 on a visible one, a deep contribution's governing root, a soft-deleted root refusing contributions | `cell_gated_create` |
 | `cell_grant_role` | role-shaped `cell_grant`: holder admitted, non-holder excluded, unregistered role refused, the `cell_list shared_with:'me'` role arm | `cell_relations` |
 | `cell_grant_steward` | a scoped `participant` grant's holder revokes a role grant bound to its scope, audited `steward: true`; any other holder gets the 404 mask | `cell_relations` + `cell_gated_create` |

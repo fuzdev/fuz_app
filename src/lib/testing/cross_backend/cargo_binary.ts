@@ -52,13 +52,16 @@ export interface CargoBinaryOptions {
 
 /**
  * The directory under the target directory a profile's output lands in —
- * `debug` for `dev`, the profile's own name otherwise (`release`, a custom
- * `cross-test`).
+ * `debug` for `dev` and `test`, `release` for `release` and `bench`, a custom
+ * profile's own name otherwise.
  *
  * @param profile - the Cargo profile
  */
-export const to_cargo_profile_dir = (profile: string): string =>
-	profile === 'dev' ? 'debug' : profile;
+export const to_cargo_profile_dir = (profile: string): string => {
+	if (profile === 'dev' || profile === 'test') return 'debug';
+	if (profile === 'bench') return 'release';
+	return profile;
+};
 
 /**
  * The binary path `cargo build --profile <profile> --bin <bin>` writes, from
