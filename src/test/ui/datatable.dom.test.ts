@@ -3,7 +3,8 @@
 /**
  * Client-mount tests for `Datatable` — rows keep their DOM (and so any
  * per-row state) across a removal above them, a row without a key fails
- * loudly in DEV, and the table exposes ARIA table semantics.
+ * loudly in DEV, the table exposes ARIA table semantics, its `class` takes any
+ * class value, and a cancelled pointer ends a column resize.
  *
  * @module
  */
@@ -11,6 +12,9 @@
 import { describe, test, assert, vi, afterEach } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
+import Datatable from '#lib/ui/Datatable.svelte';
+
+import ContextHarness from './ContextHarness.svelte';
 import DatatableHarness from './DatatableHarness.svelte';
 
 // vitest resolves the server builds, which can't mount — load the client builds
@@ -104,4 +108,58 @@ describe('Datatable roles', () => {
 			'the cell spans every column'
 		);
 	});
+});
+
+/** Mounts a one-column `Datatable` with no rows, passing it `props`. */
+const mount_empty_table = (props: Record<string, unknown> = {}): HTMLElement => {
+	const target = document.createElement('div');
+	document.body.append(target);
+	cleanups.push(() => target.remove());
+	const component = mount(ContextHarness, {
+		target,
+		props: {
+			setup: () => undefined,
+			component: Datatable,
+			props: {
+				columns: [{ key: 'label', label: 'label', width: 100 }],
+				rows: [],
+				row_key: () => 0,
+				...props
+			}
+		}
+	});
+	cleanups.push(() => void unmount(component));
+	flushSync();
+	return target.querySelector<HTMLElement>('.datatable')!;
+};
+
+describe('Datatable class', () => {
+	test('an array with an object adds each class', () => {
+		const table = mount_empty_table({ class: ['a', { b: true, c: false }] });
+		assert.includeMembers(Array.from(table.classList), ['datatable', 'a', 'b']);
+		assert.isFalse(table.classList.contains('c'));
+		assert.notInclude(table.className, '[object');
+	});
+});
+
+describe('Datatable column resize', () => {
+	for (const end of ['pointerup', 'pointercancel']) {
+		test(`${end} ends the resize`, () => {
+			const table = mount_empty_table();
+			const handle = table.querySelector<HTMLElement>('.datatable-resize-handle')!;
+			// jsdom has no pointer capture
+			handle.setPointerCapture = () => undefined;
+			const fire = (type: string, clientX: number): void => {
+				handle.dispatchEvent(new MouseEvent(type, { clientX, bubbles: true }));
+				flushSync();
+			};
+			fire('pointerdown', 100);
+			fire('pointermove', 130);
+			assert.strictEqual(table.style.gridTemplateColumns, '130px');
+
+			fire(end, 130);
+			fire('pointermove', 300);
+			assert.strictEqual(table.style.gridTemplateColumns, '130px');
+		});
+	}
 });

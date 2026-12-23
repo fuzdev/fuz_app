@@ -2,7 +2,8 @@
 
 /**
  * Client-mount tests for `SurfaceExplorer` — expandable rows open from a
- * disclosure button in their first cell, so they work from the keyboard.
+ * disclosure button in their first cell, so they work from the keyboard, and
+ * middleware layers may share a name.
  *
  * @module
  */
@@ -52,10 +53,10 @@ afterEach(() => {
 	cleanups = [];
 });
 
-const mount_explorer = (): HTMLElement => {
+const mount_explorer = (mounted: AppSurface = surface): HTMLElement => {
 	const target = document.createElement('div');
 	document.body.append(target);
-	const component = mount(SurfaceExplorer, { target, props: { surface } });
+	const component = mount(SurfaceExplorer, { target, props: { surface: mounted } });
 	cleanups.push(() => {
 		void unmount(component);
 		target.remove();
@@ -94,5 +95,22 @@ describe('SurfaceExplorer route expander', () => {
 		cell.click();
 		flushSync();
 		assert.notInclude(target.textContent, 'status_marker');
+	});
+});
+
+describe('SurfaceExplorer middleware', () => {
+	test('layers sharing a name and path each render', () => {
+		const layer = { name: 'limit', path: '/health', error_schemas: null };
+		const target = mount_explorer({
+			...surface,
+			middleware: [layer, layer],
+			routes: [{ ...surface.routes[0]!, applicable_middleware: ['limit', 'limit'] }]
+		});
+		target.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+		flushSync();
+		const names = Array.from(target.querySelectorAll('code')).filter(
+			(code) => code.textContent === 'limit'
+		);
+		assert.strictEqual(names.length, 4, 'two in the route details, two in the middleware table');
 	});
 });

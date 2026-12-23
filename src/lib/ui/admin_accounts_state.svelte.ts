@@ -159,10 +159,12 @@ export class AdminAccountsState {
 	}
 
 	async fetch(): Promise<void> {
-		await this.list.run(async () => {
+		await this.list.run(async (signal) => {
 			const { accounts, grantable_roles } = await this.#get_rpc().list_accounts({
 				include_deleted: this.show_deleted
 			});
+			// a superseded fetch must not overwrite a newer one's listing
+			if (signal.aborted) return;
 			this.accounts = accounts;
 			this.grantable_roles = grantable_roles;
 		});

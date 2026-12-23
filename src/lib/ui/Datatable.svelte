@@ -107,7 +107,7 @@
 
 <div
 	{...rest}
-	class="datatable {rest.class}"
+	class={['datatable', rest.class]}
 	style:height
 	style:grid-template-columns={grid_template_columns}
 	role="table"
@@ -127,6 +127,7 @@
 					onpointerdown={(e) => handle_resize_start(e, i)}
 					onpointermove={handle_resize_move}
 					onpointerup={handle_resize_end}
+					onpointercancel={handle_resize_end}
 				></div>
 			</div>
 		{/each}

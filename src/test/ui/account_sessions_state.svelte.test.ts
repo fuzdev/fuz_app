@@ -17,6 +17,7 @@ import {
 	type AccountSessionsRpc
 } from '#lib/ui/account_sessions_state.svelte.ts';
 import type { SessionId } from '#lib/auth/account_schema.ts';
+import type { SessionListOutput } from '#lib/auth/account_action_specs.ts';
 
 import { make_auth_session as make_session } from './session_fixtures.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
@@ -48,6 +49,23 @@ describe('AccountSessionsState.fetch', () => {
 		assert.strictEqual(state.sessions[0]!.id, 'sess-1');
 		assert.strictEqual(state.list.loading, false);
 		assert.strictEqual(state.list.error, null);
+	});
+
+	test('a superseded fetch does not overwrite the newer list', async () => {
+		const kept = make_session({ id: 'sess-1' });
+		const revoked = make_session({ id: 'sess-2' });
+		const answers: Array<(output: SessionListOutput) => void> = [];
+		const rpc = make_rpc({ list: () => new Promise((resolve) => answers.push(resolve)) });
+		const state = new AccountSessionsState({ get_rpc: () => rpc });
+
+		const older = state.fetch();
+		const newer = state.fetch();
+		answers[1]!({ sessions: [kept] });
+		await newer;
+		answers[0]!({ sessions: [kept, revoked] });
+		await older;
+
+		assert.deepStrictEqual(state.sessions, [kept]);
 	});
 
 	test('active_count reflects sessions length', async () => {

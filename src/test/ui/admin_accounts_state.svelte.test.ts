@@ -13,6 +13,7 @@ import { describe, test, assert, vi, afterEach } from 'vitest';
 
 import { AdminAccountsState, can_offer_global_role } from '#lib/ui/admin_accounts_state.svelte.ts';
 import type { AdminAccountEntryJson } from '#lib/auth/account_schema.ts';
+import type { AdminAccountListOutput } from '#lib/auth/admin_action_specs.ts';
 import type { RoleGrantOfferJson } from '#lib/auth/role_grant_offer_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -69,6 +70,26 @@ describe('AdminAccountsState.fetch', () => {
 		assert.strictEqual(state.accounts[0]!.account.username, 'alice');
 		assert.deepStrictEqual(state.grantable_roles, ['admin', 'moderator']);
 		assert.strictEqual(state.list.error, null);
+	});
+
+	test('a superseded fetch does not overwrite the newer listing', async () => {
+		const live = { account: { id: 'a' } } as AdminAccountEntryJson;
+		const deleted = { account: { id: 'b' } } as AdminAccountEntryJson;
+		const answers: Array<(output: AdminAccountListOutput) => void> = [];
+		const rpc = make_admin_accounts_rpc({
+			list_accounts: () => new Promise((resolve) => answers.push(resolve))
+		});
+		const state = new AdminAccountsState({ get_rpc: () => rpc });
+
+		const shown = state.set_show_deleted(true);
+		const hidden = state.set_show_deleted(false);
+		answers[1]!({ accounts: [live], grantable_roles: ['admin'] });
+		await hidden;
+		answers[0]!({ accounts: [live, deleted], grantable_roles: [] });
+		await shown;
+
+		assert.deepStrictEqual(state.accounts, [live]);
+		assert.deepStrictEqual(state.grantable_roles, ['admin']);
 	});
 
 	test('account_count reflects accounts length', async () => {

@@ -104,8 +104,10 @@ export class AccountSessionsState {
 	}
 
 	async fetch(): Promise<void> {
-		await this.list.run(async () => {
+		await this.list.run(async (signal) => {
 			const { sessions } = await this.#get_rpc().list();
+			// a superseded fetch must not overwrite a newer one's list
+			if (signal.aborted) return;
 			this.sessions = sessions;
 		});
 	}

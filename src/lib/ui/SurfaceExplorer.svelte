@@ -233,7 +233,7 @@
 										{#if route.applicable_middleware.length > 0}
 											<div>
 												<strong>{texts.admin_surface_route_middleware()}</strong>
-												{#each route.applicable_middleware as mw (mw)}
+												{#each route.applicable_middleware as mw, i (i)}
 													<code class="ml_xs">{mw}</code>
 												{/each}
 											</div>
@@ -290,7 +290,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each surface.middleware as mw (mw.name + mw.path)}
+					{#each surface.middleware as mw, i (i)}
 						<tr>
 							<td><code>{mw.name}</code></td>
 							<td><code>{mw.path}</code></td>
