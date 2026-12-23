@@ -1,15 +1,6 @@
 /**
- * `WsEndpointSpec` — the canonical WebSocket endpoint declaration consumed
- * by `create_app_server`'s `ws_endpoints` option (mirror of `RpcEndpointSpec`
- * for HTTP RPC).
- *
- * Also `resolve_ws_endpoints`, which fills in the server's `allowed_origins`
- * and, for a spec that omits them, the actions of the sole RPC endpoint.
- *
- * Lives in its own module so both `server/app_server.ts` (which mounts
- * endpoints from these specs) and `http/surface.ts` (which threads the
- * resolved spec list into surface generation) can import it without a
- * cycle between the two.
+ * The WebSocket endpoint declaration that `create_app_server` mounts, the
+ * counterpart of `RpcEndpointSpec` for HTTP RPC.
  *
  * @module
  */
@@ -22,13 +13,8 @@ import type { RpcEndpointSpec } from '../http/surface.ts';
 import { to_ws_actions } from './protocol.ts';
 
 /**
- * Declarative description of a WebSocket endpoint to be auto-mounted by
- * `create_app_server`.
- *
- * Single source of truth for mount + surface — the same array drives
- * `register_action_ws` upgrade wiring AND the `surface.ws_endpoints`
- * slot emitted into `AppSurface`, so consumers cannot drift their declared
- * actions from what dispatch actually serves.
+ * A WebSocket endpoint for `create_app_server` to mount through
+ * `register_action_ws` and list on the app surface.
  */
 export interface WsEndpointSpec {
 	/** Hono mount path (e.g. `/api/ws`). */
@@ -43,16 +29,14 @@ export interface WsEndpointSpec {
 	 */
 	allowed_origins?: ReadonlyArray<RegExp>;
 	/**
-	 * The actions registered on this endpoint. Spread `protocol_actions`
-	 * from `actions/protocol.ts` first to complete the
-	 * disconnect-detection + per-request cancel pairing with the frontend
-	 * client.
+	 * The actions registered on this endpoint. Spread `protocol_actions` from
+	 * `actions/protocol.ts` here, or the frontend client's heartbeats are
+	 * answered `method_not_found`.
 	 *
-	 * Omit to serve the actions of the server's sole `rpc_endpoints` entry —
-	 * `to_ws_actions` of its list, the protocol actions first — so one action
-	 * set (one set of handler closures) runs on both transports. Assembly
-	 * throws when it is omitted and the server resolves no RPC endpoint or
-	 * more than one.
+	 * Omit to serve the actions of the server's sole `rpc_endpoints` entry, with
+	 * the protocol actions added (`to_ws_actions`), so one action set runs on
+	 * both transports. Assembly throws when it is omitted and the server
+	 * resolves no RPC endpoint or more than one.
 	 */
 	actions?: ReadonlyArray<Action>;
 	/**
@@ -60,8 +44,8 @@ export interface WsEndpointSpec {
 	 * Omit (or pass `[]`) to skip the upgrade-time role gate; per-action
 	 * `auth` on each spec still applies at dispatch time via
 	 * `perform_action`. Pass `[ROLE_ADMIN]` for an admin-only WS endpoint.
-	 * Held for the socket's life — see `register_action_ws`'s
-	 * `required_roles`.
+	 * Revoking an account's global grant of a listed role closes its open
+	 * sockets here (`RegisterActionWsOptions.required_roles`).
 	 */
 	required_roles?: ReadonlyArray<RoleName>;
 	/**
@@ -71,8 +55,8 @@ export interface WsEndpointSpec {
 	 */
 	registry?: ConnectionRegistry;
 	/**
-	 * Per-account connection cap for the auto-created registry. See
-	 * `RegisterActionWsOptions.max_connections_per_account` — rejected
+	 * Per-account connection cap for the auto-created registry, `null` for no
+	 * cap. See `RegisterActionWsOptions.max_connections_per_account` — rejected
 	 * alongside `registry`, which carries its own cap.
 	 *
 	 * @default DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT
@@ -129,24 +113,17 @@ export type ResolvedWsEndpointSpec = WsEndpointSpec & {
 export interface ResolveWsEndpointsOptions {
 	/** The server's allowlist, the default `allowed_origins`. */
 	allowed_origins: ReadonlyArray<RegExp>;
-	/**
-	 * The server's resolved RPC endpoints — a spec that omits `actions` serves
-	 * the sole entry's, through `to_ws_actions`.
-	 */
+	/** The server's resolved RPC endpoints. */
 	rpc_endpoints: ReadonlyArray<RpcEndpointSpec> | undefined;
 }
 
 /**
  * Fill in each WS endpoint spec's omitted `allowed_origins` (the server's) and
- * `actions` (the sole RPC endpoint's, through `to_ws_actions`), so every
- * consumer of the resolved list — the mount, the surface — reads the effective
- * values.
+ * `actions` (the sole RPC endpoint's, through `to_ws_actions`). `undefined`
+ * answers `undefined`.
  *
- * @param ws_endpoints - the resolved `ws_endpoints` option
- * @param options - the server's allowlist and RPC endpoints, the defaults
- * @returns the specs, each with `allowed_origins` and `actions` set
  * @throws Error when a spec omits `actions` and `rpc_endpoints` does not hold
- *   exactly one endpoint — there is no single action set to serve
+ *   exactly one endpoint
  */
 export const resolve_ws_endpoints = (
 	ws_endpoints: ReadonlyArray<WsEndpointSpec> | undefined,

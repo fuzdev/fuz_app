@@ -575,10 +575,11 @@ The rules a caller would miss:
   an `on_socket_open` hook that awaits `registry.request_connection` on its
   own connection deadlocks until it times out — start such a request without
   awaiting it.
-- **A server-closed socket dispatches nothing.** Every server-side close
-  removes the connection and aborts its controller at close time, so frames
-  an adapter keeps delivering until the close handshake are dropped. A
-  connection removed without a close is ended on its next frame.
+- **A server-closed socket dispatches nothing.** Every close through the
+  registry removes the connection and aborts its controller at close time, so
+  frames an adapter keeps delivering until the close handshake are dropped. A
+  direct `SocketOpenContext.ws.close()` does neither. A connection removed
+  without a close is ended on its next frame.
 - **Per-message authorization.** Each message re-runs the authorization
   phase, so a role grant change is picked up on the next one. What a
   connection receives is not re-checked, so a credential revocation, a lost

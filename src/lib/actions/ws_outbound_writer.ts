@@ -3,34 +3,25 @@
  * queue of frames, the pump that hands them to the socket, and the deadlines
  * on what the socket has not yet written.
  *
- * Every frame the server sends a connection goes through
- * `WsOutboundWriter.push`: a response, an error frame, a notification, a
- * broadcast, a server-initiated request. `ConnectionRegistry` owns one
- * writer per connection and is its only caller.
+ * `ConnectionRegistry` owns one writer per connection, and every frame it sends
+ * goes through `WsOutboundWriter.push`.
  *
  * ## What waits
  *
  * A frame pushed at an idle connection — nothing waiting, nothing unwritten in
  * the runtime's socket buffer, and no other frame pushed in the same
  * synchronous run — goes straight to the socket. Every other frame **waits**
- * in the writer's queue: the rest of a burst pushed in one synchronous run
- * (a loop with no `await` in it gives the pump no turn), and anything pushed
- * while the socket's buffer is at or over `WS_WRITE_HIGH_WATER_BYTES`. The
- * pump hands waiting frames over in order — on the microtask after a push, and
- * whenever the buffer has drained below the high-water mark.
+ * in the writer's queue. The pump hands waiting frames over in order while the
+ * socket's buffer is below `WS_WRITE_HIGH_WATER_BYTES`: on the microtask after a
+ * push, then on a timer while anything is unwritten. A loop with no `await` in
+ * it gives the pump no turn, so everything it pushes after its first frame waits
+ * at once.
  *
  * What waits is held to the connection's budget (`OutboundBudget`): each
  * waiting frame is charged its UTF-8 length plus
  * `OUTBOUND_FRAME_OVERHEAD_BYTES`, and a frame is always admitted when nothing
  * is waiting. A frame handed to the socket is no longer charged — the budget
  * bounds what waits, and the write deadline bounds what is in flight.
- *
- * A frame that does not fit is reported as an overflow and not queued; the
- * owner closes the connection for it (`WS_CLOSE_OUTBOUND_OVERFLOW`).
- *
- * The queue is a linked list: a frame handed to the socket is unlinked, so the
- * writer holds the frames that wait and no others, however long the queue goes
- * without emptying.
  *
  * ## Closing
  *
@@ -39,17 +30,16 @@
  * while its buffer is below `WS_WRITE_HIGH_WATER_BYTES`. Whatever still waits
  * is discarded, with either backlog choice. So a frame sent to an otherwise
  * idle connection just before a close reaches the client ahead of the close
- * frame, and a frame queued behind a backed-up socket does not. After a close
- * a socket whose buffer the writer can read ("Runtimes") holds less than the
- * high-water mark plus one frame, and the close frame.
+ * frame, and a frame queued behind a backed-up socket does not.
  *
  * ## Deadlines
  *
- * - **A frame**: the deadline covers the bytes in the socket's buffer when it
- *   starts. Any of them still there `WS_WRITE_STALL_TIMEOUT` later mean the
- *   client is not reading: the writer discards what waits, reports the stall,
- *   and cuts the socket with no close frame (the client sees an abnormal close,
- *   1006). A frame handed over meanwhile may wait up to twice as long.
+ * - **A frame**: a deadline starts when the writer finds unwritten bytes in the
+ *   socket's buffer and none is running, and it covers those bytes. If any of
+ *   them are still there `WS_WRITE_STALL_TIMEOUT` later, the writer discards
+ *   what waits, reports the stall, and cuts the socket with no close frame (the
+ *   client sees an abnormal close, 1006). A frame handed over meanwhile may wait
+ *   up to twice as long.
  * - **A close frame**: a close still unwritten `WS_CLOSE_WRITE_TIMEOUT` after
  *   `close` cuts the socket the same way, so a closed connection whose client
  *   stopped reading does not hold its buffered frames for the runtime's own
@@ -62,13 +52,13 @@
  * `getBufferedAmount()` on Bun's `ServerWebSocket`. A socket that exposes
  * neither reads as never backed up: its frames are still budgeted while they
  * wait for the pump, but nothing detects a stall. The cut is `terminate()`,
- * which Node's `ws` and Bun's `ServerWebSocket` have. A socket with no
- * `terminate` (a web-standard `WebSocket` has no way to drop a socket without
- * the closing handshake) is closed at a stall with `WS_CLOSE_OUTBOUND_OVERFLOW`
- * instead — a frame the client reads only if it starts reading again — and
- * the close deadline cuts nothing: a closed socket whose client is not reading
- * stays in the runtime, holding what its buffer held at the close ("Closing"),
- * until the runtime or the client ends it.
+ * which Node's `ws` and Bun's `ServerWebSocket` have.
+ *
+ * A socket with no `terminate`, such as a web-standard `WebSocket`, cannot be
+ * cut. At a stall it is closed with `WS_CLOSE_OUTBOUND_OVERFLOW` instead, which
+ * the client sees only once it has read what is ahead of it. The close deadline
+ * does nothing to it: when its client is not reading, it stays in the runtime,
+ * holding its buffer, until the runtime or the client ends it.
  *
  * @module
  */
@@ -84,11 +74,11 @@ import {
 } from './transports.ts';
 
 /**
- * How long the bytes in a socket's buffer when a write deadline starts may stay
- * there before the connection is dropped (module doc, "Deadlines"). Equal to
- * `DEFAULT_PEER_REQUEST_TIMEOUT`: a server-initiated request that cannot even
- * be written within its own reply deadline has already failed. Same value as
- * the Rust spine's `WS_WRITE_STALL_TIMEOUT`.
+ * How long, in ms, a socket gets to write out what its buffer held when a write
+ * deadline started, before the connection is dropped (module doc, "Deadlines").
+ * Equal to `DEFAULT_PEER_REQUEST_TIMEOUT`: a server-initiated request that
+ * cannot even be written within its own reply deadline has already failed. Same
+ * value as the Rust spine's `WS_WRITE_STALL_TIMEOUT`.
  *
  * The deadline is total, not a progress check: a client taking the bytes too
  * slowly to finish inside it is dropped the same way, and reconnects.
@@ -96,7 +86,7 @@ import {
 export const WS_WRITE_STALL_TIMEOUT = 10_000;
 
 /**
- * How long a close frame may stay unwritten before the socket is cut without
+ * How long, in ms, a close frame may stay unwritten before the socket is cut without
  * it (module doc, "Deadlines"). Twin of the Rust spine's
  * `WS_CLOSE_WRITE_TIMEOUT`, the same value.
  */
@@ -108,6 +98,9 @@ export const WS_CLOSE_WRITE_TIMEOUT = 1_000;
  * holding a little unwritten data is not held to one frame per turn; at or
  * over it frames wait in the budgeted queue instead of the runtime's
  * unbounded buffer.
+ *
+ * Counted as the runtime counts: Node's `ws` counts an uncompressed text frame
+ * in UTF-16 units, each up to three UTF-8 bytes.
  */
 export const WS_WRITE_HIGH_WATER_BYTES = 64 * 1024;
 
@@ -121,7 +114,7 @@ const READY_STATE_CLOSED = 3;
 export type WsOutboundPush =
 	/** The frame went to the socket or is waiting for it. */
 	| { kind: 'accepted' }
-	/** The frame was dropped: the writer has closed, or the socket refused it. */
+	/** The frame was dropped: the writer has closed, or the socket's `send` threw. */
 	| { kind: 'refused' }
 	/** The frame did not fit the budget and was not queued. */
 	| { kind: 'overflow'; overflow: OutboundOverflow };
@@ -146,7 +139,6 @@ export type WsOutboundBacklog =
 	/** Drop them all. */
 	| 'discard';
 
-/** Options for `WsOutboundWriter`. */
 export interface WsOutboundWriterOptions {
 	/** The socket to write to. */
 	ws: WSContext;
@@ -158,7 +150,7 @@ export interface WsOutboundWriterOptions {
 	 * the socket. The owner removes the connection and logs.
 	 */
 	on_stall: (stall: WsOutboundStall) => void;
-	/** Logger for a socket that throws on a send or a cut; `null` silences it. */
+	/** Logger for what the socket's send or cut, or `on_stall`, throws; `null` silences it. */
 	log: Logger | null;
 }
 
@@ -267,17 +259,17 @@ export class WsOutboundWriter {
 	/**
 	 * Send `text` as one frame: straight to the socket when the connection is
 	 * idle, else queued behind what waits when it fits the budget (module doc,
-	 * "What waits"). Never waits and never throws.
+	 * "What waits"). A socket whose `send` throws is logged, not
+	 * thrown.
 	 *
-	 * @param text - the frame's text
 	 * @param bytes - the UTF-8 length of `text` when the caller has measured it —
 	 *   a fan-out measures one frame once for its recipients; measured here when
 	 *   omitted. Trusted, not checked against `text`: a wrong value corrupts the
 	 *   budget
-	 * @returns `accepted`, `refused` once the writer has closed, or `overflow`
-	 *   when the frame did not fit — the caller closes the connection
-	 * @mutates this - queues the frame or writes it to the socket, and schedules
-	 *   the pump
+	 * @returns `accepted`; `refused` once the writer has closed, or when an idle
+	 *   socket's `send` threw; or `overflow` when the frame did not fit, and the
+	 *   caller then closes the connection. A queued frame is `accepted` even when
+	 *   its `send` throws later, which loses the frame and is only logged.
 	 */
 	push(text: string, bytes?: number): WsOutboundPush {
 		if (this.#state !== 'open') return { kind: 'refused' };
@@ -304,22 +296,15 @@ export class WsOutboundWriter {
 	/**
 	 * Close the socket with `code` and `reason`, and take nothing more.
 	 *
-	 * With `backlog: 'flush'` the frames still waiting are handed to the socket
-	 * ahead of the close frame under the pump's rule — while the socket's buffer
-	 * is below `WS_WRITE_HIGH_WATER_BYTES` — so a reply sent to an otherwise idle
-	 * connection just before a close is not lost to it. What still waits after
-	 * that is dropped, as all of it is with `'discard'` (module doc, "Closing").
-	 * Either way the close frame gets `WS_CLOSE_WRITE_TIMEOUT` to be written,
-	 * after which a socket still holding unwritten bytes is cut where the runtime
-	 * can cut one. A no-op once the writer has closed.
+	 * `backlog` decides what becomes of the frames still waiting
+	 * (`WsOutboundBacklog`; module doc, "Closing"). Either way the close frame
+	 * gets `WS_CLOSE_WRITE_TIMEOUT` to be written, after which a socket still
+	 * holding unwritten bytes is cut where the runtime can cut one. A no-op
+	 * once the writer has closed.
 	 *
-	 * @param code - the close code
-	 * @param reason - the close reason
-	 * @param backlog - what to do with the frames still waiting
 	 * @param on_settled - called once the close deadline has passed, unless
 	 *   `dispose` ran first
-	 * @mutates this - empties the queue, stops the pump, starts the close deadline
-	 * @throws whatever the socket's `close` throws, with the writer already closed
+	 * @throws Error what the socket's `close` throws, with the writer already closed
 	 */
 	close(code: number, reason: string, backlog: WsOutboundBacklog, on_settled?: () => void): void {
 		if (this.#state !== 'open') return;
@@ -338,7 +323,7 @@ export class WsOutboundWriter {
 			this.#on_close_settled = null;
 			try {
 				if (this.#ws.readyState !== READY_STATE_CLOSED && read_buffered_bytes(this.#ws) > 0) {
-					// the client is not reading: the close frame cannot be written
+					// the close frame, or what is ahead of it, is still unwritten
 					terminate_socket(this.#ws);
 				}
 			} catch (error) {
@@ -350,9 +335,8 @@ export class WsOutboundWriter {
 	}
 
 	/**
-	 * The socket is gone: drop what waits and stop every timer. Idempotent.
-	 *
-	 * @mutates this - empties the queue and clears the pump and deadline timers
+	 * Drop what waits and stop every timer, once the socket is gone. `push` then
+	 * answers `refused` and `close` does nothing. Idempotent.
 	 */
 	dispose(): void {
 		this.#state = 'ended';
@@ -406,9 +390,9 @@ export class WsOutboundWriter {
 			buffered = read_buffered_bytes(this.#ws);
 			if (written) {
 				// Bun's send can write out earlier bytes too, so its growth is too small.
-				// Elsewhere the growth is what the buffer counted for the frame, which its
-				// byte length is not: Node's `ws` counts a string's UTF-16 units, and a
-				// web-standard `WebSocket` counts no header.
+				// Elsewhere the growth is what the buffer counted for the frame, which
+				// payload plus header is not: Node's `ws` counts a string's UTF-16 units, and
+				// a web-standard `WebSocket` counts no header.
 				this.#handed_since_stall_start += is_bun_socket(this.#ws)
 					? frame.bytes + frame_header_bytes(frame.bytes)
 					: buffered - before;

@@ -9,114 +9,53 @@
  * Nothing here reads the Hono context or imports the mount, so a socket is
  * reachable with a fake `WSContext` and no app.
  *
- * The WS-specific concerns — connection lifecycle, heartbeat,
- * cancel-notification interception, socket-scoped notify — live here; the
- * relation to `create_rpc_endpoint` and the shared `perform_action` core is in
- * the `register_action_ws` module doc.
- *
  * ## Admission: the revocation race
  *
- * The auth middleware resolves the credential before the handshake, and the
- * socket exists only once `onOpen` fires. Every revocation (session revoke,
- * logout, password change, token revoke, account delete) closes the sockets
- * *registered* under what it revoked, so one landing in that gap would close
- * nothing, and the socket would then be admitted on the dead credential and
- * keep it: per-message dispatch re-authorizes the *actor*, never the session
- * or token — and its admission could evict a live socket of the same account
- * past the cap.
+ * The auth middleware reads the credential before the handshake, and a
+ * revocation closes only connections already registered. One landing between the
+ * two would close nothing, and the socket would open on a dead credential. So
+ * `onOpen` takes three steps: register the connection **pending**
+ * (`ConnectionRegistry.register_pending`), re-read the credential, the acting
+ * actor, and the role (`recheck_admission`), then `ConnectionRegistry.admit`.
+ * Why no revocation slips through: `docs/security.md` §Connection Admission.
  *
- * `onOpen` closes the gap in three steps: register the connection **pending**
- * (`ConnectionRegistry.register_pending` — closeable by every
- * revocation, inert otherwise), re-read the credential, the acting actor, and
- * the role (`recheck_admission`, which the audit stream shares), then
- * `ConnectionRegistry.admit`. A
- * revocation whose close ran after the registration found the pending entry,
- * so `admit` refuses; one that committed before the re-read is seen by it. The
- * cap is enforced only by `admit`, so a refused upgrade evicts nothing, and
- * pending registrations never count toward it.
+ * The handshake has already answered `101`, so a refusal is a close frame:
  *
- * That argument needs every revocation to close only after its commit —
- * otherwise a close could miss the registration while the re-read still sees
- * the credential alive. Every one does: the revocation handlers queue their
- * close behind the commit (`queue_connection_close`), and the audit emitter
- * announces a success row to the listeners behind it too. So no interleaving
- * admits a revoked credential; `docs/security.md` §Connection Admission says
- * what that rests on.
+ * - `WS_CLOSE_SESSION_REVOKED` for a dead credential or a deleted acting actor
+ * - `WS_CLOSE_PERMISSION_REVOKED` for a lost role
+ * - `WS_CLOSE_INTERNAL_ERROR` when the re-read itself failed: the socket is never
+ *   admitted unchecked
+ * - `WS_CLOSE_GOING_AWAY` once the server is shutting down, whatever the re-read
+ *   finds, so the client reconnects rather than treating its credential as revoked
  *
- * The acting actor the upgrade resolved is re-read beside the credential on
- * every endpoint, gated or not: an actor soft-deleted under its live account
- * keeps the account's sessions and tokens and its own grant rows, so neither
- * the credential nor the role re-read would refuse it. A tombstoned acting
- * actor is refused like a dead credential.
+ * The open — admission, `on_socket_open`, and the start of the queued frames'
+ * dispatch — is held on the `request_tracker`, so `AppServer.close` waits for it,
+ * up to its drain bound, before the database closes.
  *
- * An endpoint gated on `required_roles` re-reads them beside the credential:
- * its upgrade passed the role gate before the socket registered, so a role
- * revocation landing in between would close nothing (a `role` close target
- * matches registrations), and the socket would be admitted without the role
- * for its lifetime. The re-read reads the acting actor's grants afresh and
- * admits on a global grant of any listed role, as the gate did.
- *
- * A refused upgrade is closed with `WS_CLOSE_SESSION_REVOKED` (4001, the
- * reason a revoked socket gets) for a dead credential or a deleted acting actor,
- * `WS_CLOSE_PERMISSION_REVOKED` (4006) for a lost role, or
- * `WS_CLOSE_INTERNAL_ERROR` (1011) when a re-read itself failed — fail
- * closed, never admitted unchecked. The handshake has already answered `101`,
- * so a refusal can only be a close frame.
- *
- * Once the server is shutting down (`AppServer.close` ran the registry's
- * `close_all_connections`) a refusal is `WS_CLOSE_GOING_AWAY` instead, so the
- * client reconnects rather than treating its credential as revoked: an upgrade
- * pending at the close-all is closed by it — and its abort makes the refusal
- * that follows the re-read send nothing more — and one that registers after
- * it is born closed and skips the re-read (`ConnectionRegistry` module doc,
- * "Shutdown").
- *
- * The open — admission with its re-read, `on_socket_open`, and the start of
- * the queued frames' dispatch — is held on the `request_tracker` from before
- * the pending registration until each queued frame has taken its own hold,
- * on every path out (a refusal, a failed re-read, a hook that throws). So
- * `AppServer.close` waits for a re-read the shutdown lands in, and the
- * database closes after it, not under it — as the Rust spine's upgrade hold
- * does, though that one lasts through the socket's close write
- * (`http/CLAUDE.md` §Pending Effects). An `on_socket_open` that never returns holds
- * the shutdown to `shutdown_drain_timeout_ms`; past that bound a re-read the
- * closing database fails is still refused with nothing more sent. A tracker
- * already closed holds nothing: under `AppServer.close` the registry closed
- * first, so such an upgrade is born closed.
- *
- * Frames that arrive before admission are queued, not dispatched: nothing runs
- * on a credential that has not been re-read. They dispatch in arrival order
- * once the socket is admitted and `on_socket_open` has completed, and are
- * dropped unread on a refusal. The queue holds at most
- * `MAX_PRE_ADMISSION_FRAMES` frames and
- * `PRE_ADMISSION_QUEUE_BYTES_FACTOR` × `max_message_bytes` bytes; past either
- * the socket is closed.
+ * Frames that arrive before the socket is open wait, since nothing may run on a
+ * credential that has not been re-read. They dispatch in arrival order once
+ * `on_socket_open` has completed, and are dropped unread on a refusal. Past
+ * `MAX_PRE_ADMISSION_FRAMES` or `PRE_ADMISSION_QUEUE_BYTES_FACTOR` the socket is
+ * closed.
  *
  * ## Credential deadline
  *
- * Expiry writes nothing a revocation listener could hear, so the socket
- * watches its own credential's expiry (`ResolvedAuth.credential_deadline`,
- * the earlier of a session's cookie and row, an API token's row, none for a
- * daemon token or an eternal token). From admission, a timer closes it at the
- * deadline with `WS_CLOSE_SESSION_REVOKED` (4001) and
- * `WS_CLOSE_CREDENTIAL_EXPIRED_REASON`. The wait is a chain of timers of at
- * most an hour (`schedule_credential_deadline`), so a session's 30 days — past
- * `setTimeout`'s ceiling — does not fire at once, and each wake-up checks the
- * wall clock too, so a host suspend does not extend the deadline.
+ * Expiry writes nothing a revocation listener could hear, so from admission each
+ * socket watches its own credential's expiry (`schedule_credential_deadline`)
+ * and closes there with `WS_CLOSE_SESSION_REVOKED` and
+ * `WS_CLOSE_CREDENTIAL_EXPIRED_REASON`.
  *
  * ## A server-closed socket dispatches nothing
  *
  * A runtime adapter can keep delivering inbound frames after the server calls
  * `ws.close(…)`, until the close handshake completes (`@hono/node-server` does —
  * up to the `ws` close timeout when the client withholds its close frame).
- * So every server-side close — revocation, cap eviction, heartbeat timeout,
- * an oversized message, a refused admission — removes the connection from the
- * registry and aborts the socket's signal *at close time*, and `onMessage`
- * drops any frame on a socket that has ended. A connection the registry no
- * longer holds though nothing closed its socket (a bare `remove_connection`)
- * is ended on its next frame (`ConnectionRegistry.is_registered`), with
- * `WS_CLOSE_INTERNAL_ERROR` — it must not linger as a socket that reads
- * everything and answers nothing.
+ * So every close the registry or this module makes removes the connection from
+ * the registry and aborts the socket's signal *at close time*, and `onMessage` drops any frame on a
+ * socket that has ended. A connection the registry no longer holds though nothing
+ * closed its socket (a bare `remove_connection`) is ended on its next frame with
+ * `WS_CLOSE_INTERNAL_ERROR`: it must not linger as a socket that reads everything
+ * and answers nothing.
  *
  * @module
  */
@@ -186,18 +125,15 @@ import type { InboundBytesBudget } from '../http/inbound_budget.ts';
  * Max inbound frames one socket may have queued while it is still opening —
  * between the handshake and the end of the credential re-check plus
  * `on_socket_open`. One more closes the socket with
- * `WS_CLOSE_POLICY_VIOLATION`.
+ * `WS_CLOSE_POLICY_VIOLATION`. A runtime adapter hands frames over with no
+ * backpressure, so the wait needs a bound. This is the count half;
+ * `PRE_ADMISSION_QUEUE_BYTES_FACTOR` is the byte half.
  *
- * Frames sent before the socket is open wait rather than dispatch (nothing
- * runs on a credential that has not been re-read), and a runtime adapter hands
- * them over with no backpressure, so the wait needs a bound. This is the count
- * half; `PRE_ADMISSION_QUEUE_BYTES_FACTOR` is the byte half.
- *
- * Sized so a client flushing its durable queue on reopen never meets it at the
- * default `DEFAULT_QUEUE_MAX_SIZE` (`actions/socket.svelte.ts`). A consumer
- * that raises the client's queue above this cap makes a full flush overflow
- * it: the socket closes with `WS_CLOSE_POLICY_VIOLATION`, the flushed requests
- * fail, and the client reconnects.
+ * A client flushes its durable queue on reopen, and the default
+ * `DEFAULT_QUEUE_MAX_SIZE` (`actions/socket.svelte.ts`) stays under this cap. A
+ * consumer that raises the client's queue bound should keep it under
+ * `MAX_INBOUND_DISPATCHES_PER_CONNECTION`, which is lower: the queued requests
+ * dispatch all at once, and those past it are answered `queue_overflow`.
  */
 export const MAX_PRE_ADMISSION_FRAMES = 256;
 
@@ -210,11 +146,10 @@ export const MAX_PRE_ADMISSION_FRAMES = 256;
  * The count cap alone (`MAX_PRE_ADMISSION_FRAMES`) would let each pending
  * socket hold that many full-size messages, and pending sockets are not
  * capped per account — a registration that is never admitted must not be able
- * to pin that much memory. Small requests, which is what a client flushes on
- * reopen, meet the count cap long before this one.
+ * to pin that much memory.
  *
  * A client whose queued requests total more than this budget and flushes
- * them all on reopen overflows it: the socket closes, the flushed requests
+ * them all on reopen can overflow it: the socket then closes, the flushed requests
  * fail, and the client reconnects.
  */
 export const PRE_ADMISSION_QUEUE_BYTES_FACTOR = 4;
@@ -230,8 +165,7 @@ export const PRE_ADMISSION_QUEUE_BYTES_FACTOR = 4;
  * one socket could hold any number of handlers — and their pooled database
  * work — at once. Shedding rather than queueing keeps the socket reading, so a
  * reply to a server-initiated request still reaches the handler awaiting it.
- * Generous, so ordinary pipelining never meets it. Same value as the Rust
- * spine's `MAX_INBOUND_DISPATCHES_PER_CONNECTION`.
+ * Same value as the Rust spine's `MAX_INBOUND_DISPATCHES_PER_CONNECTION`.
  *
  * Counted are the requests that passed envelope validation and are not yet
  * answered — the entries of the socket's cancellation map. Notifications,
@@ -240,9 +174,10 @@ export const PRE_ADMISSION_QUEUE_BYTES_FACTOR = 4;
 export const MAX_INBOUND_DISPATCHES_PER_CONNECTION = 128;
 
 /**
- * The `service_unavailable` message a request gets once the server's shutdown
- * drain has started — its `RequestTracker` closed. TS only: the Rust spine
- * drops a WS message's dispatch with its socket loop at shutdown.
+ * The `service_unavailable` message a request gets once the endpoint's
+ * `RequestTracker` is closed. `AppServer.close` ends its sockets before it closes
+ * its tracker, so only a hand mount whose owner closed the tracker it passed
+ * sends this. TS only.
  */
 export const WS_SHUTTING_DOWN_MESSAGE = 'server shutting down';
 
@@ -293,20 +228,27 @@ const send_error_response = (
 };
 
 /**
- * Context passed to the `on_socket_open` hook.
+ * Context passed to the `on_socket_open` hook
+ * (`RegisterActionWsOptions.on_socket_open` says what a throw does).
  *
- * Fires once the connection is **admitted** — registered in the registry and
- * its credential re-checked (so `connection_id` is valid, and broadcasts reach
- * it) — and before any client message dispatches. A socket refused at
- * admission never reaches it. Consumers use this to bootstrap per-socket
- * domain state — e.g. spawning a per-account unit and pushing an initial state
- * snapshot.
+ * The hook runs once the connection is **admitted** — registered in the registry
+ * and its credential re-checked (so `connection_id` is valid, and broadcasts
+ * reach it) — and before any client message dispatches. A socket refused at
+ * admission never reaches it.
+ *
+ * The socket can end before the hook starts or while it awaits, and
+ * `on_socket_close` doesn't wait for it. Check `signal.aborted` just before
+ * setting up what `on_socket_close` cleans up, with no `await` between, or it
+ * can leak.
  */
 export interface SocketOpenContext {
 	/**
 	 * The raw WebSocket context — exposed for edge cases; prefer `notify` for
 	 * sends. A frame sent on it directly bypasses the connection's outbound
 	 * budget and its ordering with queued frames.
+	 *
+	 * Don't close the socket through it: frames can still dispatch until the close
+	 * event arrives. `ConnectionRegistry.close_connection` ends it at once.
 	 */
 	ws: WSContext;
 	/** Connection id assigned by `ConnectionRegistry.register_pending`. */
@@ -317,15 +259,15 @@ export interface SocketOpenContext {
 	 */
 	identity: Readonly<ConnectionIdentity>;
 	/**
-	 * Send a JSON-RPC notification to just this socket. Mirrors `ctx.notify`
-	 * on per-message handler contexts — same socket-scoped semantics.
+	 * Send a JSON-RPC notification to just this socket, as `ActionContext.notify`
+	 * does. Never throws. A frame that doesn't fit the connection's outbound
+	 * budget closes the socket.
 	 */
 	notify: (method: string, params: unknown) => void;
 	/**
-	 * Fires when this socket ends — the client closed it, or the server did
-	 * (revocation, cap eviction, heartbeat timeout), at the moment the server
-	 * closes rather than when the close handshake lands. Threaded through to
-	 * every handler's `ctx.signal`.
+	 * Aborts when this socket ends, whichever side closed it. When the registry
+	 * closes it, that is at once, not when the close handshake lands. Can be aborted already when the hook starts. Every handler's
+	 * `ctx.signal` aborts with it.
 	 */
 	signal: AbortSignal;
 }
@@ -333,14 +275,12 @@ export interface SocketOpenContext {
 /**
  * Context passed to the `on_socket_close` hook.
  *
- * Fires after the registry has removed the connection — `connection_id` and
- * `identity` are the values captured at open, so consumer cleanup reads them
- * from here, not from the registry. Fires for both client-initiated closes
- * (Hono onClose) and server-initiated closes — a revocation, the per-account
- * connection cap's eviction, and a heartbeat timeout all call `ws.close()`,
- * which triggers Hono's onClose. Fires only for a socket that was admitted: one
- * refused at admission never ran `on_socket_open`, so it has no close hook
- * either.
+ * The hook runs on the runtime's close event, whichever side ended the socket, so
+ * after a server-side close it can come well after `SocketOpenContext.signal`
+ * aborted. The registry has removed the connection by then.
+ *
+ * It runs only for a socket that was admitted, whatever became of
+ * `on_socket_open`: that hook may have thrown, or may still be running.
  */
 export interface SocketCloseContext {
 	/**
@@ -366,7 +306,6 @@ export interface WsSocketEndpoint {
 	path: string;
 	/** Pool-level DB: the admission re-read and per-message dispatch read through it. */
 	db: Db;
-	/** Logger for the endpoint's sockets. */
 	log: LoggerType;
 	/** The registry the endpoint's connections register with. */
 	registry: ConnectionRegistry;
@@ -411,7 +350,11 @@ export interface WsSocketEndpoint {
 	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 	/** Called when an eager pending effect of a frame's action rejects; `undefined` for none. */
 	on_effect_error: ((error: unknown, context: EffectErrorContext) => void) | undefined;
-	/** Where each socket's open (admission, `on_socket_open`) and each message accepted for dispatch are held, a message until its flush settles; `null` for nowhere. */
+	/**
+	 * Holds each socket's open (admission, `on_socket_open`), and each request
+	 * accepted for dispatch until its effects have flushed, so a shutdown waits
+	 * for them. `null` holds nothing.
+	 */
 	request_tracker: RequestTracker | null;
 	/** Roles the endpoint's upgrade is gated on; empty for an ungated endpoint. */
 	required_roles: ReadonlyArray<RoleName>;
@@ -446,10 +389,7 @@ export interface WsSocketUpgrade {
 /**
  * Build the Hono `WSEvents` for one upgraded socket: admission, the receive
  * watchdog, the credential deadline, frame dispatch, and close (module doc).
- *
- * @param endpoint - the endpoint-level values, shared by all of its sockets
- * @param upgrade - what the upgrade request captured for this socket
- * @returns the adapter's `onOpen` / `onMessage` / `onClose` for the socket
+ * They hold that socket's state, so each upgrade needs its own.
  *
  * @internal
  */
@@ -486,37 +426,32 @@ export const create_ws_socket_events = (
 	// credential's before the upgrade
 	const account_id: Uuid = upgrade_context.account.id;
 	// Session-based connections have a session hash for targeted
-	// revocation. Bearer/daemon connections pass null — still reachable
-	// by an `account` or `token` close target.
+	// revocation. Bearer/daemon connections pass null, so no `session` target
+	// reaches them (`connection_identity_matches`).
 	const session_hash = resolved_auth_session_hash(resolved);
 	// `api_token.id` — set only for bearer connections; enables a
 	// `token` close target to tear down just this socket on
 	// `token_revoke` without affecting the account's other sockets.
 	const api_token_id = resolved_auth_api_token_id(resolved);
 
-	// Per-socket abort controller — fires when the socket ends, chained
-	// into every in-flight handler's per-request controller via
-	// `AbortSignal.any`. Keeping both signals lets the client
-	// cancel-one-request-by-id (via the `cancel` notification) without
-	// tearing down the whole socket. Registered with the registry, which
+	// Per-socket abort controller — fires when the socket ends. Each
+	// request's `signal` joins it with the request's own controller
+	// (`AbortSignal.any`), so the client can cancel one request by id
+	// without tearing down the socket. Registered with the registry, which
 	// aborts it when it closes the connection (revocation, cap eviction),
 	// and aborted here on every other end (`end_socket`, `onClose`) — at
 	// close time, not when the close handshake lands.
 	const socket_abort_controller = new AbortController();
-	// Per-request controllers keyed by JSON-RPC request id — lets an
-	// incoming `cancel` notification abort just the matching handler.
-	// Populated on request dispatch, cleared in the handler's `finally`
-	// so a late-arriving cancel for a completed id (or a reused id)
-	// can't null-abort a freshly-arrived request. Idempotent: cancel
-	// for unknown ids no-ops. One entry per running request — a
-	// request reusing a live id is refused before it gets one — so its
-	// size is the in-flight count `MAX_INBOUND_DISPATCHES_PER_CONNECTION`
-	// bounds.
+	// The running requests' controllers, keyed by JSON-RPC request id. A
+	// `cancel` notification aborts the one it names, and an unknown id is
+	// ignored. One entry per running request — a request reusing a live id
+	// is refused before it gets one — so its size is the in-flight count
+	// `MAX_INBOUND_DISPATCHES_PER_CONNECTION` bounds.
 	const pending_controllers: Map<JsonrpcRequestId, AbortController> = new Map();
 	// The running requests' charges (`inbound_charge`), against
-	// `inbound_bytes_per_connection`: charged at admission, credited when the
-	// request answers, is cancelled, or the socket ends — each in its handler's
-	// `finally`, which a socket's end reaches through the aborted signal.
+	// `inbound_bytes_per_connection`: charged when the request is accepted,
+	// credited once its handler has returned. A handler that ignores its aborted
+	// signal holds its charge past a cancel or the socket's end.
 	let inflight_bytes = 0;
 
 	// Identity is assembled at upgrade time so `on_socket_close` can
@@ -569,9 +504,8 @@ export const create_ws_socket_events = (
 		for (const frame of queued_frames.splice(0)) frame.resolve();
 	};
 
-	// Receive-silence watchdog. Seeded at admission so the first window is
-	// exempt (cold-start grace — avoid killing mid-handshake sockets).
-	// Bumped by onMessage. Any incoming activity counts, not just
+	// Receive-silence watchdog. Seeded at admission, so the silence counts
+	// from there. Bumped by onMessage. Any incoming activity counts, not just
 	// heartbeats — chatty clients don't need to send extras. A monotonic
 	// reading (`performance.now()`), so a wall clock step doesn't count as
 	// silence or hide it.
@@ -583,10 +517,8 @@ export const create_ws_socket_events = (
 			receive_timer = null;
 		}
 	};
-	// The credential deadline: the socket closes when the credential it
-	// upgraded on expires (4001, `WS_CLOSE_CREDENTIAL_EXPIRED_REASON`) —
-	// expiry writes nothing a revocation listener hears. Started at
-	// admission, cancelled when the socket ends.
+	// Stops the credential deadline (module doc). Set at admission, called
+	// when the socket ends.
 	let cancel_credential_deadline: (() => void) | null = null;
 	const stop_credential_deadline = (): void => {
 		cancel_credential_deadline?.();
@@ -607,14 +539,16 @@ export const create_ws_socket_events = (
 		{ once: true }
 	);
 
-	// End the socket from the server side: unregister it and abort its
-	// signal *now* — so nothing more dispatches and in-flight handlers
-	// see `signal.aborted` while the close handshake is still in flight —
-	// then send the close frame. The registry does all three for a
-	// connection it still holds, sending the close behind the waiting
-	// frames the socket has room for and under the close deadline; a socket
-	// whose connection is already gone has nothing waiting and is closed
-	// directly.
+	/**
+	 * End the socket from the server side: unregister it and abort its
+	 * signal *now* — so nothing more dispatches and in-flight handlers
+	 * see `signal.aborted` while the close handshake is still in flight —
+	 * then send the close frame. The registry does all three for a
+	 * connection it still holds, sending the close behind the waiting
+	 * frames the socket has room for and under the close deadline; a socket
+	 * whose connection is already gone has nothing waiting and is closed
+	 * directly.
+	 */
 	const end_socket = (ws: WSContext, code: number, reason: string): void => {
 		const closed =
 			captured_connection_id !== undefined &&
@@ -628,22 +562,25 @@ export const create_ws_socket_events = (
 		}
 	};
 
-	// Refuse an upgrade at admission. A socket that already ended needs no
-	// close frame: a revocation closed its pending registration (the
-	// registry sent the 4001), the shutdown did (the 1001 — so a refusal
-	// during shutdown never sends a revocation's or a failure's code), or
-	// the client went away. Its registration is gone too — the registry
-	// removed it with its close, `onClose` with the client's — and it is
-	// not removed again here: `remove_connection` is for a socket that has
-	// closed, and would drop the close deadline of one that has not.
+	/**
+	 * Refuse an upgrade at admission. A socket that already ended needs no
+	 * close frame: the server's close sent its own code (so a refusal during
+	 * shutdown never replaces the 1001), or the client went away. Its
+	 * registration is gone too — the registry removed it with its close,
+	 * `onClose` with the client's — and it is not removed again here:
+	 * `remove_connection` is for a socket that has closed, and would drop the
+	 * close deadline of one that has not.
+	 */
 	const refuse_upgrade = (ws: WSContext, code: number, reason: string): void => {
 		if (!socket_abort_controller.signal.aborted) end_socket(ws, code, reason);
 	};
 
-	// Socket-scoped notification helper — routes to this socket only,
-	// matches the `ctx.notify` semantics exposed to per-message handlers.
-	// Through the registry's outbound queue, like every other frame: a
-	// handler that notifies past the connection's budget closes it.
+	/**
+	 * Socket-scoped notification helper — routes to this socket only,
+	 * matches the `ctx.notify` semantics exposed to per-message handlers.
+	 * Through the registry's outbound queue, like every other frame: a
+	 * handler that notifies past the connection's budget closes it.
+	 */
 	const notify_socket =
 		(connection_id: Uuid) =>
 		(notify_method: string, notify_params: unknown): void => {
@@ -658,10 +595,12 @@ export const create_ws_socket_events = (
 			}
 		};
 
-	// Admit the upgraded socket: register it pending, re-check its
-	// credential, admit it (module doc, "Admission: the revocation
-	// race"). Returns the connection id once admitted, or `null` after
-	// refusing — the socket is then already closed.
+	/**
+	 * Admit the upgraded socket: register it pending, re-check its
+	 * credential, admit it (module doc, "Admission: the revocation
+	 * race"). Returns the connection id once admitted, or `null` after
+	 * refusing — the socket is then already closed.
+	 */
 	const admit_upgrade = async (ws: WSContext): Promise<Uuid | null> => {
 		// Pending first, synchronously: from here every revocation finds it.
 		const connection_id = registry.register_pending(ws, identity, socket_abort_controller);
@@ -760,9 +699,11 @@ export const create_ws_socket_events = (
 		return connection_id;
 	};
 
-	// Admit the socket, run `on_socket_open`, and start the queued frames'
-	// dispatch, held on the tracker throughout (module doc, "Admission: the
-	// revocation race").
+	/**
+	 * Admit the socket, run `on_socket_open`, and start the queued frames'
+	 * dispatch, held on the tracker throughout (module doc, "Admission: the
+	 * revocation race").
+	 */
 	const open_socket = async (ws: WSContext): Promise<void> => {
 		// Synchronously, before the pending registration: a shutdown that
 		// starts while the re-read or the hook runs waits for both, so the
@@ -853,8 +794,7 @@ export const create_ws_socket_events = (
 		}
 	};
 
-	// Dispatch one inbound frame on an admitted, still-registered
-	// connection.
+	/** Dispatch one inbound frame on an admitted, still-registered connection. */
 	const handle_frame = async (data: unknown, connection_id: Uuid): Promise<void> => {
 		const send_error = (
 			id: JsonrpcErrorResponse['id'],
@@ -882,8 +822,8 @@ export const create_ws_socket_events = (
 		try {
 			json = parse_json_text(data);
 		} catch (error) {
-			// a client's malformed frame is its own fault, answered `parse_error`: debug, as the
-			// HTTP RPC endpoint and the Rust spine log nothing for it
+			// a client's malformed frame is its own fault, answered `parse_error`:
+			// debug, as on the Rust spine
 			log.debug('JSON parse error:', error);
 			send_error(null, jsonrpc_error_messages.parse_error());
 			return;
@@ -1002,7 +942,7 @@ export const create_ws_socket_events = (
 		// eager fire-and-forget pool writes (audit emits, etc.);
 		// `post_commit_effects` collects deferred thunks pushed
 		// via `emit_after_commit` (WS notifications). Both flush
-		// in the `finally` so the next message sees a clean slate.
+		// in the `finally`.
 		//
 		// Ordering invariant — the deferred queue starts first. Its
 		// thunks are invoked before the eager writes are awaited, so
@@ -1031,10 +971,9 @@ export const create_ws_socket_events = (
 		// handler runs waits for both. The `try` opens at once, so nothing can
 		// throw between and leak a held request. A shutdown closes the socket, which
 		// aborts `signal`; a handler that runs on regardless is still waited
-		// for, and its reply is refused by the closed connection. Once the
-		// shutdown drains, the tracker refuses — shed like the in-flight
-		// ceiling, never dispatched against a closing database. Reachable only
-		// on a socket the close-all didn't end (a hand mount).
+		// for, and its reply is refused by the closed connection. A closed
+		// tracker refuses — shed like the in-flight ceiling, never dispatched.
+		// Reachable only on a hand mount whose owner closed the tracker it passed.
 		const accepted = request_tracker ? request_tracker.accept() : undefined;
 		if (accepted === null) {
 			process_charge.release();
@@ -1044,14 +983,10 @@ export const create_ws_socket_events = (
 
 		inflight_bytes += charge;
 		try {
-			// Per-request controller — fires on explicit `cancel` or when the
-			// socket ends (via the socket_abort_controller chain below).
-			// Registered before dispatch, so the request is live (counted, and
-			// its id taken) from the moment it is accepted — so a cancel
-			// arriving mid-handler finds it;
-			// cleared in `finally` so late cancels for a completed id (or a
-			// future request that reuses the id) can't null-abort the wrong
-			// handler.
+			// Fires on an explicit `cancel`. `signal` below joins it with the
+			// socket's. Registered before dispatch, so the request is live
+			// (counted, its id taken, and found by a cancel) from the moment
+			// it is accepted.
 			const request_controller = new AbortController();
 			pending_controllers.set(id, request_controller);
 
