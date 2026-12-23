@@ -208,6 +208,34 @@ describe('display_db_url', () => {
 		assert.deepStrictEqual(leaks, []);
 	});
 
+	test('hides a URL with an unencoded `@` after its host and port', () => {
+		for (const input of [
+			// a password `new URL` reads as a port and the text after it
+			'postgres://u:12/s3cr3t@h/db',
+			'postgres://u:/s3cr3t@h/db',
+			'postgres://u:12?s3cr3t@h/db',
+			'postgres://u:12#s3cr3t@h/db',
+			// a password or a user it cuts at another separator
+			'postgres://u:p@b:5/s3cr3t@h/db',
+			'postgres://u:p@b/s3cr3t@h/db',
+			'postgres://us/er:s3cr3t@h/db',
+			'postgres://u:@s3cr3t?@h/db',
+			// the same shapes, maybe with no password in them
+			'postgres://h/a@b',
+			'postgres://[::1]/a@b',
+			'postgres://u:p@h:5/a@b',
+			'postgres://h/db?user=me@corp'
+		]) {
+			assert.strictEqual(display_db_url(input), '(not a URL; hidden)', input);
+		}
+		// encoded, it shows
+		assert.strictEqual(display_db_url('postgres://u:p@h:5/a%40b'), 'postgres://u@h:5/a%2540b');
+		assert.strictEqual(
+			display_db_url('postgres://h/db?user=me%40corp'),
+			'postgres://me%40corp@h:5432/db'
+		);
+	});
+
 	test('names the server node-postgres dials: query host and port override the URL', () => {
 		assert.strictEqual(
 			display_db_url('postgres://u@h/db?host=prod.example.com&port=6000'),

@@ -87,6 +87,21 @@ describe('schema_ready', () => {
 		assert.ok(drift.ok);
 	});
 
+	test('a table named like an `Object.prototype` member is a table like any other', async () => {
+		const expected = JSON.parse('{"constructor": ["id"], "__proto__": ["id"]}');
+		assert.deepEqual((await check_schema_drift(db, expected)).missing_tables, [
+			'constructor',
+			'__proto__'
+		]);
+		await db.query('CREATE TABLE "constructor" (id INT)');
+		await db.query('CREATE TABLE "__proto__" (id INT)');
+		try {
+			assert.ok((await check_schema_drift(db, expected)).ok);
+		} finally {
+			await db.query('DROP TABLE "constructor", "__proto__"');
+		}
+	});
+
 	test('create_ready_route_spec throws on an empty expected map (fail-loud, no silent pass)', () => {
 		// An empty expectation would answer 200 for any live DB, silently
 		// disabling the gate — catch the misconfiguration at assembly, not in prod.

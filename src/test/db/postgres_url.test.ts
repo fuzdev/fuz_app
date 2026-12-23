@@ -6,6 +6,7 @@
  * @module
  */
 
+import { inspect } from 'node:util';
 import { describe, test, assert } from 'vitest';
 
 import {
@@ -195,6 +196,36 @@ describe('with_database_name', () => {
 			with_database_name('postgres://localhost', 'fuz_app_test_x'),
 			'postgres://localhost/fuz_app_test_x'
 		);
+	});
+
+	test('keeps a percent sign in the name', () => {
+		for (const name of ['100%', 'a%20b']) {
+			assert.strictEqual(parse_db_name(with_database_name('postgres://h/first', name)), name);
+		}
+	});
+});
+
+describe('a URL that does not parse', () => {
+	test('throws without the URL, which may hold a password', () => {
+		// `pg` accepts this one, where `new URL` refuses credentials with no host
+		const url = 'postgres://u:s3cr3t@/db?host=/run/postgresql';
+		for (const call of [
+			() => redact_database_url(url),
+			() => with_database_name(url, 'x'),
+			() => to_maintenance_database_url(url, 'x'),
+			() => to_postgres_password_env(url),
+			() => to_createdb_args('x', url),
+			() => to_dropdb_args('x', url)
+		]) {
+			let error: unknown;
+			try {
+				call();
+			} catch (err) {
+				error = err;
+			}
+			assert.instanceOf(error, TypeError);
+			assert.notInclude(inspect(error), 's3cr3t');
+		}
 	});
 });
 

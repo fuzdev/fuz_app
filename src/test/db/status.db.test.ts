@@ -290,6 +290,15 @@ describe('query_db_status connectivity and tables', () => {
 		);
 	});
 
+	test('counts a table whose name holds a double quote', async () => {
+		await db.query('CREATE TABLE "odd""name" (id INT)');
+		await db.query('INSERT INTO "odd""name" (id) VALUES (1), (2)');
+
+		const status = await query_db_status(db);
+
+		assert.strictEqual(status.tables.find((t) => t.name === 'odd"name')?.row_count, 2);
+	});
+
 	test('no namespaces passed → migrations empty', async () => {
 		const status = await query_db_status(db);
 		assert.deepStrictEqual(status.migrations, []);

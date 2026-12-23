@@ -226,9 +226,9 @@ export const query_db_status = async (
 
 	const tables: Array<TableStatus> = [];
 	for (const { table_name } of table_rows) {
-		// table_name from information_schema is trusted (no parameterized DDL)
+		// a table's name can hold a double quote
 		const result = await db.query_one<{ count: string }>(
-			`SELECT COUNT(*) as count FROM "${table_name}"`
+			`SELECT COUNT(*) as count FROM "${table_name.replaceAll('"', '""')}"`
 		);
 		tables.push({
 			name: table_name,
@@ -389,7 +389,7 @@ const display_host = (host: string): string | null => {
  * Render a database URL for printing from the parse node-postgres dials —
  * `new URL`, with pg-connection-string's precedence, where a `user`, `host`, or
  * `port` query parameter overrides the URL's own — so the line names the server
- * dialed and no credential can leak however the input spells it.
+ * dialed.
  *
  * A `postgres://` or `postgresql://` URL renders as
  * `postgres://[user@]host:port[/dbname]`: never the password, and never the
@@ -406,8 +406,10 @@ const display_host = (host: string): string | null => {
  * rejects the input, when it holds a malformed percent-escape (`%ZZ`), when
  * there is no host, when the host is neither an IP literal, a hostname of
  * `A-Z a-z 0-9 . _ -`, nor a socket directory of those characters and `/`, when
- * the user holds `?`, `=`, `&`, `/`, or `#`, or when the port isn't a number up
- * to 65535. The host and user rules match the Rust twin's, where they catch
+ * the user holds `?`, `=`, `&`, `/`, or `#`, when the port isn't a number up
+ * to 65535, or when an unencoded `@` follows the host and port, where a
+ * password with an unencoded `/`, `?`, or `#` leaves one (`user:12/rest@host`).
+ * The host and user rules match the Rust twin's, where they catch
  * tokio-postgres's split at the first `@`.
  *
  * Twin of the Rust `fuz_db` CLI's `display_db_url`, byte-identical on the URLs
@@ -423,7 +425,8 @@ const display_host = (host: string): string | null => {
  * with `decodeURI`, so a reserved-character escape such as `%2F` stays literal
  * and prints as `%252F`; an IPv4-mapped IPv6 address serializes differently;
  * and tokio-postgres refuses an unknown query parameter (`sslpassword=`) that
- * node-postgres passes.
+ * node-postgres passes. The Rust twin also shows URLs hidden here for an
+ * unencoded `@` in the database name or query, such as `postgres://u@h/a@b`.
  *
  * @param url - the database URL
  * @returns the URL without its password, query, or fragment, or the placeholder
@@ -438,6 +441,8 @@ export const display_db_url = (url: string): string => {
 		if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
 			return UNPARSEABLE_DB_URL;
 		}
+		// a password with an unencoded `/`, `?`, or `#` leaves the separator here
+		if ((parsed.pathname + parsed.search + parsed.hash).includes('@')) return UNPARSEABLE_DB_URL;
 		const params = parsed.searchParams;
 		const user = params.get('user') || decodeURIComponent(parsed.username);
 		const param_host = params.get('host');

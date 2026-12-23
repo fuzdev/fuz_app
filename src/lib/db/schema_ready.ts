@@ -71,11 +71,14 @@ export const query_public_columns = async (
 		 ORDER BY table_name, column_name`,
 		[options?.table ?? null]
 	);
-	const by_table: Record<string, Array<string>> = {};
+	// a `Map`, since a table can be named `constructor` or `__proto__`
+	const by_table: Map<string, Array<string>> = new Map();
 	for (const { table_name, column_name } of rows) {
-		(by_table[table_name] ??= []).push(column_name);
+		const columns = by_table.get(table_name);
+		if (columns) columns.push(column_name);
+		else by_table.set(table_name, [column_name]);
 	}
-	return by_table;
+	return Object.fromEntries(by_table);
 };
 
 /** Columns the live DB is missing for a table the expected schema declares. */
@@ -110,7 +113,7 @@ export const check_schema_drift = async (
 	const missing_tables: Array<string> = [];
 	const missing_columns: Array<MissingColumns> = [];
 	for (const [table, columns] of Object.entries(expected)) {
-		const live_columns = live[table];
+		const live_columns = Object.hasOwn(live, table) ? live[table] : undefined;
 		if (!live_columns) {
 			missing_tables.push(table);
 			continue;

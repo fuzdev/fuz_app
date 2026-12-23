@@ -15,6 +15,16 @@
 
 import { is_pg_database_url } from './create_db.ts';
 
+/**
+ * `new URL`, whose own error carries the whole URL, password included.
+ *
+ * @throws TypeError when `url` doesn't parse, with an error that leaves the URL out
+ */
+const parse_database_url = (url: string): URL => {
+	if (!URL.canParse(url)) throw new TypeError('Invalid URL');
+	return new URL(url);
+};
+
 /** A raw query pair's key, percent-decoded as libpq decodes it, or `null` for a malformed escape. */
 const to_query_key = (pair: string): string | null => {
 	try {
@@ -93,7 +103,7 @@ export const to_maintenance_database_name = (database: string): string =>
  * @returns the maintenance URL, with no password
  */
 export const to_maintenance_database_url = (server_url: string, database: string): string => {
-	const url = new URL(server_url);
+	const url = parse_database_url(server_url);
 	url.pathname = `/${to_maintenance_database_name(database)}`;
 	url.password = '';
 	// libpq reads a fragment as part of the database name
@@ -113,7 +123,7 @@ export const to_maintenance_database_url = (server_url: string, database: string
  * @returns the environment to add, or `null` when the password has a malformed percent-escape
  */
 export const to_postgres_password_env = (database_url: string): Record<string, string> | null => {
-	const url = new URL(database_url);
+	const url = parse_database_url(database_url);
 	let raw: string | null = null;
 	for (const pair of to_query_pairs(url)) {
 		if (to_query_key(pair) !== 'password') continue;
@@ -185,8 +195,9 @@ export const to_dropdb_args = (database: string, server_url: string): Array<stri
  * @returns the URL naming `database` on the same server
  */
 export const with_database_name = (database_url: string, database: string): string => {
-	const url = new URL(database_url);
-	url.pathname = `/${database}`;
+	const url = parse_database_url(database_url);
+	// the setter takes a `%` as an escape's start
+	url.pathname = `/${database.replaceAll('%', '%25')}`;
 	return url.href;
 };
 
@@ -200,7 +211,7 @@ export const with_database_name = (database_url: string, database: string): stri
  * @returns the URL with any password replaced by `REDACTED`
  */
 export const redact_database_url = (database_url: string): string => {
-	const url = new URL(database_url);
+	const url = parse_database_url(database_url);
 	if (url.password) url.password = 'REDACTED';
 	// the raw pairs, so every other parameter prints as written
 	rewrite_query_pairs(url, (pair, key) => (key === 'password' ? 'password=REDACTED' : pair));
