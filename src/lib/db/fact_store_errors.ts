@@ -1,23 +1,20 @@
 /**
- * Typed errors thrown by `PgFactStore.put_stream` so a file-store route can
- * map them to the canonical wire responses.
- *
- * The Rust twin uses `FactError::PayloadTooLarge` / `::StorageFull` (`fuz_fact`);
- * these TS classes carry the same two cases so the upload handler can branch
- * identically and return the same status + body shape (`413` / `507`).
+ * Typed errors thrown by `PgFactStore`'s puts, so an upload route can answer `413`
+ * or `507`. The Rust twins are `FactError::PayloadTooLarge` and `::StorageFull`
+ * (`fuz_fact/src/error.rs`).
  *
  * @module
  */
 
 /**
- * The streamed upload exceeded the byte cap. Thrown by `put_stream` when its
- * mid-stream counter passes `max_bytes` — the backstop for a chunked or
- * mis-declared `Content-Length` that the cheap header pre-check can't catch.
- * A consumer route maps this to `413`.
+ * A streamed body passed a byte cap. Thrown by `PgFactStore.put_stream` once the
+ * bytes read pass its `max_bytes` or, with no `disk_root`, the store's embedded
+ * threshold. A consumer route maps this to `413`.
  */
 export class FactPayloadTooLargeError extends Error {
-	/** Bytes read before the cap tripped (may exceed `max_bytes` by one chunk). */
+	/** Bytes read when the cap tripped, the chunk that passed it included. */
 	readonly bytes_read: number;
+	/** The cap exceeded: `put_stream`'s `max_bytes`, or the embedded threshold. */
 	readonly max_bytes: number;
 	constructor(bytes_read: number, max_bytes: number) {
 		super(`payload too large: read ${bytes_read} bytes, exceeds ${max_bytes} byte limit`);
@@ -28,10 +25,9 @@ export class FactPayloadTooLargeError extends Error {
 }
 
 /**
- * The disk filled mid-stream (`ENOSPC`). Thrown by `put_stream` when the
- * temp-file write fails for lack of space — the real disk-full guarantee that
- * a best-effort free-space preflight can't promise (chunked uploads, TOCTOU
- * races). A consumer route maps this to `507`.
+ * The disk is full (`ENOSPC`). Thrown by `PgFactStore.put` and `put_stream` when
+ * any step of the disk write fails for lack of space, with the filesystem's error
+ * as its `cause`. A consumer route maps this to `507`.
  */
 export class FactStorageFullError extends Error {
 	constructor(cause?: unknown) {
@@ -40,11 +36,7 @@ export class FactStorageFullError extends Error {
 	}
 }
 
-/**
- * Whether a thrown value is a Node filesystem `ENOSPC` (no space left on
- * device). Used by the streaming disk write to translate the raw FS error
- * into a `FactStorageFullError`.
- */
+/** Whether a thrown value is a Node filesystem `ENOSPC` (no space left on device), by its `code`. */
 export const is_enospc_error = (err: unknown): boolean =>
 	typeof err === 'object' &&
 	err !== null &&

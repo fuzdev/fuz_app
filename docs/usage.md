@@ -977,8 +977,9 @@ typed reply** with `ctx.request_client(method, params, {timeout_ms?})`. It is
 client is silent — a handler depending on it should refuse, as `peer/ping` does
 with `peer_no_transport`. It
 returns a `PeerRequestOutcome` (`{ok: true, value}` or `{ok: false, error}`)
-and never throws. `FrontendWebsocketTransport` answers `peer/ping` itself and
-routes any other inbound request through `peer.receive`. Correlation, the
+and never throws. `FrontendWebsocketTransport` itself answers a `peer/ping`
+whose `id` is a string or number, and routes any other inbound request through
+`peer.receive`. Correlation, the
 in-flight cap, the timeout, and the targeted
 `ConnectionRegistry.request_connection` are in `actions/peer_request.ts` and
 `src/lib/actions/CLAUDE.md` §`ConnectionRegistry`.
@@ -1547,7 +1548,7 @@ content (images, documents, snapshots) attaches to cells.
 The generic store interface lives in `@fuzdev/fuz_util/fact_store.ts`
 (`FactStore`: `put` / `put_stream` / `get` / `has` / `get_meta` / `get_refs` /
 `delete`). fuz_app ships `PgFactStore` (implementing `HeldFactStore` —
-`FactStore`'s reads plus puts that take a required `holder`,
+`FactStore` with puts that take a required `holder`,
 `HeldFactPutOptions`), plus the HTTP serving plumbing; facts are **opt-in** — a
 consumer wires them at backend assembly. The store's rules are
 `src/lib/db/CLAUDE.md` §Fact layer; serving's are ./security.md §Fact Access

@@ -74,9 +74,9 @@ the code.
 - `assert_row.ts` — `assert_row(row, context)` for INSERT … RETURNING.
 - `pg_error.ts` — `pg_error_code` (SQLSTATE extractor for `pg`/PGlite/pglet errors), `is_pg_unique_violation` (Postgres `23505`).
 - `sql_identifier.ts` — `assert_valid_sql_identifier`.
-- `list_page.ts` — the keyset page shape every growing list converts to:
+- `list_page.ts` — the keyset page shape of every list that pages by cursor:
   `{limit?, cursor?}` → `{items, next_cursor}` (`list_page_output`),
-  newest first with the id breaking ties, the server-minted
+  each in its own order, the server-minted
   `v1.<tag>.<micros>.<id>` cursor: the tag names the list and its order
   (`<list>_<order>`, `invite_cd`, `cell_ua`), the micros are bounded by
   `LIST_PAGE_MICROS_MAX` (through 9999), the id is the table's id kind
@@ -327,8 +327,9 @@ DO NOTHING`), `_put_fact_refs`, `_get_fact` / `_get_fact_meta` / `_has_fact`
   rename publishes it (twins the Rust `fuz_fact` §fsync posture: data-sync
   before rename, parent-dir fsync waived) — the serve path streams the file
   without re-hashing, so write-time durability is the guard.
-- **`fact_store_errors.ts`** — `FactPayloadTooLargeError` / `FactStorageFullError` (+
-  `is_enospc_error`) thrown by `put_stream`, for a consumer route's 413 / 507.
+- **`fact_store_errors.ts`** — `FactPayloadTooLargeError`, thrown by `put_stream`,
+  and `FactStorageFullError`, thrown by `put` and `put_stream`, for a consumer
+  route's 413 / 507 (+ `is_enospc_error`).
 - The HTTP serving plumbing lives under `server/` (`serve_fact_route.ts`,
   `x_accel.ts`, `fact_security_headers.ts`).
 

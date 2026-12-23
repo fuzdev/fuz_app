@@ -1,26 +1,17 @@
 /**
- * Canonical filesystem-fact URL shape + on-disk layout.
+ * The canonical `file:<shard>/<rest>` URL of a fact stored on disk, and the disk
+ * layout it names.
  *
- * `external_url` on the `fact` row is free text (`string | null`), but the
- * only shape `PgFactStore` writes, reads, or serves is the filesystem-minted
- * one — any other reads as unavailable. Those URLs are exactly
- * `file:<shard>/<rest>` where `<shard>` is the first 2 hex chars of the
- * blake3 digest and `<rest>` the remaining 62 — files land at
- * `<facts_dir>/<shard>/<rest>` after the writer atomically temp+renames
- * them in.
+ * `<shard>` is the first 2 hex chars of the blake3 digest and `<rest>` the
+ * remaining 62. The file is at `<facts_dir>/<shard>/<rest>`. The write path and the
+ * read path both take the layout from here, so they can't drift.
  *
- * Centralizing the regex + the `fact_disk_path` split keeps the shape in one
- * place: `PgFactStore`'s disk CAS (`db/fact_disk_storage.ts`), the
- * `serve_fact_route` defense-in-depth checks (shape, then
- * `file_fact_url_addresses`), and the disk read
- * (`read_fact_bytes_from_disk`) all derive the layout here, so the write path
- * and the read path can't drift. The TS twin of the Rust `fact_disk_path`
- * (`fuz_fact`).
+ * `external_url` on the `fact` row is free text, so a reader parses it
+ * (`parse_file_fact_url`) before joining it onto a path. The pattern admits hex
+ * alone in both parts: a `..` segment, an absolute path, or a query string can't
+ * match.
  *
- * Defense-in-depth: a `..` segment can't match (`.` isn't in `[0-9a-f]`),
- * neither can absolute paths, query strings, or any non-hex character.
- * Used in front of `path.join` so the resolver never trusts the URL came
- * from a fact row, even though it always does in practice.
+ * Twin of the URL and layout functions of the Rust `fuz_fact/src/disk.rs`.
  *
  * @module
  */
@@ -28,23 +19,19 @@
 import { FACT_HASH_PREFIX, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { brand, pipe, regex, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
-/** Anchored, capture-group form: `^file:(<shard>)/(<rest>)$`. */
+/** The canonical shape, anchored, capturing `<shard>` and `<rest>`. */
 export const FILE_FACT_URL_PATTERN = /^file:([0-9a-f]{2})\/([0-9a-f]{62})$/;
 
 /**
- * Branded URL form, a `@fuzdev/fuz_schema` schema. Construct only via
- * `parse_file_fact_url` or `mint_file_fact_url` — those are the validated
- * boundaries. Direct string literals don't satisfy the brand.
+ * A `file:<shard>/<rest>` URL. Get one from `parse_file_fact_url`, which checks the
+ * shape, or from `mint_file_fact_url` with the parts `fact_disk_path` returns.
  */
 export const FileFactUrl = brand(pipe(string, regex(FILE_FACT_URL_PATTERN)), 'FileFactUrl');
 export type FileFactUrl = Infer<typeof FileFactUrl>;
 
 /**
- * Split a `FactHash` into its on-disk `<shard>/<rest>` parts — the first 2
- * hex chars of the digest (shard subdir) + the remaining 62. The single
- * source of truth for the disk layout, so the write path (`put` /
- * `put_stream`) and the URL minted into the `fact` row can't disagree.
- * Mirrors the Rust `fact_disk_path` in `fuz_fact`.
+ * Split a `FactHash` into its on-disk `<shard>/<rest>` parts: the first 2 hex
+ * chars of the digest and the remaining 62.
  */
 export const fact_disk_path = (hash: FactHash): { shard: string; rest: string } => {
 	const hex = hash.slice(FACT_HASH_PREFIX.length);
@@ -52,9 +39,9 @@ export const fact_disk_path = (hash: FactHash): { shard: string; rest: string } 
 };
 
 /**
- * Validate a string against the canonical shape. Returns the branded URL
- * plus its parsed parts, or `null` on shape mismatch — callers decide
- * whether that's a 404 (read), a skip (GC), or a hard reject (write).
+ * Validate a string against the canonical shape. Returns the branded URL plus its
+ * parsed parts, or `null` on a mismatch. That a URL names a given fact's file is a
+ * second check (`file_fact_url_addresses`).
  */
 export const parse_file_fact_url = (
 	url: string
@@ -84,10 +71,8 @@ export const file_fact_url_addresses = (
 };
 
 /**
- * Construct a canonical `file:<shard>/<rest>` URL. The writer side
- * (`db/fact_disk_storage.ts`) assembles the shape from a freshly-computed
- * hash via `fact_disk_path`; this helper centralizes the literal so a
- * future shape change is a single edit.
+ * Construct a `file:<shard>/<rest>` URL from the parts `fact_disk_path` returns.
+ * The parts are not checked: any other strings get the brand too, `..` included.
  */
 export const mint_file_fact_url = (shard: string, rest: string): FileFactUrl =>
 	`file:${shard}/${rest}` as FileFactUrl;

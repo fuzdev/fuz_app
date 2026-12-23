@@ -1,51 +1,19 @@
 /**
- * PG-backed `HeldFactStore` implementation.
+ * PG-backed `HeldFactStore`: small facts live in their `fact` row, larger ones in
+ * files.
  *
- * Wraps the raw queries in `db/fact_queries.ts` with the lifecycle the
- * `HeldFactStore` interface promises:
+ * Writes route by size. Bytes at or under `PgFactStoreDeps.embedded_threshold` go
+ * in the row's `bytes` column. Larger ones go to the disk CAS
+ * (`db/fact_disk_storage.ts`), and the row's `external_url` records their
+ * `file:<shard>/<rest>` URL.
  *
- * - sync hash on `put`; `put_stream` hashes as it streams
- * - idempotent insert (`ON CONFLICT DO NOTHING` in the queries layer)
- * - refs are exactly the caller's `options.refs` — the bytes are never
- *   scanned for hashes, whatever the `content_type`
- * - verify-on-read for disk-backed content; embedded reads skip verify
- *   because PG storage IS the hash table
- * - mismatched disk bytes return `null` + log warning (treat as
- *   unavailable; GC / repair is a separate concern)
+ * The store makes no network request: `get` reads external bytes from the disk CAS
+ * alone.
  *
- * Embedded vs disk split: writes route by size. Bytes `<= embedded_threshold`
- * land in the PG `bytes` column; larger bytes go to the disk CAS at
- * `<facts_dir>/<shard>/<rest>` (`db/fact_disk_storage.ts`) and the row records a
- * `file:<shard>/<rest>` `external_url`. `put` takes fully-buffered bytes;
- * `put_stream` is the bounded-memory streaming twin (hash BLAKE3 as it streams,
- * spill past the threshold, enforce `max_bytes` / `ENOSPC`). `put` needs
- * `disk_root` + `fs` (the `runtime/*Deps`) for the over-threshold path only:
- * without them the store has nowhere to put bytes it cannot embed, and an
- * oversize `put` throws. `put_stream` needs `fs` for a body of any size — with
- * none it throws before reading the stream — and `disk_root` for the
- * over-threshold spill: with none, a body that passes the threshold throws
- * `FactPayloadTooLargeError`.
- *
- * Every `external_url` the store writes is a `file:<shard>/<rest>` URL into its
- * own disk CAS, and that CAS is the only place `get` reads external bytes from
- * — the store makes no network request. The column is free text
- * (`query_put_fact` inserts what it is given), so `get` treats a row whose
- * `external_url` has any other shape, and any external row on a store with no
- * disk CAS configured, as unavailable: a warning and `null`. A `file:` URL
- * naming another fact's file (`file_fact_url_addresses`) is refused the same
- * way, logged as an error, before the file is read.
- *
- * ## Holders
- *
- * Every put names its holder (`HeldFactPutOptions.holder`): the actor whose
- * request carried the bytes, or `null` for a system put (seeds, server-side
- * imports). A named holder gets a `fact_holder` row on every put — a
- * deduplicated put included, since bringing identical bytes is possession. The
- * `fact` row, its refs, and the holder row commit in one transaction. Cell ref
- * admission (`auth/cell_ref_admission.ts`) reads the holder rows. The holder is
- * a spine concept, so `PgFactStore` implements `HeldFactStore` — the
- * `@fuzdev/fuz_util` `FactStore` reads plus puts that take `HeldFactPutOptions` —
- * rather than the backend-agnostic `FactStore`, whose puts name no actor.
+ * A put records the actor it names (`HeldFactPutOptions.holder`) in the transaction
+ * that writes the `fact` row and its refs. A deduplicated put does too: bringing
+ * identical bytes is possession, which cell ref admission
+ * (`auth/cell_ref_admission.ts`) reads.
  *
  * @module
  */
@@ -85,30 +53,28 @@ import {
 } from './fact_disk_storage.ts';
 
 /**
- * Options for `HeldFactStore.put` / `put_stream`: the `@fuzdev/fuz_util`
- * `FactPutOptions` plus the required `holder`.
- *
- * `holder` is the actor that brought these bytes, recorded in `fact_holder`
- * whether or not the fact already existed. `null` is a system put (seeds,
- * server-side imports) that records no holder — a cell write can newly
- * reference such a fact only as a global admin or as an actor that puts the
- * same bytes itself (refs a cell already carries stay admitted through update
- * and clone). Required, so a put on behalf of a caller can't silently skip the
- * possession record. Twin of the Rust `PutOptions::holder`.
+ * The `@fuzdev/fuz_util` `FactPutOptions` plus the required `holder`. Twin of the
+ * Rust `PutOptions`.
  */
 export interface HeldFactPutOptions extends FactPutOptions {
+	/**
+	 * The actor that brought these bytes, recorded in `fact_holder` whether or not
+	 * the fact already existed.
+	 *
+	 * `null` is a system put (seeds, server-side imports) and records no holder. A
+	 * cell write can newly reference such a fact only as a global admin or as an
+	 * actor that has put the same bytes. Refs a cell already carries stay admitted
+	 * through update and clone.
+	 */
 	holder: Uuid | null;
 }
 
 /**
- * A fact store whose puts record possession: the `@fuzdev/fuz_util`
- * `FactStore` reads, plus `put` / `put_stream` taking `HeldFactPutOptions` with
- * its required `holder`.
+ * A fact store whose puts record possession: the `@fuzdev/fuz_util` `FactStore`,
+ * with `put` / `put_stream` taking `HeldFactPutOptions`.
  *
- * The holder is required — a store typed by the generic `FactStore` cannot
- * record possession, so cell ref admission (`auth/cell_ref_admission.ts`)
- * could never admit a ref to a fact put through it. `AppDeps.fact_store` is
- * typed by this interface; `PgFactStore` implements it.
+ * A plain `FactStore`'s puts name no actor, so cell ref admission treats their facts
+ * as a `null` holder's (`HeldFactPutOptions.holder`).
  */
 export interface HeldFactStore extends Omit<FactStore, 'put' | 'put_stream'> {
 	/**
@@ -127,41 +93,38 @@ export interface HeldFactStore extends Omit<FactStore, 'put' | 'put_stream'> {
 	) => Promise<PutStreamOutcome>;
 }
 
-/** Default embedded-vs-referenced cutoff (1 MiB). */
+/** The default `PgFactStoreDeps.embedded_threshold`, in bytes (1 MiB). */
 export const FACT_EMBEDDED_THRESHOLD_DEFAULT = 1024 * 1024;
 
-/**
- * Construction-time deps for `PgFactStore`.
- *
- * `embedded_threshold` (bytes) is the inline-vs-external cutoff: payloads
- * at or under it store embedded in the `fact` row, larger ones route to
- * the disk CAS. Defaults to `FACT_EMBEDDED_THRESHOLD_DEFAULT`
- * (1 MiB). Consumers tune it per workload — e.g. a much lower bound
- * (~16 KiB) keeps only small JSON inline and routes image originals +
- * thumbnails to disk.
- *
- * `disk_root` is the facts directory backing the `<shard>/<rest>` disk CAS;
- * `fs` supplies the filesystem capabilities (a `RuntimeDeps` satisfies it).
- * When both are set, oversize `put` + `put_stream` write to disk and `get`
- * reads disk-backed facts from it. When either is unset the store writes
- * embedded rows only and `get` returns `null` for an external row: an oversize
- * `put` throws; `put_stream` throws for a body of any size when `fs` is unset,
- * and with `fs` but no `disk_root` throws `FactPayloadTooLargeError` for a body
- * that passes the threshold. `log` is optional — its call sites are the
- * warnings on the paths where `get` returns `null` for an external row.
- */
 export interface PgFactStoreDeps {
 	deps: QueryDeps;
+	/**
+	 * The longest payload, in bytes, stored in the `fact` row. Longer ones go to
+	 * disk.
+	 *
+	 * @default FACT_EMBEDDED_THRESHOLD_DEFAULT
+	 */
 	embedded_threshold?: number;
+	/**
+	 * The facts directory, the root of the disk CAS. Without it or `fs`, a put over
+	 * `embedded_threshold` throws and `get` returns `null` for a fact on disk.
+	 */
 	disk_root?: string;
+	/**
+	 * The filesystem the disk CAS runs on. A `RuntimeDeps` satisfies it. Without it
+	 * `put_stream` throws for a body of any size.
+	 */
 	fs?: FactDiskStorageDeps;
+	/**
+	 * Receives why `get` returned `null` for a fact that has a row: an error when
+	 * the row's URL names another fact's file, otherwise a warning.
+	 */
 	log?: Logger;
 }
 
 /**
- * PG-backed fact store. Delegates to `db/fact_queries.ts` for I/O and adds
- * the lifecycle layer described in the module doc. Implements `HeldFactStore`:
- * the `@fuzdev/fuz_util` `FactStore` reads, puts taking `HeldFactPutOptions`.
+ * A `HeldFactStore` over Postgres, with facts over
+ * `PgFactStoreDeps.embedded_threshold` in files.
  */
 export class PgFactStore implements HeldFactStore {
 	readonly #deps: QueryDeps;
@@ -179,16 +142,16 @@ export class PgFactStore implements HeldFactStore {
 	}
 
 	/**
-	 * Store fully-buffered bytes, routing by size: `<= embedded_threshold` into
-	 * the PG `bytes` column; larger into the disk CAS (when `disk_root` + `fs`
-	 * are configured) at `<facts_dir>/<shard>/<rest>` with a `file:` URL. Oversize
-	 * without a disk root throws: the store has nowhere to put bytes it cannot
-	 * embed. Idempotent — `ON CONFLICT DO NOTHING` + content-addressed disk
-	 * filenames make a re-write harmless (it renames verified bytes over the same
-	 * file). Refs are exactly `options.refs` (none when omitted). `options.holder`,
-	 * when set, is recorded as a holder on a fresh insert and a dedup hit alike.
+	 * Store fully buffered bytes, in the `fact` row or on disk by size.
+	 *
+	 * Bytes already stored keep their row as it is: its `content_type`, its refs, and
+	 * whether it holds the bytes or names a file. A put over `embedded_threshold` still
+	 * writes the disk file, which repairs a lost or corrupt one. `options.holder` is
+	 * recorded either way.
 	 *
 	 * @mutates fact_holder - records `options.holder` (when non-null) in the transaction that writes the `fact` row
+	 * @throws Error when the bytes are over `embedded_threshold` and `disk_root` or `fs` is unset
+	 * @throws FactStorageFullError when the disk is full
 	 */
 	async put(bytes: Uint8Array, options: HeldFactPutOptions): Promise<FactHash> {
 		const hash = fact_hash_bytes(bytes);
@@ -223,21 +186,20 @@ export class PgFactStore implements HeldFactStore {
 	}
 
 	/**
-	 * Stream bytes into the store with bounded memory, returning the fact hash +
-	 * size. Delegates the byte path to `stream_fact_to_disk` (hash BLAKE3 as it
-	 * streams, buffer to the embedded threshold, spill to the disk CAS), then
-	 * inserts the `fact` row by placement — embedded bytes go to the PG `bytes`
-	 * column, disk-spilled bytes record the `file:` `external_url`.
-	 * The cap is enforced mid-stream (`FactPayloadTooLargeError`); a disk-full mid-
-	 * stream throws `FactStorageFullError`.
+	 * The streaming twin of `put`, with bounded memory: `stream_fact_to_disk` hashes
+	 * the body as it arrives and spills it to disk past `embedded_threshold`. The row,
+	 * the refs, and the holder follow `put`'s rules.
 	 *
-	 * Refs are exactly `options.refs` (none when omitted), as on `put`.
+	 * When this throws, `stream` may not have been cancelled: a caller that wants the
+	 * producer to stop cancels it.
 	 *
-	 * Requires `fs` (and, for the over-threshold spill, `disk_root`) to be
-	 * configured. The streaming twin of `put`; mirrors the Rust
-	 * `FactStore::put_stream`. Records `options.holder` the way `put` does.
+	 * Twin of the Rust `FactStore::put_stream`.
 	 *
+	 * @param max_bytes - the cap on the whole body, checked as each chunk arrives
 	 * @mutates fact_holder - records `options.holder` (when non-null) in the transaction that writes the `fact` row
+	 * @throws Error when `fs` is unset, before the stream is read
+	 * @throws FactPayloadTooLargeError when the body passes `max_bytes`, or passes `embedded_threshold` with no `disk_root`
+	 * @throws FactStorageFullError when the disk is full
 	 */
 	async put_stream(
 		stream: ReadableStream<Uint8Array>,
@@ -291,15 +253,14 @@ export class PgFactStore implements HeldFactStore {
 	}
 
 	/**
-	 * Retrieve bytes. Embedded reads return PG bytes directly. An external
-	 * read comes from the disk CAS and nowhere else: the bytes at the row's
-	 * `file:<shard>/<rest>` URL are read and verified against the hash.
+	 * A fact's bytes. Embedded bytes are returned as stored; bytes on disk are
+	 * verified against the hash on every read.
 	 *
-	 * Returns `null`, with a warning log, for an external row the store cannot
-	 * serve — an `external_url` that is not a `file:<shard>/<rest>` URL, no disk
-	 * CAS configured (`disk_root` + `fs`), a failed disk read, or bytes that
-	 * don't match the hash — and, with an error log, for a URL that names
-	 * another fact's file. Never makes a network request.
+	 * Returns `null` when no row has `hash`. Also returns `null`, with a warning log,
+	 * for an external row the store cannot serve: an `external_url` that is not a
+	 * `file:<shard>/<rest>` URL, no disk CAS configured (`disk_root` + `fs`), a failed
+	 * disk read, or bytes that don't match the hash. A URL that names another fact's
+	 * file is `null` with an error log.
 	 */
 	async get(hash: FactHash): Promise<Uint8Array | null> {
 		const row = await query_get_fact(this.#deps, hash);
@@ -370,23 +331,17 @@ export class PgFactStore implements HeldFactStore {
 	}
 
 	/**
-	 * Drop a fact row. `fact_ref` rows referencing this hash as a source
-	 * cascade via the FK; `fact_ref` targeting this hash do **not** —
-	 * they remain as dangling pointers, consistent with the federation
-	 * model where `target_hash` is intentionally not a FK.
+	 * Drop a fact row, by cascade with the `fact_ref` rows it is the source of and
+	 * its `fact_holder` rows. `fact_ref` rows that target the hash stay, as dangling
+	 * pointers: `target_hash` is deliberately not a foreign key.
 	 *
-	 * Idempotent: deleting an absent fact returns `null`. The store does
-	 * NOT verify the fact is unreferenced — that policy lives one layer
-	 * up (the orphan-fact admin surface in the consumer; a future GC walker).
+	 * Returns `null` when no row matched. The store does not check that the fact is
+	 * unreferenced; the orphan sweep does (`query_orphan_facts_delete`).
 	 *
-	 * The disk file of a disk-backed fact is NOT unlinked — that is the
-	 * caller's responsibility, using the returned `external_url` (when
-	 * non-null): a `file:<shard>/<rest>` URL names
-	 * `<disk_root>/<shard>/<rest>`. The value is the row's free text — parse
-	 * it with `parse_file_fact_url` before joining a path.
-	 *
-	 * @returns `{size, external_url}` for the deleted row, or `null` if
-	 *   no row matched the hash.
+	 * The disk file of a disk-backed fact is not unlinked. That is the caller's, using
+	 * the returned `external_url`: a `file:<shard>/<rest>` URL names
+	 * `<disk_root>/<shard>/<rest>`. The value is the row's free text, so parse it with
+	 * `parse_file_fact_url` before joining a path.
 	 */
 	async delete(hash: FactHash): Promise<{ size: number; external_url: string | null } | null> {
 		return query_delete_fact(this.#deps, hash);
@@ -394,14 +349,9 @@ export class PgFactStore implements HeldFactStore {
 }
 
 /**
- * Coerce whatever the driver returns for BYTEA into a `Uint8Array`.
- *
- * `pg` returns `Buffer` (a `Uint8Array` subclass), `pglite` already returns
- * `Uint8Array`. Wrapping `Buffer` in a fresh `Uint8Array` keeps the
- * downstream type honest without a copy.
- *
- * @param value - a BYTEA column value as the driver returned it
- * @returns a plain `Uint8Array` over the same bytes
+ * A BYTEA value as a plain `Uint8Array` over the same memory. `pg` returns a
+ * `Buffer`, which this views without a copy; a plain `Uint8Array` is returned as
+ * it is.
  */
 export const to_uint8 = (value: Uint8Array): Uint8Array =>
 	value instanceof Uint8Array && value.constructor === Uint8Array

@@ -10,47 +10,27 @@
  * **`name` is descriptive identity, not a version ordinal.** The runner orders
  * by the `sequence` column and matches `name` by array position — it never
  * parses the name — so `name` carries *what the migration is*
- * (`full_cell_schema`, `role_grant_offer_and_scoped_role_grants`), and the
- * redundant `_vN` ordinal is avoided (it would only duplicate `sequence`, and
- * a `cell_v0` name tempts editing "v0" in place). `name` is half the
+ * (`full_cell_schema`, `role_grant_offer_and_scoped_role_grants`), and not a
+ * `_vN` ordinal, which would only duplicate `sequence`. `name` is half the
  * `schema_version` PK (with `namespace`), so a rename is an identity change
  * every already-migrated DB sees as `name-divergence-at-N`. This is also the
  * cross-impl contract: the TS and Rust spines must record byte-identical
  * `(namespace, name, sequence, checksum)` so a consumer can swap backends over
  * one DB.
  *
- * **`checksum` is the text a row is accepted as** (`migration_checksum`): the
- * text that ran, which the runner records, or the one a person brought the
- * database to by hand (`docs/migrations.md` §Accept an edited migration). A
- * recorded checksum that differs from the code's means this build's text isn't
- * that one: the entry was edited since, or this build is the older one. An
- * append-only namespace refuses the boot (`checksum-mismatch`); one declared
- * `MigrationNamespace.editable` logs a warning for each such entry and goes on.
- * A row with no checksum passes and is never given one: `baseline` writes none,
- * nor did a runner from before the column, and nothing in the database says what
- * text it ran.
+ * **`checksum` is the text a row is accepted as** (`migration_checksum`). One that
+ * differs from the code's refuses the boot (`checksum-mismatch`), or logs a warning
+ * in a namespace declared `MigrationNamespace.editable`. A row without one passes.
+ * The repair is in `docs/migrations.md` §Accept an edited migration.
  *
- * **Schema stability is per namespace** (`docs/migrations.md` §Schema
- * stability). A namespace is append-only unless it declares itself editable.
- * `fuz_auth` and `fuz_facts` are append-only: append a new entry, never edit one
- * that has shipped. `fuz_cell` is editable: its single `full_cell_schema` entry
- * is rewritten in place. A database that must keep its data is brought to the
- * new body by hand; others drop and re-bootstrap. A consumer's own namespaces
- * choose for themselves.
+ * **Schema stability is per namespace** (`docs/migrations.md` §Schema stability):
+ * append-only unless declared editable. `fuz_auth` and `fuz_facts` only take new
+ * entries. `fuz_cell`'s single entry is rewritten in place.
  *
- * **Chain-level transactions**: All pending migrations in a namespace run in
- * a single transaction. Any failure rolls back every migration in that run —
- * no partial-state recovery. This rules out non-transactional DDL (e.g.,
+ * **Chain-level transactions**: a namespace's pending migrations run in one
+ * transaction, so a failure rolls back all of them, and no other connection sees
+ * a state between two of them. This rules out non-transactional DDL (e.g.,
  * `CREATE INDEX CONCURRENTLY`); run those out of band.
- *
- * **Chain idempotency, not migration idempotency**: the chain-tx wraps every
- * migration replayed in a single boot, so an individual migration may
- * temporarily produce intermediate state that a later migration reverses
- * (e.g. `full_auth_schema` creates an index that
- * `role_grant_offer_and_scoped_role_grants` drops; chain-tx hides this from
- * observers). What matters is that the *committed end state*
- * matches; the in-tx steps may not be individually idempotent against an
- * arbitrary mid-chain target.
  *
  * **Forward-only**: No down-migrations.
  *
@@ -61,17 +41,15 @@
  * reads its migrations applied. The lock is transaction-scoped because a
  * pool hands each `Db.query` whichever client is free — a session lock and
  * its unlock could land on different clients, leaving the lock held on an
- * idle one. Inside the transaction there is nothing to unlock and so nothing
- * to leak: the commit or rollback releases it. The Rust spine takes a
- * session `pg_advisory_lock` on the same `bigint` key, and the two forms
- * conflict, so a TS and a Rust boot take turns too. Without the lock the
- * `(namespace, name)` PK keeps a migration from recording twice, but two
- * chains running at once collide on their own DDL and the loser's boot
- * fails. The read after the lock sees the winner's commit only at READ
- * COMMITTED, the default: under REPEATABLE READ the transaction's snapshot
- * predates the lock's wait, so `create_app_backend` refuses a database at any
- * other default before it migrates (`ensure_read_committed`). pglet and
- * PGlite take the lock as Postgres does.
+ * idle one. The Rust spine takes a session `pg_advisory_lock` on the same
+ * `bigint` key, and the two forms conflict, so a TS and a Rust boot take turns
+ * too. Without the lock the `(namespace, name)` PK keeps a migration from
+ * recording twice, but two chains running at once collide on their own DDL
+ * and the loser's boot fails. The read after the lock sees the winner's
+ * commit only at READ COMMITTED, the default: under REPEATABLE READ the
+ * transaction's snapshot predates the lock's wait, so `create_app_backend`
+ * refuses a database at any other default before it migrates
+ * (`ensure_read_committed`). pglet and PGlite take the lock as Postgres does.
  *
  * @module
  */
@@ -105,9 +83,6 @@ export interface Migration {
  * The checksum the runner records with an applied migration: the BLAKE3 of its
  * raw `sql` as UTF-8, 64 lowercase hex, comments and whitespace included. Twin
  * of the Rust `fuz_db::migration_checksum`.
- *
- * @param sql - the migration's `sql`
- * @returns the hex digest
  */
 export const migration_checksum = (sql: string): string => hash_blake3(sql);
 
@@ -116,9 +91,7 @@ export const migration_checksum = (sql: string): string => hash_blake3(sql);
  *
  * A consumer builds one as a plain literal under a name of its own; the spine's
  * namespaces (`reserved_migration_namespaces`) come from
- * `create_spine_migration_namespace`. Array index = position in the chain. Whether a
- * namespace's entries may change after they ship is its own rule
- * (`docs/migrations.md` §Schema stability), declared by `editable`.
+ * `create_spine_migration_namespace`. Array index = position in the chain.
  */
 export interface MigrationNamespace {
 	readonly namespace: string;
@@ -138,12 +111,7 @@ export interface MigrationResult {
 	applied_names: Array<string>;
 }
 
-/**
- * Tagged error vocabulary for `run_migrations` and `baseline`.
- *
- * Callers branch on `.kind` rather than matching error messages — message
- * text is for operators, not control flow.
- */
+/** Tagged error vocabulary for `run_migrations` and `baseline`. */
 export type MigrationErrorKind =
 	| 'namespace-reserved'
 	| 'binary-older-than-db'
@@ -155,7 +123,6 @@ export type MigrationErrorKind =
 	| 'baseline-name-out-of-order'
 	| 'baseline-namespace-already-populated';
 
-/** Structured context passed alongside a `MigrationError`. */
 export interface MigrationErrorContext {
 	namespace?: string;
 	at_index?: number;
@@ -171,7 +138,12 @@ export interface MigrationErrorContext {
 export class MigrationError extends Error {
 	readonly kind: MigrationErrorKind;
 	readonly namespace?: string;
+	/**
+	 * The 0-based position in the chain, on `name-divergence-at-N`,
+	 * `checksum-mismatch`, `migration-failed` and `baseline-name-out-of-order`.
+	 */
 	readonly at_index?: number;
+	/** The applied names past the end of the code's list, on `binary-older-than-db`. */
 	readonly unknown_names?: ReadonlyArray<string>;
 
 	constructor(kind: MigrationErrorKind, message: string, context?: MigrationErrorContext) {
@@ -188,11 +160,8 @@ export class MigrationError extends Error {
  * Migration namespace names reserved by the spine: auth (`fuz_auth`), cells
  * (`fuz_cell`), and facts (`fuz_facts`) — the Rust spine's
  * `RESERVED_NAMESPACES`. Only a namespace built by
- * `create_spine_migration_namespace` runs under one: `run_migrations` and
- * `baseline` refuse any other `MigrationNamespace` bearing one of these names,
- * so a consumer can't mint tracker rows that collide with a spine chain's.
- * Typed as `ReadonlyArray<string>` (not a literal tuple) so `.includes()`
- * accepts any namespace string without a cast.
+ * `create_spine_migration_namespace` runs under one, so a consumer's tracker rows
+ * can't collide with a spine chain's.
  */
 export const reserved_migration_namespaces: ReadonlyArray<string> = [
 	'fuz_auth',
@@ -218,7 +187,6 @@ const spine_migration_namespaces: WeakSet<MigrationNamespace> = new WeakSet();
  *
  * @param namespace - one of `reserved_migration_namespaces`
  * @param migrations - the chain, in execution order
- * @returns the namespace, frozen and registered as the spine's
  * @throws Error when `namespace` is not a reserved name
  */
 export const create_spine_migration_namespace = (
@@ -292,7 +260,6 @@ const SCHEMA_VERSION_DDL_RACE_CODES: ReadonlyArray<string> = ['23505', '42P07', 
  * must not write asks first.
  *
  * @nodocs
- * @param db - the database instance
  * @returns `false` when the column, or the tracker itself, is absent
  */
 export const query_schema_version_has_checksum = async (db: Db): Promise<boolean> =>
@@ -349,9 +316,7 @@ export interface ChecksumMismatch {
  * checks, so `applied` pairs with the code's list by position.
  *
  * @nodocs
- * @param ns - the namespace and its code-side migrations
  * @param applied - the tracker's rows for `ns`, sequence-ascending
- * @returns the mismatches, empty when none
  */
 export const find_checksum_mismatches = (
 	ns: MigrationNamespace,
@@ -387,9 +352,6 @@ const format_checksum_warning = (namespace: string, m: ChecksumMismatch): string
  * The Rust twin hashes the same bytes and widens the int32 to the `bigint`
  * `pg_advisory_lock(bigint)` takes; this number reaches Postgres as that same
  * `bigint`, so one namespace locks one key on both spines.
- *
- * @param namespace - the migration namespace's name
- * @returns the int32 key
  */
 export const namespace_lock_key = (namespace: string): number => {
 	let hash = 5381;
@@ -409,7 +371,8 @@ const MIGRATION_LOCK_TIMEOUT_MS = 60_000;
 /**
  * Exempt the open transaction `tx` from the pool's session timeouts
  * (`db/db_pg.ts`): a migration may run or wait longer than a request may.
- * `SET LOCAL`, so the settings end with the transaction, ahead of the lock.
+ * `SET LOCAL`, so the settings end with the transaction. Call it before a lock
+ * wait, which its `lock_timeout` bounds.
  */
 const lift_session_timeouts = async (tx: Db): Promise<void> => {
 	await tx.query('SET LOCAL statement_timeout = 0');
@@ -440,7 +403,6 @@ const lock_namespace = async (tx: Db, namespace: string): Promise<void> => {
 	}
 };
 
-/** Options for `run_migrations`. */
 export interface RunMigrationsOptions {
 	/**
 	 * Receives the warning for each edited entry of an editable namespace, which
@@ -455,34 +417,23 @@ export interface RunMigrationsOptions {
  *
  * For each namespace, in one chain transaction: takes the namespace's
  * advisory lock, reads applied rows ordered by `sequence`, length-checks
- * (binary-older-than-db short-circuits), name-prefix-verifies, compares the
+ * (`binary-older-than-db` short-circuits), name-prefix-verifies, compares the
  * recorded checksums with the code's, then runs the pending tail. Each
  * migration's row is INSERTed with `sequence = max(sequence) + 1` for the
- * namespace and its `migration_checksum`. A run with nothing pending writes
- * nothing.
+ * namespace and its `migration_checksum`.
  *
- * **Length check before name verify** is load-bearing: a binary-older case
- * with a rename in the overlap would otherwise fire `name-divergence-at-N`
- * first and the operator would chase a phantom source-revert before
- * discovering the binary is the real problem. The checksums come last, since
- * they pair by position, which only a matching list makes meaningful.
+ * **Atomicity**: a failure rolls back every migration its namespace ran in this
+ * call and stops the run. Namespaces before it stay committed.
  *
- * **Atomicity**: any failure rolls back every migration that ran in that
- * invocation. Namespaces are independent: a later namespace's failure does
- * not roll back an earlier namespace that already committed.
+ * **Concurrency**: concurrent boots, TS or Rust, over one database take turns on
+ * each namespace (module doc, "Advisory locking").
  *
- * **Concurrency**: the per-namespace advisory lock serializes concurrent
- * boots, TS or Rust, over one database (module doc, "Advisory locking").
- * The `schema_version` DDL runs before it, and its race with another boot
- * is tolerated.
- *
- * @param db - the database instance
+ * @param db - a pool-level `Db`: one scoped to an open transaction throws
  * @param namespaces - migration namespaces, processed in the order passed
- * @param options - `log` for the edited-entry warnings and the tolerated DDL race
  * @returns one result per namespace where work happened (already-up-to-date
  *   namespaces are omitted)
- * @mutates schema_version - inserts one row per applied migration, and adds the
- *   `checksum` column to a table without it
+ * @mutates schema_version - creates the table, or adds the `checksum` column to
+ *   one without it, and inserts one row per applied migration
  * @throws MigrationError with `kind` of `namespace-reserved` (before touching
  *   the database), `migration-lock-failed`, `binary-older-than-db`,
  *   `name-divergence-at-N`, `checksum-mismatch`, or `migration-failed`
@@ -513,7 +464,8 @@ export const run_migrations = async (
 				[namespace]
 			);
 
-			// Step 3: length check (short-circuits before name verify)
+			// length first: with a rename in the overlap, an older binary would otherwise
+			// read as `name-divergence-at-N`
 			if (applied.length > migrations.length) {
 				const unknown_names = applied.slice(migrations.length).map((r) => r.name);
 				throw new MigrationError(
@@ -529,7 +481,7 @@ export const run_migrations = async (
 				);
 			}
 
-			// Step 4: name-prefix verify
+			// name-prefix verify
 			for (let i = 0; i < applied.length; i++) {
 				const applied_name = applied[i]!.name;
 				const code_name = migrations[i]!.name;
@@ -548,7 +500,7 @@ export const run_migrations = async (
 				}
 			}
 
-			// Step 5: checksums, before anything pending runs
+			// checksums, before anything pending runs
 			const mismatches = find_checksum_mismatches(ns, applied);
 			if (ns.editable) {
 				for (const mismatch of mismatches) {
@@ -573,7 +525,7 @@ export const run_migrations = async (
 			// up-to-date case
 			if (applied.length === migrations.length) return null;
 
-			// Step 6: run the pending tail in this chain-tx
+			// run the pending tail in this chain-tx
 			let next_sequence = applied.length > 0 ? applied[applied.length - 1]!.sequence + 1 : 0;
 			const names: Array<string> = [];
 			for (let i = applied.length; i < migrations.length; i++) {
@@ -608,7 +560,6 @@ export const run_migrations = async (
 	return results;
 };
 
-/** Options for `baseline`. */
 export interface BaselineOptions {
 	/** Receives the debug line for a tolerated `schema_version` DDL race. */
 	log?: Logger;
@@ -620,31 +571,24 @@ export interface BaselineOptions {
  *
  * Used to promote an existing schema (e.g. produced by an out-of-band
  * bootstrap, or a hand-applied DDL set) into the identity tracker.
- * `baseline()` trusts the operator-supplied list — it does not verify that
+ * `baseline` trusts the operator-supplied list: it does not verify that
  * the schema actually matches what the named migrations would have produced.
  * Pair with a schema-assertion script post-baseline before re-enabling traffic.
  * The rows carry no checksum for the same reason, so a later edit to a baselined
  * entry goes unseen.
  *
- * Contract:
- * - Creates the `schema_version` table if missing — a promotion script can
- *   call `baseline()` against a fresh tracker with no separate DDL step.
- * - Takes the same per-namespace advisory lock as `run_migrations`, in the
- *   transaction that writes the rows.
- * - Refuses if any tracker rows already exist *for this namespace* — lets
- *   multi-call baseline scripts resume after partial failure (completed
- *   namespaces guard themselves while remaining ones still run).
- * - Verifies the supplied names are a strict prefix of the namespace's
- *   current migrations array — a name not in the array, or out of order,
- *   errors before any INSERT.
- * - Writes sequences `0..N-1` in that transaction.
+ * Refuses a namespace that already has tracker rows, so a script that baselines
+ * several can tell the ones a failed run completed
+ * (`baseline-namespace-already-populated`) and go on with the rest.
  *
- * @param db - the database instance
+ * The rows take sequences `0..N-1`, written in one transaction under the
+ * namespace's advisory lock, as `run_migrations` takes it.
+ *
+ * @param db - a pool-level `Db`: one scoped to an open transaction throws
  * @param ns - the namespace whose migrations are being baselined
- * @param names - prefix of `ns.migrations[].name` to record as already-applied
- * @param options - `log` for the tolerated DDL race
- * @mutates schema_version - inserts tracker rows for `names` without running
- *   the corresponding migration bodies
+ * @param names - a prefix of the names in `ns.migrations`, the whole list included, to record as already applied
+ * @mutates schema_version - creates the table, or adds the `checksum` column to
+ *   one without it, and inserts a row for each of `names`
  * @throws MigrationError with `kind` of `namespace-reserved` (before touching
  *   the database), `baseline-name-not-in-code`, `baseline-name-out-of-order`,
  *   `migration-lock-failed`, or `baseline-namespace-already-populated`
@@ -674,7 +618,7 @@ export const baseline = async (
 		}
 	}
 
-	// Validate names are a strict prefix of code_names (catches reordering).
+	// Validate names are a prefix of code_names (catches reordering).
 	for (let i = 0; i < names.length; i++) {
 		if (names[i] !== code_names[i]) {
 			throw new MigrationError(

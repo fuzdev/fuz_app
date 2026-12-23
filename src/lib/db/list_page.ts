@@ -1,47 +1,33 @@
 /**
- * Keyset list paging — one page shape for every growing list.
+ * Keyset list paging: one page shape for every list that pages by cursor.
  *
- * A paged list verb takes `{limit?, cursor?}` and answers `{items,
- * next_cursor}`, newest first: `ORDER BY created_at DESC, id DESC`, each page
- * after the last row of the one before. Unlike an offset, a row inserted or
- * deleted between two fetches doesn't shift the next page, and a page costs
- * the same at any depth.
+ * A paged list verb takes `{limit?, cursor?}` and answers `{items, next_cursor}`,
+ * each page after the last row of the one before. The order is the list's own: a
+ * timestamp in either direction with the id breaking ties, or a natural key.
+ * Unlike an offset, a row inserted or deleted between two fetches doesn't shift the
+ * next page.
  *
  * The cursor is server-minted and opaque by contract:
  * `v1.<tag>.<micros>.<id>`. The tag names the list and the order the page is
  * in, `<list>_<order>` (`invite_cd`, `cell_ua`), the order its sort field's
  * initial and its direction's (`cd` for `created_at` newest first); the
  * micros are the last row's sort key in microseconds since the epoch, within
- * `0..=LIST_PAGE_MICROS_MAX` (through 9999-12-31); the id is the last row's,
- * in the canonical form of the table's id kind (`ListPageIdKind`): a UUID for
- * most tables, a 64-hex digest for `auth_session`. Each list declares its
- * tags and id kind in a `ListPageCursorGrammar` and reads only its own, so no
- * list's cursor is well-formed on another: tags are unique across lists (the
- * list-paging census holds it). Wire timestamps are second precision and ids
- * are random, so a client can't build a position from what it sees. A cursor
- * is a position only: authorization stays in each query's `WHERE`, so a
+ * `0..=LIST_PAGE_MICROS_MAX`; the id is the last row's, in the canonical form of
+ * the table's id kind (`ListPageIdKind`). Each list declares its tags and id kind
+ * in a `ListPageCursorGrammar` and reads only its own. Tags are unique across lists
+ * (the list-paging census holds it), so no list's cursor is well-formed on another.
+ *
+ * A cursor is a position only: authorization stays in each query's `WHERE`, so a
  * forged one reads nothing the caller couldn't page to. A malformed cursor is
  * refused at params validation (`list_page_cursor_schema`); a list ordered
  * more than one way refuses a cursor of another of its orders in its handler.
  *
- * A list keyed by a natural key carries it in place of the position
- * (`ListPageNaturalKind`): a relation list's forward cursor is
- * `v1.<tag>.<key>` (a member's `position`, a field's `name`), and its reverse
- * cursor, over edges that have no id of their own, is
- * `v1.<tag>.<micros>.<id>.<key>`: the edge row's `created_at`, the far end's
- * id, and the edge's key. Neither natural grammar admits a `.`, so every segment
- * is carried raw. Those lists read and mint through the `*_key_*` forms.
+ * The cursor of a list keyed by a natural key (`ListPageNaturalKind`) carries the
+ * key in place of the micros and id, or after them (`ListPageCursorGrammar`). Those
+ * lists read and mint through the `*_natural*` functions.
  *
- * The SQL spells the row-value comparison `(created_at, id) < ($1, $2)` out
- * as `created_at < $1 OR (created_at = $1 AND id < $2)`, which pglet runs (it
- * has no row-value comparison) and a `(created_at, id)` index still serves;
- * the microseconds are minted and decoded with integer arithmetic, exact on
- * every driver. The `list_page_key_*` builders take the sort key as an
- * expression and the direction, for a list ordered by another timestamp
- * (`COALESCE(updated_at, created_at)`) or oldest first.
- *
- * Twin of the Rust `fuz_db::list_page`: the cursor grammar, the SQL, and the
- * page shape are the same.
+ * Twin of the Rust `fuz_db/src/list_page.rs`: the cursor grammar and the page shape
+ * are the same, and a cursor minted by either reads on the other.
  *
  * @module
  */
@@ -70,8 +56,8 @@ export const LIST_PAGE_CURSOR_VERSION = 'v1';
 /**
  * The largest micros a cursor carries: 9999-12-31T23:59:59.999999Z, the last
  * instant an ISO 8601 year of four digits names, as decimal digits. A larger
- * one is refused at parse, before it reaches a timestamp the engine may not
- * hold, and a row past it can't mint a cursor (`encode_list_page_cursor`).
+ * one is refused at parse, and a row past it can't mint a cursor
+ * (`encode_list_page_cursor`).
  */
 export const LIST_PAGE_MICROS_MAX = '253402300799999999';
 
@@ -79,8 +65,7 @@ export const LIST_PAGE_MICROS_MAX = '253402300799999999';
  * The kind of id a paged table keys its rows by, which fixes the cursor's id
  * grammar and the SQL type the id is cast to: `'uuid'` (canonical lowercase
  * hyphenated, cast to `uuid`) or `'hash'` (64 lowercase hex digits, a
- * session's token digest, compared as `text`). Twin of the Rust
- * `ListPageIdKind`.
+ * session's token digest, compared as `text`).
  */
 export type ListPageIdKind = 'uuid' | 'hash';
 
@@ -90,7 +75,7 @@ export type ListPageIdKind = 'uuid' | 'hash';
  * `FRACTIONAL_INDEX_LENGTH_MAX` characters, compared bytewise), or `'name'`,
  * a cell field's name (`[a-z][a-z0-9_]{0,63}`, the `CELL_FIELD_NAME_REGEX`
  * grammar). Neither admits the cursor's `.` separator, so the key is carried
- * raw. Twin of the Rust `ListPageNaturalKind`.
+ * raw.
  */
 export type ListPageNaturalKind = 'position' | 'name';
 
@@ -100,7 +85,7 @@ export const LIST_PAGE_CURSOR_TAG_REGEX = /^[a-z]+_[a-z]{2}$/;
 /**
  * A list's cursor grammar: the tags it mints, one per order it serves, and
  * what follows the tag. A cursor is well-formed on the list only when it
- * names one of these tags. Twin of the Rust `ListPageCursorGrammar`.
+ * names one of these tags.
  *
  * - `id_kind` alone: `<micros>.<id>`, a row's sort key and id (`cell_list`).
  * - `natural_kind` alone (`id_kind: null`): `<key>`, a list in its natural key's
@@ -149,9 +134,7 @@ const digit_range = (low: number, high: number): string =>
 /**
  * The micros grammar as a regex source: `0`, or a decimal integer with no
  * leading zero up to `LIST_PAGE_MICROS_MAX`, the range spelled out digit by
- * digit so the JSON Schema `pattern` carries it whole — shorter numbers, then
- * each 18-digit prefix of the max with a smaller next digit, then the max's
- * prefix before its run of trailing nines.
+ * digit so the JSON Schema `pattern` carries it whole.
  */
 export const LIST_PAGE_MICROS_PATTERN: string = (() => {
 	const max = LIST_PAGE_MICROS_MAX;
@@ -198,7 +181,7 @@ const tail_pattern = (grammar: ListPageCursorGrammar): string => {
  * (`LIST_PAGE_MICROS_PATTERN`, its range included) and the id when the
  * grammar has an id kind, then the key when it has a natural kind.
  *
- * @param grammar - the list's tags and tail
+ * @throws Error when the grammar names no tag, a tag off `LIST_PAGE_CURSOR_TAG_REGEX`, or neither kind
  */
 export const list_page_cursor_regex = (grammar: ListPageCursorGrammar): RegExp => {
 	assert_grammar(grammar);
@@ -209,10 +192,8 @@ export const list_page_cursor_regex = (grammar: ListPageCursorGrammar): RegExp =
 
 /**
  * The longest cursor of a list: `v1.`, its longest tag, then `.` and each
- * segment at its longest — 18 digits and the id for an id kind (96 for a
- * session's digest under `session_cd`), the key for a natural kind.
- *
- * @param grammar - the list's tags and tail
+ * segment at its longest — 18 digits and the id for an id kind, the key for a
+ * natural kind.
  */
 export const list_page_cursor_length_max = (grammar: ListPageCursorGrammar): number =>
 	LIST_PAGE_CURSOR_VERSION.length +
@@ -249,13 +230,12 @@ export const list_page_cursor_schema = (
 // the cast a cursor's id, bound as text, takes in the after-predicate
 const ID_SQL_CAST: Record<ListPageIdKind, string> = { uuid: '::text::uuid', hash: '::text' };
 
-/**
- * A page order's direction: `'desc'`, newest first (the default every list
- * pages in), or `'asc'`. Twin of the Rust `ListPageDirection`.
- */
 export type ListPageDirection = 'asc' | 'desc';
 
-/** A position in a list: a row's `created_at` in microseconds since the epoch, and its id. */
+/**
+ * A position in a list: a row's sort key, a timestamp in microseconds since the
+ * epoch, and its id.
+ */
 export interface ListPagePosition {
 	/** Decimal digits, so no driver's integer handling touches them. */
 	micros: string;
@@ -268,7 +248,7 @@ export interface ListPagePosition {
  *
  * @param position - the last row of a page
  * @param tag - the list's tag for the page's order
- * @throws Error - when the position's micros are outside `0..=LIST_PAGE_MICROS_MAX`
+ * @throws Error when the position's micros are outside `0..=LIST_PAGE_MICROS_MAX`
  *   (a row whose sort key is before 1970 or past 9999, reachable only by
  *   data written by hand): no cursor could carry it back, so the page fails
  *   loudly rather than end early or repeat
@@ -289,13 +269,9 @@ export interface ListPageCursorParsed {
 }
 
 /**
- * Read a cursor, or `null` when it isn't one of `grammar`'s: a tag of its, a
- * micros within range, an id of its kind. A grammar with a natural kind reads
- * through `parse_list_page_natural_cursor`, and here reads nothing. Twin of the
- * Rust `ListPageCursorGrammar::parse`.
- *
- * @param cursor - a cursor from the wire
- * @param grammar - the list's tags and id kind
+ * Read a cursor, or `null` when it isn't one of `grammar`'s. Also `null` for every
+ * cursor of a grammar with a natural kind, which `parse_list_page_natural_cursor`
+ * reads. Twin of the Rust `ListPageCursorGrammar::parse`.
  */
 export const parse_list_page_cursor = (
 	cursor: string,
@@ -315,7 +291,7 @@ export const parse_list_page_cursor = (
  *
  * @param cursor - a cursor the schema admitted
  * @param grammar - the grammar the schema was built from
- * @throws Error - when the cursor doesn't parse
+ * @throws Error when the cursor doesn't parse
  */
 export const parse_list_page_cursor_admitted = (
 	cursor: string,
@@ -333,7 +309,7 @@ export const parse_list_page_cursor_admitted = (
 /**
  * A position in a list keyed by a natural key (`ListPageNaturalKind`): the key,
  * and for an edge list the edge's `created_at` in micros and its far end's
- * id ahead of it. Twin of the Rust `ListPageNaturalPosition`.
+ * id ahead of it.
  */
 export interface ListPageNaturalPosition {
 	/** The edge's micros and far end's id, `null` for a list keyed by the key alone. */
@@ -353,8 +329,7 @@ export interface ListPageNaturalCursorParsed {
  *
  * @param position - the last row of a page
  * @param tag - the list's tag for the page's order
- * @param natural_kind - the list's natural kind
- * @throws Error - when the key is off its kind's grammar, or the edge's micros
+ * @throws Error when the key is off its kind's grammar, or the edge's micros
  *   are outside `0..=LIST_PAGE_MICROS_MAX` (a row written by hand, past the
  *   wire's checks): no cursor could carry it back, so the page fails loudly
  */
@@ -376,9 +351,6 @@ export const encode_list_page_natural_cursor = (
 /**
  * Read a natural cursor, or `null` when it isn't one of `grammar`'s, or the
  * grammar has no natural kind. Twin of the Rust `ListPageCursorGrammar::parse_natural`.
- *
- * @param cursor - a cursor from the wire
- * @param grammar - the list's tags and tail
  */
 export const parse_list_page_natural_cursor = (
 	cursor: string,
@@ -418,8 +390,8 @@ export interface ListPage<T> {
 }
 
 /**
- * The column a paged query selects as `page_micros` over a sort key: the
- * key, a `timestamptz` expression, in microseconds since the epoch, as text.
+ * The SQL a paged query selects `AS page_micros` over a sort key: the key, a
+ * `timestamptz` expression, in microseconds since the epoch, as text.
  *
  * @param key - the sort key's SQL expression
  */
@@ -427,8 +399,8 @@ export const list_page_key_micros_sql = (key: string): string =>
 	`(extract(epoch FROM ${key}) * 1000000)::bigint::text`;
 
 /**
- * The column a paged query selects as `page_micros`: the row's `created_at`
- * in microseconds since the epoch, as text.
+ * The SQL a paged query selects `AS page_micros`: the row's `created_at` in
+ * microseconds since the epoch, as text.
  *
  * @param alias - the paged table's alias
  */
@@ -436,11 +408,10 @@ export const list_page_micros_sql = (alias: string): string =>
 	list_page_key_micros_sql(`${alias}.created_at`);
 
 /**
- * A page order over a sort key, the id breaking ties in the same direction.
+ * The `ORDER BY` terms over a sort key, the id breaking ties in the same direction.
  *
  * @param key - the sort key's SQL expression
  * @param id - the id column's SQL expression
- * @param direction - the order's direction
  */
 export const list_page_key_order_sql = (
 	key: string,
@@ -452,7 +423,7 @@ export const list_page_key_order_sql = (
 };
 
 /**
- * The page order: newest first, the id breaking ties.
+ * The `ORDER BY` terms of a list paged newest first, the id breaking ties.
  *
  * @param alias - the paged table's alias
  */
@@ -467,8 +438,6 @@ export const list_page_order_sql = (alias: string): string =>
  * @param id - the id column's SQL expression
  * @param micros_param - the 1-based placeholder bound to the position's `micros`
  * @param id_param - the 1-based placeholder bound to the position's `id`
- * @param id_kind - the paged table's id kind, which fixes the id's cast
- * @param direction - the order's direction
  */
 export const list_page_key_after_sql = (
 	key: string,
@@ -480,6 +449,7 @@ export const list_page_key_after_sql = (
 ): string => {
 	const op = direction === 'asc' ? '>' : '<';
 	const at = `('1970-01-01T00:00:00Z'::timestamptz + $${micros_param}::bigint * interval '1 microsecond')`;
+	// the row-value comparison `(key, id) < ($1, $2)` spelled out: pglet has none
 	return `(${key} ${op} ${at} OR (${key} = ${at} AND ${id} ${op} $${id_param}${ID_SQL_CAST[id_kind]}))`;
 };
 
@@ -490,7 +460,6 @@ export const list_page_key_after_sql = (
  * @param alias - the paged table's alias
  * @param micros_param - the 1-based placeholder bound to the position's `micros`
  * @param id_param - the 1-based placeholder bound to the position's `id`
- * @param id_kind - the paged table's id kind, which fixes the id's cast
  */
 export const list_page_after_sql = (
 	alias: string,
@@ -516,13 +485,11 @@ export interface ListPageRow {
 /**
  * Build a page from the rows a query read with `LIMIT limit + 1`: the first
  * `limit` become the items, and a row past them means there's a next page,
- * which starts after the last item. Twin of the Rust `to_list_page`.
+ * which starts after the last item.
  *
  * @param rows - the rows, in the page's order, at most `limit + 1`
- * @param limit - the page size the caller asked for
- * @param to_item - maps a row to its wire item
  * @param tag - the list's tag for the page's order, which the next cursor names
- * @throws Error - when the next cursor's row is outside the cursor range (`encode_list_page_cursor`)
+ * @throws Error when the next cursor's row is outside the cursor range (`encode_list_page_cursor`)
  */
 export const to_list_page = <R extends ListPageRow, T>(
 	rows: ReadonlyArray<R>,
@@ -544,16 +511,11 @@ export const to_list_page = <R extends ListPageRow, T>(
 /**
  * Build a page of a list keyed by a natural key from the rows a query read
  * with `LIMIT limit + 1`: `to_list_page`'s rule, the next cursor minted from
- * the last item's row by `encode_list_page_natural_cursor`. Twin of the Rust
- * `to_list_page_natural`.
+ * the last item's row by `encode_list_page_natural_cursor`.
  *
  * @param rows - the rows, in the page's order, at most `limit + 1`
- * @param limit - the page size the caller asked for
- * @param to_item - maps a row to its wire item
- * @param to_position - a row's position in the list
- * @param tag - the cursor's tag, the list and its order
- * @param natural_kind - the key's kind
- * @throws Error - when the next cursor's row mints none
+ * @param tag - the list's tag for the page's order, which the next cursor names
+ * @throws Error when the next cursor's row mints none (`encode_list_page_natural_cursor`)
  */
 export const to_list_page_natural = <R, T>(
 	rows: ReadonlyArray<R>,
@@ -576,12 +538,8 @@ export const to_list_page_natural = <R, T>(
 
 /**
  * A natural key's SQL compared bytewise, `COLLATE "C"`, as a fractional-index
- * position and the twins' engines need: a database's own collation
- * (`en_US.UTF-8`) sorts `a` before `B`, which misorders a position and would
- * order the two spines' engines differently. `cell_member.position` carries
- * `COLLATE "C"` on its column, so a read of it alone needs none of this and
- * keeps its index; a name and an edge list's composite order still do. Twin of
- * the Rust `list_page_natural_collate_sql`.
+ * position needs: a locale's collation (`en_US.UTF-8`) sorts `a` before `B`. On a
+ * column declared `COLLATE "C"` it changes nothing.
  *
  * @param key - the key column's SQL expression
  */
@@ -589,13 +547,13 @@ export const list_page_natural_collate_sql = (key: string): string => `${key} CO
 
 /**
  * The predicate admitting the rows after a natural cursor's position: for a list
- * keyed by its key alone, `key > $key` bytewise; for an edge list, the rows
- * after `(created_at, far id, key)` in `list_page_natural_order_sql`'s order.
- * Twin of the Rust `list_page_natural_after_sql`.
+ * keyed by its key alone, the keys after `$key` in `direction`'s order, bytewise;
+ * for an edge list, the rows after `(created_at, far id, key)` in
+ * `list_page_natural_order_sql`'s order.
  *
  * @param columns - the edge's `created_at` and far-end id SQL (for an edge list) and its key's
  * @param params - the 1-based placeholders: the edge's micros and id (for an edge list) and the key
- * @param direction - the order's direction
+ * @throws Error when `columns` names an edge and `params` has no `micros` or no `id`
  */
 export const list_page_natural_after_sql = (
 	columns: { created_at?: string; id?: string; key: string },
@@ -614,14 +572,12 @@ export const list_page_natural_after_sql = (
 };
 
 /**
- * An edge list's page order: the edge's `created_at`, its far end's id, then
- * its key bytewise, all in one direction. Twin of the Rust
- * `list_page_natural_order_sql`.
+ * An edge list's `ORDER BY` terms: the edge's `created_at`, its far end's id, then
+ * its key bytewise, all in one direction.
  *
  * @param created_at - the edge's `created_at` SQL
  * @param id - the far end's id SQL
  * @param key - the edge's key SQL
- * @param direction - the order's direction
  */
 export const list_page_natural_order_sql = (
 	created_at: string,
