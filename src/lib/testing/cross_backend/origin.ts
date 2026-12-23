@@ -47,15 +47,14 @@ export const describe_origin_cross_tests = (options: OriginCrossTestOptions): vo
 	describe('origin verification parity', () => {
 		test('absent Origin → request passes (non-browser direct access)', async () => {
 			const fixture = await setup_test();
-			// `origin: null` so no Origin header is sent at all (a header omission
-			// alone wouldn't suffice cross-process — the jar auto-adds the default
-			// allowed Origin). The keeper cookie rides via an explicit header.
+			// No `Origin` at all: `origin: null` keeps a cross-process transport from
+			// adding its default, and the in-process session headers carry one, so
+			// only their cookie is sent.
+			const { cookie } = fixture.create_session_headers();
+			assert.ok(cookie, 'expected a session cookie');
 			const res = await fixture.fresh_transport({ origin: null })(rpc_path, {
 				method: 'POST',
-				headers: {
-					...fixture.create_session_headers(),
-					'content-type': 'application/json'
-				},
+				headers: { cookie, 'content-type': 'application/json' },
 				body: create_rpc_request_text(account_verify_action_spec.method, undefined, 'no-origin')
 			});
 			assert.strictEqual(res.status, 200, 'absent Origin with a valid session must pass');

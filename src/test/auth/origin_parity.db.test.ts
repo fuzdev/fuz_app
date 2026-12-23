@@ -11,8 +11,12 @@
  * @module
  */
 
+import { assert } from 'vitest';
+
 import { default_in_process_setup } from '#lib/testing/cross_backend/in_process_setup.ts';
 import { describe_origin_cross_tests } from '#lib/testing/cross_backend/origin.ts';
+import type { SetupTest } from '#lib/testing/cross_backend/setup.ts';
+import type { FetchTransport } from '#lib/testing/transports/fetch_transport.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 
 const RPC_PATH = '/api/rpc';
@@ -29,7 +33,24 @@ const setup_test = default_in_process_setup({
 	]
 });
 
+// the in-process session headers carry `TEST_ORIGIN`, which the origin check
+// also passes, so the 200 alone doesn't show that the suite sent no `Origin`
+const setup_test_origin_free: SetupTest = async () => {
+	const fixture = await setup_test();
+	return {
+		...fixture,
+		fresh_transport: (options): FetchTransport => {
+			const transport = fixture.fresh_transport(options);
+			const checked = async (url: string, init: RequestInit): Promise<Response> => {
+				assert.isFalse(new Headers(init.headers).has('origin'), 'the request must send no Origin');
+				return transport(url, init);
+			};
+			return Object.assign(checked, { cookies: transport.cookies });
+		}
+	};
+};
+
 describe_origin_cross_tests({
-	setup_test,
+	setup_test: setup_test_origin_free,
 	rpc_path: RPC_PATH
 });
