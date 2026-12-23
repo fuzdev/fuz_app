@@ -1,11 +1,12 @@
 /**
- * API route specs for database administration.
+ * Route specs for database administration: a health check, and a table browser
+ * over the `public` schema that lists tables, pages through rows, and deletes a
+ * row by primary key. The browser reaches only the tables the app allowlists
+ * (`DbRouteOptions.browsable_tables`), less a credential floor
+ * (`NON_BROWSABLE_TABLES`).
  *
- * Allowlist-gated PostgreSQL table browser using `information_schema` —
- * consumers declare `browsable_tables` and the credential floor
- * (`NON_BROWSABLE_TABLES`) is always subtracted. Provides: list tables, view
- * columns/rows (paginated, bytea values placeholdered), delete rows by PK
- * (audited as `db_admin_row_delete`), health check.
+ * Rows are returned as stored, but for `bytea` values, which read as
+ * `<N bytes>`. Each deleted row is audited as `db_admin_row_delete`.
  *
  * @module
  */
@@ -53,34 +54,24 @@ import { assert_valid_sql_identifier, VALID_SQL_IDENTIFIER } from '../db/sql_ide
 import { pg_error_code } from '../db/pg_error.ts';
 import type { AuditEmitter } from '../auth/audit_emitter.ts';
 
-/**
- * Table metadata from `information_schema`.
- */
 export interface TableInfo {
 	table_name: string;
 }
 
-/**
- * Table info with row count.
- */
 export interface TableWithCount {
 	name: string;
 	row_count: number;
 }
 
-/**
- * Primary key constraint info.
- */
 export interface PrimaryKeyInfo {
 	column_name: string;
 }
 
-/**
- * Column metadata from `information_schema`.
- */
+/** A column as `information_schema.columns` describes it. */
 export interface ColumnInfo {
 	column_name: string;
 	data_type: string;
+	/** `'YES'` or `'NO'`. */
 	is_nullable: string;
 }
 
@@ -96,11 +87,6 @@ const QUERY_INT_PATTERN = /^[+-]?\d+$/;
  * The surface writes it as a string with `QUERY_INT_PATTERN`, its bounds in
  * the description: the steps after the `transform` read a number JSON Schema
  * can't say the string becomes.
- *
- * @param min - the least integer accepted
- * @param max - the greatest integer accepted
- * @param fallback - the value of an absent param
- * @returns the query param schema, whose output is a number
  */
 const query_int = (min: number, max: number, fallback: number) =>
 	meta(
@@ -128,11 +114,13 @@ export const DB_TABLE_ROWS_DEFAULT_LIMIT = 100;
 export const DB_TABLE_ROWS_LIMIT_MAX = 1000;
 
 /**
- * Per-statement timeout applied (`SET LOCAL statement_timeout`) inside the
- * table-list, table-detail, and row-`DELETE` transactions — no single
- * statement outlives it. (Per statement, not per request: the table listing's
- * one-`COUNT(*)`-per-table loop can still take several in sequence.)
- * Milliseconds.
+ * Milliseconds one statement may run in the table-list, table-detail, and
+ * row-`DELETE` transactions (`SET LOCAL statement_timeout`). It bounds each
+ * statement, not the request: the table list counts its tables one after
+ * another.
+ *
+ * On a route remounted with `transaction: false` it covers only the row delete's
+ * own transaction. The reads run without it.
  */
 export const DB_ADMIN_STATEMENT_TIMEOUT_MS = 5000;
 
@@ -142,7 +130,7 @@ export const DB_ADMIN_STATEMENT_TIMEOUT_MS = 5000;
  * overridable:
  *
  * - `account` — the one surface that would return the argon2 password-hash
- *   corpus in bulk (every other read path excludes the hash by projection).
+ *   corpus in bulk (no other route returns a hash).
  * - `auth_session` / `api_token` — credential digests plus per-account
  *   session/token metadata.
  * - `bootstrap_lock` — the first-admin gate; its row is load-bearing state,
@@ -180,19 +168,17 @@ export const NON_BROWSABLE_TABLES: ReadonlyArray<string> = Object.freeze([
  * - `role_grant_offer` and `invite` — the paths to authority. A row delete
  *   only narrows access, but it writes no `role_grant_offer_retract` or
  *   `invite_delete` row and sends the offer's recipient nothing, and deleting
- *   an accepted offer erases the provenance of the grant it made
- *   (`role_grant.source_offer_id` goes null). Retract or delete through
- *   `role_grant_offer_retract` and `invite_delete`.
+ *   an accepted offer leaves its grant's `source_offer_id` naming a row that is
+ *   gone. Retract or delete through `role_grant_offer_retract` and
+ *   `invite_delete`.
  * - `cell` and `cell_grant` — content whose delete is a domain verb. A row
  *   delete hard-deletes the cell (cascading its grants, fields and members)
  *   where `cell_delete` soft-deletes it under the cell's scope lock, so a
  *   grant or offer racing it at that cell-backed scope is not serialized
  *   against it, and it writes no `cell_delete` or `cell_grant_revoke` row.
  *   Delete through `cell_delete` and `cell_grant_revoke`.
- * - `schema_version` — the migration tracker. Already refused by the
- *   single-column-primary-key rule (its key is `(namespace, name)`), but that
- *   is incidental: naming it here keeps the protection if the key shape ever
- *   changes.
+ * - `schema_version` — the migration tracker. Its composite key is refused
+ *   already; naming it holds if the key ever changes.
  *
  * Consumers extend this with `DbRouteOptions.non_deletable_tables` — the
  * builtin set is a floor, never replaced.
@@ -211,36 +197,35 @@ export const NON_DELETABLE_TABLES: ReadonlyArray<string> = Object.freeze([
 ]);
 
 /**
- * Capabilities the db routes need — a narrow slice of `AppDeps`
- * (`auth/deps.ts`); `AppDeps.audit` / `RouteFactoryDeps.audit` satisfy it.
+ * What the db routes need of the app's deps. An `AppDeps` or a `RouteFactoryDeps`
+ * (`auth/deps.ts`) satisfies it.
  */
 export interface DbRouteDeps {
 	/**
-	 * The row-`DELETE` handler writes its `db_admin_row_delete` success row in
-	 * the route's transaction, after the delete, so the row and the delete
-	 * commit together or not at all.
+	 * Writes the `db_admin_row_delete` row in the delete's transaction, so the
+	 * two commit together or not at all.
 	 */
 	audit: Pick<AuditEmitter, 'emit'>;
 }
 
-/**
- * Per-factory configuration for db routes.
- */
 export interface DbRouteOptions {
 	db_type: DbType;
 	db_name: string;
 	/**
-	 * The tables the browser exposes — an explicit allowlist gating the table
-	 * list, table detail, and row-`DELETE` alike. Required with no "all"
-	 * escape hatch, so a future secret-bearing table stays unlisted until a
-	 * consumer names it, and `NON_BROWSABLE_TABLES` is subtracted even when
-	 * named. An unlisted table 404s as `table_not_found` — the same answer as
-	 * a table that doesn't exist.
+	 * The tables the browser exposes, in the table list, table detail, and row
+	 * `DELETE` alike. There is no "all", so a new table stays hidden until it is
+	 * named. `NON_BROWSABLE_TABLES` is subtracted even when named. The table list
+	 * leaves out a name that matches no table. A view can be listed, and has no
+	 * deletable rows.
 	 */
 	browsable_tables: ReadonlyArray<string>;
-	/** Optional callback to provide app-specific stats in the health response. */
+	/**
+	 * App-specific stats, spread over the health response's own keys, which one
+	 * of the same name replaces. A throw answers the 503
+	 * `database_connection_failed`.
+	 */
 	extra_stats?: (db: Db) => Promise<Record<string, unknown>>;
-	/** Optional logger for server-side diagnostics (e.g. FK violation details). */
+	/** Receives a failed health check's error, and the constraint that blocked a delete. */
 	log?: Logger;
 	/**
 	 * Consumer tables to exclude from row deletion, unioned with the builtin
@@ -252,12 +237,8 @@ export interface DbRouteOptions {
 /**
  * Resolve a table's primary-key column names in key order
  * (`key_column_usage.ordinal_position`). Empty for a table with no primary key;
- * length `> 1` for a composite primary key.
- *
- * Every column is returned (no `LIMIT`) so callers see the full key shape: the
- * row-`DELETE` route acts only on a single-column primary key, and an earlier
- * `LIMIT 1` (no `ORDER BY`) hid a composite PK behind one arbitrary column,
- * causing single-column deletes to over-match.
+ * length `> 1` for a composite primary key. Every column is returned, since a
+ * delete by one column of a composite key over-matches.
  */
 const query_primary_key_columns = async (db: Db, name: string): Promise<Array<string>> => {
 	const pk_rows = await db.query<PrimaryKeyInfo>(
@@ -277,7 +258,7 @@ const query_primary_key_columns = async (db: Db, name: string): Promise<Array<st
 };
 
 /**
- * Whether `name` is a table in the `public` schema. Both the detail and
+ * Whether `name` is a table or view in the `public` schema. Both the detail and
  * row-`DELETE` routes gate on this before interpolating the name into SQL, so
  * an unknown table is a 404 rather than a raw PG error.
  */
@@ -291,7 +272,19 @@ const query_table_exists = async (db: Db, name: string): Promise<boolean> => {
 };
 
 /**
- * Create the db API route specs.
+ * Create the database administration route specs: `GET /health`,
+ * `GET /tables`, `GET /tables/:name`, and `DELETE /tables/:name/rows/:id`. The
+ * paths are relative, to mount under a prefix (`prefix_route_specs`).
+ *
+ * `GET /tables/:name` pages by `limit` and `offset`, in primary-key order. A table
+ * with no key has no stable order, so its pages can repeat or skip rows. A `limit`
+ * or `offset` out of range is refused with a 400, not clamped. The `DELETE` takes a
+ * browsable table with a single-column primary key, unless `NON_DELETABLE_TABLES`
+ * or `DbRouteOptions.non_deletable_tables` names it.
+ *
+ * Every route requires the `keeper` role over a daemon token. That credential
+ * gate is what keeps api tokens out, so a consumer that rewrites `auth` to admit
+ * them should also declare `RouteAuth.required_scope`.
  */
 export const create_db_route_specs = (
 	deps: DbRouteDeps,
@@ -549,14 +542,8 @@ export const create_db_route_specs = (
 					return route_fail(REST_TABLE_NOT_FOUND);
 				}
 
-				// Policy exclusion, checked before the key shape: the trail and the
-				// framework's singleton bookkeeping rows are never row-deletable through
-				// a generic storage endpoint (see `NON_DELETABLE_TABLES`). 400 rather
-				// than 403 — this says nothing about the caller's authority, and it sits
-				// beside the structural refusal below as the same kind of answer: this
-				// table exposes no deletable row here. A 403 would also have to be
-				// declared as a union with whatever the route's `auth` derives, which a
-				// consumer rewriting `auth` (as fuz_forge does) would silently invalidate.
+				// Policy exclusion (`NON_DELETABLE_TABLES`), checked before the key shape.
+				// 400 rather than 403: it says nothing about the caller's authority.
 				if (non_deletable.has(name)) {
 					return route_fail(REST_TABLE_NOT_DELETABLE);
 				}
@@ -577,10 +564,12 @@ export const create_db_route_specs = (
 				// remounted with `transaction: false` — one opened here around just
 				// them, so the row is written with the delete either way.
 				const delete_row = async (tx_ctx: RequestEffectsContext) => {
-					// The refusals below answer from a failed DELETE, which on PostgreSQL
-					// aborts the route's transaction — its COMMIT would come back as a
-					// ROLLBACK, which the pg driver throws on (`db/db_pg.ts`). A savepoint
-					// keeps the refusal's failure out of the transaction.
+					// A refusal below answers from a failed DELETE, which on PostgreSQL
+					// aborts the transaction. The route's own is rolled back by
+					// `route_fail` anyway, but one opened here (the `transaction: false`
+					// remount) commits on a refusal: aborted, its COMMIT would come back
+					// as a ROLLBACK, which the pg driver throws on (`db/db_pg.ts`). A
+					// savepoint keeps the failure out of it.
 					await tx_ctx.db.query('SAVEPOINT db_admin_row_delete');
 					let deleted_id: string;
 					try {
@@ -589,8 +578,7 @@ export const create_db_route_specs = (
 						// type and coerces the id with that type's input function —
 						// index-scan deletes and canonical per-type semantics (citext
 						// case-insensitivity, char(n) padding, any valid uuid spelling).
-						// An id that cannot be a value of the PK type errors at bind
-						// (22P02/22003), mapped below to the same 404 as a typed miss.
+						// An id that cannot be a value of the PK type errors at bind.
 						// `RETURNING "<pk>"::text` reads back only the PK cell — the
 						// deleted row's other values (e.g. a bytea column) are never
 						// materialized — so the audit trail records the row's canonical
@@ -615,6 +603,8 @@ export const create_db_route_specs = (
 						// NUL byte, rejected by the server encoding whatever the PK
 						// type) — so no row can match; answer with the same masked 404
 						// as a typed miss.
+						// TODO: other codes answer 500, such as a malformed date or
+						// timestamp (22007, 22008) or bad `bytea` hex (22023)
 						const uncoercible = code === '22P02' || code === '22003' || code === '22021';
 						// 23503 foreign_key_violation / 23001 restrict_violation — the
 						// same referencing-row refusal. Which one depends on the
@@ -623,12 +613,9 @@ export const create_db_route_specs = (
 						// when the constraint names no action — raises 23503 on all of
 						// them.
 						const referenced = code === '23503' || code === '23001';
-						// anything else fails the request, and the route's transaction
-						// rolls back whole
+						// anything else fails the request, and the transaction rolls back
+						// whole
 						if (!uncoercible && !referenced) throw err;
-						// the refusal answers normally; in the remount (`transaction: false`)
-						// the transaction opened here commits it, so the failed DELETE must
-						// not abort it
 						await tx_ctx.db.query('ROLLBACK TO SAVEPOINT db_admin_row_delete');
 						if (uncoercible) {
 							return route_fail(REST_ROW_NOT_FOUND);
@@ -639,7 +626,7 @@ export const create_db_route_specs = (
 					}
 
 					// The trail for the trail-adjacent surface: every successful row
-					// delete through this endpoint is audited, in the route's
+					// delete through this endpoint is audited, in the delete's
 					// transaction, so the row commits with the delete or neither does.
 					// Outside the savepoint's `try`, so a refused audit write fails the
 					// request (and rolls the delete back) rather than reading as a row

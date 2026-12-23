@@ -1,11 +1,6 @@
 /**
- * Read the resolved client IP off the Hono context.
- *
- * Split from `proxy.ts` (which pulls `hono/utils/ipaddr` for trusted-proxy
- * CIDR matching) so dispatch + route modules that only need to *read* the IP
- * stay free of that value import — and the cross-process test surface that
- * imports them stays free of the optional `hono` peer. The IP itself is set on
- * the context by the trusted-proxy middleware in `proxy.ts`.
+ * Reads the client IP off the Hono context. It is split from `http/proxy.ts`, which
+ * sets the IP, so a module that only reads it doesn't import `hono/utils/ipaddr`.
  *
  * @module
  */

@@ -18,11 +18,7 @@
  * - A request whose `Content-Length` exceeds the cap is refused with `413`
  *   `{error: 'payload_too_large'}`, whatever its method. A digit run of any
  *   length compares as a number, so one too long to represent exactly is over
- *   the cap, never unreadable. Over a socket that branch is reached on Node,
- *   whose parser hands over any length below 2^64 and refuses a longer one
- *   with its own `400`. `Bun.serve` hands none over: with its default options
- *   it answers a length past 128 MiB with its own `413`, and one of 2^63 - 1
- *   or more with its own `400` (observed on Node 24.14.1, Bun 1.5.0).
+ *   the cap, never unreadable.
  * - Both refusals answer on the header alone — without touching
  *   `c.req.raw.body` — and carry `Connection: close`, as every refusal here
  *   does.
@@ -33,29 +29,24 @@
  *   cap, **before** the next middleware runs, so that `413` — sent once more
  *   than the cap has been read, the rest unread, with `Connection: close` —
  *   also comes ahead of the origin check, auth and the handler. The Rust
- *   spine counts such a body as its handler reads it instead, so there a
- *   refusal made on the headers answers first; which status an over-cap
- *   body with no declared length gets when another refusal also applies is
- *   implementation-defined across the two (`docs/security.md` §"Body Size
- *   Limiting").
+ *   spine orders these refusals differently (`docs/security.md` §Body Size
+ *   Limiting).
  *   The Node and Bun parsers refuse a request carrying both headers
  *   with their own `400`; hyper accepts one, drops its `Content-Length`,
  *   frames the body as chunked, and closes the connection after the response.
  * - A well-formed `Content-Length` within the cap is trusted to frame the
  *   body, as the runtime's HTTP parser enforces.
  *
- * What the connection does after the header `413` is the runtime's
- * (`docs/security.md` §"Body Size Limiting"):
+ * What the connection does after the header `413` is the runtime's:
  *
  * - **Node** (`@hono/node-server`) closes at once, the body unread. The
  *   `Connection: close` header is what does it: without one the adapter
  *   holds the connection for a drain window and then closes or, the body
  *   untouched and arriving within the window, reads it off and serves the
  *   next request.
- * - **Bun** closes at once, the body unread, honouring the header. Bun 1.5.0
- *   is the tested floor (CI's pin); the close needs 1.4.3 — an older Bun kept
- *   the connection after the `413` and served the next request (correctly
- *   framed) — so run Bun at the floor or later.
+ * - **Bun** closes at once, the body unread, honouring the header. An older
+ *   Bun kept the connection open: `docs/security.md` §Body Size Limiting has
+ *   the version to run.
  *
  * @module
  */
@@ -94,16 +85,11 @@ export const create_body_limit_middleware = (max_size: number): MiddlewareHandle
 		const content_length = c.req.header('content-length');
 		if (content_length !== undefined) {
 			if (!CONTENT_LENGTH_DIGITS.test(content_length)) {
-				// a length that does not parse cannot be capped, and `bodyLimit`
-				// would pass the request on without counting it
 				return c.json({ error: ERROR_INVALID_CONTENT_LENGTH }, 400, { connection: 'close' });
 			}
 			// `Number` of a digit run is never `NaN`; past exact precision it is
 			// still a huge number (or `Infinity`), so it compares as over the cap
 			if (!c.req.header('transfer-encoding') && Number(content_length) > max_size) {
-				// refused on the header alone, the body untouched; `Connection: close`
-				// makes `@hono/node-server` and Bun close at once instead of holding
-				// the connection or serving the request behind the body
 				return c.json({ error: ERROR_PAYLOAD_TOO_LARGE }, 413, { connection: 'close' });
 			}
 		}
@@ -112,13 +98,12 @@ export const create_body_limit_middleware = (max_size: number): MiddlewareHandle
 };
 
 /**
- * Create the body size limit as a middleware spec — `body_limit_middleware_shape`
- * at `'*'` with its handler — which `create_app_server` mounts ahead of the
- * other middleware, so every route's error map carries the limit's `413` and
- * `400`.
+ * Create the body size limit as a middleware spec on every path, so each
+ * route's error map carries its `413` and `400`. `create_app_server` mounts it
+ * (`AppServerOptions.max_body_size`). An app assembled by hand mounts it ahead of
+ * its other middleware.
  *
  * @param max_size - the largest accepted body, in bytes; a safe integer, `0` or more
- * @returns the spec, its handler `create_body_limit_middleware(max_size)`
  * @throws Error when `max_size` is not a safe integer `0` or more
  */
 export const create_body_limit_middleware_spec = (max_size: number): MiddlewareSpec => ({

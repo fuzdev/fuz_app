@@ -8,28 +8,18 @@
  * `EXPECTED_FIRST_SET_COOKIE_KEY`. Every response built through the context
  * then carries it first: every route result, which the spine emits there,
  * and every middleware and catch layer answering with `c.json` or `c.text`.
- * A response built past the context does not — a consumer's
+ * A response built past the context may not: a consumer's
  * `post_route_middleware`, a `transform_middleware` layer, or a raw Hono route
- * answering with a `Response` it made — and only a check of the finished
- * response can see that, so this one runs after the request: when a line was
- * recorded, the response's first `Set-Cookie` must be that line, else it logs
- * an error naming the method and path, and whether the response carries no
- * `Set-Cookie` or another one first.
+ * answering with a `Response` it made.
  *
- * One response is skipped: an accepted WebSocket upgrade's placeholder. No
- * runtime adapter hands Hono a `101` — `@hono/node-server`'s and `@hono/bun`'s
- * `upgradeWebSocket` return a bodiless `200` and the runtime writes the real
- * `101` itself — so the check recognizes the placeholder by its shape: a
- * request with `Upgrade: websocket` answered `200` with no body. That
- * placeholder is no response a client reads, and no layer builds it through
- * the context. The cost: a raw route answering a bodiless `200` to an upgrade
- * request it did not accept goes unchecked too.
+ * An accepted WebSocket upgrade is skipped: `@hono/node-server`'s and
+ * `@hono/bun`'s `upgradeWebSocket` return a bodiless `200` placeholder that no
+ * client reads. So any bodiless `200` to an `Upgrade: websocket` request goes
+ * unchecked.
  *
- * Generic: it knows a line and an order, nothing of sessions. A sibling of
- * the DEV error check (`http/dev_route_error_check.ts`) rather than part of
- * it, as that one reads the route a request reached and only its error
- * answers, where this one holds every answer of every path, routed or not.
- * Mounted outermost beside it by `create_app_server`. Logs, never throws — a
+ * It holds every answer of every path, routed or not, where the DEV error check
+ * (`http/dev_route_error_check.ts`), mounted beside it by `create_app_server`,
+ * reads only the error answers of a matched route. Logs, never throws — a
  * throw inside it, its logger's included, is swallowed — and leaves the
  * response unchanged. Outside DEV `create_dev_set_cookie_check` returns `null`
  * and nothing is mounted.
@@ -43,7 +33,6 @@ import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { EXPECTED_FIRST_SET_COOKIE_KEY } from '../hono_context.ts';
 
-/** Options for `create_dev_set_cookie_check`. */
 export interface DevSetCookieCheckOptions {
 	/** Receives each response that does not lead with the recorded line. */
 	log: Logger;
@@ -52,8 +41,7 @@ export interface DevSetCookieCheckOptions {
 /**
  * Build the DEV `Set-Cookie` check (module doc), or `null` outside DEV.
  *
- * @param options - the logger
- * @returns the middleware to mount outermost, or `null` in production
+ * @returns the middleware to mount outermost
  */
 export const create_dev_set_cookie_check = (
 	options: DevSetCookieCheckOptions

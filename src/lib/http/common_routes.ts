@@ -1,8 +1,6 @@
 /**
- * Common route spec factories for fuz_app consumers.
- *
- * Generic HTTP route factories with no auth-domain dependencies.
- * Auth-aware route factories (account status) live in `auth/account_routes.ts`.
+ * Route spec factories with no auth-domain dependencies: health, readiness, and
+ * server status. The account status route is in `auth/account_routes.ts`.
  *
  * @module
  */
@@ -33,10 +31,9 @@ import {
 import type { Db } from '../db/db.ts';
 
 /**
- * Create a public health check route spec.
- *
- * Infrastructure endpoint for uptime monitors and load balancers.
- * Bootstrap availability is exposed via `/api/account/status` instead.
+ * Create the public `GET /health` route spec, a liveness check that always
+ * answers `{status: 'ok'}` and reads no database (`create_ready_route_spec`
+ * does).
  */
 export const create_health_route_spec = (): RouteSpec =>
 	define_route({
@@ -53,12 +50,9 @@ export const create_health_route_spec = (): RouteSpec =>
 const expected_schema_cache = new Map<string, ExpectedSchema>();
 
 /**
- * Load a consumer's committed `expected_schema.json` fixture (cached by URL).
- *
- * The spine ships the readiness *mechanism* but not the *expectation* — the
- * expected column map is per-consumer (each adds its own tables), so the
- * consumer commits the fixture and passes the loaded map to
- * `create_ready_route_spec`. Call with an `import.meta.url`-relative URL:
+ * Load the `expected_schema.json` fixture an app commits, the column map its
+ * own migrations produce, for `create_ready_route_spec`. The file is read once
+ * per URL, so a later change to it isn't seen.
  *
  * ```ts
  * create_ready_route_spec({
@@ -67,20 +61,17 @@ const expected_schema_cache = new Map<string, ExpectedSchema>();
  * });
  * ```
  *
- * The fixture is regenerated against a fresh bootstrap by the consumer's
- * gen-time test (see `testing/schema_ready_fixture.ts`), so it can't silently
- * fall behind the migration chain.
+ * Write the fixture, and hold it to the migrations in a test, with
+ * `sync_expected_schema_fixture`.
  *
- * @param url - the fixture location (a file URL or path)
+ * @param url - a file URL, or a path, which resolves from the working directory when relative
+ * @throws Error when the file can't be read, isn't JSON, or holds an empty map
  */
 export const load_expected_schema = (url: URL | string): ExpectedSchema => {
 	const key = url.toString();
 	let cached = expected_schema_cache.get(key);
 	if (!cached) {
 		cached = JSON.parse(readFileSync(url, 'utf8')) as ExpectedSchema;
-		// Fail loud at load: an empty map silently passes readiness for any live
-		// DB, neutering the gate it exists to provide. A real fixture always has
-		// at least `schema_version` + the consumer's tables.
 		if (Object.keys(cached).length === 0) {
 			throw new Error(
 				`load_expected_schema: ${key} parsed to an empty schema map — a readiness gate with ` +
@@ -93,45 +84,36 @@ export const load_expected_schema = (url: URL | string): ExpectedSchema => {
 	return cached;
 };
 
-/** Options for the readiness probe route. */
 export interface ReadyRouteOptions {
-	/**
-	 * The committed expected column map — typically `load_expected_schema(url)`.
-	 * DI'd because the spine can't resolve a path relative to the consumer's
-	 * fixture.
-	 */
+	/** The columns the database must have, usually from `load_expected_schema`. */
 	expected: ExpectedSchema;
-	/** Logger for server-side drift diagnostics (the public body stays minimal). */
+	/** Receives the missing tables and columns, and a failed check's error. */
 	log?: Logger;
 }
 
-/** How long a `/ready` answer is served again before the schema is checked anew. */
+/** Milliseconds a `/ready` answer is served again before the schema is checked anew. */
 export const READY_ANSWER_TTL_MS = 1000;
 
 /** What a `/ready` check found. */
 type ReadyAnswer = 'ready' | 'schema_drift' | 'db_unreachable';
 
 /**
- * Create the `/ready` readiness route spec — the deploy gate.
+ * Create the public `GET /ready` route spec, the deploy gate. A deploy poll
+ * should treat its `503` as a failed release.
  *
- * Returns `200 {ready: true}` when the live DB's columns cover `expected`,
- * else `503 {error}` (`schema_drift` when columns are missing, `db_unreachable`
- * when the introspection query throws). The detailed drift goes to the server
- * log only — the public body stays a minimal code so the endpoint doesn't leak
- * schema structure (mirrors why `/api/surface` is admin-only). A deploy poll
- * treats `503` as a failed release and rolls back, turning a silent
- * schema-drift auth outage into a loud blocked deploy. See `db/schema_ready.ts`
- * for the column-presence rationale and `auth/migrations.ts` for the
- * frozen-append discipline that prevents the drift in the first place.
+ * - `200 {ready: true}`: the live database has every table and column of
+ *   `expected`. Extra ones don't matter.
+ * - `503` `schema_drift`: some are missing. Only the log names them, since the
+ *   route is public.
+ * - `503` `db_unreachable`: the check threw, which is logged.
  *
  * One answer serves every request for `READY_ANSWER_TTL_MS` after it, and
  * requests that arrive while a check runs share it, so anonymous callers can't
  * make the database introspect itself more than about once a second.
+ *
+ * @throws Error when `options.expected` is empty, which any database would pass
  */
 export const create_ready_route_spec = (options: ReadyRouteOptions): RouteSpec => {
-	// Fail loud at assembly: an empty `expected` makes `/ready` answer 200 for
-	// any live DB (the drift loop has nothing to miss), silently disabling the
-	// deploy gate. Catch the misconfiguration at boot, not in production.
 	if (Object.keys(options.expected).length === 0) {
 		throw new Error(
 			'create_ready_route_spec: `expected` is empty — a readiness gate with no expected ' +
@@ -142,8 +124,6 @@ export const create_ready_route_spec = (options: ReadyRouteOptions): RouteSpec =
 		try {
 			const drift = await check_schema_drift(db, options.expected);
 			if (drift.ok) return 'ready';
-			// Detailed drift goes to the server log only — the public body stays a
-			// minimal error code so the endpoint doesn't leak schema structure.
 			options.log?.error(`[ready] schema drift detected:\n${format_schema_drift(drift)}`);
 			return 'schema_drift';
 		} catch (err) {
@@ -183,19 +163,15 @@ export const create_ready_route_spec = (options: ReadyRouteOptions): RouteSpec =
 	});
 };
 
-/** Options for the authenticated server status route. */
 export interface ServerStatusOptions {
-	/** Application version string. */
 	version: string;
 	/** Returns whole milliseconds since server start, which the route's output requires. */
 	get_uptime_ms: () => number;
 }
 
 /**
- * Create an authenticated server status route spec.
- *
- * Returns version and uptime. Unlike the public health check,
- * this requires authentication.
+ * Create the `GET /api/server/status` route spec, the version and uptime for any
+ * authenticated caller, a scope-narrowed api token included.
  */
 export const create_server_status_route_spec = (options: ServerStatusOptions): RouteSpec =>
 	define_route({

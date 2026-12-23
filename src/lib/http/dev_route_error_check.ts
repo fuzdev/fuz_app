@@ -38,20 +38,18 @@ import {
 import { get_route_error_map, type RouteErrorMap, type RouteErrorMapSpec } from './route_errors.ts';
 
 /**
- * A lookup of the route a request reaches, by Hono's own router — the
- * `SmartRouter` over a `RegExpRouter` and a `TrieRouter` that `new Hono()`
- * builds: the routes are added in mount order, and a request's first match is
- * the route Hono dispatches it to — `HEAD` read as `GET`, which Hono answers
- * it with.
+ * A lookup of the route a request reaches, matched by the router `new Hono()`
+ * builds (a `SmartRouter` over a `RegExpRouter` and a `TrieRouter`). `HEAD` is read
+ * as `GET`, which Hono answers it with.
  *
  * Its router holds only the route specs, while the app's also holds every
  * middleware and non-spec route (WS upgrades, static serving), which can put
  * the app on a different router than the lookup's — a `TrieRouter` where the
- * lookup has a `RegExpRouter`. Where the two differ the cost is a missed DEV
- * log, and rarely a wrong route.
+ * lookup has a `RegExpRouter`. On the few paths the two match differently, the
+ * lookup can miss the route or name another.
  *
- * The path is matched as the app's router matches it: the raw request path
- * (`get_request_path`), nothing percent-decoded.
+ * Pass the path the app's router matched, the raw request path
+ * (`get_request_path`): the lookup decodes nothing.
  *
  * @param routes - the routes, in the order they were mounted
  * @param to_value - what to keep beside each route
@@ -85,7 +83,6 @@ export interface DevRouteErrorCheckSpec extends RouteErrorMapSpec {
 	readonly jsonrpc?: boolean;
 }
 
-/** Options for `create_dev_route_error_check`. */
 export interface DevRouteErrorCheckOptions {
 	/** The app's route specs, in mount order. */
 	route_specs: ReadonlyArray<DevRouteErrorCheckSpec>;
@@ -98,9 +95,8 @@ export interface DevRouteErrorCheckOptions {
 /**
  * Build the DEV error check (module doc), or `null` outside DEV.
  *
- * @param options - the routes, their error maps, and the logger
- * @returns the middleware to mount outermost, or `null` in production
- * @throws Error when `route_error_maps` lacks a route of `route_specs` (`get_route_error_map`)
+ * @returns the middleware to mount outermost
+ * @throws Error in DEV when `route_error_maps` lacks a route of `route_specs`
  */
 export const create_dev_route_error_check = (
 	options: DevRouteErrorCheckOptions
