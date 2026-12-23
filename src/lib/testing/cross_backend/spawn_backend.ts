@@ -1,51 +1,16 @@
 import '../assert_dev_env.ts';
 
 /**
- * Spawn a test backend binary, wait for it to come up, and return a
- * handle the test harness drives.
+ * Spawns a test backend binary and returns a handle once it is ready.
  *
- * Lifecycle:
+ * The child leads its own process group, and teardown signals the group, so the
+ * signal reaches what the binary spawned too, unless that left the group (a PTY's
+ * child does, by `setsid`). The group also gets a `SIGTERM`, with no `SIGKILL`
+ * after it, when this process exits or gets a `SIGINT`, `SIGTERM` or `SIGHUP`
+ * (`testing/cross_backend/exit_cleanup.ts`).
  *
- * 1. Refuse when `config.base_url`'s port already accepts a TCP connection —
- *    another cross run or a stale backend holds it, and the health probe
- *    would otherwise drive that process instead of the one spawned here.
- * 2. Write the bootstrap token (`config.bootstrap.token`) to
- *    `config.bootstrap.token_path` so the binary picks it up at startup, and
- *    delete any `config.bootstrap.daemon_token_path` a previous run left, so
- *    step 5 can only read the token this binary writes.
- * 3. `child_process.spawn(...)` the binary with `detached: true` —
- *    creates a new process group so a `SIGTERM` to the negative PID
- *    tears down any descendants the binary spawned (PTYs, child
- *    workers). This process's exit and a terminating signal fire the group
- *    teardown too (`exit_cleanup.ts`), so ports never strand.
- * 4. Poll `{base_url}{health_path}` until it returns 2xx or
- *    `startup_timeout_ms` elapses — each probe bounded by its own timeout, so
- *    a listener that accepts but never answers can't outlast the deadline.
- * 5. Read `config.bootstrap.daemon_token_path` to load the binary's
- *    deterministic daemon token; thread it onto `BackendHandle` so
- *    `_testing_reset` and other keeper-credential calls can authenticate.
- * 6. Log one line with the time from spawn to step 5 done, so a run shows
- *    what each backend costs to bring up.
- *
- * The child's stderr is kept as a bounded tail (`STDERR_TAIL_MAX_BYTES`):
- * a startup failure reports it with the exit code or signal, and an exit
- * after startup that teardown didn't cause is logged with it. With
- * `config.log`, its stdout and stderr are also teed into `config.log.path`,
- * and teardown fails on each error-level line there that no
- * `config.log.allow_errors` entry matches (`backend_log.ts`).
- *
- * Teardown holds the backend to a clean exit: a spine whose graceful
- * shutdown gave up on work still running, or threw, exits `1` (the TS core's
- * `start_testing_server`, the Rust spine's `StartupError::ShutdownGivenUp`),
- * and `teardown` rejects on anything but exit code `0` — naming the backend,
- * its exit code or signal, and its stderr tail — as it does for a backend
- * that exited during the run or had to be killed.
- *
- * Bootstrapping (`POST /api/account/bootstrap`) is a separate concern —
- * the caller composes `bootstrap()` from `testing/transports/bootstrap.ts`
- * against a `FetchTransport` built around `handle.config.base_url`.
- * Splitting the two keeps `spawn_backend` consumer-agnostic — fuz_app
- * knows nothing about specific binary contents.
+ * Bootstrapping the keeper is the caller's: `bootstrap`
+ * (`testing/transports/bootstrap.ts`), or `bootstrap_backend` for both steps.
  *
  * @module
  */
@@ -67,45 +32,47 @@ import { register_exit_cleanup } from './exit_cleanup.ts';
 
 /* eslint-disable @typescript-eslint/no-base-to-string */
 
-/** Handle returned by `spawn_backend` — passed to per-test setup helpers. */
+/** A running test backend, returned by `spawn_backend`. */
 export interface BackendHandle {
-	/** The config used to spawn this backend. Carried for diagnostic + downstream access. */
 	readonly config: BackendConfig;
-	/** Child process reference — exposed for diagnostic logging only. */
+	/** The child process, for diagnostics. Stop the backend with `teardown`, not through this. */
 	readonly child: ChildProcess;
 	/**
-	 * Deterministic daemon token captured from
-	 * `config.bootstrap.daemon_token_path` after the binary booted.
-	 * `default_cross_process_setup` builds keeper-daemon-token headers
-	 * from this for `_testing_reset` calls.
+	 * The daemon token this boot wrote to `BackendBootstrapConfig.daemon_token_path`,
+	 * which authenticates the `_testing_*` calls. They answer 401 until the backend
+	 * has found a keeper account (`bootstrap`).
 	 */
 	readonly daemon_token: string;
 	/**
-	 * SIGTERM the child's process group — even when the child itself has
-	 * exited, so no descendant outlives it — and await the group's exit,
-	 * escalating to SIGKILL after a grace window. Idempotent — later calls
-	 * await the same exit. A descendant that left the group — spawned detached,
-	 * or one that called `setsid` — is out of reach and survives teardown.
+	 * SIGTERM the child's process group, even when the child itself has exited,
+	 * and await the group's exit. A group still running after 3 seconds gets a
+	 * SIGKILL. Later calls return the same promise. A descendant that left the
+	 * group (spawned detached, or one that called `setsid`) isn't signalled.
 	 *
-	 * Rejects unless the child exited `0` on the SIGTERM: an exit code other
-	 * than `0` (a shutdown that gave up or failed), an exit by signal (the
-	 * SIGKILL escalation among them), an exit before teardown (already
-	 * logged when it happened), or a group still running when teardown gave
-	 * up. The error names the backend and the exit, with the stderr tail. With
-	 * `config.log`, it also rejects on the error lines of the log no allowance
-	 * names, listing them. The group is torn down either way.
+	 * A backend's own shutdown bound should be under those 3 seconds. A shutdown
+	 * that gives up later than that is killed before it can log why and exit `1`.
+	 *
+	 * Rejects, naming the backend and quoting its stderr tail, on:
+	 *
+	 * - an exit code other than `0` (a shutdown that gave up or failed), or an
+	 *   exit by a signal
+	 * - an exit before teardown, `0` included (already logged when it happened)
+	 * - a group that needed the SIGKILL, whatever the child's own exit code
+	 * - a group still running when teardown gave up
+	 *
+	 * With `BackendConfig.log`, it also rejects when the log failed to write, or
+	 * holds an error line that no `BackendLogConfig.allow_errors` entry names.
 	 */
 	readonly teardown: () => Promise<void>;
 }
 
-/** Number of ms between health-probe attempts. Tuned to be cheap on busy CI runners. */
+/** The wait between one health probe's end and the next (ms). */
 const HEALTH_PROBE_INTERVAL_MS = 100;
 
 /**
  * Upper bound on one health-probe request (ms), further capped by the time
- * left before `startup_timeout_ms`. A backend answers `/health` in
- * milliseconds once it listens; this only fires for a listener that accepts
- * and never responds.
+ * left before `startup_timeout_ms`, so a listener that accepts and never
+ * responds can't outlast the deadline.
  */
 const HEALTH_PROBE_REQUEST_TIMEOUT_MS = 2_000;
 
@@ -120,11 +87,13 @@ const PORT_PROBE_TIMEOUT_MS = 1_000;
 export const STDERR_TAIL_MAX_BYTES = 16 * 1024;
 
 /**
- * Grace window after teardown's SIGTERM before escalating to SIGKILL on the
- * process group. A well-behaved backend exits within milliseconds; this only
- * fires for one that ignores SIGTERM or whose graceful shutdown never
- * completes (e.g. a runtime whose `server.stop()` promise never resolves), so
- * the await below can't strand the whole run forever.
+ * How long teardown waits after its SIGTERM before it sends the process group a
+ * SIGKILL, and after the SIGKILL before it gives up (ms).
+ *
+ * `BackendHandle.teardown` states this figure, and the spine test binaries keep
+ * their shutdown bounds under it (`shutdown_drain_timeout_ms` in
+ * `src/test/cross_backend/testing_spine_server.ts`, `drain_timeout` in fuz's
+ * `testing_spine_stub/src/main.rs`): change them together.
  */
 const TEARDOWN_SIGKILL_GRACE_MS = 3_000;
 
@@ -135,9 +104,10 @@ const LOG_DRAIN_WAIT_MS = 1_000;
 const TEARDOWN_POLL_INTERVAL_MS = 20;
 
 /**
- * Poll `url` until it returns a 2xx response or `timeout_ms` elapses.
- * Network errors during the wait window are expected (binary not yet
- * listening) — they reset the loop, not throw.
+ * Poll `url` until it answers 2xx. A network error or another status is retried.
+ *
+ * @param exit_status - how the child ended, or `null` while it runs
+ * @throws Error when the child has ended, or `timeout_ms` elapses
  */
 const wait_for_health = async (
 	url: string,
@@ -184,8 +154,8 @@ const wait_for_health = async (
 
 /**
  * Whether something accepts TCP connections at `base_url`'s host and port.
- * A refused connection, an unresolvable host or no answer within
- * `PORT_PROBE_TIMEOUT_MS` all read as free.
+ * A refused connection, an unresolvable host or no answer within a second
+ * (`PORT_PROBE_TIMEOUT_MS`) all read as free.
  *
  * @param base_url - an `http://` or `https://` URL; a missing port is the scheme's default
  */
@@ -216,11 +186,6 @@ export interface OutputTail {
 	readonly text: () => string;
 }
 
-/**
- * Create an `OutputTail` keeping at most `max_bytes`.
- *
- * @param max_bytes - how many trailing bytes to keep
- */
 export const create_output_tail = (max_bytes: number): OutputTail => {
 	let chunks: Array<Buffer> = [];
 	let size = 0;
@@ -243,9 +208,9 @@ export const create_output_tail = (max_bytes: number): OutputTail => {
 };
 
 /**
- * How teardown's wait on the process group ended: the group exited on the
- * SIGTERM, exited only after the SIGKILL escalation, or was still running
- * when the wait gave up.
+ * How teardown's wait on the process group ended: the group was gone before a
+ * SIGKILL was sent, exited only after one, or was still running when the wait
+ * gave up.
  */
 type GroupExitWait = 'exited' | 'killed' | 'gave_up';
 
@@ -254,14 +219,9 @@ const format_exit = (code: number | null, signal: NodeJS.Signals | null): string
 	signal !== null ? `signal=${signal}` : `code=${code}`;
 
 /**
- * Read the daemon token file. The file is `{"token": "<value>"}` JSON —
- * single canonical shape across every consumer's test binary.
- *
- * Retries briefly to cover the race between the binary becoming
- * health-probe-ready and writing the token file (some binaries write
- * the file inside a startup task that fires shortly after the readiness
- * signal). Bounded by `attempt_count` so a binary that never writes the
- * file surfaces as a clean error rather than hanging.
+ * Read the daemon token file, JSON `{"token": "<value>"}`. Retries for about a
+ * second, since a binary may answer its health probe before it has written the
+ * file.
  *
  * @throws Error if the file never becomes readable as `{token: string}` within
  *   the retry window, or if the child has exited, whatever the file holds
@@ -308,16 +268,17 @@ const read_daemon_token = async (
 };
 
 /**
- * Spawn `config.start_command` and return a handle once the binary is
- * health-probe-ready and the daemon-token file is readable.
+ * Spawn `config.start_command` and return a handle once the backend answers its
+ * health probe with a 2xx and has written its daemon token.
  *
- * Errors at any stage SIGTERM the child group before rethrowing — the
- * caller never sees a half-started backend.
+ * A failure after the spawn tears the child's group down before it rejects.
  *
- * @throws Error when `config.base_url`'s port already accepts connections,
- *   before anything is spawned; when the child exits before it is healthy and
- *   its daemon token is read (with its exit code or signal and stderr tail); or
- *   when the health probe or the daemon-token read times out
+ * @throws Error before anything is spawned, when `config.start_command` is empty
+ *   or `config.base_url`'s port already accepts connections (another cross run,
+ *   or a stale backend)
+ * @throws Error with the stderr tail, when the command can't be spawned, the child
+ *   exits before its daemon token is read, no probe answers 2xx within
+ *   `config.startup_timeout_ms`, or the daemon token file stays unreadable
  */
 export const spawn_backend = async (config: BackendConfig): Promise<BackendHandle> => {
 	if (config.start_command.length === 0) {
@@ -379,7 +340,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 			}
 			stdout_log.flush();
 			stderr_log.flush();
-			// `'close'` follows a failed stream too, which never calls back `end`'s callback
+			// `'close'` follows a failed stream too
 			log_stream.once('close', () => resolve());
 			log_stream.end();
 		}));
@@ -388,13 +349,12 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 	const spawned_at = performance.now();
 	const child = spawn(command!, args, {
 		env: { ...process.env, ...config.env },
-		// Own process group so SIGTERM to the negative PID tears down the
-		// binary's descendants too — Hono workers, PTY children, etc.
+		// own process group, so a signal to the negative pid reaches the
+		// descendants still in it
 		detached: true,
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 
-	// Keep a bounded stderr tail so a crash surfaces with context.
 	const stderr_tail = create_output_tail(STDERR_TAIL_MAX_BYTES);
 	// `'close'` follows the exit once the child's stdio has ended, so its last
 	// output is in the log file before teardown reads it
@@ -408,21 +368,13 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 		return text.length > 0 ? `\nstderr:\n${text}` : '';
 	};
 
-	// Drain stdout — discard, but the read is mandatory. `stdio: 'pipe'`
-	// leaves the stream paused until something consumes it; an unread
-	// pipe fills its OS buffer (~64KB pipe / ~208KB AF_UNIX socketpair on
-	// Linux) and the child's next blocking write to stdout parks in the
-	// kernel. A backend that logs synchronously to stdout (the default
-	// `tracing_subscriber::fmt()` writer) then wedges its whole async
-	// runtime: the writing worker holds stdout's lock while parked, every
-	// other worker that logs blocks behind it, and even lock-free routes
-	// like `/health` (which the request-tracing layer logs) hang. The
-	// failure is volume- and time-dependent — it only surfaces after a
-	// long run pumps more than a buffer's worth of `info` logs through one
-	// long-lived binary — so it hides in short/isolated runs. We discard
-	// rather than buffer (unlike stderr): stdout carries high-volume
-	// operational logging whose unbounded retention would leak across a
-	// long suite. The log file, when configured, is on disk, not in memory.
+	// The read is mandatory even with no log to write to: with `stdio: 'pipe'` an
+	// unread stdout fills its OS buffer, and the child's next blocking write to it
+	// parks in the kernel. A backend that logs synchronously to stdout (the default
+	// `tracing_subscriber::fmt()` writer) then wedges whole: the writer holds
+	// stdout's lock while parked, and every other thread that logs waits behind it.
+	// It takes a long run to fill the buffer, so short ones hide it. Stdout is not
+	// kept in memory, unlike stderr's tail, and goes to the log file if there is one.
 	child.stdout?.on('data', (chunk: Buffer) => {
 		stdout_log.write(chunk);
 	});
@@ -483,10 +435,10 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 			// never spawned — the health wait below reports it
 			exit_info ??= { kind: 'spawn_error', message: err.message };
 		} else {
-			// Node emits `'error'` on a spawned child only from `child.kill()` or
-			// `child.send()`, neither of which this module calls (it signals the
-			// group through `process.kill`), so this branch is not expected to run;
-			// it logs rather than recording an exit, since `'exit'` still follows
+			// on a spawned child, Node emits `'error'` for a failed `child.kill()` or
+			// `child.send()`, or an aborted `signal` option, none of which this module
+			// uses (it signals the group through `process.kill`), so this branch is not
+			// expected to run; it logs rather than recording an exit, since `'exit'` still follows
 			console.error(`spawn_backend(${config.name}): ${err.message}`);
 		}
 	});
@@ -510,8 +462,8 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 		signal_group('SIGTERM');
 	};
 
-	/** Tear the group down, resolving how the wait ended; never rejects. */
 	let stopped: Promise<GroupExitWait> | null = null;
+	/** Tear the group down, resolving how the wait ended; never rejects. */
 	const stop = (): Promise<GroupExitWait> => {
 		teardown_sync();
 		unregister_exit_cleanup();
@@ -548,7 +500,7 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 	};
 
 	let teardown_done: Promise<void> | null = null;
-	/** The log's error lines no allowance names, as a failure message, or `null`. */
+	/** Why the log fails teardown, as a message (a failed write, else its unexpected error lines), or `null`. */
 	const check_log = async (): Promise<string | null> => {
 		if (!config.log) return null;
 		// bounded: a descendant that left the group can hold the pipe open
@@ -579,15 +531,11 @@ export const spawn_backend = async (config: BackendConfig): Promise<BackendHandl
 			if (problems.length > 0) throw new Error(problems.join('\n\n'));
 		}));
 
-	// Wait for the child and every process left in its group to exit, so callers
-	// can be sure the port is free. A backend that ignores SIGTERM — or whose
-	// graceful shutdown wedges (e.g. a runtime whose `server.stop()` never
-	// resolves) — would otherwise hold this wait forever and strand the run, so
-	// escalate to SIGKILL on the process group after a grace window. SIGKILL is
-	// uncatchable, so the group then exits. Defense-in-depth: the per-runtime
-	// adapter shutdown is the primary fix; this guarantees teardown completes
-	// regardless — bounded at a second grace window after the SIGKILL, which
-	// only a process stuck in the kernel outlasts.
+	/**
+	 * Wait for the child and every process left in its group to exit, so the port
+	 * is free, sending the SIGKILL when they don't. Bounded
+	 * (`TEARDOWN_SIGKILL_GRACE_MS`), so a wedged process can't strand the run.
+	 */
 	const wait_for_group_exit = async (): Promise<GroupExitWait> => {
 		const kill_at = Date.now() + TEARDOWN_SIGKILL_GRACE_MS;
 		const give_up_at = kill_at + TEARDOWN_SIGKILL_GRACE_MS;

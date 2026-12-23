@@ -151,7 +151,7 @@ assembles this chain per spec, behind a stage that binds the request to the
 server's in-flight budget (released once the response is produced) and one
 that writes the spec's `response_headers` on the context:
 
-0. **Content type** — every `POST`: 415 `unsupported_content_type` before any credential or body read (`http/simple_request.ts`).
+0. **Content type** — every `POST`: 415 `unsupported_content_type`, ahead of every step below (`http/simple_request.ts`).
 1. **Params** — decoded strictly from the raw target (`read_request_route_params`), then `spec.params`; 400 `invalid_route_params` (with `issues` on a schema failure).
 2. **Query** — decoded strictly (`read_request_query_pairs`), then `spec.query`; 400 `invalid_query_params`.
 3. **Pre-authorization guards** — the gates that read only what the auth middleware set, coarse to fine: `require_auth` (401) when the account or actor is required; `require_credential_types` (403 `credential_type_required`); `require_token_scope` (403 `token_scope_required`). Before any body parse, so a refused caller learns no route shape, and before actor resolution. The `AuthGuardResolver` (`fuz_auth_guard_resolver`) returns them as `pre_authorization`.

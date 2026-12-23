@@ -8,12 +8,10 @@ import '../assert_dev_env.ts';
  * A `SocketTab` is a `WsRequestSocket`, so the RPC wrappers take it as they
  * take the browser's `FrontendWebsocketClient`. The socket it sends on is
  * swapped by hand (`connect`, `drop`), as the browser's reconnects would.
- * Notifications reach its sink in the order the socket heard them: `pump`
- * hands over every one heard so far, and `request` hands over every one heard
- * ahead of its answer before it resolves, as a socket's frames arrive in a
- * browser. Nothing follows the connection on its own off the browser
- * (`$effect.root` is a no-op there), so `connect` and `drop` call the sink's
- * `sync_connection`.
+ * Notifications reach its sink only during a `pump`, `until`, `request` or
+ * `drop`, in the order the socket heard them. Nothing follows the connection on
+ * its own off the browser (`$effect.root` is a no-op there), so `connect` and
+ * `drop` call the sink's `sync_connection`.
  *
  * Svelte-free: it imports no client, so a consumer's harness with no Svelte
  * in its test graph uses it too.
@@ -55,9 +53,18 @@ export interface SocketTabSink {
 
 /** Options for a `SocketTab`. */
 export interface SocketTabOptions {
-	/** How long a request waits for its answer. Default `SOCKET_TAB_WAIT_MS`. */
+	/**
+	 * How long a request waits for its answer, and `until` for its condition, in
+	 * milliseconds.
+	 *
+	 * @default SOCKET_TAB_WAIT_MS
+	 */
 	readonly wait_ms?: number;
-	/** The prefix of the request ids the tab generates. Default `'tab'`. */
+	/**
+	 * The prefix of the request ids the tab generates.
+	 *
+	 * @default 'tab'
+	 */
 	readonly id_prefix?: string;
 }
 
@@ -78,12 +85,15 @@ export class SocketTab implements WsRequestSocket {
 		this.#id_prefix = options?.id_prefix ?? 'tab';
 	}
 
-	/** Whether the tab's socket is open. */
+	/** Whether the tab has a socket that hasn't closed. Still `true` while it is closing. */
 	get connected(): boolean {
 		return this.socket !== null && this.socket.close_code === null;
 	}
 
-	/** The tab's socket, the connection's identity; a new one on each `connect`. */
+	/**
+	 * The tab's socket, whose identity tells a client one connection from another.
+	 * Still the closed socket after `drop`, where `connected` turns `false`.
+	 */
 	get ws(): WsClient | null {
 		return this.socket;
 	}
@@ -96,8 +106,11 @@ export class SocketTab implements WsRequestSocket {
 
 	/**
 	 * Send on `socket` from now on, and let the client see the new connection.
+	 * Every notification `socket` has heard, before this call too, is still to be
+	 * handed over, so connecting the same socket again repeats them.
 	 *
-	 * @param socket - the tab's new socket
+	 * The old socket isn't closed. Its notifications not yet handed over are
+	 * skipped, so `pump` first to get them.
 	 */
 	connect(socket: WsClient): void {
 		this.socket = socket;
@@ -113,16 +126,15 @@ export class SocketTab implements WsRequestSocket {
 	}
 
 	/**
-	 * Send a request on the current socket and read its answer, handing the
-	 * sink every notification ahead of it first. A refusal rejects as the
-	 * browser socket's `request` does, with a `ThrownJsonrpcError` carrying the
-	 * code and `data`; a socket that is down, or that closes before the answer,
-	 * with `service_unavailable`.
+	 * Send a request on the current socket and return the answer's `result`, first
+	 * handing the sink every notification heard ahead of the answer. When `connect`
+	 * swapped the socket meanwhile, those are not handed over.
 	 *
-	 * @param method - the method
-	 * @param params - the params
-	 * @returns the answer's `result`
-	 * @throws ThrownJsonrpcError on a refusal or a socket down
+	 * @throws ThrownJsonrpcError on a refusal, with its code and `data`, as the
+	 *   browser socket's `request` does, or with `service_unavailable` when the
+	 *   tab has no socket, or it closed before the answer
+	 * @throws Error when no answer arrives within `SocketTabOptions.wait_ms`, or the
+	 *   socket is already closing when the request is made
 	 */
 	async request(method: string, params: unknown): Promise<unknown> {
 		const socket = this.socket;

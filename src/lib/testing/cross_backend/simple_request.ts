@@ -6,24 +6,12 @@ import '../assert_dev_env.ts';
  * A `POST` with no `Content-Type`, or a `text/plain` / form / multipart one,
  * is what a browser sends cross-origin without a preflight — carrying the
  * session cookie when the page is same-site, which any other `localhost`
- * port is. Every spine's JSON routes require `application/json` and refuse
- * anything else with a flat `415` `{error: 'unsupported_content_type'}`
- * before reading a credential or the body: the TS spine per route
- * (`apply_route_specs`, every `POST` that isn't `raw_body`), the Rust spine
- * in each JSON handler. The cases carry an allowed `Origin` and, where it
- * matters, the keeper's session — the exact shape of a same-site page's
- * forged request, which the origin allowlist alone admits when it's a
- * wildcard — and a refused request must leave that session untouched.
- *
- * Boundaries: `application/json` with a charset is dispatched; a vendor
- * `+json` type, `application/octet-stream` and an empty type are refused; a
- * bodyless JSON logout with no session reaches the auth check (401), while an
- * untyped one is 415 first.
- *
- * Runs both legs via the shared `setup_test` protocol: in-process
- * (`auth/simple_request_parity.db.test.ts`) and cross-process
- * (`cross_backend/spine_suites.cross.test.ts`). Every spine has the gate,
- * so the suite is ungated.
+ * port is. The origin allowlist alone admits such a request when it's a
+ * wildcard. So every spine's JSON `POST` routes require `application/json` and
+ * refuse anything else with a flat `415` `{error: 'unsupported_content_type'}`,
+ * before the auth check: the TS spine per route (`apply_route_specs`), the Rust
+ * spine in each JSON handler. A refused request must leave the session it carried
+ * untouched.
  *
  * @module
  */
@@ -39,11 +27,18 @@ import {
 	SPINE_RPC_PATH
 } from './spine_surface_constants.ts';
 
-/** Options for the simple-request parity suite. */
 export interface SimpleRequestCrossTestOptions extends RpcPathCrossSuiteOptions {
-	/** REST login route path. Default `/api/account/login` (the spine convention). */
+	/**
+	 * REST login route path.
+	 *
+	 * @default SPINE_ACCOUNT_LOGIN_PATH
+	 */
 	readonly login_path?: string;
-	/** REST logout route path. Default `/api/account/logout` (the spine convention). */
+	/**
+	 * REST logout route path.
+	 *
+	 * @default SPINE_ACCOUNT_LOGOUT_PATH
+	 */
 	readonly logout_path?: string;
 }
 

@@ -2041,21 +2041,22 @@ Conventions that hold across them:
 - `testing/cross_backend/spawn_backend.ts` — `spawn_backend(config) => BackendHandle`.
   Refuses a port that already accepts connections, writes the bootstrap
   token, deletes a stale daemon-token file, spawns `detached: true` in its
-  own process group (so SIGTERM to the negative pid tears down descendants),
+  own process group (so a signal to the negative pid reaches the descendants still in it),
   polls health (each probe request timed out), reads the daemon
   token from the binary-written file. Keeps a bounded stderr tail
   (`create_output_tail`) for an early exit's error — with its exit code or
   signal — and for the log line an unexpected exit after startup writes.
-  Registers its teardown with `exit_cleanup.ts`, so vitest worker death or
-  Ctrl+C kills children before they strand ports. `teardown` rejects unless
-  the child exits `0` on its SIGTERM — a non-zero code (a spine whose
-  shutdown gave up or failed), an exit by signal (the SIGKILL escalation), an
-  exit during the run, or a group teardown gave up on — naming the backend,
+  Registers its teardown with `exit_cleanup.ts`, so this process's exit or a
+  Ctrl+C sends the group a SIGTERM (a SIGKILL of this process sends none).
+  `teardown` rejects on a non-zero code (a spine whose shutdown gave up or
+  failed), an exit by a signal, an exit during the run, a group that needed the
+  SIGKILL, or one still running when teardown gave up — naming the backend,
   the exit and the stderr tail, so every global setup that awaits it fails
   the run on an unclean shutdown; the dual-spawn setup tears both down before
   it throws. With `config.log` it tees stdout and stderr, whole lines per
-  stream, into `log.path`, and teardown also rejects on each error-level line
-  there no `log.allow_errors` entry names (`backend_log.ts`).
+  stream, into `log.path`, and teardown also rejects when the log failed to
+  write, or holds an error-level line no `log.allow_errors` entry names
+  (`backend_log.ts`).
 - `testing/cross_backend/exit_cleanup.ts` — `register_exit_cleanup(cleanup)`
   → its unregister: runs a synchronous cleanup when the process exits or gets
   `SIGINT`, `SIGTERM` or `SIGHUP`, latest first, one that throws not stopping
@@ -2121,7 +2122,7 @@ Conventions that hold across them:
   `deliver_inbound` fills, `wait_for` / `wait_for_close` (a timed-out waiter
   is dropped), and `resolve_close` for the impl's close handler.
 - `testing/transports/ws_transport.ts` — `create_ws_transport({base_url, ws_path, cookies, origin?, on_request?, headers?, default_timeout_ms?})` (`origin: null` sends no `Origin`, which a daemon-token upgrade needs; a refused upgrade rejects with `WsUpgradeRefusedError`, carrying the refusal's `status` and `body`), returning a `WsTransportClient` — a `WsClient` plus `send_text(text)`, which writes one frame verbatim (a frame that is not JSON), and `send_binary(bytes)`, one binary frame.
-- `testing/cross_backend/socket_tab.ts` — `SocketTab`, one browser tab's socket over the harness's sockets, for driving a frontend client cross-process: built over a sink (`{receive, sync_connection?}`, the client's) and `{wait_ms?, id_prefix?}`, it is a `WsRequestSocket` (`connected`, `ws`, `request`), so `create_room_rpc` and `create_presence_rpc` take it as they take the browser's socket. `connect(ws)` and `drop()` swap the socket by hand and call `sync_connection`; `pump()` hands the sink every notification heard so far, and `request(method, params)` every one ahead of its answer first (the browser's frame order), rejecting with a `ThrownJsonrpcError` as the browser socket does. `until(done, what, wait_ms?)` pumps and polls. Svelte-free; `rooms_ws` drives `RoomClient` through it, and `presence_ws` `PresenceClient`.
+- `testing/cross_backend/socket_tab.ts` — `SocketTab`, one browser tab's socket over the harness's sockets, for driving a frontend client cross-process: built over a sink (`{receive, sync_connection?}`, the client's) and `{wait_ms?, id_prefix?}`, it is a `WsRequestSocket` (`connected`, `ws`, `request`), so `create_room_rpc` and `create_presence_rpc` take it as they take the browser's socket. `connect(ws)` and `drop()` swap the socket by hand and call `sync_connection`; `pump()` hands the sink every notification heard so far, and `request(method, params)` every one ahead of its answer first (the browser's frame order), rejecting with a `ThrownJsonrpcError` as the browser socket does, or with a plain `Error` when no answer comes in `wait_ms`. `until(done, what, wait_ms?)` pumps and polls. Svelte-free; `rooms_ws` drives `RoomClient` through it, and `presence_ws` `PresenceClient`.
   It builds a real-upgrade WS client using the `ws` npm package (optional
   peerDep; consumers wiring cross-process tests `npm install --save-dev ws`).
   Threads the keeper cookie onto the upgrade so per-action auth succeeds on

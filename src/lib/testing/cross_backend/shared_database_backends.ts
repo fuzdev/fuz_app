@@ -2,12 +2,9 @@ import '../assert_dev_env.ts';
 
 /**
  * Helpers for suites that run several spines over one database (a
- * `TestDatabase`, on a `pglet_server` or PostgreSQL) —
- * the backend swap (`backend_swap.ts`, one backend at a time) and both spines
- * live (`backend_both_live.ts`, at once). They share what a credential and a
- * write need to carry from one spine to the other: the config checks, a
- * snapshot of every table's content, the drain and invariant backdoors, and
- * who a credential authenticates as on a given backend.
+ * `TestDatabase`, on a `pglet_server` or PostgreSQL): the backend swap
+ * (`testing/cross_backend/backend_swap.ts`, one backend at a time) and both
+ * spines live (`testing/cross_backend/backend_both_live.ts`, at once).
  *
  * @module
  */
@@ -46,9 +43,8 @@ export const SHARED_DATABASE_BACKDOORS = [
 
 /**
  * One order of a shared-database suite: the two configs it runs over the one
- * database, `first` before `second` — the backend swap
- * (`describe_backend_swap_tests`) and both spines live
- * (`describe_backend_both_live_tests`) each say what each side does.
+ * database. `BackendSwapTestOptions.orders` and `BackendBothLiveTestOptions.orders`
+ * say what each side does.
  */
 export interface SharedDatabaseOrder {
 	/** Names the order's `describe`. */
@@ -66,8 +62,8 @@ export interface SharedDatabaseTableContent {
 /**
  * The migrations a database holds (with when each was applied and the checksum
  * recorded, `null` on a tracker without the column) and every
- * table's content, keyed `schema.table` — a row written, deleted or rewritten
- * in place changes its table's digest.
+ * table's content, keyed `schema.table` — a row added, deleted or changed in
+ * place changes its table's digest.
  */
 export interface SharedDatabaseSnapshot {
 	readonly schema_version: ReadonlyArray<Record<string, unknown>>;
@@ -77,9 +73,8 @@ export interface SharedDatabaseSnapshot {
 /**
  * One table's content: every column cast to text by the engine, so a value
  * reads exactly as stored (no driver parsing, no lost precision), each row
- * serialized and the rows sorted and digested here rather than in SQL — the
- * whole-row cast, `string_agg` and an aggregate's `ORDER BY` are PostgreSQL's,
- * and the shared database may be a `pglet_server`.
+ * serialized and the rows sorted and digested here rather than in SQL, since
+ * the shared database may be a `pglet_server`, and pglet has no `string_agg`.
  */
 const read_table_content = async (
 	db: Db,
@@ -112,7 +107,6 @@ const read_table_content = async (
  * after it.
  *
  * @param db - a direct connection to the shared database
- * @returns the snapshot
  */
 export const read_shared_database_snapshot = async (db: Db): Promise<SharedDatabaseSnapshot> => {
 	const checksum_sql = (await query_schema_version_has_checksum(db))
@@ -135,11 +129,7 @@ export const read_shared_database_snapshot = async (db: Db): Promise<SharedDatab
 
 /**
  * The tables whose content differs between two snapshots, sorted — a table
- * present in only one counts as changed.
- *
- * @param before - the earlier snapshot
- * @param after - the later snapshot
- * @returns the changed tables' `schema.table` keys
+ * present in only one counts as changed. Each is its `schema.table` key.
  */
 export const to_changed_tables = (
 	before: SharedDatabaseSnapshot,
@@ -158,7 +148,6 @@ export const to_changed_tables = (
  * `SECRET_FUZ_COOKIE_KEYS` (a cookie one spine signs, another must verify),
  * and declare the `SHARED_DATABASE_BACKDOORS`.
  *
- * @param configs - the backends that run over the database
  * @param database_url - the `postgres://` database they share (a `TestDatabase`'s URL)
  * @returns the problems, empty when they can share it
  */
@@ -195,7 +184,7 @@ export const to_shared_database_problems = (
 
 /**
  * A spawned backend, held where an `afterEach` or `afterAll` can reach it: a
- * test that times out abandons its body, which never tears down, and the next
+ * test that times out leaves its body running and the backend up, so the next
  * spawn would find the port taken.
  */
 export interface LiveBackend {
@@ -203,15 +192,12 @@ export interface LiveBackend {
 }
 
 /**
- * Spawn `config`, run `body`, then tear down — a teardown failure (an exit
- * other than `0`, an unexpected error in the log) fails the caller. A failed
- * body's teardown is logged beside the body's error rather than replacing it.
- * The handle sits in `live` while the backend runs.
+ * Spawn `config`, run `body`, tear the backend down, and return what `body`
+ * returned. A teardown failure (such as an exit other than `0`, or an
+ * unexpected error in the log) rejects. When `body` rejects, its error is
+ * rethrown and a teardown failure is only logged.
  *
- * @param config - the backend to spawn
- * @param live - where the running handle is held
- * @param body - what to run against it
- * @returns what `body` returned
+ * @param live - holds the handle while `body` runs, and `null` once teardown starts
  */
 export const with_live_backend = async <T>(
 	config: BackendConfig,
@@ -235,9 +221,8 @@ export const with_live_backend = async <T>(
 
 /**
  * Tear down a backend left running — one whose test timed out — logging a
- * failed teardown rather than throwing.
- *
- * @param live - the holder, cleared
+ * failed teardown rather than throwing. Clears `live`, and does nothing when it
+ * holds no handle.
  */
 export const teardown_live_backend = async (live: LiveBackend): Promise<void> => {
 	const { handle } = live;
@@ -247,13 +232,11 @@ export const teardown_live_backend = async (live: LiveBackend): Promise<void> =>
 };
 
 /**
- * A transport on `config`'s backend, holding `cookies` when given. `origin:
- * null` sends no `Origin`, as a bearer or daemon token requires.
+ * A transport on `config`'s backend, holding `cookies` when given. It sends
+ * `config.base_url` as the `Origin` by default, and none when `origin` is `null`,
+ * as a bearer or daemon token requires.
  *
- * @param config - the backend
  * @param cookies - `Set-Cookie` lines to start the jar with
- * @param origin - `null` for an Origin-free transport
- * @returns the transport
  */
 export const backend_transport = (
 	config: BackendConfig,
@@ -267,14 +250,8 @@ export const backend_transport = (
 	});
 
 /**
- * `method` on `config`'s RPC endpoint over `transport`.
- *
- * @param config - the backend
- * @param transport - the transport carrying the credential
- * @param method - the RPC method
- * @param params - its params
- * @param headers - extra request headers
- * @returns the answer
+ * Call `method` on `config`'s RPC endpoint over `transport` (`cross_rpc_call`). A
+ * JSON-RPC refusal resolves, with its `error`.
  */
 export const backend_rpc = (
 	config: BackendConfig,
@@ -285,14 +262,10 @@ export const backend_rpc = (
 ): Promise<RpcResult> => cross_rpc_call(transport, config.rpc_path, method, params, headers);
 
 /**
- * `method` on a fresh transport holding `cookies`, its output parsed.
+ * Call `method` as the session in `cookies`, on a fresh transport, and return its
+ * parsed output. A refusal, or a result `output` doesn't parse, fails the test.
  *
- * @param config - the backend
  * @param cookies - the session's `Set-Cookie` lines
- * @param method - the RPC method
- * @param params - its params
- * @param output - the output schema it must answer
- * @returns the parsed output
  */
 export const backend_rpc_as = async <T>(
 	config: BackendConfig,
@@ -307,12 +280,9 @@ export const backend_rpc_as = async <T>(
 	);
 
 /**
- * A daemon-token backdoor call: Origin-free and cookie-free, as the daemon
- * token requires.
- *
- * @param handle - the backend, whose daemon token authenticates
- * @param method - the backdoor method
- * @returns the answer
+ * Call a `_testing_*` backdoor with the backend's daemon token. It sends no
+ * `Origin`, since a token beside one is ignored. The token acts as the keeper, so a
+ * backend that has found no keeper account answers 401.
  */
 export const backend_daemon_rpc = (handle: BackendHandle, method: string): Promise<RpcResult> =>
 	backend_rpc(handle.config, backend_transport(handle.config, undefined, null), method, undefined, {
@@ -320,10 +290,8 @@ export const backend_daemon_rpc = (handle: BackendHandle, method: string): Promi
 	});
 
 /**
- * Await the backend's detached writes (`_testing_drain_effects`), so what it
- * did is all on disk before a snapshot or teardown.
- *
- * @param handle - the backend
+ * Wait for the backend's detached writes before a snapshot or a teardown
+ * (`testing_drain_effects_action_spec`). Fails the test when the call is refused.
  */
 export const drain_backend_effects = async (handle: BackendHandle): Promise<void> => {
 	const drained = await backend_daemon_rpc(handle, '_testing_drain_effects');
@@ -333,8 +301,6 @@ export const drain_backend_effects = async (handle: BackendHandle): Promise<void
 /**
  * Assert no database invariant is broken, as `handle`'s backend reads them
  * (`_testing_db_invariants`).
- *
- * @param handle - the backend
  */
 export const assert_backend_invariants = async (handle: BackendHandle): Promise<void> => {
 	const answer = expect_output(
@@ -352,12 +318,9 @@ export interface BackendJsonAnswer {
 }
 
 /**
- * A JSON `POST` to a REST route.
+ * Send `body` as a JSON `POST` to a REST route.
  *
- * @param transport - the transport carrying the credential
- * @param path - the route path
- * @param body - the JSON body
- * @returns the answer
+ * @throws SyntaxError when the answer's body is neither empty nor JSON
  */
 export const backend_post_json = async (
 	transport: FetchTransport,
@@ -379,11 +342,10 @@ export const backend_post_json = async (
 
 /**
  * Who a credential authenticates as on `config`'s backend (`account_verify`):
- * an account id, or `null` on a 401 `authentication_required`.
+ * an account id, or `null` on a 401 `authentication_required`. Any other refusal
+ * fails the test.
  *
- * @param config - the backend
  * @param credential - a session's `Set-Cookie` lines or a bearer token
- * @returns the account id, or `null` when refused
  */
 export const verified_account_id = async (
 	config: BackendConfig,
@@ -414,11 +376,10 @@ export const verified_account_id = async (
 
 /**
  * Whether a session passes the admin gate: `invite_list` answered (`true`) or
- * refused 403 `insufficient_permissions` (`false`).
+ * refused 403 `insufficient_permissions` (`false`). Any other refusal, a dead
+ * session's 401 included, fails the test.
  *
- * @param config - the backend
  * @param cookies - the session's `Set-Cookie` lines
- * @returns whether the gate passes
  */
 export const passes_admin_gate = async (
 	config: BackendConfig,
