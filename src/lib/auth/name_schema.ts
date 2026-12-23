@@ -2,14 +2,7 @@
  * The name grammar the auth vocabularies share: runs of lowercase letters
  * joined by single underscores, at most `NAME_LENGTH_MAX` characters.
  *
- * Role names (`RoleName`), scope kinds (`ScopeKindName`), grant paths
- * (`GrantPathName`), credential types (`CredentialTypeName`) and a token's
- * `surface:` name (`is_route_scope_capability`) all hold it, and the audit
- * event type (`AuditEventTypeName`) takes its length cap over a grammar of its
- * own. Each domain keeps its own label in its messages, so the rule is shared
- * and the wording is not: `create_name_schema('Role')` says
- * `Role names must …`. The Rust spine's `is_valid_name` and `NAME_LENGTH_MAX`
- * are its twin.
+ * The Rust spine's `is_valid_name` and `NAME_LENGTH_MAX` are its twin.
  *
  * @module
  */
@@ -19,11 +12,8 @@ import { message, pipe, regex, type PipeSchema, type string } from '@fuzdev/fuz_
 import { bounded_string } from '../primitive_schemas.ts';
 
 /**
- * The longest name the grammar admits, in UTF-16 code units (what
- * `String.length` measures; for a name on `NAME_REGEX` they are its
- * characters). A name is caller-chosen text until it passes the grammar, and
- * some are copied into a row or an audit row where they enter, so the grammar
- * bounds the length too. Same value as the Rust spine's `NAME_LENGTH_MAX`.
+ * The longest name the grammar admits, in UTF-16 code units. Some names are a
+ * caller's text, copied into a row or an audit row, so the length is bounded too.
  */
 export const NAME_LENGTH_MAX = 64;
 
@@ -35,12 +25,7 @@ export const NAME_LENGTH_MAX = 64;
  */
 export const NAME_REGEX = /^[a-z]+(?:_[a-z]+)*$/;
 
-/**
- * Whether `name` is on the grammar and within `NAME_LENGTH_MAX`.
- *
- * @param name - the name to check
- * @returns `true` when `name` matches `NAME_REGEX` and is at most `NAME_LENGTH_MAX` long
- */
+/** Whether `name` is on `NAME_REGEX` and within `NAME_LENGTH_MAX`. */
 export const is_valid_name = (name: string): boolean =>
 	name.length <= NAME_LENGTH_MAX && NAME_REGEX.test(name);
 
@@ -48,7 +33,6 @@ export const is_valid_name = (name: string): boolean =>
  * The message of a name longer than `NAME_LENGTH_MAX`.
  *
  * @param label - the domain's label, capitalized, e.g. `'Role'` or `'Scope-kind'`
- * @returns `<label> names must be at most 64 characters`
  */
 export const format_name_length_message = (label: string): string =>
 	`${label} names must be at most ${NAME_LENGTH_MAX} characters`;
@@ -57,7 +41,6 @@ export const format_name_length_message = (label: string): string =>
  * The message of a name off `NAME_REGEX`.
  *
  * @param label - the domain's label, capitalized, e.g. `'Role'` or `'Scope-kind'`
- * @returns `<label> names must be lowercase letters and underscores (a-z_), no leading, trailing or consecutive underscores`
  */
 export const format_name_pattern_message = (label: string): string =>
 	`${label} names must be lowercase letters and underscores (a-z_), no leading, trailing or consecutive underscores`;
@@ -70,7 +53,6 @@ export const format_name_pattern_message = (label: string): string =>
  * fuz_schema's message. Its JSON Schema is `maxLength` and `pattern`.
  *
  * @param label - the domain's label, capitalized, e.g. `'Role'` or `'Scope-kind'`
- * @returns the name schema
  */
 export const create_name_schema = (
 	label: string

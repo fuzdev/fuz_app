@@ -1,49 +1,38 @@
 /**
- * Auth schema migrations.
+ * Auth schema migrations: the ordered chain that creates and changes the fuz
+ * identity tables, run by `run_migrations` under the reserved namespace
+ * `'fuz_auth'`. Each entry's SQL is `auth/migrations/<name>.sql`, imported through
+ * the generated `auth/auth_migration_sql.ts`.
  *
- * Ordered list of `{name, sql}` migrations for the fuz identity system tables.
- * Consumed by `run_migrations` with namespace `'fuz_auth'`. Each entry's SQL is
- * `auth/migrations/<name>.sql`, imported through the generated
- * `auth/auth_migration_sql.ts`.
+ * **The released chain is frozen: every schema change ships as an appended
+ * migration.** Never edit, rename, reorder, or re-purpose an entry of
+ * `AUTH_MIGRATIONS`. A database that has recorded a migration as applied never
+ * runs it again, so an edit to its body doesn't land there. Where the row holds
+ * the entry's checksum, the next boot refuses (`checksum-mismatch`), even when
+ * only an SQL comment changed. On a row without one the runner can't tell, and
+ * the database silently keeps the old shape: the `deleted_at` / `deleted_by`
+ * soft-delete columns were once added to `full_auth_schema` this way, an older
+ * deployed database never got them, and every login broke.
  *
- * **The released chain is frozen — every schema change ships as an appended
- * migration.** Once a consumer holds a long-lived production database, an
- * already-bootstrapped DB has recorded the existing migrations as applied, so
- * editing a released migration's body in place is a silent no-op there: the
- * `CREATE TABLE IF NOT EXISTS` doesn't re-run, the runner sees nothing new,
- * and the new column never lands — a silent, total auth outage. (The
- * `deleted_at` / `deleted_by` soft-delete columns were added to
- * `full_auth_schema` this way; an older deployed DB never got them and every
- * login broke.) So:
- * never edit, rename, reorder, or re-purpose an entry in `AUTH_MIGRATIONS`
- * below. Add every additive change as a NEW appended entry using idempotent
- * `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` — a fresh bootstrap and an old
- * deployed DB then converge on the same shape:
+ * Add a column as a new entry with idempotent DDL, so a fresh database and an old
+ * one end in the same shape:
  *
  * ```sql
  * -- auth/migrations/account_display_name.sql
  * ALTER TABLE account ADD COLUMN IF NOT EXISTS display_name TEXT;
  * ```
  *
- * The `/ready` schema-drift probe (`db/schema_ready.ts`) is the runtime net:
- * it fails the deploy loud when a live DB is missing a column the running code
- * expects, rather than letting auth break silently. A database that recorded an
- * entry's checksum also refuses to boot once the entry's text changes, comments
- * included (`checksum-mismatch`); one that ran it before checksums were recorded
- * can't tell. Discipline prevents the drift; the two catch a lapse before cutover.
+ * The `/ready` schema-drift probe (`db/schema_ready.ts`) is the net under the
+ * rule: it fails a deploy whose live database is missing a column the code
+ * expects.
  *
- * Migrations are forward-only (no down). Use `IF NOT EXISTS` / `IF EXISTS`
- * for DDL safety. The `name` appears in error messages on failure. Dev/test
- * DBs (no long-lived data) may still drop + re-bootstrap freely on a break —
- * the freeze is the contract for the deployed chain, not local iteration.
+ * Migrations are forward-only (no down). A dev or test database with no data to
+ * keep may be dropped and bootstrapped again.
  *
- * **Every entry is twinned on the Rust spine** (`fuz_auth/src/migrations.rs`),
- * its name and its SQL text byte for byte: one text runs on both, and the
- * `_testing_migration_tracker` parity gate compares the
- * `(namespace, name, sequence, checksum)` rows both record, so a consumer can point either
- * implementation at one database. Append on both sides in the same change, so no
- * entry below repeats the rule. The SQL files hold only the comments their
- * statements need; why an entry exists is documented here.
+ * **Every entry is twinned on the Rust spine** (`fuz_auth/src/migrations.rs`), its
+ * name and its SQL text byte for byte, so either implementation can run over one
+ * database. Append on both sides in the same change. The SQL files hold only the
+ * comments their statements need; why an entry exists is documented here.
  *
  * @module
  */
@@ -68,8 +57,8 @@ const AUTH_MIGRATIONS: Array<Migration> = [
 	// - `account.deleted_at` / `actor.deleted_at` are the soft-delete tombstone
 	//   (delete = soft, purge = hard), which auth resolution treats as absent.
 	// - `idx_actor_name_lower` serves `actor_search`'s case-insensitive prefix
-	//   match (`LOWER(name) LIKE LOWER(query) || '%'`), which without
-	//   `text_pattern_ops` falls back to a sequential scan.
+	//   match. It needs `text_pattern_ops` for that, unless the database's collation
+	//   is `C`.
 	// - `bootstrap_lock` is seeded by whether an account exists.
 	{ name: 'full_auth_schema', sql: AUTH_MIGRATION_SQL.full_auth_schema },
 	// Consentful role grants: the `role_grant_offer` table, and `scope_id` /
@@ -87,144 +76,113 @@ const AUTH_MIGRATIONS: Array<Migration> = [
 	//   teachers may each offer a student the same role at one scope), and a
 	//   grantor's re-offer upserts its pending row.
 	// - `role_grant_offer_inbox` serves an account's pending offers, soonest expiry
-	//   first. No index covers `to_actor_id`, which no query filters on.
-	// - The constraint is added in a `DO` block whose handler swallows
-	//   `duplicate_object`: a duplicate caught in the host language would already
-	//   have aborted the chain's transaction. PostgreSQL, PGlite and pglet run it.
+	//   first.
+	// - `role_grant_scope_kind_paired` is added in a `DO` block whose handler
+	//   swallows `duplicate_object`: a duplicate caught in the host language would
+	//   already have aborted the chain's transaction.
 	{
 		name: 'role_grant_offer_and_scoped_role_grants',
 		sql: AUTH_MIGRATION_SQL.role_grant_offer_and_scoped_role_grants
 	},
-	// Per-credential token scoping — `api_token.scope JSONB NOT NULL`.
+	// Per-credential token scoping: `api_token.scope JSONB NOT NULL`.
 	//
-	// Three statements, and the middle one is the whole compatibility story:
+	// 1. The column is added nullable, so the `ALTER` is instant on a populated
+	//    table.
+	// 2. Every token already there is backfilled as full authority, flagged
+	//    `grandfathered`: it keeps working, and stays distinguishable from a
+	//    deliberately minted full token, so the token list can label it and an
+	//    operator can count what needs re-minting.
+	// 3. `SET NOT NULL` makes "unscoped" unrepresentable from here on.
 	//
-	// 1. Add the column nullable, so the ALTER is instant on a populated table.
-	// 2. Backfill every pre-existing token as full authority, flagged
-	//    `grandfathered` — tokens minted before scoping existed keep working,
-	//    but the debt is a *value in the row*, not an absence. That distinction
-	//    is the point: it stays distinguishable from a deliberately minted full
-	//    token, so the list can label it and an operator can count what needs
-	//    re-minting.
-	// 3. `SET NOT NULL`, which is what makes "unscoped" unrepresentable from
-	//    here on. A missing scope would be a permissive default; after this
-	//    statement the database cannot hold one.
-	//
-	// The backfilled literal is pinned by the Rust twin's migration test —
-	// `parse_token_scope` is fail-closed, so a drift between this literal and
-	// the parser stops every pre-scoping token loudly rather than widening it.
+	// `parse_token_scope` is fail-closed, so a drift between the backfilled literal
+	// and the parser would stop every such token.
 	{ name: 'api_token_scope', sql: AUTH_MIGRATION_SQL.api_token_scope },
-	// Index the column every bearer request looks up.
+	// Indexes the column every bearer request looks up, which `full_auth_schema`
+	// leaves unindexed.
 	//
-	// `full_auth_schema` indexes `api_token(account_id)` and nothing else, so
-	// `query_validate_api_token`'s `WHERE token_hash = $1` — the lookup on the
-	// hot path of *every* bearer-authenticated request, valid or not — has been
-	// a sequential scan since the table shipped. The asymmetry is accidental:
-	// `auth_session` gets the same access pattern for free because its session
-	// hash *is* the primary key.
-	//
-	// UNIQUE rather than a plain index, because both spines resolve a token with
-	// an at-most-one read (`query_one` / `query_opt`). Two rows sharing a hash
-	// would mean the two impls could silently disagree about which credential
-	// answered; the constraint makes that unrepresentable instead of merely
-	// improbable. It also asserts something about blake3 over 256 random bits: if it
-	// ever fails on a live database, find out why two rows collided rather than
+	// UNIQUE because both spines resolve a token with an at-most-one read: two rows
+	// sharing a hash would let the two disagree about which credential answered. If
+	// it ever fails on a live database, find out why two rows collided rather than
 	// relax the index.
 	{
 		name: 'api_token_hash_unique_index',
 		sql: AUTH_MIGRATION_SQL.api_token_hash_unique_index
 	},
-	// The GIN the per-cell audit timeline assumes.
+	// GIN on `audit_log.metadata`, which the per-cell audit timeline's
+	// `metadata @>` containment queries (`db/cell_audit_queries.ts`) read.
 	//
-	// `full_auth_schema` ships only btree indexes (seq, account, event_type,
-	// targets), but `db/cell_audit_queries.ts` reconstructs the per-cell
-	// timeline by OR-ing `metadata @> '{...}'::jsonb` containment clauses —
-	// sequential scans without this index, degrading with audit volume.
-	//
-	// `jsonb_path_ops` rather than the default `jsonb_ops`: it serves exactly
-	// the `@>` containment operator these queries use, with a smaller, faster
-	// index. Server PG and PGlite honor the opclass; PG-compatible engines
-	// without operator classes parse and ignore it, serving `@>` from their
-	// generic GIN.
+	// `jsonb_path_ops` serves `@>` with a smaller, faster index than the default
+	// `jsonb_ops`.
 	{
 		name: 'audit_log_metadata_gin_index',
 		sql: AUTH_MIGRATION_SQL.audit_log_metadata_gin_index
 	},
-	// Drops `auth_session.last_seen_at`. The session lifetime is a hard cap
-	// set at mint — nothing updates the column post-mint on either spine, so
-	// it always equalled `created_at` (a decorative false signal the UIs
-	// stopped showing when the listings re-sorted by `created_at`).
+	// Drops `auth_session.last_seen_at`. A session's lifetime is a hard cap set at
+	// mint and nothing updated the column after it, so it always equaled
+	// `created_at`.
 	{ name: 'drop_session_last_seen_at', sql: AUTH_MIGRATION_SQL.drop_session_last_seen_at },
-	// The expiry-audit stamp that makes the offer sweep idempotent.
+	// The claim stamp that keeps the offer sweep from auditing an expiry twice, and
+	// the partial index serving the sweep's claim.
 	//
-	// An expired pending offer has no terminal state — expiry is computed from
-	// `expires_at`, never written — so without a stamp every
-	// `cleanup_expired_role_grant_offers` run re-audited every expired offer.
-	// The sweep now claims rows by setting `expire_audited_at` in the same
-	// transaction as their `role_grant_offer_expire` audit rows, so each expiry
-	// is audited exactly once and concurrent sweeps claim disjoint rows.
+	// An expired pending offer has no terminal state (expiry is computed from
+	// `expires_at`, never written), so `cleanup_expired_role_grant_offers` claims
+	// rows by setting `expire_audited_at` in the transaction of their
+	// `role_grant_offer_expire` audit rows, and concurrent sweeps claim disjoint
+	// rows.
 	//
-	// Not a lifecycle state: the column stays out of the
-	// `role_grant_offer_single_terminal` CHECK and the pending predicate, and
-	// off the wire. A re-offer of a stamped row clears it (the create upsert),
-	// so the refreshed offer's own expiry is audited too. The partial index
-	// serves exactly the sweep's claim predicate. No backfill: an offer that expired
-	// before this entry is audited on the first sweep after it.
+	// It is no lifecycle state: the column stays out of the
+	// `role_grant_offer_single_terminal` CHECK, the pending predicate and the wire.
+	// A re-offer clears it, so the refreshed offer's own expiry is audited too. An
+	// expiry that no sweep reached before the re-offer is never audited. There is no
+	// backfill: an offer that expired before this entry is audited on the first
+	// sweep after it.
 	{
 		name: 'role_grant_offer_expire_audited_at',
 		sql: AUTH_MIGRATION_SQL.role_grant_offer_expire_audited_at
 	},
-	// Every `account.username` lowercase, as `Username` canonicalizes every
-	// name production creates, so the wire's username (`UsernameCanonical`)
-	// is the stored one and the case-insensitive unique index reads the same
+	// Every `account.username` lowercase, as `Username` canonicalizes the names the
+	// creation paths store, so the case-insensitive unique index reads the same
 	// value as the column.
 	//
-	// `ADD CONSTRAINT … CHECK` validates the rows already there: a database
-	// holding a username with an uppercase letter (one written outside the
-	// creation paths, by hand or by a harness) fails the migration on
-	// `check_violation`, and the chain's transaction rolls back. Lowercase
-	// those rows (`UPDATE account SET username = lower(username)`, which the
-	// unique index on `LOWER(username)` keeps from colliding) and migrate
-	// again. A `DO` block makes a re-run a no-op, as for
-	// `role_grant_scope_kind_paired`.
+	// `ADD CONSTRAINT … CHECK` validates the rows already there: a database holding
+	// a username with an uppercase letter (written outside the creation paths, by
+	// hand or by a harness) fails the migration on `check_violation`, and the
+	// chain's transaction rolls back. Lowercase those rows
+	// (`UPDATE account SET username = lower(username)`, which the unique index on
+	// `LOWER(username)` keeps from colliding) and migrate again.
 	{
 		name: 'account_username_lowercase',
 		sql: AUTH_MIGRATION_SQL.account_username_lowercase
 	},
-	// The provenance stamps carry no foreign key: `actor.updated_by` /
+	// Drops the foreign keys of the provenance stamps: `actor.updated_by` /
 	// `deleted_by`, `role_grant.granted_by` / `revoked_by` and
-	// `role_grant.source_offer_id`.
+	// `role_grant.source_offer_id`. The auth tables' other foreign keys stay.
 	//
-	// A stamp records who did a thing; nothing authorizes on it, so it keeps the
-	// id it was written with after its actor (or offer) is purged, as
-	// `audit_log`'s identity columns and `account`'s stamps do. With the foreign
-	// key, a purge's cascade wrote other accounts' rows (`ON DELETE SET NULL`)
-	// in whatever order its plan walked them, and a write stamping an actor
-	// being purged waited on that actor's row while holding the row the cascade
-	// needed next: a deadlock. Without it, the cascade never writes a stamp and
-	// a stamp write takes no lock on its actor. The references that carry
-	// meaning keep theirs: every `actor_id` and `account_id`, an offer's
-	// parties, an invite's issuer. The constraints carry
-	// their default names (`<table>_<column>_fkey`).
+	// A stamp records who did a thing, so it keeps the id it was written with after
+	// its actor (or offer) is purged, as `audit_log`'s identity columns and
+	// `account`'s stamps do. With the foreign key, a purge's cascade wrote other
+	// accounts' rows (`ON DELETE SET NULL`) in whatever order its plan walked them,
+	// and a write stamping an actor being purged waited on that actor's row while
+	// holding the row the cascade needed next: a deadlock.
 	{
 		name: 'drop_provenance_stamp_foreign_keys',
 		sql: AUTH_MIGRATION_SQL.drop_provenance_stamp_foreign_keys
 	},
-	// Serves the audit retention sweep (`cleanup_expired_audit_log`), which
-	// deletes one outcome's rows older than its retention, oldest first, in
-	// bounded batches — without it each batch scans the whole log. A plain
-	// `CREATE INDEX` holds a SHARE lock on `audit_log` until the migration
-	// chain commits, blocking audit inserts (logins included) meanwhile; on a
-	// large log or a live shared database, build it out of band first —
-	// `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_audit_log_outcome_created_at
-	// ON audit_log (outcome, created_at)`, then check `pg_index.indisvalid` —
-	// and this is a no-op.
+	// Serves the audit retention sweep (`cleanup_expired_audit_log`), which deletes
+	// one outcome's rows older than its retention, oldest first, in bounded batches.
+	// Without it each batch scans the whole log.
+	//
+	// A plain `CREATE INDEX` holds a SHARE lock on `audit_log` until the migration
+	// chain commits, blocking audit inserts (logins included) meanwhile. On a large
+	// log or a live shared database, build it out of band first with
+	// `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_audit_log_outcome_created_at ON audit_log (outcome, created_at)`,
+	// then check `pg_index.indisvalid`, and this entry is a no-op.
 	{ name: 'audit_log_retention_index', sql: AUTH_MIGRATION_SQL.audit_log_retention_index }
 ];
 
 /**
- * Pre-composed migration namespace for auth tables — the spine's own (see
- * `create_spine_migration_namespace`).
+ * The auth tables' migration chain, for `run_migrations`. Its reserved name is admitted
+ * because `create_spine_migration_namespace` built it.
  */
 export const AUTH_MIGRATION_NS: MigrationNamespace = create_spine_migration_namespace(
 	AUTH_MIGRATION_NAMESPACE,

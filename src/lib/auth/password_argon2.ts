@@ -1,27 +1,21 @@
 /**
- * Argon2id password hashing implementation.
+ * Argon2id password hashing over `@node-rs/argon2`, with OWASP-recommended
+ * parameters. `argon2_password_deps` is the `PasswordHashDeps` for `AppDeps`.
  *
- * Uses `@node-rs/argon2` for native performance with OWASP-recommended parameters.
- * Includes timing attack resistance via `verify_dummy`.
- *
- * Every hash and verify first takes a permit from one process-wide gate
- * (`argon2_permit_count`: one per available core, less than libuv's thread
- * pool): each call allocates its Argon2 memory (~19 MiB) on a libuv pool
- * thread, shared with the file system and DNS, so a burst of logins would
- * otherwise queue there without bound and starve both. The Rust twin's
- * permits are the cores alone (its blocking pool is not shared that way). The wait is bounded too: at most `ARGON2_QUEUE_PER_PERMIT`
- * callers per permit wait, each at most `ARGON2_WAIT_MAX_MS`; a caller past
- * either is refused at once with a `ServiceUnavailableError` — the flat 503,
- * charging no rate-limit bucket.
+ * Argon2 work runs behind one process-wide `WorkGate`. Each call allocates its
+ * memory (~19 MiB) on a libuv pool thread, shared with the file system and DNS,
+ * so a burst of logins would otherwise queue there without bound and starve
+ * both. The gate has `argon2_permit_count` permits and a bounded wait
+ * (`WorkGate`). A caller it refuses gets a `ServiceUnavailableError`, which a
+ * route answers as a 503.
  *
  * A verify refuses a stored hash whose parameters aren't the production ones
- * (`DUMMY_HASH`'s: Argon2id, v19, the OWASP cost, a 32-byte digest) before any
- * Argon2 work: a stored hash is trusted only as far as the cost it names, so
- * a weak one would verify cheaply and a huge `m` would allocate whatever it
- * asks. A cost change adds the previous set here. Twin of the Rust
- * `fuz_auth::password_argon2`.
+ * (`has_production_params`) before it takes a permit. Otherwise a weak one would
+ * verify cheaply, and a huge `m` would allocate whatever it asks. A change of the cost has to keep admitting
+ * the previous parameters there, or every stored hash stops verifying.
  *
- * Import `argon2_password_deps` for use as `PasswordHashDeps` in `AppDeps`.
+ * Twin of the Rust `fuz_auth::password_argon2`, whose permits are the cores
+ * alone, since its blocking pool isn't shared that way.
  *
  * @module
  */
@@ -36,7 +30,8 @@ import { ServiceUnavailableError } from '../http/service_unavailable.ts';
 const ARGON2ID = 2 as const;
 
 /**
- * Argon2id options following OWASP recommendations.
+ * Argon2id options following OWASP recommendations. `DUMMY_HASH`,
+ * `PRODUCTION_PARAMS` and the Rust twin hold the same values.
  *
  * @see https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
  */
@@ -63,7 +58,7 @@ export const ARGON2_QUEUE_PER_PERMIT = 4;
 /** The longest a caller waits for an Argon2 permit, ms. Twin of the Rust `ARGON2_WAIT_MAX`. */
 export const ARGON2_WAIT_MAX_MS = 5_000;
 
-/** The `message` of what a caller refused at the Argon2 gate throws. */
+/** The `message` of the `ServiceUnavailableError` a `WorkGate` refuses with. */
 export const ARGON2_BUSY_MESSAGE = 'password work at capacity';
 
 /**
@@ -137,13 +132,12 @@ export class WorkGate {
 const UV_THREADPOOL_SIZE_DEFAULT = 4;
 
 /**
- * The Argon2 gate's permits: one per available core, at most one fewer than
- * libuv's thread pool (`UV_THREADPOOL_SIZE`, default 4), so file system and
- * DNS work always has a thread; at least one.
+ * The Argon2 gate's permits: one per available core, at most one fewer than the
+ * pool size read from `uv_threadpool_size`, to leave a thread for file system and
+ * DNS work, and at least one.
  *
  * @param cores - available parallelism
- * @param uv_threadpool_size - the `UV_THREADPOOL_SIZE` value, if set
- * @returns the permit count
+ * @param uv_threadpool_size - the `UV_THREADPOOL_SIZE` value. Unset, or not a positive integer, reads as libuv's default of 4
  */
 export const argon2_permit_count = (cores: number, uv_threadpool_size?: string): number => {
 	const parsed = Number(uv_threadpool_size);
@@ -168,12 +162,10 @@ const PRODUCTION_PARAMS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Whether a stored PHC string names the production parameters (module doc):
- * `$argon2id$v=19$<m, t and p in any order, each once>$<salt>$<a 32-byte digest>`.
- * Twin of the Rust `has_production_params`.
- *
- * @param phc - the stored hash
- * @returns `true` when its algorithm, version, cost and digest length are production's
+ * Whether a stored PHC string names the production parameters:
+ * `$argon2id$v=19$<m, t and p in any order, each once>$<salt>$<a 32-byte digest>`,
+ * with `m`, `t` and `p` as `DUMMY_HASH` has them. Twin of the Rust
+ * `has_production_params`.
  */
 export const has_production_params = (phc: string): boolean => {
 	const parts = phc.split('$');
@@ -194,20 +186,21 @@ export const has_production_params = (phc: string): boolean => {
 };
 
 /**
- * Hash a password using Argon2id.
+ * Hash a password with Argon2id and a random salt, as a PHC string.
  *
- * @param password - the plaintext password to hash
- * @returns the Argon2id hash string
+ * @throws ServiceUnavailableError when password work is at capacity
  */
 export const hash_password = (password: string): Promise<string> =>
 	argon2_gate.run(() => hash(password, ARGON2_OPTIONS));
 
 /**
- * Verify a password against an Argon2id hash.
+ * Whether a password matches a stored Argon2id hash.
  *
- * @param password - the plaintext password to verify
- * @param password_hash - the Argon2id hash to verify against
- * @returns `true` if the password matches
+ * A hash that is malformed or off the production parameters
+ * (`has_production_params`), or that Argon2 fails on, is `false` as a wrong
+ * password is, with nothing logged.
+ *
+ * @throws ServiceUnavailableError when password work is at capacity
  */
 export const verify_password = async (
 	password: string,
@@ -224,24 +217,18 @@ export const verify_password = async (
 };
 
 /**
- * Verify a password against a dummy hash for timing attack resistance.
+ * Do the work of `verify_password` against `DUMMY_HASH` and resolve to `false`.
+ * Call it when the account lookup misses, so timing doesn't tell which accounts
+ * exist.
  *
- * Always returns `false`, but takes the same time as a real verification.
- * Call when account lookup fails to prevent timing-based user enumeration.
- *
- * @param password - the plaintext password to "verify"
- * @returns always `false`
+ * @throws ServiceUnavailableError when password work is at capacity, as `verify_password` does
  */
 export const verify_dummy = async (password: string): Promise<boolean> => {
 	await verify_password(password, DUMMY_HASH);
 	return false;
 };
 
-/**
- * Argon2id implementation of `PasswordHashDeps`.
- *
- * Pass as `password` in `AppDeps` / `CreateAppBackendOptions` for production use.
- */
+/** The Argon2id `PasswordHashDeps`, for `password` in `AppDeps` / `CreateAppBackendOptions` in production. */
 export const argon2_password_deps: PasswordHashDeps = {
 	hash_password,
 	verify_password,

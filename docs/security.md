@@ -147,10 +147,11 @@ requirements change.
 **Bounded password work.** Each hash and verify allocates its Argon2 memory
 (~19 MiB) on a worker thread, and a rate limiter counts attempts, not
 concurrent ones, so a burst of logins or signups would otherwise cost a burst
-of memory and an unbounded queue. Every call first takes a permit from one
-process-wide gate, one permit per available core (on the TS spine also
-fewer than libuv's thread pool, `UV_THREADPOOL_SIZE`, so file system and DNS
-work keeps a thread); at most
+of memory and an unbounded queue. Every hash, and every verify of a hash on the
+production parameters, first takes a permit from one process-wide gate, one
+permit per available core, or fewer on the TS spine, which leaves a thread of
+libuv's pool to file system and DNS work when `UV_THREADPOOL_SIZE` is unset or a
+plain decimal integer over 1. At most
 `ARGON2_QUEUE_PER_PERMIT` callers per permit wait, each at most
 `ARGON2_WAIT_MAX_MS`. A caller past either is refused with the flat 503
 `{"error": "service_unavailable"}` (no message, as a database that can't serve

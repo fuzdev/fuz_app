@@ -1,38 +1,24 @@
 /**
- * Request context middleware and role_grant checking helpers.
+ * Who a request acts as: the request context, the middleware and authorization
+ * phase that resolve it, and the role checks and guards that read it.
  *
- * Two-phase identity resolution:
+ * Identity resolves in two phases:
  *
- * 1. **Authentication (middleware)** — `create_request_context_middleware`,
- *    `bearer_auth`, and `daemon_token_middleware` validate the credential
- *    (daemon token, session cookie, bearer token — the first that
- *    authenticates wins) and set one `ResolvedAuth` on the Hono context
- *    (`get_resolved_auth`). They do not resolve
- *    an acting actor or load role_grants; `REQUEST_CONTEXT_KEY` stays null at
- *    this stage, so account-grain identity is the only thing known.
- * 2. **Authorization (route-spec wrapper / RPC dispatcher)** — after input
- *    validation, the per-route layer inspects the route. If the input
- *    schema declared `acting?: ActingActor` (reference equality with the
- *    canonical `ActingActor` schema) or the auth requires role_grants
- *    (`role` / `keeper`), `apply_authorization_phase` resolves the actor
- *    against the resolved account plus the validated `acting` value via
- *    `resolve_acting_actor`, builds the `{account, actor, role_grants}`
- *    context via `build_request_context`, and sets it on
- *    `REQUEST_CONTEXT_KEY` before auth guards fire. Authenticated routes
- *    that don't need an actor still get an account-only context, so handler
- *    signatures stay uniform. The account is the row the credential leg
- *    read (`ResolvedAuth.account`) — the phase does not read it again.
+ * 1. **Authentication** runs in middleware. The credential legs (daemon token,
+ *    then session cookie, then bearer token) set one `ResolvedAuth`
+ *    (`get_resolved_auth`), and the first that authenticates wins. It names an
+ *    account and never an actor. `create_request_context_middleware` is the
+ *    session leg.
+ * 2. **Authorization** runs per route and per action, before input validation.
+ *    `apply_authorization_phase` turns the credential's account into a
+ *    `RequestContext`. When `auth.actor` isn't `'none'`, `resolve_acting_actor`
+ *    picks the actor from the request's `acting` selector, and its role_grants are
+ *    loaded. With `'none'` the context is account-only. A public route gets no
+ *    context.
  *
- * Account-grain operations (logout, password_change, account_verify,
- * etc.) declare neither `acting` nor role_grant-requiring auth, so no actor
- * is resolved and their handlers see a `RequestContext` with
- * `actor: null` + empty `role_grants`. They never trigger `actor_required`,
- * which is what makes multi-actor logout work without first picking a
- * persona.
- *
- * `build_request_context` loads the acting actor's role_grants onto the
- * account and the actor `resolve_acting_actor` read off that account.
- * `refresh_role_grants` reloads role_grants on an existing context.
+ * An account-grain route (logout, password change) declares `actor: 'none'`, so it
+ * is never refused `actor_required`, and an account with several actors can use it
+ * without picking one.
  *
  * @module
  */
@@ -86,34 +72,22 @@ import { mark_role_snapshot_refusal } from '../http/role_snapshot_refusal.ts';
 import { read_json_body } from '../http/json_text.ts';
 
 /**
- * The resolved identity context for an authenticated request — account-only
- * (`RequestAccountContext`) or actor-bound (`RequestActorContext`), told
- * apart by `actor`.
+ * The resolved identity context of a request, account-only
+ * (`RequestAccountContext`) or actor-bound (`RequestActorContext`), told apart by
+ * `actor`. Only the actor arm carries role grants.
  *
- * Role grants need an acting actor: only the actor arm carries any, so an
- * account-grain context holding a role grant is a type error rather than a
- * state every builder must remember to avoid. Role grant checks
- * (`has_scoped_role`, `has_any_scoped_role`) are null-tolerant on
- * `RequestContext | null` and read `role_grants` alone; an account-grain
- * context answers no because its type admits none.
- *
- * Multi-actor invariant: when populated, `actor.account_id === account.id`.
- * `resolve_acting_actor` picks the actor from the account's own active
- * actors, and the dispatcher's authorization phase rejects with
- * `actor_not_on_account` before reaching the handler.
+ * `actor` always belongs to `account`: `resolve_acting_actor` picks it from the
+ * account's own active actors.
  */
 export type RequestContext = RequestAccountContext | RequestActorContext;
 
 /**
- * The account-only arm of `RequestContext`: an account-grain route (no
- * `acting` field on input, no `role` / `keeper` auth), whose handler doesn't
- * trigger actor resolution, so a multi-actor account can use it without
- * picking a persona. It holds no role grants.
+ * The account-only arm of `RequestContext`, with no acting actor.
+ * `apply_authorization_phase` says when a request gets it.
  */
 export interface RequestAccountContext {
 	/**
-	 * The account the credential resolved, as its identity pair — never the
-	 * password hash or the audit columns, on every transport. A handler that
+	 * The account the credential resolved, as its identity pair. A handler that
 	 * answers more of the account reads it (`query_account_summary`).
 	 */
 	readonly account: AccountRow;
@@ -126,26 +100,18 @@ export interface RequestAccountContext {
 export const REQUEST_CONTEXT_KEY = 'request_context';
 
 /**
- * Get the request context from a Hono context, or `null` if unauthenticated.
- *
- * @param c - the Hono context
- * @returns the request context, or `null`
+ * The request context the authorization phase set, or `null`: for an anonymous
+ * caller, on a public route whatever the credential, and before the phase has run.
  */
 export const get_request_context = (c: Context): RequestContext | null => {
 	return c.get(REQUEST_CONTEXT_KEY) ?? null;
 };
 
 /**
- * Get the request context, throwing if unauthenticated.
+ * The request context the authorization phase set, for code behind that phase on a
+ * route with `auth.account: 'required'`.
  *
- * Use in route handlers where the dispatcher's authorization phase guarantees
- * a context exists (i.e., routes with `auth: {type: 'authenticated'}` or
- * stricter). Prefer this over `get_request_context(c)!` for explicit error
- * handling.
- *
- * @param c - the Hono context
- * @returns the request context (never null)
- * @throws Error if no request context is set (dispatcher misconfiguration)
+ * @throws Error when there is none, which on such a route means the phase isn't wired. On an `'optional'` account an anonymous caller throws too
  */
 export const require_request_context = (c: Context): RequestContext => {
 	const ctx = get_request_context(c);
@@ -158,16 +124,9 @@ export const require_request_context = (c: Context): RequestContext => {
 };
 
 /**
- * The actor-bound arm of `RequestContext`: the acting actor and its active
- * role grants, the snapshot the authorization phase loaded
- * (`build_request_context`).
- *
- * Handlers bound through `rpc_action` against an actor-implying spec
- * (`auth.actor === 'required'`) see this arm alone — the binder's
- * conditional return type tightens `ctx.auth` to it because the dispatcher's
- * authorization phase always resolves an actor before the handler runs.
- * The biconditional `actor !== 'none' ⟺ input declares acting?: ActingActor`
- * is enforced at registry time.
+ * The actor-bound arm of `RequestContext`: the acting actor and its active role
+ * grants, as the authorization phase loaded them. A handler whose spec has
+ * `auth.actor: 'required'` gets this arm alone (`RequestContextForAuth`).
  */
 export interface RequestActorContext {
 	/** The account the credential resolved (`RequestAccountContext.account`). */
@@ -183,7 +142,7 @@ export interface RequestActorContext {
  * drift:
  *
  * - `actor: 'required'` → `RequestActorContext`
- * - `account: 'required'` (with no actor) → `RequestContext`
+ * - `account: 'required'` with any other `actor` → `RequestContext`
  * - anything else → `RequestContext | null`
  *
  * The bracketed form `[T] extends ['required']` keeps the conditional from
@@ -200,44 +159,21 @@ export type RequestContextForAuth<TAuth extends Pick<RouteAuth, 'account' | 'act
 		: RequestContext | null;
 
 /**
- * Whether the request context holds an active role_grant for `role` at `scope_id`.
+ * Whether the request context holds an active role_grant for `role` at exactly
+ * `scope_id`, where `null` is a global grant. A global grant doesn't answer for a
+ * scope, nor a scoped one for `null`. A `null` or account-only context answers
+ * `false`.
  *
- * Walks the in-memory `ctx.role_grants` snapshot loaded once per request by
- * the route-spec / RPC dispatcher's authorization phase (when the route
- * declares `acting?: ActingActor` or has role_grant-requiring auth); zero DB
- * roundtrip per check. The "freshness" framing of a SQL re-query is
- * illusory because the race window is between predicate and the actual
- * mutation, not predicate and authorization load. A mutation closes that
- * window with its pre-commit reconfirm (`confirm_role_grants_active`),
- * which locks the snapshot's grants `FOR SHARE` and refuses one revoked
- * before its commit or expired before its transaction began.
+ * `has_scoped_role(ctx, ROLE_ADMIN, null)` is the admin check, since builtin roles
+ * are global-only (`is_builtin_role`).
  *
- * The snapshot is active-filtered at load (`role_grant_active_sql`, on the
- * database's clock), and neither expiry nor revocation is judged again
- * here: a grant that expires mid-request still admits, as on the Rust twin
- * (`RequestActorContext::has_scoped_role`).
+ * Reads the grants `ctx` holds, with no query, so one revoked or expired since they
+ * were loaded still answers `true`. `confirm_role_grants_active` is the check before a
+ * mutation commits, and says what it refuses.
  *
- * Null-tolerant — `null` ctx (unauthenticated) and account-grain
- * contexts (`actor: null`, empty `role_grants`) both return `false`, which
- * lets the helper drop into public
- * (`{account: 'none', actor: 'none'}`) and account-grain
- * (`{account: 'required', actor: 'none'}`) handlers without a manual
- * narrow. The cell rules read both alike too: `cell_caller_from_auth`
- * (`db/cell_access_sql.ts`) binds each as anonymous.
+ * Twin of the Rust `RequestActorContext::has_scoped_role`.
  *
- * `has_scoped_role(ctx, ROLE_ADMIN, null)` is the admin check everywhere admin
- * confers authority (builtin roles are global-only, see `is_builtin_role`).
- *
- * `scope_id` semantics: in-memory `role_grant.scope_id` is `string | null`, so
- * JS `===` matches the SQL `IS NOT DISTINCT FROM` semantics exactly:
- *
- * - `scope_id === null` matches global role_grants (`scope_id IS NULL`).
- * - `scope_id === '<uuid>'` matches role_grants bound to that exact scope.
- *
- * @param ctx - the request context, or `null` for unauthenticated callers
- * @param role - the role to check
- * @param scope_id - the scope to check (`null` for global)
- * @returns `true` iff the actor holds an active role_grant for the role at the requested scope
+ * @param scope_id - compared as a string, so a UUID has to be lowercase, as the `Uuid` schema outputs it. An uppercase one matches nothing
  */
 export const has_scoped_role = (
 	ctx: RequestContext | null,
@@ -250,14 +186,9 @@ export const has_scoped_role = (
 
 /**
  * Whether the request context holds an active role_grant for any role in `roles`
- * at `scope_id`. Empty `roles` short-circuits to `false` — documents intent
- * at the call site ("zero roles trivially admit no-one"). Same scope and
- * null-tolerance semantics as `has_scoped_role`.
+ * at `scope_id`, with the rules of `has_scoped_role`. Empty `roles` is `false`.
  *
- * @param ctx - the request context, or `null` for unauthenticated callers
- * @param roles - the roles that would admit the caller (any-of)
- * @param scope_id - the scope to check (`null` for global)
- * @returns `true` iff the actor holds an active role_grant for any role in `roles` at the requested scope
+ * @param scope_id - `null` for global. A UUID has to be lowercase, as in `has_scoped_role`
  */
 export const has_any_scoped_role = (
 	ctx: RequestContext | null,
@@ -269,10 +200,7 @@ export const has_any_scoped_role = (
 	return ctx.role_grants.some((p) => roles.includes(p.role) && p.scope_id === scope_id);
 };
 
-/**
- * Result of `resolve_acting_actor` — either the actor, as read, or a
- * structured error the caller maps to an HTTP response.
- */
+/** The actor `resolve_acting_actor` picked, as read, or why it picked none. */
 export type ResolveActingActorResult =
 	| { ok: true; actor: Actor }
 	| { ok: false; reason: 'no_actors' }
@@ -281,35 +209,17 @@ export type ResolveActingActorResult =
 	| { ok: false; reason: 'actor_not_on_account' };
 
 /**
- * Resolve the acting actor for an authenticated request.
+ * Pick the actor a request acts as, from the account's active actors:
  *
- * Called from the route-spec / RPC dispatcher's authorization phase
- * with the authenticated account id and the validated `acting` value
- * (from the request payload). Applies the uniform resolution rules:
+ * - No active actor: `account_removed` when the account was removed since its
+ *   credential was read, and `no_actors` when it is live. Signup and bootstrap
+ *   create an actor with the account, so the second is a server fault.
+ * - `acting_actor_id` omitted: the account's one actor, or `actor_required` with
+ *   the available actors when it has several, for the client to ask.
+ * - `acting_actor_id` given: the actor it names, or `actor_not_on_account`, which
+ *   lists nothing.
  *
- * - `acting_actor_id` omitted + 1 actor → use it.
- * - 0 actors → `no_actors` when the account is still live (defensive —
- *   signup / bootstrap always create an actor in the same tx, so this
- *   is a server error), `account_removed` when it is tombstoned or gone:
- *   removed since its credential was read, its actors with it.
- * - `acting_actor_id` omitted + multiple actors → `actor_required` with
- *   the available list so the client can prompt; never pick silently.
- * - `acting_actor_id` present + matches an actor on the account → use it.
- * - `acting_actor_id` present + does not match → `actor_not_on_account`.
- *   The available list is intentionally not echoed in this branch (treat
- *   as opaque rejection).
- *
- * The actor comes back as the row the account's actor list read, so the
- * caller builds on it without reading it again — one read, as on the Rust
- * spine, which leaves no window for the actor to vanish between two.
- *
- * `acting_actor_id` is compared lowercased, the form actor ids are stored and
- * read back in, so a caller passing an id that skipped the `Uuid` schema
- * still matches its actor whatever its case.
- *
- * @param deps - query dependencies
- * @param account_id - the authenticated account
- * @param acting_actor_id - the requested acting actor id, or `undefined`
+ * @param acting_actor_id - the `acting` selector, compared lowercased
  */
 export const resolve_acting_actor = async (
 	deps: QueryDeps,
@@ -344,8 +254,7 @@ export interface RequestContextMiddlewareOptions {
 	 * Whether this leg starts the credential chain, clearing `RESOLVED_AUTH_KEY`
 	 * on entry so a layer mounted before the legs cannot pre-set an identity
 	 * that every leg would skip past. `false` only when an earlier credential
-	 * leg runs first and clears it itself — `create_auth_middleware_specs`
-	 * passes `false` when it composes the daemon-token leg.
+	 * leg runs first and clears it itself.
 	 *
 	 * @default true
 	 */
@@ -359,27 +268,17 @@ export interface RequestContextMiddlewareOptions {
 }
 
 /**
- * Create middleware that authenticates the account from a session cookie —
- * the session leg of the auth middleware chain.
+ * Create middleware that authenticates the account from a session cookie, the
+ * session leg of the auth middleware chain.
  *
- * When it starts the chain (`starts_chain`, the default) it first clears
- * `RESOLVED_AUTH_KEY`. It then skips when an earlier leg (the daemon token)
- * already resolved the request. Otherwise reads the session token the session middleware set
- * (`SESSION_TOKEN_KEY`), looks up
- * the `auth_session`, and on a valid session sets the `session` arm of
- * `ResolvedAuth` (`RESOLVED_AUTH_KEY`): the account, the session hash, and the
- * credential deadline — the earlier of the cookie's signed expiry
- * (`SESSION_COOKIE_EXPIRES_AT_KEY`) and the row's. Writes nothing to the
- * session row. Does not load actor or role_grants; `REQUEST_CONTEXT_KEY` is
- * left null — the route-spec / RPC dispatcher authorization phase resolves the
- * acting actor and builds the full `RequestContext` when the route needs one.
+ * It looks up the session token the session middleware set (`SESSION_TOKEN_KEY`),
+ * and on a valid session of a live account sets the `session` arm of
+ * `ResolvedAuth`. Its credential deadline is the earlier of the cookie's signed
+ * expiry and the row's. Writes nothing to the session row.
  *
- * An invalid or missing session leaves the request unresolved and calls
- * `next()` — the bearer leg may still resolve it, and `require_auth` /
- * `require_role` enforce.
+ * An invalid or missing session refuses nothing and calls `next()`: the bearer leg
+ * may still resolve the request, and the guards enforce.
  *
- * @param deps - query dependencies (pool-level db for middleware)
- * @param options - whether this leg starts the chain, and the logger for a start that clears a credential
  * @mutates Hono context - resets `REQUEST_CONTEXT_KEY` (and `RESOLVED_AUTH_KEY` when it starts the chain), then on a valid session (and no credential already resolved) sets `RESOLVED_AUTH_KEY`
  */
 export const create_request_context_middleware = (
@@ -442,31 +341,15 @@ export const create_request_context_middleware = (
 };
 
 /**
- * Refuse a non-RPC surface to a narrowed token — rule 3. Under the Rust twin's
- * name (`token_scope_surface_denied_response`).
+ * The 403 `token_scope_required` for a scope-narrowed API token at a surface outside the
+ * RPC endpoints, or `null` when the caller may proceed. An anonymous caller holds no scope to narrow,
+ * so it gets `null` too.
  *
- * The decision every token-scope gate outside the action dispatcher shares: a
- * route spec declares `auth.required_scope` and gets `require_token_scope`,
- * which calls this; a consumer gating something that is not a route spec calls
- * it directly.
+ * A route spec declares `auth.required_scope` instead of calling this. Call it for a
+ * surface that isn't one, after `require_auth` and before any role gate.
  *
- * The anonymous caller holds no credential to narrow, so it passes
- * (`resolved_auth_scope` answers `null`). Sharing that branch is the point —
- * hand-rolled per surface it is one `&&` from refusing every anonymous read.
- *
- * Takes the whole capability string, not a bare surface name — one spelling
- * across route-spec declarations and direct calls alike, and the twin of the
- * Rust signature. It needs no parse: the surface arm's identifier is pure label,
- * since rule 3 never asks *which* surface. And it is deliberately not narrowed
- * to the spine's own — the name decides nothing, so there is nothing for a
- * closed set to protect, while a consumer surface would have nothing to pass.
- * fuz_app's own uses are pinned two ways by the surface census: the exact call
- * site, and the scan asserting every `'surface:<name>'` literal in `src/lib`
- * names a surface the spine actually mounts.
- *
- * @param c - the request context, after the auth middleware chain
- * @param capability - the `surface:<name>` this route demands; names itself in the denial
- * @returns the 403 to return, or `null` when the caller may proceed
+ * @param c - the Hono context, after the auth middleware chain
+ * @param capability - `surface:<name>`, sent back in the 403 and not checked. The name doesn't change the decision, so a consumer picks its own
  */
 export const token_scope_surface_denial = (c: Context, capability: string): Response | null => {
 	const scope = resolved_auth_scope(get_resolved_auth(c));
@@ -477,26 +360,12 @@ export const token_scope_surface_denial = (c: Context, capability: string): Resp
 };
 
 /**
- * The account a public route — one that answers anonymous callers and reads
- * the credential (`reads_credential`) — may act on, as the credential leg read
- * it: `null` for the anonymous caller **and for a scope-narrowed API token**.
- * Rule 3 in its anonymous-admitting disposition — the downgrade the Rust
- * `AuthGate::public_request_context` applies.
+ * The account a `reads_credential` route, which also answers anonymous callers, may
+ * act on: `null` for an anonymous caller and for a scope-narrowed API token.
  *
- * A narrowed token reaches no non-RPC surface that reads account data
- * (`token_scope_admits_non_rpc`). On a route that refuses anonymous callers
- * that is a 403 (`auth.required_scope`); on one that answers them, a 403
- * would enforce nothing — the holder drops the `Authorization` header and
- * reads the anonymous answer anyway — so the narrowed token *is* the
- * anonymous caller there. A `reads_credential` handler reads the account
- * through this, never off `route.credential` directly, so the downgrade is
- * one decision rather than an `&&` hand-rolled per handler.
- *
- * The RPC endpoint is the exception: its dispatcher gates each method against
- * the scope, so it reads the full credential.
- *
- * @param route - the handler's `RouteContext`, or anything carrying its `credential`
- * @returns the account the credential resolved, or `null` for an anonymous caller or a narrowed token
+ * A handler reads the account through this, never off `route.credential`. A narrowed
+ * token is for the RPC endpoints alone (`token_scope_admits_non_rpc`). A 403 would enforce nothing here, since the holder
+ * can drop the `Authorization` header, so the token reads as the anonymous caller.
  */
 export const get_public_account = (route: {
 	readonly credential: ResolvedAuth | null;
@@ -508,24 +377,12 @@ export const get_public_account = (route: {
 };
 
 /**
- * Create middleware refusing a route to a credential whose scope does not admit
- * `capability`.
+ * Create middleware that answers 403 to a scope-narrowed API token
+ * (`token_scope_surface_denial`). `fuz_auth_guard_resolver` mounts it from
+ * `auth.required_scope`.
  *
- * The route-spec form, mounted by `fuz_auth_guard_resolver` from
- * `auth.required_scope`. Lands in the `pre_authorization` phase, so a narrowed
- * token is told about its scope rather than about the role it also lacks — and
- * learns nothing about the route's input shape on the way.
- *
- * Parses at construction, so a malformed capability is a registration-time
- * throw rather than a guard that mounts and reports nonsense.
- *
- * Only the `surface:<name>` arm is accepted (`is_route_scope_capability`): an
- * `rpc:<method>` capability is the dispatcher's per-method gate, which a route
- * never reaches.
- *
- * @param capability - the capability string this route demands, e.g. `surface:audit_stream`
- * @returns middleware that 403s a narrowed token
- * @throws Error if `capability` is not a well-formed `surface:<name>` string
+ * @param capability - the capability the 403 names, e.g. `surface:audit_stream`
+ * @throws Error at creation if `capability` isn't a well-formed `surface:<name>`
  */
 export const require_token_scope = (capability: string): MiddlewareHandler => {
 	if (!is_route_scope_capability(capability)) {
@@ -540,11 +397,7 @@ export const require_token_scope = (capability: string): MiddlewareHandler => {
 	};
 };
 
-/**
- * Middleware that requires authentication.
- *
- * Returns 401 if the auth middleware resolved no credential.
- */
+/** Middleware that answers 401 when the auth middleware resolved no credential. */
 export const require_auth: MiddlewareHandler = async (c, next): Promise<Response | void> => {
 	if (get_resolved_auth(c) === null) {
 		return c.json({ error: ERROR_AUTHENTICATION_REQUIRED }, 401);
@@ -553,26 +406,12 @@ export const require_auth: MiddlewareHandler = async (c, next): Promise<Response
 };
 
 /**
- * Create middleware that requires the actor to hold any of the given
- * roles globally (`scope_id IS NULL`).
+ * Create middleware that requires the actor to hold any of `roles` globally
+ * (`scope_id` null). A scoped grant never admits.
  *
- * Returns 401 if unauthenticated, 403 if none of the roles are present.
- * Reads `REQUEST_CONTEXT_KEY` because role-gated routes always run the
- * dispatcher's authorization phase before this guard (the phase sets
- * the actor-bound `RequestContext`).
- *
- * Uses `has_any_scoped_role(ctx, roles, null)` so the gate matches
- * **global / unscoped role_grants only**. A scoped role_grant
- * (`{role: 'admin', scope_id: <some uuid>}`) does not unlock route-spec
- * gates that are inherently global. The same scope-aware check is
- * run in `actions/perform_action.ts`, the core both the HTTP RPC and WS
- * dispatchers call, so the transports agree.
- *
- * Multi-role disjunction (any-of) lets `auth.roles: ['admin', 'steward']`
- * specs translate to one middleware that admits either role. Single-role
- * routes pass `[role_name]`; the array shape is uniform.
- *
- * @param roles - the roles to admit (any-of)
+ * Answers 401 without a credential, and 403 `insufficient_permissions` when no role
+ * matches. Mount it after the authorization phase, which sets the context it reads.
+ * Without that phase, every caller with a credential gets the 403.
  */
 export const require_role = (roles: ReadonlyArray<string>): MiddlewareHandler => {
 	return async (c, next): Promise<Response | void> => {
@@ -588,26 +427,12 @@ export const require_role = (roles: ReadonlyArray<string>): MiddlewareHandler =>
 };
 
 /**
- * Create middleware that requires the request's `credential_type` to be
- * one of the given values.
+ * Create middleware that requires the credential to be one of `credential_types`.
  *
- * Returns 401 if unauthenticated, 403 with
- * `ERROR_CREDENTIAL_TYPE_REQUIRED` + `required_credential_types` echoing
- * the spec's allowlist when the wire-side credential isn't in it.
- *
- * Reads only the credential the auth middleware resolved (`get_resolved_auth`)
- * — never the resolved `RequestContext`. That is why
- * `fuz_auth_guard_resolver` mounts it in the `pre_authorization` phase: a
- * wrong channel is refused before the route resolves an actor for it, so the
- * denial costs no DB work and discloses no account state.
- * Body shape is symmetric with the role gate (`ERROR_INSUFFICIENT_PERMISSIONS` +
- * `required_roles`) and matches what the RPC dispatcher's post-auth
- * gate emits for the same condition. Today's only credential gate is
- * keeper (`['daemon_token']`); future gates (`agent_token`,
- * `group_actor_token`) reuse this literal and label themselves through
- * the array.
- *
- * @param credential_types - allowed credential types (any-of)
+ * Answers 401 without a credential, and 403 `credential_type_required` with the
+ * allowed types for any other. Reads only the credential, never the
+ * `RequestContext`, so it can run ahead of the authorization phase, where a refused
+ * channel costs no actor resolution.
  */
 export const require_credential_types = (
 	credential_types: ReadonlyArray<string>
@@ -631,19 +456,9 @@ export const require_credential_types = (
 };
 
 /**
- * Reload active role_grants from the database, returning a new request context.
- *
- * Useful for long-lived WebSocket connections where role_grants may change
- * (grant or revoke) during the connection lifetime. Call periodically
- * or after receiving a revocation signal.
- *
- * Returns a new `RequestActorContext` with updated role_grants — the
- * original context is not mutated, making concurrent calls safe. Takes the
- * actor arm only: an account-grain context has no role grants to refresh.
- *
- * @param ctx - the actor-bound request context to refresh
- * @param deps - query dependencies
- * @returns a new `RequestActorContext` with fresh role_grants
+ * A copy of `ctx` with the actor's active role_grants read afresh, for a long-lived
+ * connection to check its authority again (`recheck_admission`). The account and
+ * the actor aren't read again.
  */
 export const refresh_role_grants = async (
 	ctx: RequestActorContext,
@@ -654,33 +469,32 @@ export const refresh_role_grants = async (
 };
 
 /**
- * Reconfirm a request's role snapshot just before its transaction commits:
- * lock every grant in `ctx.role_grants` `FOR SHARE`
- * (`query_role_grant_lock_active`) and refuse unless all are still active.
+ * Reconfirm a request's role snapshot just before its transaction commits: lock every
+ * grant in `ctx.role_grants` `FOR SHARE` (`query_role_grant_lock_active`), and throw
+ * unless each still stands.
  *
- * The snapshot is read on the pool before the transaction opens, so a revoke
- * that commits while the handler runs would otherwise let writes authorized
- * on the revoked grant commit after it. Locked here, a revoke in flight is
- * waited out and then seen; a revoke that starts later waits for this commit.
- * Every grant of the snapshot is locked, not only the one a check read, so an
- * unrelated revoke in flight refuses too — rare, and it fails closed. A grant
- * the acting actor revoked in this transaction stands (`revoked_by` it,
- * `revoked_at = NOW()`) — the request's own revoke (an admin revoking their own
- * grant, a self-service disable) is its act, not a race. Two such requests
- * revoking each other's grants can meet here in opposite orders; Postgres ends
- * one (`40P01`), answered 503.
- * Taken last, after every lock the handler took, as grants are last in the
- * lock class order: taken at the transaction's start it would deadlock the
- * last-admin guard, which locks accounts before grants.
+ * Run it last in the transaction, after every lock the handler takes. Grants come last
+ * in the lock order: taken at the start, they could deadlock with the last-admin guard,
+ * which locks accounts before grants.
  *
- * A context with no grants (`null`, account-grain, or an actor holding none)
- * reads nothing. Called by the action dispatcher (`perform_action`) and the
- * route runner (`apply_route_specs`) on a success; a `route_fail` rolls back
- * without it.
+ * The snapshot is read on the pool before the transaction opens. Without this, a revoke
+ * could commit while the handler runs, and the writes the revoked grant authorized would
+ * still commit. A revoke in flight is waited for and then seen, and one that starts later
+ * waits for this commit. Expiry is judged at the transaction's start, so a grant that
+ * expires after that still stands.
  *
- * @param deps - query dependencies; the request's transaction
+ * Every grant of the snapshot is checked, not only the one a role check read, so an
+ * unrelated revoke refuses too. A grant the acting actor revoked in this transaction
+ * still stands: that revoke is the request's own act.
+ *
+ * A context with no grants (`null`, account-only, or an actor holding none) reads
+ * nothing. The dispatchers run it on a mutation (`perform_action`,
+ * `AuthGuards.before_commit`). A handler that opens a transaction of its own gets it as
+ * `RouteContext.before_commit`.
+ *
+ * @param deps - the request's transaction
  * @param ctx - the request context the request was authorized on
- * @throws ThrownJsonrpcError `role_revoked_refusal` when a grant no longer stands, naming the grants found inactive — the caller's transaction rolls back
+ * @throws ThrownJsonrpcError `role_revoked_refusal` when a grant no longer stands, for the caller's transaction to roll back on
  */
 export const confirm_role_grants_active = async (
 	deps: QueryDeps,
@@ -696,20 +510,20 @@ export const confirm_role_grants_active = async (
 };
 
 /**
- * The refusal of a request whose authority went away before its commit — the
- * pre-commit reconfirm's (`confirm_role_grants_active`): 403
- * `role_revoked`, branded so the dispatcher that catches it writes the one
- * `role_snapshot_refused` audit row (`mark_role_snapshot_refusal`). The one
- * place the refusal's shape is decided. Twin of the Rust
- * `fuz_auth::refuse_role_snapshot`.
+ * The refusal of a request whose authority went away before its commit: a 403
+ * `forbidden` error to throw, from `confirm_role_grants_active` or from a handler
+ * whose own re-read finds its authority gone.
  *
- * Twin difference: the row is written where the dispatcher catches the
- * refusal, so a handler that catches one and answers otherwise records none;
- * the Rust `refuse_role_snapshot` writes it where the refusal is built.
+ * It is branded, so the dispatcher that catches it writes the one
+ * `role_snapshot_refused` audit row. A handler that catches it and answers
+ * otherwise records none.
+ *
+ * Its `message` repeats its `data.reason`, `role_revoked`, so the REST body is
+ * `{error: 'role_revoked'}` with no `message`, as on the Rust spine. Twin of the
+ * Rust `fuz_auth::refuse_role_snapshot`, which writes the row itself.
  *
  * @param ctx - the request context the request was authorized on
  * @param revoked_grant_ids - the grants of `ctx` found no longer standing, in id order; empty when the authority held no grant that ended — it went with the caller's account or actor
- * @returns the `forbidden` error to throw, `message` and `data.reason` both `role_revoked` — the message is the reason so the REST body the error flattens to is `{error: 'role_revoked'}` with no `message`, the Rust spine's body byte for byte
  */
 export const role_revoked_refusal = (
 	ctx: Pick<RequestActorContext, 'actor' | 'account'>,
@@ -721,24 +535,11 @@ export const role_revoked_refusal = (
 	);
 
 /**
- * Build an actor-bound `RequestContext` from the account the credential
- * resolved and the actor `resolve_acting_actor` read off it, loading the
- * actor's active role_grants.
+ * Build an actor-bound `RequestContext`, loading the actor's active role_grants. It
+ * reads only those: the account and the actor are taken as given, so a delete since
+ * they were read goes unseen.
  *
- * Reads only the grants: the account is the credential leg's row
- * (`ResolvedAuth.account`) and the actor the account's own actor list read,
- * so neither is read twice in a request and there is no torn read between
- * the reads — a delete landing after them is the handler's to meet, as on
- * the Rust spine.
- *
- * Called by the dispatcher's authorization phase for routes that need an
- * acting actor; account-grain routes get `{account, actor: null,
- * role_grants: []}` with no read at all.
- *
- * @param deps - query dependencies
- * @param account - the account the credential resolved
- * @param actor - the acting actor, one of `account`'s active actors
- * @returns the actor-bound request context
+ * @param actor - one of `account`'s active actors, which isn't checked
  */
 export const build_request_context = async (
 	deps: QueryDeps,
@@ -750,15 +551,8 @@ export const build_request_context = async (
 };
 
 /**
- * Resolution-failure shape returned by `apply_authorization_phase`. Each
- * transport binds this to the appropriate wire shape — REST emits the body
- * directly via `c.json(body, status)`; the RPC dispatcher folds it into a
- * JSON-RPC error envelope `{jsonrpc, id, error: {code, message, data}}`.
- *
- * The auth phase deliberately stops short of constructing a `Response` so
- * the same failure flows through every transport without the auth-domain
- * code knowing about JSON-RPC: one transport-free failure shape beats a
- * response built per transport.
+ * The body of an `apply_authorization_phase` refusal. REST sends it as is, and the
+ * action dispatcher folds it into a JSON-RPC error.
  */
 export type AuthorizationFailureBody =
 	| { error: typeof ERROR_ACTOR_REQUIRED; available: Array<{ id: string; name: string }> }
@@ -767,66 +561,35 @@ export type AuthorizationFailureBody =
 	| { error: typeof ERROR_NO_ACTORS_ON_ACCOUNT };
 
 /**
- * Result of the authorization phase. Pure data — the auth domain stops
- * short of touching the Hono context or producing a `Response` so HTTP
- * RPC, WS, and REST each bind the same shape to their wire surface.
+ * What `apply_authorization_phase` answers, for each transport to bind to its own
+ * wire shape.
  *
- * - **`{ok: true, request_context}`** — `request_context` is non-null on
- *   resolved (actor-bound or account-only) outcomes; `null` for public
- *   actions (`{account: 'none', actor: 'none'}`) and for genuine anonymous
- *   access on an `'optional'` axis. Public and unauthenticated collapse
- *   to the same null `request_context`; every transport already treated
- *   them identically.
- * - **`{ok: false, status, body}`** — 400/401/500 failure. `status` is
- *   narrowed to the values the auth phase emits, so Hono's `c.json` status
- *   overload accepts the literals directly. The 401 is the dead credential's
- *   `authentication_required`: the account was removed since the credential
- *   leg read it. The one 500 is `no_actors_on_account`: a live account listed
- *   no active actor.
+ * - `ok: true` holds the context, `null` on a public route and for an anonymous
+ *   caller.
+ * - `ok: false` is a 400 when the actor can't be picked (`actor_required`,
+ *   `actor_not_on_account`), a 401 when the account was removed since its credential
+ *   was read, and a 500 `no_actors_on_account` when a live account has no active
+ *   actor.
  */
 export type AuthorizationResult =
 	| { ok: true; request_context: RequestContext | null }
 	| { ok: false; status: 400 | 401 | 500; body: AuthorizationFailureBody };
 
 /**
- * Apply the dispatcher's authorization phase against the flat-record
- * `RouteAuth` shape. Shared by the route-spec wrapper, the HTTP RPC
- * dispatcher, and the per-message WS dispatcher. Phase order:
- * pre-authorization 401 → authorization phase → post-authorization 403 →
- * input validation 400.
+ * Resolve the `RequestContext` of a request from its credential's account, for the
+ * route pipeline and the action dispatcher alike.
  *
- * Pure data — the function does not touch a Hono context. Each transport
- * passes the account its credential resolved (`ResolvedAuth.account`) and
- * binds the returned `AuthorizationResult` to its wire shape. The REST
- * pipeline additionally writes `REQUEST_CONTEXT_KEY` on `c` for the
- * downstream `require_role` middleware, which reads the resolved context off
- * the Hono context.
+ * - A public `auth`, or no `account`: a `null` context. An anonymous caller isn't
+ *   refused here even where `auth.account` is `'required'`, so the 401 gate has to run
+ *   first.
+ * - `auth.actor: 'none'`: an account-only context.
+ * - `'required'`: the actor `resolve_acting_actor` picks, with its role grants, or
+ *   the refusal (`AuthorizationResult`).
+ * - `'optional'`: the same, except that an account with several actors and no
+ *   `acting_value` gets an account-only context. The other refusals stand.
  *
- * The account is never read here: the context is built on the credential
- * leg's row, so a request reads its account once, as on the Rust spine,
- * whose `apply_authorization_phase` takes the resolved account the same way.
- *
- * Branching by `auth.account` × `auth.actor`:
- *
- * - Both `'none'` → `{ok: true, request_context: null}`. Public actions
- *   never see a `RequestContext`.
- * - `account == null` on any non-public route → same null
- *   `request_context`. The `'required'` callers were already rejected at
- *   the pre-authorization gate in the dispatcher; only genuine anonymous
- *   access on an `'optional'` axis lands here.
- * - `actor === 'none'` → an account-only context, `{account, actor: null,
- *   role_grants: []}`.
- * - `actor === 'required'` → resolves the actor from `acting_value` (or
- *   single-actor account); failures map to 400 / 401 / 500.
- * - `actor === 'optional'` → same as `'required'` except multi-actor
- *   accounts without an `acting` value fall back to account-only context
- *   (no `actor_required` 400). Bad `acting` ids still 400.
- *
- * An account removed since the credential leg read it takes its actors with
- * it: an actor-grain route then finds none, and answers the dead credential's
- * 401 `ERROR_AUTHENTICATION_REQUIRED`, as a request that arrived after the
- * removal does. The one 500 is `ERROR_NO_ACTORS_ON_ACCOUNT`: a live account
- * with no active actor, a signup invariant violation.
+ * @param account - the account the credential resolved (`ResolvedAuth.account`), which the context holds as given
+ * @param acting_value - the `acting` selector, already through `parse_acting`
  */
 export const apply_authorization_phase = async (
 	deps: QueryDeps,
@@ -837,9 +600,6 @@ export const apply_authorization_phase = async (
 	if (is_public_auth(auth)) return { ok: true, request_context: null };
 
 	if (account === null) {
-		// Optional-auth route hit without a credential — leave `RequestContext`
-		// null so the handler can branch on it. `'required'` callers already
-		// got rejected at the pre-authorization gate.
 		return { ok: true, request_context: null };
 	}
 
@@ -873,30 +633,17 @@ export const apply_authorization_phase = async (
 };
 
 /**
- * Run the authorization phase on a Hono request: resolve the acting actor from
- * `acting` against the authenticated account, and set the resulting
- * `RequestContext` on `REQUEST_CONTEXT_KEY` for the post-authorization guard
- * (`require_role`) and the handler.
+ * Run `apply_authorization_phase` on a Hono request, and set the resulting context on
+ * `REQUEST_CONTEXT_KEY` for `require_role` and the handler. The route specs
+ * (`create_fuz_authorization_handler`) and the WebSocket upgrade share it.
  *
- * The phase every Hono-mounted surface shares — the route-spec handler
- * (`create_fuz_authorization_handler`) and the WebSocket upgrade
- * (`register_action_ws`, which reads `acting` off the query string). The HTTP
- * RPC and WS dispatchers consume `apply_authorization_phase` per action
- * directly instead.
+ * Does nothing on a public `auth`, nor under a test harness's preset context
+ * (`has_test_context_preset`).
  *
- * Skipped for a public `auth` shape, and under the test-preset escape hatch:
- * harnesses that pre-populate `REQUEST_CONTEXT_KEY` set
- * `TEST_CONTEXT_PRESET_KEY` to `TEST_CONTEXT_PRESET` so the phase trusts the supplied context
- * instead of running DB-backed resolution. Production middleware never sets
- * that flag.
- *
- * @param c - the request context, after the pre-authorization guards
- * @param deps - query deps for actor resolution
- * @param auth - the route's auth shape
+ * @param c - the Hono context, after the pre-authorization guards
  * @param acting - the `acting` selector, already through `parse_acting`; `undefined` when absent
- * @returns the refusal to answer (`400` actor selection, `401` an account
- *   removed since its credential was read, `500` a live account with no active
- *   actor), or nothing when the request may proceed
+ * @returns the refusal to answer (`AuthorizationResult`), or nothing when the request may proceed
+ * @mutates Hono context - sets `REQUEST_CONTEXT_KEY`, when the request proceeds with a credential
  */
 export const run_authorization_phase = async (
 	c: Context,
@@ -912,28 +659,19 @@ export const run_authorization_phase = async (
 	if (result.request_context !== null) {
 		c.set(REQUEST_CONTEXT_KEY, result.request_context);
 	}
-	// `request_context: null` — public action or unauthenticated optional axis.
-	// Leave `REQUEST_CONTEXT_KEY` null; downstream `require_role` enforces.
+	// `null` is an anonymous caller: `REQUEST_CONTEXT_KEY` stays null
 };
 
 /**
- * Create the route-spec authorization handler used by `apply_route_specs`.
+ * Create the authorization phase `apply_route_specs` runs on each route:
+ * `run_authorization_phase`, with the `acting` selector read from the slot that
+ * declares it, the validated query or the raw body.
  *
- * Reads the `acting` selector from the slot that declares it
- * (`read_route_acting`): the validated query, or the raw body, since input
- * validation runs after the authority gates.
- * Public routes (`auth.account === 'none' && auth.actor === 'none'`) skip the
- * phase entirely.
- *
- * Per registry-time invariant 2, `auth.actor !== 'none'` ⟺ the input
- * (or query) schema declares `acting?: ActingActor` — so the selector is
- * present on exactly the specs that read it, and the schema that declares it
- * is what rejects a malformed one.
- *
- * Resolved contexts land on `REQUEST_CONTEXT_KEY` so the post-authorization
- * REST middleware (`require_role`) reads the actor-bound context off `c.var`.
- * The HTTP RPC and WS dispatchers consume the `apply_authorization_phase`
- * outcome directly without round-tripping through `c.var`.
+ * The body is read here only when its schema declares `acting`, ahead of input
+ * validation. One the server's in-flight budget can't hold is answered 503
+ * `service_unavailable`. In one that doesn't parse, or whose selector is malformed,
+ * `acting` reads as omitted, so an account with several actors can be refused
+ * `actor_required` before the body's own 400.
  */
 export const create_fuz_authorization_handler = (
 	deps: QueryDeps
@@ -949,34 +687,21 @@ export const create_fuz_authorization_handler = (
 	};
 };
 
-// what `read_route_acting` answers for a body the in-flight budget refused
+/** What `read_route_acting` answers for a body the in-flight budget refused. */
 const SERVER_BUSY = Symbol('server_busy');
 
 /**
- * Read the `acting` actor selector for the authorization phase.
+ * Read the `acting` selector for the authorization phase, from a slot whose schema
+ * declares it (`input_schema_declares_acting`), the query first.
  *
- * REST is bi-located: a route declares `acting` on `query` or on `input`, and
- * the query's is read first. Query validation runs ahead of the authorization
- * phase, so the query half reads a typed field. Input validation runs *after*
- * the authority gates (nothing about a route's body shape reaches a caller
- * those gates refuse), so the input half reads the raw body instead.
+ * The query is validated by now. Input validation runs after the authority gates, so
+ * that a caller they refuse learns nothing of the body's shape, and the body is read
+ * raw through `parse_acting`.
  *
- * Only a slot whose schema declares `acting` is read
- * (`input_schema_declares_acting`), so a null input's body is never parsed.
- * That matters for the routes carrying raw bytes rather
- * than JSON (git smart-HTTP, binary uploads): they declare `input: literal(null)`,
- * so their stream reaches the handler untouched, and they carry `acting` on
- * `query`.
+ * A body whose schema doesn't declare `acting` is never read. A route that takes raw
+ * bytes (git smart-HTTP, a binary upload) relies on that: it declares
+ * `input: literal(null)`, carries `acting` on `query`, and gets its stream untouched.
  *
- * `parse_acting` owns what counts as a selector and why a malformed one reads
- * as omitted.
- *
- * A body the server's in-flight budget can't hold now is `SERVER_BUSY`, not an
- * omitted selector: the request is answered 503 rather than resolved with no
- * actor.
- *
- * @param c - the request context, after query validation
- * @param spec - the route being dispatched; decides where `acting` can live
  * @returns the actor id, `undefined` when absent, malformed, or unreadable, or `SERVER_BUSY`
  */
 const read_route_acting = async (
