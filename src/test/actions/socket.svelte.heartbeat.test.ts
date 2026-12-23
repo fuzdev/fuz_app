@@ -124,8 +124,8 @@ describe('client heartbeat', () => {
 		client.connect();
 		last_ws().fire_open();
 		const heartbeats = () =>
-			last_ws().sent
-				.map((f) => JSON.parse(f))
+			last_ws()
+				.sent.map((f) => JSON.parse(f))
 				.filter((f) => f.method === heartbeat_action_spec.method);
 
 		// idle across many intervals with the first heartbeat unanswered

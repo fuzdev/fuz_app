@@ -657,9 +657,9 @@ export const define_route = <
 	}
 ): RouteSpec => {
 	const handler = guard_route_auth(spec.auth, spec.handler as unknown as RouteHandler);
-	return (
-		handler === (spec.handler as unknown) ? spec : { ...spec, handler }
-	) as unknown as RouteSpec;
+	return (handler === (spec.handler as unknown)
+		? spec
+		: { ...spec, handler }) as unknown as RouteSpec;
 };
 
 /**

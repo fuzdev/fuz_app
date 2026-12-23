@@ -82,7 +82,7 @@ const confirm_revoke_all = async (target: HTMLElement): Promise<void> => {
 	button_by_text(target, 'revoke all').click();
 	await settle();
 	const confirm = document.querySelector<HTMLButtonElement>(
-		'button[title="confirm revoke all sessions"]'
+		'button[aria-label="confirm revoke all sessions"]'
 	);
 	assert.ok(confirm, 'the revoke-all confirm opens');
 	confirm.click();
