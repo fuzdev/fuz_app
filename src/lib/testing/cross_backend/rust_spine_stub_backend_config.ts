@@ -1,30 +1,12 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process `BackendConfig` preset for the non-domain spine consumer,
- * `testing_spine_stub` — a Rust binary that mounts only the spine surface
- * (auth / account / admin / audit / role-grant offers) with no domain
- * layer. fuz_app drives it from `src/test/cross_backend/*.cross.test.ts`
- * to verify its TS spec against the Rust spine end-to-end with no domain
- * implementation in the loop — drift becomes a fuz_app failure rather than
- * a downstream consumer's failure with mixed signals.
+ * Cross-process `BackendConfig` preset for `testing_spine_stub`, the Rust spine's
+ * test binary: the spine's own surface, cells, facts, rooms, and `_testing_*`
+ * actions included, with no consumer's domain on top.
  *
- * **Binary discovery — env-supplied, never hardcoded.** The binary lives
- * in a sibling Rust workspace, not in fuz_app, so the preset never bakes a
- * path in. `FUZ_TESTING_RUST_SPINE_STUB_BIN` (or the `binary_path` option) must
- * point at a prebuilt binary; the preset throws a clear error when neither
- * is set rather than guessing. Build once with
- * `cargo build -p testing_spine_stub --profile cross-test` (the workspace's
- * non-LTO test profile; `--release` works too, slower to rebuild) and point
- * the env var at the resulting `target/cross-test/testing_spine_stub`;
- * operators / CI cache the binary across runs for fast spawns.
- *
- * **Its database** — `database_url` is required: the database a setup
- * provisioned for the stub (`open_test_database`), a `pglet_server` of its own
- * by default or a PostgreSQL database under `FUZ_TEST_POSTGRES_URL`, empty
- * at the spawn. Per-test reset is the `_testing_reset` RPC action
- * `default_cross_process_setup` fires; the backend swap (`backend_swap.ts`)
- * boots the stub over a database another backend wrote.
+ * The binary lives in the `fuz` Rust workspace, not in this repo, so its path is
+ * always given (`binary_path`). The error when none is given says how to build it.
  *
  * @module
  */
@@ -62,21 +44,9 @@ export const RUST_SPINE_STUB_BIN_ENV = 'FUZ_TESTING_RUST_SPINE_STUB_BIN';
 export const RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH_ENV = 'FUZ_RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH';
 
 /**
- * What the Rust `testing_spine_stub` declares as any backend would —
- * `rust_default_capabilities` with every `MountFlag` stated, all `true`: `ws`
- * (it mounts `/api/ws`), `peer_request` (its registry carries `peer/ping` on
- * both transports), `cell_crud` + `cell_relations` (it mounts the full cell
- * surface over the `fuz_cell` namespace), `fact_serving` (the cell-gated
- * serve route, the `fuz_facts` namespace and `_testing_put_fact`),
- * `fact_serving_admin_hash` (the admin bare-hash route), `sse` (the stub
- * serves `GET /api/admin/audit/stream` over the spine
- * `fuz_realtime::SseRegistry` + audit listener), `ready` (it live-mounts
- * `/ready` over the env-supplied fixture path), `ws_account_actions` (it
- * serves one action registry on `/api/rpc` and `/api/ws`), `ws_role_gated`
- * (it mounts the role-gated WS endpoint at `SPINE_ROLE_GATED_WS_PATH`,
- * sharing its connection registry), and every
- * `CONSUMER_TESTING_BACKDOOR_METHODS` entry as `testing_backdoors` (it mounts
- * them all, on one registry for both transports).
+ * What the Rust `testing_spine_stub` declares as any backend would:
+ * `rust_default_capabilities`, every `MountFlag` stated and all `true`, and every
+ * `CONSUMER_TESTING_BACKDOOR_METHODS` entry. The binary mounts each one.
  */
 const rust_spine_stub_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...rust_default_capabilities,
@@ -94,23 +64,20 @@ const rust_spine_stub_declared_capabilities: ConsumerCapabilities = Object.freez
 });
 
 /**
- * Capabilities for the Rust `testing_spine_stub` — its declared ones with
- * every reference policy `true` (`to_reference_spine_capabilities`):
- * `cell_gated_create` (it mounts the `TestCellGatedCreateAuthorize` policy on
- * its cell layer), `rooms` and `presence` (its registry carries the WS-only
- * room and presence verbs with `TestRoomAuthorize` and
- * `TestPresenceAuthorize`), and the reference-spine backdoors beside them.
- * Named (not inline) so every spine preset is greppable, mirroring
- * `ts_spine_capabilities`.
+ * Capabilities for the Rust `testing_spine_stub`: its declared ones with every
+ * reference policy `true` (`to_reference_spine_capabilities`). The binary's
+ * policies are `TestCellGatedCreateAuthorize` on cell create and
+ * `TestCellGrantStewardRevokeAuthorize` on grant revoke (`cell_gated_create`),
+ * `TestRoomAuthorize` (`rooms`), and `TestPresenceAuthorize` (`presence`).
  */
 const rust_spine_stub_capabilities: BackendCapabilities = to_reference_spine_capabilities(
 	rust_spine_stub_declared_capabilities
 );
 
-/** Default listening port — slots beside zzz's 1175/1176; matches the binary's `DEFAULT_PORT`. */
+/** The preset's default port, the same as the binary's own default (`DEFAULT_ADDR`). */
 export const RUST_SPINE_STUB_DEFAULT_PORT = 1177;
 
-/** The preset's default backend name — its spawn label and temp directory. */
+/** The preset's default backend name (`SpineStubBackendConfigOptions.name`). */
 export const RUST_SPINE_STUB_DEFAULT_NAME = 'spine_stub';
 
 export interface SpineStubBackendConfigOptions {
@@ -124,24 +91,23 @@ export interface SpineStubBackendConfigOptions {
 	/**
 	 * Backend name — labels the spawn in errors and logs, and names its
 	 * directory under `os.tmpdir()` (`default_test_backend_paths`, namespaced
-	 * by the running repo), which holds
-	 * the bootstrap token, the daemon token and the fact store. Default
-	 * `RUST_SPINE_STUB_DEFAULT_NAME`. Give each stub spawned alongside another its own name, so
-	 * those files don't collide.
+	 * by the running repo), which holds the bootstrap token, the daemon token and
+	 * the fact store. Default `RUST_SPINE_STUB_DEFAULT_NAME`. Give each stub
+	 * spawned alongside another its own name, so those files don't collide.
 	 */
 	readonly name?: string;
 	/**
-	 * Prebuilt binary path. Overrides the `FUZ_TESTING_RUST_SPINE_STUB_BIN` env
-	 * var. When neither is set the preset throws.
+	 * Path of the prebuilt binary. Default the `FUZ_TESTING_RUST_SPINE_STUB_BIN`
+	 * env var.
 	 */
 	readonly binary_path?: string;
 	/**
-	 * Enable the per-IP + per-account login rate limiters on the stub
-	 * (`FUZ_LOGIN_RATE_LIMIT_ENABLED=true`). Off by default — the standard cross
-	 * suites fire many loopback logins a live limiter would 429. Set `true` only
-	 * for the dedicated login-security cross project (`global_setup_login_security.ts`).
-	 * Pair with `trusted_proxies` so the limiter keys on the resolved
-	 * `X-Forwarded-For` client IP. Mirrors `TsSpineBackendConfigOptions.enable_login_rate_limit`.
+	 * Enable the stub's login rate limiters (per-IP, per-account failures, and
+	 * per-account successes) and its bootstrap one
+	 * (`FUZ_LOGIN_RATE_LIMIT_ENABLED=true`). Off by default, since the standard
+	 * cross suites send many logins from loopback, which a live limiter would
+	 * answer 429. The per-IP limiters key on the client IP that `trusted_proxies`
+	 * resolves. Mirrors `TsSpineBackendConfigOptions.enable_login_rate_limit`.
 	 */
 	readonly enable_login_rate_limit?: boolean;
 	/**
@@ -149,15 +115,13 @@ export interface SpineStubBackendConfigOptions {
 	 * (e.g. `'127.0.0.1,::1'`). Unset, the stub trusts the loopback set
 	 * (`127.0.0.1`, `::1`), as the TS spine binary does unconditionally, so a
 	 * loopback caller's `X-Forwarded-For` names the client; `','` trusts none.
-	 * The login-security project passes the loopback set explicitly.
 	 */
 	readonly trusted_proxies?: string;
 	/**
-	 * Enable the action rate limiters (`FUZ_ACTION_RATE_LIMIT_ENABLED=true`) —
-	 * one per-IP and one per-account limiter shared by the RPC and WS
-	 * endpoints. Off by default, like `enable_login_rate_limit`; set only for
-	 * the dedicated security cross project, which drives them through
-	 * `ws_action_rate_limit.ts`. Mirrors `TsSpineBackendConfigOptions.enable_action_rate_limit`.
+	 * Enable the action rate limiters (`FUZ_ACTION_RATE_LIMIT_ENABLED=true`): one
+	 * per-IP, one per-account, and one per-account mutation limiter, shared by the
+	 * RPC and WS endpoints. Off by default, like `enable_login_rate_limit`. Mirrors
+	 * `TsSpineBackendConfigOptions.enable_action_rate_limit`.
 	 */
 	readonly enable_action_rate_limit?: boolean;
 	/**
@@ -176,23 +140,23 @@ export interface SpineStubBackendConfigOptions {
 	 */
 	readonly action_method_rate_limit_max_attempts?: number;
 	/**
-	 * Replace the audit stream's keep-alive interval
+	 * Replace the audit stream's keep-alive interval, 15 s by default
 	 * (`FUZ_AUDIT_SSE_KEEP_ALIVE_MS`). Mirrors
 	 * `TsSpineBackendConfigOptions.audit_sse_keep_alive_ms`.
 	 */
 	readonly audit_sse_keep_alive_ms?: number;
 	/**
-	 * Replace the WS endpoints' receive timeout (`FUZ_WS_RECEIVE_TIMEOUT_MS`).
-	 * Mirrors `TsSpineBackendConfigOptions.ws_receive_timeout_ms`.
+	 * Replace the WS endpoints' receive timeout, 60 s by default
+	 * (`FUZ_WS_RECEIVE_TIMEOUT_MS`). Mirrors `TsSpineBackendConfigOptions.ws_receive_timeout_ms`.
 	 */
 	readonly ws_receive_timeout_ms?: number;
 	/**
-	 * Replace the request pool checkout bound (`FUZ_DB_CHECKOUT_TIMEOUT_MS`).
-	 * Mirrors `TsSpineBackendConfigOptions.db_checkout_timeout_ms`.
+	 * Replace the request pool checkout bound, 5 s by default
+	 * (`FUZ_DB_CHECKOUT_TIMEOUT_MS`). Mirrors `TsSpineBackendConfigOptions.db_checkout_timeout_ms`.
 	 */
 	readonly db_checkout_timeout_ms?: number;
 	/**
-	 * Replace the audit write pool checkout bound
+	 * Replace the audit write pool checkout bound, 30 s by default
 	 * (`FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`). Mirrors
 	 * `TsSpineBackendConfigOptions.db_audit_checkout_timeout_ms`.
 	 */
@@ -200,15 +164,11 @@ export interface SpineStubBackendConfigOptions {
 }
 
 /**
- * Build the `BackendConfig` for `testing_spine_stub`. Resolves the binary
- * from `options.binary_path` or `FUZ_TESTING_RUST_SPINE_STUB_BIN`; throws when
- * neither is set so a missing build surfaces as a clear error rather than
- * a confusing spawn failure. Reconciles the binary's env contract: port
- * via `--port` (and `FUZ_RUST_SPINE_STUB_PORT`), daemon-token dir via
- * `FUZ_RUST_SPINE_STUB_DIR` (anchored to `paths.root` so the written
- * `{dir}/run/daemon_token` matches the path `spawn_backend` reads).
+ * Build the `BackendConfig` for `testing_spine_stub`. Spawns nothing, and doesn't
+ * check that the binary exists.
  *
- * @throws Error when no binary path is available.
+ * @throws Error when neither `binary_path` nor `FUZ_TESTING_RUST_SPINE_STUB_BIN`
+ *   gives a path
  */
 export const rust_spine_stub_backend_config = (
 	options: SpineStubBackendConfigOptions
@@ -249,14 +209,7 @@ export const rust_spine_stub_backend_config = (
 		// file `spawn_backend` reads after the health probe.
 		daemon_token_dir_env: 'FUZ_RUST_SPINE_STUB_DIR',
 		extra_env: {
-			// Absolute path to the committed spine `expected_schema.json` — the
-			// stub's `/ready` gate introspects the live DB against it. The SAME
-			// file the TS spine reads, so the two backends share one cross-impl
-			// contract.
 			[RUST_SPINE_STUB_EXPECTED_SCHEMA_PATH_ENV]: fileURLToPath(SPINE_EXPECTED_SCHEMA_URL),
-			// Login-security project opt-ins (off by default): enable the login
-			// limiters + trust the loopback proxy so the limiter keys on the
-			// resolved `X-Forwarded-For` IP. The stub reads both directly.
 			...(enable_login_rate_limit ? { [LOGIN_RATE_LIMIT_ENABLED_ENV]: 'true' } : {}),
 			...(trusted_proxies !== undefined ? { FUZ_TRUSTED_PROXIES: trusted_proxies } : {}),
 			...action_rate_limit_env(options),

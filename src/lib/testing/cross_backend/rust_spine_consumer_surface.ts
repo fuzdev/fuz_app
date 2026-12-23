@@ -4,20 +4,17 @@ import '../assert_dev_env.ts';
  * The declared surface of a consumer served by the Rust spine, for its cross
  * suites — `create_rust_spine_consumer_surface_spec`.
  *
- * The usual Rust spine consumer server mounts the same spine routes whatever
- * its domain: `/health`, `fuz_auth::account_router` under `/api/account`
- * (`ACCOUNT_ROUTER_PATHS`), the bootstrap and signup routers beside it, and
- * one RPC endpoint carrying the standard admin / role-grant-offer / account
- * actions plus the consumer's own. This module builds that surface from the
- * hono-free route shapes and the consumer's action specs, so a consumer
- * supplies only what is its own. A server that mounts no signup router (a
- * single-keeper daemon) is not this shape.
+ * The usual Rust spine consumer server mounts the same spine routes whatever its
+ * domain. This module builds that surface from the route shapes and the consumer's
+ * action specs, so a consumer supplies only what is its own. A server that mounts
+ * no signup router (a single-keeper daemon) is not this shape.
  *
- * The route shapes come from `create_account_route_shapes` and friends, never
- * the live route factories, which statically pull the query layer and, for
- * the audit stream, `hono/streaming`. Handlers are never invoked — the suites read `method`,
- * `path`, `auth` and the schemas, and live dispatch happens in the spawned
- * binary — so routes and actions carry no-op handlers.
+ * No static import here reaches `hono`, an optional peer, so this module loads
+ * without it. The account and signup routes come from their shapes, not from the
+ * live route factories.
+ *
+ * Handlers are never run. The suites read each route's and action's method, path,
+ * auth, and schemas, and live dispatch happens in the spawned binary.
  *
  * @module
  */
@@ -41,17 +38,15 @@ import { SPINE_ACCOUNT_PATH_PREFIX, SPINE_RPC_PATH } from './spine_surface_const
 
 /**
  * The routes `fuz_auth::account_router` mounts, relative to `/api/account`. An
- * allowlist rather than every account route shape, so a route the TS spine
- * gains ahead of the Rust router never has the suites probe a 404: a shape
- * fuz_app renames or drops fails the surface build; one it adds stays off the
- * surface until the Rust router mounts it and this list names it.
+ * allowlist, so the suites never probe a route the TS spine gains ahead of the
+ * Rust router: add its path once the router mounts it. A path with no fuz_app
+ * route shape fails the surface build.
  */
 export const ACCOUNT_ROUTER_PATHS = ['/status', '/login', '/logout', '/password'] as const;
 
-/** Surface generation never invokes handlers — see the module doc. */
+/** Stands in for a domain action's handler, which is never run. */
 const noop_action_handler = (async () => undefined) as unknown as ActionHandler;
 
-/** Options for `create_rust_spine_consumer_rpc_endpoints`. */
 export interface RustSpineConsumerRpcEndpointsOptions {
 	/**
 	 * The consumer's own action specs. The request-response specs that aren't
@@ -68,21 +63,17 @@ export interface RustSpineConsumerRpcEndpointsOptions {
 	/** The consumer's role registry, for the standard admin and role-grant-offer actions. */
 	readonly roles?: RoleRegistry;
 	/**
-	 * Domain methods kept off the declared surface — ones the spec-derived
-	 * suites can't drive (an input whose `check` the generic body generator
-	 * can't satisfy). They stay mounted on the backend; this only leaves them
-	 * out of what the suites enumerate. An excluded method stays mounted but
-	 * leaves `rpc_endpoints`, so the cross id-access census skips it unless
-	 * `live_rpc_endpoints` carries it.
+	 * Domain methods left off the declared surface, for ones the spec-derived
+	 * suites can't drive, such as an input whose `check` the generic body
+	 * generator can't satisfy. The backend still mounts them, and the id-access
+	 * census checks one only when `live_rpc_endpoints` carries it.
 	 */
 	readonly exclude_methods?: ReadonlyArray<string>;
 	/** The RPC endpoint's path. Default `SPINE_RPC_PATH`. */
 	readonly rpc_path?: string;
 }
 
-/** Options for `create_rust_spine_consumer_surface_spec`. */
 export interface RustSpineConsumerSurfaceSpecOptions extends RustSpineConsumerRpcEndpointsOptions {
-	/** The session cookie's name. */
 	readonly session_cookie_name: string;
 	/**
 	 * Whether the server mounts the spine's host gate
@@ -99,8 +90,6 @@ export interface RustSpineConsumerSurfaceSpecOptions extends RustSpineConsumerRp
  * role-grant-offer / account actions, the extra families, then the domain
  * specs — what `describe_spine_cross_suites` takes as `rpc_endpoints`.
  *
- * @param options - the consumer's action specs, extras and roles
- * @returns the endpoints, as a factory of the stub context
  * @throws Error when an `exclude_methods` entry names no domain spec
  */
 export const create_rust_spine_consumer_rpc_endpoints = (
@@ -142,9 +131,8 @@ export const create_rust_spine_consumer_rpc_endpoints = (
 };
 
 /**
- * The spine routes a Rust spine consumer serves, outside the RPC endpoint:
- * `/health`, the `ACCOUNT_ROUTER_PATHS` under `/api/account`, and signup
- * beside them (bootstrap is added by `create_test_app_surface_spec`).
+ * The spine routes a Rust spine consumer serves outside the RPC endpoint, without
+ * bootstrap, which `create_test_app_surface_spec` adds.
  */
 const create_spine_consumer_route_specs = (ctx: AppServerContext): Array<RouteSpec> => {
 	const shapes = [
@@ -180,7 +168,6 @@ const create_spine_consumer_route_specs = (ctx: AppServerContext): Array<RouteSp
  * layer every consumer test binary wires, and — unless `host_gate` is
  * `false` — the host gate's `host` layer.
  *
- * @param options - the consumer's session cookie name, action specs, extras and roles
  * @returns the surface spec, for `describe_spine_cross_suites`'s `surface_source`
  * @throws Error when an account route shape the Rust router mounts is missing,
  *   or an `exclude_methods` entry names no domain spec

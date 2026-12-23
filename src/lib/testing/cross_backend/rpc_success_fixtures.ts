@@ -1,23 +1,18 @@
 import '../assert_dev_env.ts';
 
 /**
- * Success fixtures for the standard spine RPC methods that act on an existing
- * row — revoke a token or a session, delete an invite, revoke a role grant,
- * accept, decline, or retract an offer. The generic round-trip sends nil ids,
- * so on its own it only ever sees these methods refuse with `not_found`; each
- * fixture here builds the real row through the backend's own RPC surface and
- * returns the params (and, where the row must belong to the caller, the
- * caller's headers) that drive a **success** response, which
- * `describe_rpc_round_trip_tests` then validates against the method's output
- * schema on every backend.
+ * Success fixtures for standard spine RPC methods that act on an existing row,
+ * the ones `create_spine_rpc_success_fixtures` names. The generic round trip sends
+ * generated ids, which name no row, so on its own it never sees one of these
+ * methods act. Each fixture builds a real row, then returns the params and the
+ * caller's headers for a call that acts on it. `describe_rpc_round_trip_tests`
+ * holds that call's success to the method's output schema.
  *
- * Spine-generic: the fixtures use only standard RPC actions and the builtin
- * `ROLE_ADMIN`, so any consumer mounting `create_standard_rpc_actions` can
- * pass the map to `describe_spine_cross_suites` or
- * `describe_standard_cross_tests` (as `rpc_success_fixtures`) or
- * `describe_rpc_round_trip_tests` (as `success_fixtures`). Each fixture mints
- * its own accounts and calls as one of them, so none touches or calls as the
- * suite's shared identities.
+ * The fixtures use only standard RPC actions and the builtin `ROLE_ADMIN`, so any
+ * consumer mounting `create_standard_rpc_actions` can pass the map to
+ * `describe_spine_cross_suites` or `describe_standard_cross_tests` (as
+ * `rpc_success_fixtures`), or to `describe_rpc_round_trip_tests` (as
+ * `success_fixtures`).
  *
  * @module
  */
@@ -42,26 +37,19 @@ import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { TestFixture } from './setup.ts';
 
-/** Options for `create_spine_rpc_success_fixtures`. */
 export interface SpineRpcSuccessFixturesOptions {
 	/** The JSON-RPC endpoint path the standard actions are mounted on. Default `SPINE_RPC_PATH`. */
 	readonly rpc_path?: string;
 }
 
 /**
- * Build the success-fixture map for the standard spine methods that need a
- * real row id: `account_token_revoke`, `account_session_revoke`,
- * `invite_delete`, `role_grant_revoke`, `role_grant_offer_accept`,
- * `role_grant_offer_decline`, and `role_grant_offer_retract`.
+ * Build the success fixtures, method → factory, for `account_token_revoke`,
+ * `account_session_revoke`, `invite_delete`, `role_grant_revoke`,
+ * `role_grant_offer_accept`, `role_grant_offer_decline`, and
+ * `role_grant_offer_retract`.
  *
- * Each factory mints fresh accounts — a fresh `ROLE_ADMIN` holder as grantor
- * where the setup step is admin-gated — and builds its row as a real client
- * would, then returns the headers of the account that calls: the owner for
- * token and session revoke, accept, decline, and retract; the fresh admin
- * for invite delete and role grant revoke.
- *
- * @param options - the RPC endpoint path
- * @returns the method → fixture-factory map
+ * Each factory creates its own accounts and calls as one of them, never as one of
+ * the suite's shared identities.
  */
 export const create_spine_rpc_success_fixtures = (
 	options: SpineRpcSuccessFixturesOptions = {}

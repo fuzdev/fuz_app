@@ -2,82 +2,37 @@ import '../assert_dev_env.ts';
 
 /**
  * Cross-process malformed-envelope and invalid-params suite for a JSON-RPC
- * endpoint.
+ * endpoint: the cases `describe_rpc_attack_surface_tests` runs in-process
+ * against stub apps, sent to a real backend. A backend with its own envelope or
+ * params parsing can drift on either, and the action-manifest parity gate
+ * compares no field schemas.
  *
- * `describe_rpc_attack_surface_tests` runs its envelope and params groups
- * in-process against stub apps, so they never reach a spawned backend — and
- * the Rust spine parses envelopes and params by hand, while the
- * action-manifest parity gate compares declarations and is blind to param
- * schemas. This suite sends the same requests over `fixture.transport` to
- * each backend.
+ * - **Envelopes**: the cases of `create_rpc_envelope_cases`, each pinning the
+ *   status, the JSON-RPC code, the echoed `id`, and `data.reason`. The methods
+ *   `live_rpc_endpoints` adds get cases of their own.
+ * - **Params**: the cases of `generate_rpc_params_test_cases` for each method,
+ *   each owing 400 `invalid_params` with the `data.reason` the broken field
+ *   declares (`expected_invalid_reason`). One test per method reports every case
+ *   that answers otherwise.
+ * - **Protocol methods over HTTP**: `heartbeat` and `cancel`, served on a socket
+ *   alone, answer `method_not_found`. One listed at `rpc_path`, declared or
+ *   live-mounted, is left out. `peer/ping`, on a backend with
+ *   `capabilities.peer_request`, is refused for having no socket to answer over.
  *
- * Three groups:
+ * The first two groups leave out the protocol actions (`PROTOCOL_ACTION_METHODS`).
+ * A `_testing_*` method gets params cases only, and only from the live mount.
  *
- * - **Envelopes** — `create_rpc_envelope_cases`, the in-process group's set:
- *   non-JSON body, wrong or missing `jsonrpc`, missing `method` or `id`, a
- *   batch array, non-object POST params, an unknown method over either verb,
- *   `GET` missing or with an empty `method` or `id`, `GET` invalid-JSON
- *   params, `GET` non-object params on every read, and a `GET` of a mutating
- *   method.
- *   Each is sent by the principal its method's auth admits, so the envelope
- *   check is what refuses, and each pins status, JSON-RPC code, the echoed
- *   `id`, and `data.reason` (exact where the TS dispatcher sets one, absent
- *   otherwise). Three ordering cases go without a credential: an anonymous
- *   `GET` of a mutating method is refused `invalid_request` rather than 401
- *   (the read restriction runs after the method lookup and before
- *   authorization), an anonymous batch array is refused `invalid_request`
- *   with `id: null` (the envelope parse runs before auth, and batches are
- *   unsupported), and an anonymous `GET` with non-object params is the 401
- *   (params validation runs after authorization).
- * - **Params** — for each declared method (and each live-mounted one, below),
- *   `generate_rpc_params_test_cases`
- *   (the in-process generator minus its structural cases), each sent as the
- *   method's authorized principal and owing 400 `invalid_params` with the
- *   `data.reason` the broken field declares (`invalid_reason` in its
- *   `.meta()`, read by `expected_invalid_reason`) — none for an undeclared
- *   field or a whole-body case. One test per method, reporting every case that answers
- *   otherwise; `xfail_params` runs named cases of a method as their own
- *   `xfail_until` tests, for a known divergence on one backend.
- * - **Protocol methods** — `heartbeat` and `cancel`, served on a socket alone,
- *   answer the `method_not_found` of any unknown method, the whole envelope
- *   alike with and without a credential (skipped for one an endpoint at
- *   `rpc_path` mounts). `peer/ping`, which HTTP serves too
- *   (`capabilities.peer_request`), is refused for having no socket to answer
- *   over, and refuses an `acting` its input doesn't declare.
+ * Those two groups send each case as a principal its method's auth admits, so
+ * that auth isn't what refuses it. The exception is the envelope cases that pin
+ * an order against auth, sent with no credential. This asks two things of the
+ * keeper:
  *
- * The authorized principal is the keeper on the first channel the method's
- * auth admits: its session, else its daemon token or API token over a
- * no-`Origin` transport (`resolve_conformance_principal`), mirroring the
- * in-process `select_auth_app`. **Preconditions:** the keeper holds every
- * role a declared method gates on (`default_cross_process_setup` seeds
- * `keeper` and `admin`; pass `extra_keeper_roles` for others), and it has a
- * single actor. No generated body carries a valid `acting` its method declares —
- * the generator's base fills required and defaulted fields, and an optional one
- * only where a refinement needs it (each alone first, so an `acting` declared
- * ahead of an at-least-one or exactly-one-of pair stays out); the well-formed
- * one sent undeclared goes to methods that resolve no actor, where nothing reads
- * it before validation — and a malformed `acting` is
- * read as omitted ahead of validation on both spines, so a single-actor
- * keeper resolves its actor and validation is what refuses. A keeper with a
- * second actor answers `actor_required` first; such a suite lists the
- * actor-required methods in `skip_methods`.
- *
- * **Off the declared surface.** `live_rpc_endpoints` adds the methods the
- * backend live-mounts at `rpc_path` beyond the declared surface — cell verbs,
- * opt-in resolvers, the `_testing_*` backdoors. The first two groups run over them too:
- * the envelope cases built from those methods, in a group of their own, and a
- * params test per method, `_testing_*` included (a daemon-only backdoor is
- * sent with the keeper's daemon token). A spine that keeps a method family off
- * its declared surface still owes the twin's answer to bad params there.
- *
- * Skipped: `_testing_*` methods on the declared surface (a declared surface
- * lists them only by accident; the live mount is where they are walked), and
- * from the first two groups the protocol actions (`PROTOCOL_ACTION_METHODS`,
- * fixed shared specs the WS suites cover, which
- * `generate_rpc_auth_conformance_cases` skips too).
- *
- * Cross-process only: in-process, `describe_rpc_attack_surface_tests` runs
- * the same envelope cases and params generator.
+ * - It holds one of the roles each role-gated method accepts.
+ *   `default_cross_process_setup` seeds `keeper` and `admin`, and
+ *   `extra_keeper_roles` adds others.
+ * - It has a single actor. With a second one, a method that requires an actor
+ *   answers `actor_required` before it validates params, so list those methods in
+ *   `skip_methods`.
  *
  * @module
  */
@@ -126,29 +81,32 @@ import { expected_invalid_reason, type InputTestCase } from '../adversarial_inpu
 const PEER_PING_METHOD = 'peer/ping';
 const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
 
-/** Options for `describe_rpc_adversarial_cross_tests`. */
 export interface RpcAdversarialCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/** The declared surface; the endpoint at `rpc_path` supplies the methods and their input schemas. */
 	readonly surface_source: AppSurfaceSpec;
 	/**
-	 * The endpoints the backend live-mounts (resolved —
-	 * `resolve_rpc_endpoints_for_setup` turns the factory form into this). The
-	 * methods the one at `rpc_path` carries beyond the declared surface run
-	 * through the envelope and params groups too. Omitted, only declared methods run.
+	 * The endpoints the backend live-mounts, resolved
+	 * (`resolve_rpc_endpoints_for_setup` turns the factory form into this). The
+	 * whole live mount is fine: what the one at `rpc_path` carries beyond the
+	 * declared surface runs too, such as cell verbs and `_testing_*` backdoors.
+	 * Omitted, only declared methods run.
 	 */
 	readonly live_rpc_endpoints?: ReadonlyArray<RpcEndpointSpec>;
 	/**
-	 * Methods to leave out, beyond the protocol actions always skipped. An
-	 * entry naming no method at `rpc_path`, declared or live-mounted, throws.
+	 * Methods to leave out of the envelope and params groups, beyond the protocol
+	 * actions always left out. An entry naming no method at `rpc_path`, declared
+	 * or live-mounted, throws.
 	 */
 	readonly skip_methods?: ReadonlyArray<string>;
 	/**
 	 * Valid params per method (method name → params) to build its params cases
-	 * from, in place of the generated base — for an input whose valid shape
-	 * the generator can't reach. Each must pass the method's input schema; one
-	 * that doesn't throws at collection, naming the method. The cases are sent
-	 * as a single-actor principal, so an override omits `acting`.
-	 * `describe_spine_cross_suites` passes its `rpc_input_overrides` here.
+	 * from, in place of the generated base, for an input whose valid shape the
+	 * generator can't reach. Each must pass the method's input schema; one that
+	 * doesn't throws at collection, naming the method. The cases are sent as a
+	 * single-actor principal, so an override omits `acting`.
+	 *
+	 * An entry is ignored, with no error, when it names no method that runs here
+	 * or one whose input is void.
 	 */
 	readonly input_overrides?: ReadonlyMap<string, Record<string, unknown>>;
 	/**
@@ -164,7 +122,7 @@ export interface RpcParamsXfail extends XfailMarker {
 	readonly method: string;
 	/**
 	 * `InputTestCase.label`s of `generate_rpc_params_test_cases(method's input)`.
-	 * A label naming no generated case fails the suite.
+	 * A label that matches no case run here fails the suite.
 	 */
 	readonly labels: ReadonlyArray<string>;
 }
@@ -179,14 +137,15 @@ const CHANNEL_PRINCIPALS: Readonly<Record<string, ConformancePrincipal>> = {
 };
 
 /**
- * The principal a method's auth admits: the keeper's session where the
- * method takes one, else the first builtin channel its credential gate
- * names — the choice the in-process `select_auth_app` makes, minus its throw
- * on a non-session channel paired with a role other than keeper (the keeper
- * holds every builtin role, so sending its token there still passes the gate).
+ * The principal a method's auth admits: `anonymous` for a public method, the
+ * keeper's session where the method takes one, else the first builtin channel its
+ * credential gate names.
  *
- * @param auth - the method's declared auth
- * @returns the principal to send as
+ * The in-process twin is `select_auth_app`, which throws on a non-session channel
+ * paired with a role other than keeper. This one doesn't, since the keeper holds
+ * every builtin role on each channel.
+ *
+ * @throws Error when no builtin channel admits the method's credential types
  */
 const to_authorized_principal = (auth: RouteAuth): ConformancePrincipal => {
 	if (is_public_auth(auth)) return 'anonymous';
@@ -206,7 +165,6 @@ const to_authorized_principal = (auth: RouteAuth): ConformancePrincipal => {
 	return principal;
 };
 
-/** The principal an envelope case is sent as. */
 const to_case_principal = (c: RpcEnvelopeCase): ConformancePrincipal =>
 	c.as === 'anonymous' ? 'anonymous' : to_authorized_principal(c.method.auth);
 
@@ -240,7 +198,8 @@ const reason_of = (body: unknown): unknown => {
 
 /**
  * The live-mounted actions at `rpc_path` the declared endpoint lacks, each
- * method once, in mount order, with their surface form.
+ * method once, in mount order, with their surface form. `null` when there are
+ * none.
  */
 const to_off_surface = (
 	rpc_path: string,
@@ -268,12 +227,6 @@ const to_off_surface = (
 	return { actions, endpoint };
 };
 
-/**
- * Run the cross-process malformed-envelope and invalid-params suite.
- *
- * @param options - the fixture, the declared surface and live mount, the RPC path, and methods to skip
- * @throws Error on a `skip_methods` entry naming no method at the RPC path
- */
 export const describe_rpc_adversarial_cross_tests = (
 	options: RpcAdversarialCrossTestOptions
 ): void => {

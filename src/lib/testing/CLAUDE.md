@@ -908,12 +908,12 @@ whose side-effecting method ends the caller's session.
 
 `success_fixtures` (`RpcSuccessFixtures`, method → `(fixture) =>
 Promise<RpcSuccessFixtureCase>`) drives a **success** response for a method
-whose generated nil ids can only refuse: the factory builds the row, then
+whose generated ids name no row: the factory builds the row, then
 returns `{params, headers?}` — `headers` replaces the picked identity, for a
 row only its owner may act on. The response must be `ok`, not an internal
 failure, and parse against `output`. `cross_backend/rpc_success_fixtures.ts`
-— `create_spine_rpc_success_fixtures({rpc_path?})` builds the map for the
-standard spine methods that act on an existing row (`account_token_revoke`,
+— `create_spine_rpc_success_fixtures({rpc_path?})` builds the map for
+these standard spine methods that act on an existing row (`account_token_revoke`,
 `account_session_revoke`, `invite_delete`, `role_grant_revoke`,
 `role_grant_offer_accept` / `_decline` / `_retract`) from standard RPC
 actions and the builtin `ROLE_ADMIN` only, each factory on fresh accounts
@@ -1597,7 +1597,7 @@ seed on the default). A backend with only the builtin roles passes
 `{cell_grant: ROLE_KEEPER, conferral: ROLE_ADMIN}`: keeper reach is not admin
 reach, while an admin views and edits every cell without a grant —
 `describe_cell_grant_role_cross_tests` refuses
-`ROLE_ADMIN` — and every `actor_search` case, the scoped-assign case of `role_grant_participation` and
+`ROLE_ADMIN` — and every `actor_search` case, the two scoped cases of `role_grant_participation` and
 the scoped-revoke case of `role_grant_offer_notification_ws` skip for a
 builtin, and `sse_round_trip`'s other-role keep case for `ROLE_ADMIN`. A
 scoped case scopes at a live scope, since the grant verbs refuse one that
@@ -1920,8 +1920,8 @@ Conventions that hold across them:
 - Wire literals a suite compares (close codes, reasons, error codes) are
   independent copies of the producers' constants where the suite says so, so a
   value changed on one spine fails.
-- `rpc_adversarial` sends its cases as a keeper holding every role a declared
-  method gates on and a single actor; a suite seeding a second actor lists the
+- `rpc_adversarial` needs a keeper that holds one of the roles each role-gated
+  method accepts and has a single actor; a suite seeding a second actor lists the
   actor-required methods in `skip_methods`.
 
 ### Cross-process plumbing (consumed by `*.cross.test.ts` suites)

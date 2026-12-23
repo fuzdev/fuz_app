@@ -1750,16 +1750,19 @@ rpc_path?, live_rpc_endpoints?, skip_methods?})` (`testing/cross_backend/rpc_adv
 sends the in-process attack-surface suite's malformed-envelope and
 invalid-params cases to a spawned backend, since a backend that parses
 envelopes or params by hand can drift on either and the action-manifest
-parity gate doesn't compare param schemas. The case catalogs are
-`testing/rpc_envelope_cases.ts` and the module's TSDoc. `input_overrides`
+parity gate doesn't compare param schemas. The envelope cases are in
+`testing/rpc_envelope_cases.ts`. `input_overrides`
 replaces a method's generated valid base, and `xfail_params` tracks a known
 divergence per case. It also sends the protocol methods over HTTP:
 `heartbeat` and `cancel` answer 404 `method_not_found`, and with
 `capabilities.peer_request`, `peer/ping` answers 400.
 
-Each case is sent by the keeper on the first channel the method admits, so
-the keeper must hold every role a declared method gates on
-(`extra_keeper_roles` beyond `keeper` and `admin`) and have a single actor.
+An envelope or params case is sent with no credential when its method is
+public or when it pins an order against auth. The keeper sends the rest, on a
+channel the method admits. It must hold one of the roles each role-gated
+method accepts (`extra_keeper_roles` adds to `keeper` and `admin`). It must
+also have a single actor, or `skip_methods` must list the methods that require
+an actor.
 Without `live_rpc_endpoints`, `_testing_*` methods are skipped.
 
 ```ts

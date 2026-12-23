@@ -1,41 +1,13 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for an **off-grammar `role` or `scope_kind`** on
- * the grant verbs.
+ * Cross-backend parity suite for an off-grammar `role` or `scope_kind` on
+ * `role_grant_assign` and `role_grant_offer_create`: input validation refuses
+ * each with `invalid_params` and no `data.reason`, and no audit row records it.
  *
- * `role_grant_assign` and `role_grant_offer_create` declare `role` as
- * `RoleName` (lowercase letters and underscores, no leading, trailing or
- * consecutive underscores, at most 64 characters). A role string outside that
- * grammar is refused at input validation — JSON-RPC `invalid_params`, with no
- * `data.reason` — and writes no audit row: a role is caller-chosen text until
- * it passes the grammar, and the grant verbs record the role they refuse in
- * their failure rows.
- *
- * - **refused at validation** — each off-grammar role, on each verb, answers
- *   `invalid_params` with no reason, so the refusal is the input schema's and
- *   not a grant-path or authorizer one. One of them is all lowercase letters
- *   and one character past the length cap: the cap is part of the grammar, so
- *   a failure row never carries an arbitrarily long caller-chosen string.
- * - **no audit row** — after the refusals, no grant audit row carries an
- *   off-grammar role. The control keeps that read from being vacuous: an
- *   on-grammar role no registry holds is refused past validation with
- *   `role_not_web_grantable`, the refusal a failure row records — as is one
- *   exactly at the length cap, which pins the boundary.
- * - **`scope_kind` too** — `scope_kind` is a `ScopeKindName`, the same grammar
- *   and cap, so an off-grammar one with its `scope_id` is refused the same way
- *   and recorded in no row. Among them is `'GLOBAL'` with the all-zeros
- *   uuid, the partial unique indexes' key for a global grant, which a spine
- *   letting it through would answer with a 500 on an actor already holding
- *   the role globally. The role is on the grammar and held by no registry, so
- *   a `scope_kind` let through is refused past validation with a reason.
- *
- * Exists because the action-manifest parity gate captures no param schemas
- * while the Rust spine parses params by hand — a spine that let an off-grammar
- * role reach its grant path would answer with a different error and write the
- * caller's text into the audit log. Both verbs are on every spine's standard
- * surface, so the suite is ungated. Cross-process only: it reads the audit log
- * through `_testing_drain_effects`, which the spine binaries mount.
+ * Both verbs write the role they refuse into a failure row, and
+ * `role_grant_assign` the scope kind too, so the grammar, its length cap
+ * included, is what keeps arbitrary caller text out of those fields.
  *
  * @module
  */
@@ -50,7 +22,6 @@ import { cross_rpc_call, error_reason } from './cross_rpc.ts';
 import type { RpcPathCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** Options for the role-grammar suite (the standard RPC-dispatched shape). */
 export type RoleGrantRoleGrammarCrossTestOptions = RpcPathCrossSuiteOptions;
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
@@ -183,7 +154,7 @@ export const describe_role_grant_role_grammar_cross_tests = (
 				'a role at the length cap passes validation'
 			);
 
-			// both spines write audit rows off the request path, so each read is
+			// both spines write failure rows off the request path, so each read is
 			// behind the drain barrier
 			for (const event_type of GRANT_EVENT_TYPES) {
 				const events = await list_audit_events(fixture, { event_type }, rpc_path);

@@ -1,79 +1,24 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process **rooms** suite — the WebSocket-only room verbs
- * (`create_room_actions`) and the notifications their registry fans out, held
- * to one wire on both spines.
+ * Cross-process suite for rooms: the WebSocket-only room verbs
+ * (`create_room_actions`), the notifications their registry fans out, and
+ * `RoomClient` over a real socket, held to one wire on both spines.
  *
- * Runs against a backend mounting the room verbs on `ws_path` over a
- * registry with the test room authorizer (`create_test_room_authorize`, the
- * twin of the Rust stub's `TestRoomAuthorize`: the room id's prefix picks the
- * rule, and a `gate:<name>:<rest>` id parks it until `_testing_gate`
- * releases it), join and watch taking a session only, the room limiter at its
- * defaults, and joins answering the test ICE env (`test_room_ice.ts`, the twin
- * of the stub's `TEST_ROOM_ICE_*`) — what `capabilities.rooms` declares. Each case names fresh rooms, so no case reads another's; the
- * per-test `_testing_reset` drops every room besides.
+ * What a backend declaring `capabilities.rooms` mounts, on its `ws_path`:
  *
- * Pinned: join, leave, send, state, and watch round trips, with each event's
- * shape and its room's `seq` in order; the join's `extra`, the ICE servers with
- * a TURN credential per seat, checked against this side's `turn_credential`; an
- * event never reaches the seat that caused it; the refusals' codes and reasons
- * (`room_not_found` for a denial and a missing room alike, the invalid room id
- * as the input schema's reasonless refusal, `room_not_joined`,
- * `room_member_not_found`, the payload and state bounds, `room_full`,
- * `room_watch_limit`, and `method_not_found` over HTTP); the `admin:` rule's
- * grant read live, a revoke denying the same socket's next join; one seat per
- * actor, the newest admitted winning, in another room or the same one, from
- * either socket, the room hearing the old seat leave before the new one joins,
- * the displaced seat told `room_seat_lost` with `moved_to`; a move within a
- * full room admitted, the seat it moves freeing its place, and a join refused
- * as full moving nothing; the rejoin tombstone (`room_seat_moved` for a moved
- * seat, and for one its disconnect released once its actor sat elsewhere,
- * whether or not a rejoin took it back meanwhile; a released seat, or one a
- * rejoin took from a socket whose close wasn't yet seen, seated again until
- * then, and an unknown one joining fresh); a
- * member watching its own room hearing its own join and state, never its own
- * message; an emptied room deleted, its `seq` starting again at zero, a
- * watched one kept; eviction through `_testing_room_evict`, a table of its
- * targets over one layout, each socket's events in that room checked whole:
- * seats and watches alike, a scope's and no other's, an actor-in-room target
- * that room's alone, told `access_ended`, a room target told `room_closed`;
- * why a seat or watch ended told only to the connection that lost it,
- * `room_member_left` carrying no reason, a move's `moved_to` included; a
- * closed socket's seat leaving; the per-connection limiter's `rate_limited`,
- * charged by escaped bytes, with a watch and a leave still answered past the
- * byte budget; an API token socket refused a join and a watch
- * (`credential_type_required`) while a leave and an unwatch still answer.
+ * - The room verbs, with join and watch admitting a session credential only.
+ * - The test room authorizer (`create_test_room_authorize`, the twin of the Rust
+ *   stub's `TestRoomAuthorize`). The room id's prefix picks the rule, and a
+ *   `gate:<name>:<rest>` id parks the request until `_testing_gate` releases it.
+ * - The room limiter and the payload, state, and watch bounds at their defaults.
+ * - Joins answering the test ICE env (`test_room_ice.ts`, the twin of the stub's
+ *   `TEST_ROOM_ICE_*`).
  *
- * In flight, through the gate: an eviction landing while a join is parked
- * (an actor's, an actor-in-room's, or a scope's, which marks the join its
- * verdict's scope then refuses) counted `pending` and answering the join
- * `room_not_found`, no one hearing it join; a leave on the same socket
- * refusing its parked join as `room_join_superseded`; the newest admitted join
- * winning, so a parked join admitted after a newer one moves the newer seat;
- * a socket closing while its join is parked seating no one.
+ * It also mounts `_testing_room_evict` and `_testing_gate` on its RPC path, which
+ * the eviction and in-flight cases drive.
  *
- * `RoomClient` over a real socket (`create_room_rpc` over a `SocketTab`,
- * `socket_tab.ts`: notifications delivered through `receive` in arrival
- * order, ahead of the answer that follows them, and `sync_connection` called
- * by hand): a seat lost
- * to a disconnect rejoined on the next connection under a new id, heard
- * `seated` with `rejoined`, the room hearing the old seat leave and the new one
- * join; a rejoin refused as moved giving the seat up (`rejoin_refused`,
- * `room_seat_moved`, `ended` moved); a parked join admitted after a newer one
- * standing while the newer client's seat ends as moved. A seat lost before
- * its join answer reaches the client is `RoomClient`'s own unit tests': no
- * gate can make a server send the loss first. An absence, and an exact list of
- * a socket's events, is checked
- * only after a round trip on that socket, since a connection's frames arrive
- * in order. Error messages are not compared — codes and `data.reason` are
- * the contract. The room verbs' action-manifest entries (`transport: 'ws'`) are
- * the manifest parity gate's.
- *
- * Gated on `capabilities.ws` and `capabilities.rooms`. A backend declaring
- * `rooms` declares `_testing_room_evict` and `_testing_gate` too, which
- * the eviction and in-flight cases drive and `describe_spine_cross_suites`
- * requires. Cross-process only.
+ * Codes and `data.reason` are compared, and error messages are not.
  *
  * @module
  */
@@ -128,7 +73,6 @@ import {
 import { SocketTab } from './socket_tab.ts';
 import { open_session_ws, type WsEndpointTarget, type WsSessionAccount } from './ws_endpoint.ts';
 
-/** Configuration for `describe_rooms_ws_cross_tests`. */
 export interface RoomsWsCrossTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle)`). */
 	readonly setup_test: SetupTest;
@@ -184,11 +128,6 @@ const watch_ended = (room_id: string, reason: string): RoomEvent => [
 	{ room_id, reason }
 ];
 
-/**
- * Register the rooms suite (module doc).
- *
- * @param options - the backend, its capabilities, and the fixture producer
- */
 export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions): void => {
 	const { setup_test, capabilities, rpc_path = SPINE_RPC_PATH } = options;
 	const enabled = requires(capabilities, ['ws', 'rooms']);
@@ -271,8 +210,8 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 	/**
 	 * A round trip on each client: a server-side call queued its frames before
 	 * it answered, and a connection's frames go out in order, so once this
-	 * answers, every frame the call sent a client has arrived. Every absence
-	 * check, and every exact list, runs after one.
+	 * answers, every frame the call sent a client has arrived. Run one
+	 * before checking an absence or an exact list.
 	 */
 	const flush = async (clients: ReadonlyArray<WsClient>): Promise<void> => {
 		for (const ws of clients) await call(ws, 'room_leave', { room_id: room('open:') });

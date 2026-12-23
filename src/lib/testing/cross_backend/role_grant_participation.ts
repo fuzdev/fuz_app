@@ -1,53 +1,14 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for **role-gated participation conferral — the
- * success paths**. The imperative escape hatch beneath the declarative
- * `conformance_participation_cases.ts`: the multi-step flows that need a real
- * recipient account (so a static conformance row can't express them) — an
- * admin assigns the `participant` app-role, and an admin offers it through the
- * consent flow and the recipient accepts.
+ * Cross-backend parity suite for the flows that confer a role: an admin's
+ * immediate assign, global and scoped; an offer the recipient accepts, and that
+ * accept replayed; the refusal of an offer to oneself; and a scope's teardown
+ * ending the grants and offers at it.
  *
- * Proves the two conferral *write* paths agree on both spines (TS spine binary
- * + Rust `testing_spine_stub`):
- *
- * - **immediate assign** — `role_grant_assign` of the admin-grantable
- *   `participant` role lands a grant and returns `{ok, role_grant_id}`;
- *   re-assigning the active grant is idempotent (same id).
- * - **consent flow** — `role_grant_offer_create` of `participant` (admin-only)
- *   → the recipient `role_grant_offer_accept`s → a role_grant lands.
- * - **offer replay** — re-accepting an accepted offer whose grant still
- *   stands answers `200` with the same `role_grant_id` and writes no audit
- *   row; once the grant is revoked, the replay is refused `invalid_request`
- *   with reason `role_grant_offer_terminal` (never the revoked grant's id).
- * - **no self-offer, in either case** — an admin offering to its own
- *   account is refused `invalid_params` with reason
- *   `role_grant_offer_self_target`, whether the id is sent lowercase or
- *   uppercase: both spines canonicalize the id before comparing it with the
- *   grantor's account.
- * - **scoped assign** — `role_grant_assign` of `participant` with a paired
- *   `scope_kind` + `scope_id` lands a scoped grant carrying both, read back
- *   through `admin_account_list`, distinct from the global grant. Its scope is
- *   a live one `create_scope` makes (a `space` cell by default): the grant
- *   verbs refuse a scope that doesn't exist.
- * - **a scope's teardown** — deleting a scope (`delete_scope`, a
- *   `cell_delete` of a cell-backed scope by default) revokes the grants at it
- *   and supersedes the pending offers there, reason `scope_destroyed`, with a
- *   `role_grant_revoke` and a `role_grant_offer_supersede` row each; the
- *   superseded offer's accept is refused `role_grant_offer_terminal`, and a
- *   live scope's grant and offer stay.
- *
- * The single-request gate/denial matrix (grantability refusal, admin-only
- * conferral, dispatcher admin gate, auth) lives in the declarative table
- * (`conformance_participation_cases.ts`) — keep new single-request assertions
- * there; this suite is only for flows the table cannot carry.
- *
- * The `participant` role is registered admin-grantable on both spines
- * (`spine_roles` / the Rust stub's `RoleRegistry`), so the suite is ungated;
- * every spine mounts the standard RPC surface it drives.
- * The role is the `role` option, `participant` by default: a backend without
- * it passes another admin-grantable role (`ROLE_ADMIN` for one with only the
- * builtins, which skips the scoped case — builtins are global-only).
+ * Only flows that need a real account or scope belong here. A gate or a denial
+ * that one static request shows is a row of
+ * `src/test/cross_backend/conformance_participation_cases.ts`.
  *
  * @module
  */
@@ -79,7 +40,6 @@ import {
 } from './test_scope.ts';
 import type { SetupTest } from './setup.ts';
 
-/** Options for the role-gated-participation success-path parity suite. */
 export interface RoleGrantParticipationCrossTestOptions {
 	/** Per-test fixture producer (in-process or cross-process). */
 	readonly setup_test: SetupTest;
@@ -92,29 +52,31 @@ export interface RoleGrantParticipationCrossTestOptions {
 	 */
 	readonly role?: string;
 	/**
-	 * A scope kind `role` applies to, for the scoped-assign case; `null` skips
-	 * that case. Default `'space'` (the spine participant's), or `null` for a
-	 * role that applies at the global scope only — a builtin (a scoped builtin
-	 * is refused `role_grant_builtin_scoped`), or one `roles` holds with no
-	 * applicable scope kind — whose skips the suite declares itself
+	 * A scope kind `role` applies to, for the two scoped cases: the scoped assign
+	 * and the scope teardown. `null` skips both. Default `'space'`, or
+	 * `null` when `role` applies at the global scope only
 	 * (`to_global_only_role_reason`).
+	 *
+	 * The suite declares the skips of a default `null` itself. The skips of a
+	 * `null` passed here go in the backend's `expected_skips`.
 	 */
 	readonly scope_kind?: string | null;
 	/**
 	 * The backend's role registry, which says whether `role` applies at the
-	 * global scope only.
+	 * global scope only. Without it, only a builtin role counts as global-only.
 	 */
 	readonly roles?: RoleRegistry;
 	/**
-	 * Makes a live scope of `scope_kind` for the scoped-assign case — the grant
-	 * verbs refuse a scope that doesn't exist. Default
-	 * `create_spine_space_scope` (a `space` cell, the spine's scope kind).
+	 * Makes a live scope of `scope_kind` for the scoped cases, since the grant
+	 * verbs refuse a scope that doesn't exist. Default `create_spine_space_scope`,
+	 * a `space` cell made through `cell_create`.
 	 */
 	readonly create_scope?: CreateTestScope;
 	/**
 	 * Tears down a scope `create_scope` made, for the teardown case. Default
-	 * `delete_spine_space_scope` when `create_scope` is the default; a backend
-	 * passing its own `create_scope` and no `delete_scope` skips that case.
+	 * `delete_spine_space_scope` when `create_scope` is the default. A backend
+	 * passing its own `create_scope` and no `delete_scope` skips the teardown
+	 * case.
 	 */
 	readonly delete_scope?: DeleteTestScope;
 }
@@ -155,7 +117,7 @@ export const describe_role_grant_participation_cross_tests = (
 			const recipient = await fixture.create_account({ username: 'participation_assignee' });
 
 			// The keeper holds ROLE_ADMIN (seeded by default, as a production
-			// bootstrap), so it clears the dispatcher admin gate; `participant` is
+			// bootstrap), so it clears the dispatcher admin gate; `role` is
 			// admin-grantable, so it clears the grant-path gate; the recipient is
 			// single-actor, so the target actor resolves without `to_actor_id`.
 			const first = await rpc(
@@ -258,9 +220,6 @@ export const describe_role_grant_participation_cross_tests = (
 			const fixture = await setup_test();
 			const recipient = await fixture.create_account({ username: 'participation_offeree' });
 
-			// Admin-only conferral via the consent flow: the keeper (admin) offers
-			// the app-role, proving the widened grant-path gate admits it through
-			// the offer path too.
 			const created = await rpc(
 				fixture.transport,
 				'role_grant_offer_create',
@@ -445,11 +404,7 @@ export const describe_role_grant_participation_cross_tests = (
 			return { offer_id, role_grant_id };
 		};
 
-		/**
-		 * How many `event_type` audit rows the keeper can list, behind the drain
-		 * barrier — without it a replay's late row could land after the count,
-		 * and the no-new-row assertions would pass vacuously.
-		 */
+		/** How many `event_type` audit rows the keeper can list. */
 		const count_audit_rows = async (
 			fixture: Awaited<ReturnType<SetupTest>>,
 			event_type: string
