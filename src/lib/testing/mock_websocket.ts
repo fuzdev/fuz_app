@@ -58,27 +58,34 @@ export class MockWebSocket {
 	/** Set to make `close()` throw, for a client's teardown under failure. */
 	close_throws = false;
 
-	readonly #listeners: Map<string, Set<MockWebSocketListener>> = new Map();
+	/** By event type, each listener with an object that is new each time it's registered. */
+	readonly #listeners: Map<string, Map<MockWebSocketListener, object>> = new Map();
 
 	constructor(url: string | URL) {
 		this.url = String(url);
 	}
 
 	addEventListener(type: string, listener: MockWebSocketListener): void {
-		let set = this.#listeners.get(type);
-		if (!set) this.#listeners.set(type, (set = new Set()));
-		set.add(listener);
+		let listeners = this.#listeners.get(type);
+		if (!listeners) this.#listeners.set(type, (listeners = new Map()));
+		if (!listeners.has(listener)) listeners.set(listener, {});
 	}
 
 	removeEventListener(type: string, listener: MockWebSocketListener): void {
 		this.#listeners.get(type)?.delete(listener);
 	}
 
-	/** Call every listener of `type` with `event`. */
+	/**
+	 * Call the listeners of `type` with `event`, in the order added. As in a
+	 * browser, one added during the call waits for the next event, and one
+	 * removed before its turn isn't called.
+	 */
 	dispatch(type: string, event: unknown): void {
 		const listeners = this.#listeners.get(type);
 		if (!listeners) return;
-		for (const listener of listeners) listener(event);
+		for (const [listener, registration] of [...listeners]) {
+			if (listeners.get(listener) === registration) listener(event);
+		}
 	}
 
 	send(data: string): void {
@@ -88,7 +95,8 @@ export class MockWebSocket {
 	/**
 	 * Converts `code` as a browser does — clamped to an unsigned short and
 	 * rounded, ties to even, so `3000.5` closes with 3000 and `NaN` is 0 — and
-	 * records the converted code.
+	 * records the converted code. Records nothing on a socket already closing
+	 * or closed.
 	 *
 	 * @throws DOMException `InvalidAccessError` when the converted code is
 	 *   neither 1000 nor in 3000–4999, as a browser does
@@ -102,9 +110,10 @@ export class MockWebSocket {
 				'InvalidAccessError'
 			);
 		}
+		if (this.readyState >= MockWebSocket.CLOSING) return;
 		this.close_code = converted;
 		this.close_reason = reason;
-		if (this.readyState !== MockWebSocket.CLOSED) this.readyState = MockWebSocket.CLOSING;
+		this.readyState = MockWebSocket.CLOSING;
 	}
 
 	/** The server accepts the connection. */

@@ -111,6 +111,67 @@ describe('MockWebSocket', () => {
 		assert.strictEqual(ws.readyState, MockWebSocket.CLOSING);
 	});
 
+	// the platform's `EventTarget` over the same listeners says what a browser does
+	test('dispatches to the listeners there when the event fired, as an EventTarget does', () => {
+		const run = (
+			target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+			fire: () => void
+		): Array<string> => {
+			const calls: Array<string> = [];
+			const removed = (): void => void calls.push('removed');
+			const replaced = (): void => void calls.push('replaced');
+			const kept = (): void => void calls.push('kept');
+			const readded = (): void => {
+				calls.push('readded');
+				// bounded, so a dispatch that reaches it again fails rather than hangs
+				if (calls.length > 10) return;
+				target.removeEventListener('open', readded);
+				target.addEventListener('open', readded);
+			};
+			target.addEventListener('open', () => {
+				calls.push('first');
+				target.removeEventListener('open', removed);
+				target.removeEventListener('open', replaced);
+				target.addEventListener('open', replaced);
+				target.addEventListener('open', () => void calls.push('added'));
+				// already there, so this changes nothing
+				target.addEventListener('open', kept);
+			});
+			target.addEventListener('open', removed);
+			target.addEventListener('open', replaced);
+			target.addEventListener('open', readded);
+			target.addEventListener('open', kept);
+			fire();
+			return calls;
+		};
+		const event_target = new EventTarget();
+		const expected = run(event_target, () => event_target.dispatchEvent(new Event('open')));
+		assert.deepEqual(expected, ['first', 'readded', 'kept']);
+		const ws = new MockWebSocket('ws://a.fuz.dev/ws');
+		assert.deepEqual(
+			run(ws, () => ws.fire_open()),
+			expected
+		);
+	});
+
+	test('close() on a socket closing or closed changes nothing, but still refuses a bad code', () => {
+		const ws = new MockWebSocket('ws://a.fuz.dev/ws');
+		ws.fire_open();
+		ws.close(4000, 'first');
+		ws.close(4001, 'second');
+		assert.strictEqual(ws.close_code, 4000);
+		assert.strictEqual(ws.close_reason, 'first');
+		assert.throws(() => ws.close(1001), DOMException);
+
+		const closed_by_server = new MockWebSocket('ws://a.fuz.dev/ws');
+		closed_by_server.fire_open();
+		closed_by_server.fire_close(4001, 'revoked');
+		closed_by_server.close();
+		assert.strictEqual(closed_by_server.close_code, null);
+		assert.strictEqual(closed_by_server.close_reason, null);
+		assert.strictEqual(closed_by_server.readyState, MockWebSocket.CLOSED);
+	});
+
 	test('close_throws makes close throw', () => {
 		const ws = new MockWebSocket('ws://a.fuz.dev/ws');
 		ws.close_throws = true;

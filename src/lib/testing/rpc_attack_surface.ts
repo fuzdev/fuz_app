@@ -30,9 +30,11 @@ import {
 	type RouteAuth
 } from '../http/auth_shape.ts';
 import { JSONRPC_ERROR_CODES } from '../http/jsonrpc_errors.ts';
-import { create_auth_test_apps, create_test_app_from_specs, select_auth_app } from './auth_apps.ts';
-import { create_test_context } from './entities.ts';
-import { ROLE_KEEPER } from '../auth/role_schema.ts';
+import { create_auth_test_apps, select_auth_app } from './auth_apps.ts';
+import {
+	BUILTIN_CREDENTIAL_TYPES,
+	type BuiltinCredentialType
+} from '../auth/credential_type_schema.ts';
 import { generate_valid_body } from './schema_generators.ts';
 import type { RpcAction } from '../actions/action_types.ts';
 import type { RouteSpec } from '../http/route_spec.ts';
@@ -63,8 +65,8 @@ export interface RpcAttackSurfaceOptions {
 	/**
 	 * Valid params per method (method name → params), in place of the
 	 * generated base — for an input whose valid shape the generator can't
-	 * reach. They seed the adversarial params cases and the "correct auth
-	 * passes" request. Each must pass the method's input schema: in the params
+	 * reach. They seed the adversarial params cases and are the params of the
+	 * auth cases that send any. Each must pass the method's input schema: in the params
 	 * group one that doesn't throws at collection, naming the method; in
 	 * "correct auth passes" its 400 fails the method's test, the handler
 	 * unreached. The params cases are sent as a single-actor principal, so an
@@ -85,12 +87,17 @@ const filter_protected_rpc_methods = (
 const filter_role_rpc_methods = (endpoint: AppSurfaceRpcEndpoint): Array<AppSurfaceRpcMethod> =>
 	endpoint.methods.filter((m) => is_role_auth(m.auth));
 
-/**
- * Filter RPC methods that require daemon-token credentials. Today this
- * is the keeper bucket; future credential gates will widen the filter.
- */
-const filter_keeper_rpc_methods = (endpoint: AppSurfaceRpcEndpoint): Array<AppSurfaceRpcMethod> =>
-	endpoint.methods.filter((m) => is_keeper_auth(m.auth));
+/** Each RPC method whose gate admits the daemon token, paired with each builtin type it omits. */
+const to_keeper_refusal_cases = (
+	endpoint: AppSurfaceRpcEndpoint
+): Array<{ method: AppSurfaceRpcMethod; refused: BuiltinCredentialType }> =>
+	endpoint.methods
+		.filter((m) => is_keeper_auth(m.auth))
+		.flatMap((method) =>
+			BUILTIN_CREDENTIAL_TYPES.filter((t) => !method.auth.credential_types?.includes(t)).map(
+				(refused) => ({ method, refused })
+			)
+		);
 
 /** Find the `RpcAction` source spec for a surface method. */
 const find_rpc_action = (
@@ -100,6 +107,21 @@ const find_rpc_action = (
 ): RpcAction | undefined => {
 	const ep = rpc_endpoint_specs.find((e) => e.path === endpoint_path);
 	return ep?.actions.find((a) => a.spec.method === method_name);
+};
+
+/**
+ * The params an auth probe sends: the method's `input_overrides` entry, or
+ * generated ones, `undefined` for a void input or a method with no `RpcAction`.
+ */
+const to_valid_params = (
+	options: RpcAttackSurfaceOptions,
+	endpoint_path: string,
+	method_name: string
+): Record<string, unknown> | undefined => {
+	const override = options.input_overrides?.get(method_name);
+	if (override) return override;
+	const action = find_rpc_action(options.surface_source.rpc_endpoints, endpoint_path, method_name);
+	return action && generate_valid_body(action.spec.input);
 };
 
 /** The key a recording stub notes its call under: the endpoint path and method. */
@@ -196,7 +218,7 @@ const stub_rpc_endpoint_handlers = (
  * - unauthenticated → error code -32001 — every protected method
  * - wrong role → error code -32002 — every role method with non-matching roles
  * - authenticated without role → -32002 — every role method, no-role context
- * - keeper rejects non-daemon credentials → -32002 — session and api_token rejected
+ * - keeper rejects non-daemon credentials → -32002 — each builtin type the gate omits
  * - correct auth passes — every protected method, sent valid params by the
  *   app its auth admits, reaches its handler, a recording stub
  *   (`stub_rpc_endpoint_handlers`), at 200
@@ -204,6 +226,10 @@ const stub_rpc_endpoint_handlers = (
 const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
 	const { roles } = options;
 	const { surface, route_specs, rpc_endpoints: rpc_endpoint_specs } = options.surface_source;
+
+	// vitest fails a `describe` that holds no test, so each is registered only
+	// when it has one
+	if (!surface.rpc_endpoints.some((e) => filter_protected_rpc_methods(e).length > 0)) return;
 
 	const apps = create_auth_test_apps(route_specs, roles);
 	const reached: Set<string> = new Set();
@@ -235,11 +261,15 @@ const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
 				});
 
 				if (role_methods.length > 0) {
-					describe('wrong role → forbidden', () => {
-						for (const method of role_methods) {
-							const required_roles = method.auth.roles ?? [];
-							const wrong_roles = roles.filter((r) => !required_roles.includes(r));
-							for (const wrong_role of wrong_roles) {
+					const wrong_role_cases = role_methods.flatMap((method) => {
+						const required_roles = method.auth.roles ?? [];
+						return roles
+							.filter((r) => !required_roles.includes(r))
+							.map((wrong_role) => ({ method, required_roles, wrong_role }));
+					});
+					if (wrong_role_cases.length > 0) {
+						describe('wrong role → forbidden', () => {
+							for (const { method, required_roles, wrong_role } of wrong_role_cases) {
 								test(`${method.name} (${wrong_role} instead of ${required_roles.join(
 									'|'
 								)})`, async () => {
@@ -249,8 +279,7 @@ const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
 									// ordering is 401 → authz → 403 → 429 → 400, so the role gate
 									// trips ahead of validation regardless; valid params also keep the
 									// authorization phase from answering `actor_required` first.
-									const action = find_rpc_action(rpc_endpoint_specs, endpoint.path, method.name);
-									const params = action ? generate_valid_body(action.spec.input) : undefined;
+									const params = to_valid_params(options, endpoint.path, method.name);
 									const res = await app.request(
 										endpoint.path,
 										create_rpc_post_init(method.name, params)
@@ -260,16 +289,15 @@ const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
 									assert_jsonrpc_error_response(body, JSONRPC_ERROR_CODES.forbidden);
 								});
 							}
-						}
-					});
+						});
+					}
 
 					describe('authenticated without role → forbidden', () => {
 						for (const method of role_methods) {
 							test(`${method.name} (${(method.auth.roles ?? []).join('|')})`, async () => {
 								// Send valid params so we trip the role gate (403), not input
 								// validation (400).
-								const action = find_rpc_action(rpc_endpoint_specs, endpoint.path, method.name);
-								const params = action ? generate_valid_body(action.spec.input) : undefined;
+								const params = to_valid_params(options, endpoint.path, method.name);
 								const res = await apps.authed.request(
 									endpoint.path,
 									create_rpc_post_init(method.name, params)
@@ -282,46 +310,19 @@ const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
 					});
 				}
 
-				const keeper_methods = filter_keeper_rpc_methods(endpoint);
-				if (keeper_methods.length > 0) {
+				const keeper_refusal_cases = to_keeper_refusal_cases(endpoint);
+				if (keeper_refusal_cases.length > 0) {
 					describe('keeper rejects non-daemon credentials', () => {
-						const session_app = create_test_app_from_specs(
-							route_specs,
-							create_test_context([{ role: ROLE_KEEPER }]),
-							'session'
-						);
-						const api_token_app = create_test_app_from_specs(
-							route_specs,
-							create_test_context([{ role: ROLE_KEEPER }]),
-							'api_token'
-						);
-
-						for (const method of keeper_methods) {
-							const action = find_rpc_action(rpc_endpoint_specs, endpoint.path, method.name);
-							const valid_params = action ? generate_valid_body(action.spec.input) : undefined;
-							test(`${method.name} rejects session credential`, async () => {
-								const res = await session_app.request(
-									endpoint.path,
-									create_rpc_post_init(method.name, valid_params)
-								);
+						for (const { method, refused } of keeper_refusal_cases) {
+							const params = to_valid_params(options, endpoint.path, method.name);
+							test(`${method.name} rejects ${refused} credential`, async () => {
+								const res = await apps.by_credential_type
+									.get(refused)!
+									.request(endpoint.path, create_rpc_post_init(method.name, params));
 								assert.strictEqual(
 									res.status,
 									403,
-									`${method.name} should reject session credential`
-								);
-								const body = await res.json();
-								assert_jsonrpc_error_response(body, JSONRPC_ERROR_CODES.forbidden);
-							});
-
-							test(`${method.name} rejects api_token credential`, async () => {
-								const res = await api_token_app.request(
-									endpoint.path,
-									create_rpc_post_init(method.name, valid_params)
-								);
-								assert.strictEqual(
-									res.status,
-									403,
-									`${method.name} should reject api_token credential`
+									`${method.name} should reject ${refused} credential`
 								);
 								const body = await res.json();
 								assert_jsonrpc_error_response(body, JSONRPC_ERROR_CODES.forbidden);
@@ -338,8 +339,7 @@ const describe_rpc_auth = (options: RpcAttackSurfaceOptions): void => {
 								action,
 								`surface has method '${method.name}' but no matching RpcAction in rpc_endpoints`
 							);
-							const params =
-								options.input_overrides?.get(method.name) ?? generate_valid_body(action.spec.input);
+							const params = to_valid_params(options, endpoint.path, method.name);
 							const key = to_reached_key(endpoint.path, method.name);
 							reached.delete(key);
 							const app = select_auth_app(stubbed_apps, method.auth);
@@ -390,13 +390,19 @@ const describe_rpc_adversarial_envelopes = (options: RpcAttackSurfaceOptions): v
 	const { roles } = options;
 	const { surface, route_specs } = options.surface_source;
 
+	// an endpoint may have no case, and vitest fails a `describe` that holds no test
+	const endpoint_cases = surface.rpc_endpoints
+		.map((endpoint) => ({ endpoint, cases: create_rpc_envelope_cases(endpoint) }))
+		.filter(({ cases }) => cases.length > 0);
+	if (endpoint_cases.length === 0) return;
+
 	const public_apps = create_auth_test_apps(route_specs, []);
 	const authed_apps = create_auth_test_apps(route_specs, roles);
 
 	describe('RPC adversarial envelopes', () => {
-		for (const endpoint of surface.rpc_endpoints) {
+		for (const { endpoint, cases } of endpoint_cases) {
 			describe(endpoint.path, () => {
-				for (const c of create_rpc_envelope_cases(endpoint)) {
+				for (const c of cases) {
 					test(c.name, async () => {
 						const app =
 							c.as === 'anonymous'
@@ -433,12 +439,24 @@ const describe_rpc_adversarial_params = (options: RpcAttackSurfaceOptions): void
 
 	describe('RPC adversarial params', () => {
 		for (const endpoint of surface.rpc_endpoints) {
-			if (endpoint.methods.length === 0) continue;
-
-			describe(endpoint.path, () => {
-				for (const method of endpoint.methods) {
+			// a method may have no case, and vitest fails a `describe` that holds no test
+			const methods = endpoint.methods
+				.map((method) => {
 					// look up the source RpcAction for the input schema
 					const action = find_rpc_action(rpc_endpoint_specs, endpoint.path, method.name);
+					const test_cases = action
+						? generate_rpc_params_test_cases(action.spec.input, {
+								base: options.input_overrides?.get(method.name),
+								label: method.name
+							})
+						: [];
+					return { method, action, test_cases };
+				})
+				.filter(({ action, test_cases }) => !action || test_cases.length > 0);
+			if (methods.length === 0) continue;
+
+			describe(endpoint.path, () => {
+				for (const { method, action, test_cases } of methods) {
 					if (!action) {
 						test(`${method.name} — missing RpcAction source spec`, () => {
 							assert.fail(
@@ -448,11 +466,6 @@ const describe_rpc_adversarial_params = (options: RpcAttackSurfaceOptions): void
 						continue;
 					}
 
-					const test_cases = generate_rpc_params_test_cases(action.spec.input, {
-						base: options.input_overrides?.get(method.name),
-						label: method.name
-					});
-					if (test_cases.length === 0) continue;
 					total_cases += test_cases.length;
 
 					const app = select_auth_app(apps, method.auth);
