@@ -10,8 +10,8 @@
  * Tiers (see `MethodCoverageEntry`):
  * - `declared` — on `create_spine_surface_spec`; auto-enumerated by the
  *   spec-derived round-trip + attack-surface suites (no bespoke suite).
- * - `off_surface` — live-mounted, off the declared surface; covered only by
- *   the named imperative `describe_*_cross_tests` suite.
+ * - `off_surface` — live-mounted, off the declared surface; covered by the
+ *   named `describe_*_cross_tests` suite.
  * - `backdoor` — a `_testing_*` daemon-token action; covered by the
  *   credential-gate suite + the in-process spec-level gate test.
  *

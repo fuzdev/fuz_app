@@ -856,12 +856,9 @@ describe('create_audit_emitter — notify', () => {
 });
 
 describe('create_audit_emitter — frozen shape', () => {
-	// The freeze is the load-bearing invariant that made the pre-decorator
-	// `patch_audit_emit_capture` go away — assignment to any of the method
-	// slots used to silently bypass `emit_role_grant_target`'s
-	// closure-captured `emit`. The freeze converts that footgun into a
-	// loud TypeError. The listener list is closure-private, so `add_listener`
-	// keeps working post-build without exposing a mutable array.
+	// The emitter is frozen, so assigning to a method slot throws a TypeError. The
+	// listener list is closure-private, so `add_listener` keeps working post-build
+	// without exposing a mutable array.
 	test('returned object is frozen', () => {
 		const audit = create_audit_emitter({ db: create_mock_db(), log });
 		assert.strictEqual(Object.isFrozen(audit), true);

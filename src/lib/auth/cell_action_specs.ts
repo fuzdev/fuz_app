@@ -174,7 +174,7 @@ export const ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH =
 /**
  * Error reason — `cell_list` was given `ids` beside `limit`, `cursor`,
  * `order_by` or `order_direction`. An `ids` batch is never paged, so a page field
- * beside it would only cut the batch short. A `null` `cursor` passes.
+ * beside it is refused. A `null` `cursor` passes.
  */
 export const ERROR_CELL_LIST_IDS_UNPAGED = 'cell_list_ids_unpaged' as const;
 
@@ -302,7 +302,7 @@ export type CellGetOutput = Infer<typeof CellGetOutput>;
 /**
  * Input for `cell_update`. Fields left undefined keep their existing value, and
  * `data` replaces the whole of it, unmerged. `path` is admin-only, and `null` clears
- * it. From anyone else the key is refused, `null` included
+ * it. From anyone else a `path` is refused, `null` included
  * (`ERROR_CELL_PATH_ADMIN_ONLY`). Changing `visibility` needs the manage tier
  * (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`).
  */
@@ -345,11 +345,11 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * `CELL_LIST_LIMIT_DEFAULT`) from `cursor` (the previous page's `next_cursor`,
  * absent or `null` for the first page) in the order `order_by` /
  * `order_direction` name — `created_at`, or `updated_at`, which reads
- * `COALESCE(updated_at, created_at)` so a never-edited cell sorts by its
+ * `COALESCE(updated_at, created_at)` so a cell with no `updated_at` sorts by its
  * creation; newest first by default; the id breaks ties. A cursor names the
  * order that minted it, so one sent under another order is refused
- * (`cursor_invalid`). Under `updated_at`, an edit moves its row: newest
- * first, a row not yet read that is edited between two fetches jumps ahead of
+ * (`cursor_invalid`). Under `updated_at`, a `cell_update` moves its row: newest
+ * first, a row not yet read that is updated between two fetches jumps ahead of
  * the cursor and is missed until the list is read again from the start;
  * oldest first, a row already read comes again at the end, so a client keys
  * by id.

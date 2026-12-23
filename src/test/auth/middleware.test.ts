@@ -180,7 +180,7 @@ describe('create_auth_middleware_specs', () => {
 		assert.deepStrictEqual(origin.errors, [REST_FORBIDDEN_ORIGIN]);
 	});
 
-	test('bearer_auth middleware declares no errors (soft-fails on every path)', async () => {
+	test('bearer_auth middleware declares no errors (refuses nothing itself)', async () => {
 		const deps = create_stub_app_deps();
 		const specs = await create_auth_middleware_specs(deps, create_options());
 		const bearer = specs.find((s) => s.name === 'bearer_auth')!;
@@ -200,7 +200,7 @@ describe('create_auth_middleware_specs', () => {
 		assert.strictEqual(rc.errors, undefined);
 	});
 
-	test('daemon_token middleware declares no error schemas (soft-fails through)', async () => {
+	test('daemon_token middleware declares no error schemas (refuses nothing itself)', async () => {
 		const deps = create_stub_app_deps();
 		const specs = await create_auth_middleware_specs(
 			deps,
@@ -212,10 +212,10 @@ describe('create_auth_middleware_specs', () => {
 			})
 		);
 		const dt = specs.find((s) => s.name === 'daemon_token')!;
-		// The middleware soft-fails (discards) on every non-success path — browser
-		// context, malformed/invalid token, and no-keeper all `next()` through to
-		// the dispatcher's credential gate — so it returns no error response of its
-		// own and declares none.
+		// The middleware refuses nothing itself — browser context,
+		// malformed/invalid token, and no-keeper all `next()` through to the
+		// dispatcher's credential gate, and a database error throws — so it
+		// returns no error response of its own and declares none.
 		assert.ok(dt.errors);
 		assert.strictEqual(Object.keys(dt.errors).length, 0);
 	});

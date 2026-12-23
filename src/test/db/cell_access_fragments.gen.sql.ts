@@ -9,14 +9,14 @@ import {
 	type CellCallerSqlParams
 } from '#lib/db/cell_access_sql.ts';
 
-/** The one read's placeholders (`db/cell_queries.ts`), which every fragment below renders with. */
+/** The `is_admin` and `actor_id` placeholders of `query_cell_for_caller`. */
 const PARAMS: CellCallerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
 /**
  * Each exported SQL fragment of `db/cell_access_sql.ts` with the arguments it
- * is rendered with: the alias and placeholders of a real call site, the one
- * read's where it embeds the fragment, the `shared_with: 'me'` list's for its
- * rule.
+ * is rendered with: the alias and placeholders of a real call site,
+ * `query_cell_for_caller`'s where it embeds the fragment, the
+ * `shared_with: 'me'` list's for its rule.
  */
 const FRAGMENTS: ReadonlyArray<readonly [call: string, text: string]> = [
 	["caller_role_grants_cte('$4', '$5')", caller_role_grants_cte('$4', '$5')],

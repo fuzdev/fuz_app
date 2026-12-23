@@ -17,8 +17,8 @@ import type { RouteAuth } from '../../http/auth_shape.ts';
 
 /**
  * The `auth` every `_testing_*` action shares: the daemon-token credential, and no acting
- * actor. It is the only gate on the backdoors, some of which write to the database directly,
- * so a spec takes this constant rather than declaring its own.
+ * actor. It is the only authority check on the backdoors, and some of them write to the
+ * database directly, so a spec takes this constant rather than declaring its own.
  *
  * Twin of the Rust `fuz_testing::TESTING_ACTION_AUTH`.
  */

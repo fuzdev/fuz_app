@@ -1,5 +1,5 @@
 /**
- * `query_cell_for_caller`, the one read every cell gate decides on, held to
+ * `query_cell_for_caller`, a read the cell gates decide on, held to
  * `docs/security.md` § Authorization ("Who reaches a cell") by expectations
  * written out from it: the level by visibility and caller, a system cell, and
  * a scoped `admin` row.

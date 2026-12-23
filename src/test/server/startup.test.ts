@@ -1,5 +1,5 @@
 /**
- * Tests for backend_startup.ts — startup summary helpers.
+ * Tests for `server/startup.ts` — startup summary helpers.
  *
  * @module
  */

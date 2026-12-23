@@ -1,12 +1,11 @@
 /**
  * Keeper guard on `account_delete` / `account_purge`.
  *
- * The keeper account is never removable through the API: auth resolution
- * (`query_account_by_id`) and daemon-token resolution both pivot on it, so
- * tombstoning or cascading it away would brick keeper/daemon auth with no
- * recovery path (the keeper role is not web-revocable, and `account_purge`
- * itself requires keeper auth). Both handlers refuse a target holding an
- * active keeper grant with `ERROR_CANNOT_DELETE_KEEPER` (403). Keeper-account
+ * The keeper account is never removable through the API: daemon-token
+ * resolution pivots on it, so tombstoning or cascading it away would brick
+ * keeper/daemon auth with no recovery path (the keeper role is not web-revocable, and
+ * `account_purge` itself requires keeper auth). Both handlers refuse a target holding
+ * an active keeper grant with `ERROR_CANNOT_DELETE_KEEPER` (403). Keeper-account
  * removal stays out-of-band (bootstrap / DB; delete = soft, purge = hard).
  */
 

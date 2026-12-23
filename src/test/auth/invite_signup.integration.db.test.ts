@@ -1152,10 +1152,10 @@ describe_db('invite + signup integration', (get_db) => {
 
 	// --- Denial-time floor ---
 	//
-	// Without a floor, an attacker can distinguish `no_match` (cheap — bails
-	// before tx) from `signup_conflict` (Argon2 + tx + rollback) by response
-	// time and use the gap as a username-enumeration oracle. The floor races
-	// failure work against `setTimeout(floor + jitter)` so observed time is
+	// Without a floor, response time could tell `no_match` (rolled back after the
+	// invite lookup) from `signup_conflict` (after a failed insert), a
+	// username-enumeration oracle. The handler starts the floor timer before the
+	// password hash and awaits it after the transaction, so a denial takes
 	// `max(work, delay)`. Mirrors login's `DEFAULT_LOGIN_FAIL_FLOOR_MS`.
 	describe('signup denial timing floor', () => {
 		// Use a dedicated route-spec factory with a non-zero floor — the

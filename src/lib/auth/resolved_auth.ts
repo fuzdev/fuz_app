@@ -132,8 +132,8 @@ export const get_resolved_auth = (c: Context): ResolvedAuth | null =>
  * row: only its account is re-read.
  *
  * It re-checks the **credential**, not what a revocation chose to close: an
- * `admin_token_revoke_all` closes every connection of the account but deletes
- * only its API tokens, so a session's connection opening concurrently passes
+ * `admin_token_revoke_all` closes the account's connections in its own process but
+ * deletes only its API tokens, so a session's connection opening concurrently passes
  * this check and is refused only if that account-wide close found its pending
  * registration.
  *

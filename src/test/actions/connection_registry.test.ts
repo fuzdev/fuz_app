@@ -888,7 +888,7 @@ describe('ConnectionRegistry revocation bookkeeping', () => {
 		assert.strictEqual(a.closes.length, 1);
 	});
 
-	test('daemon-token connection (null session_hash + null api_token_id) is only reachable via account', () => {
+	test('daemon-token connection (null session_hash + null api_token_id) is reachable by account, not by session or token', () => {
 		const t = new ConnectionRegistry();
 		const daemon = create_fake_ws();
 		t.add_connection(daemon.ws, create_test_identity({ account_id: ACCOUNT_A }));

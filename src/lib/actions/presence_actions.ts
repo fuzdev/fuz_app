@@ -10,8 +10,9 @@
  * `method_not_found`.
  *
  * A set the authorizer denied is absent from the answer, never an error. So is
- * one an eviction, a withdrawal, or a release reached in flight, and one whose
- * cap refused a new actor. The answer doesn't say which (the IDOR mask).
+ * one an eviction, a withdrawal, or a release refused in flight, one already held
+ * whose hold any of them ended meanwhile, and one whose cap refused a new actor.
+ * The answer doesn't say which (the IDOR mask).
  *
  * The consumer queues its own evictions, withdrawals, and publishes from the
  * action that changes its data, to run after that change commits:

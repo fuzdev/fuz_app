@@ -5,9 +5,10 @@
  * - The access forms, each over every caller with at most one held role grant
  *   and every list of at most two cell grants, and every caller holding two
  *   role grants with at most one cell grant: `cell_access_sql` (the level),
- *   `query_cell_for_caller`'s level (the one read every gate decides on, one
- *   read a cell), `query_cell_access_for_caller` (that statement's level
- *   alone, the read after a row lock), `query_cell_list` (its general predicate), `query_cell_list` with
+ *   `query_cell_for_caller`'s level (called the one read below: a read
+ *   the cell gates decide on, run once a cell), `query_cell_access_for_caller`
+ *   (that statement's level alone, the read after a row lock),
+ *   `query_cell_list` (its general predicate), `query_cell_list` with
  *   `shared_with_caller_only`, `query_cell_load_many_within`, and
  *   `query_cell_member_list_for_list` for the relation lists (every relation
  *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
@@ -647,7 +648,7 @@ const ACCESS_LEVEL_FORM = bind_access_form<ModelAccess>({
 	label: String
 });
 
-/** `query_cell_for_caller`'s level, one read a seeded cell: what every gate decides on. */
+/** `query_cell_for_caller`'s level, one read a seeded cell: a read the cell gates decide on. */
 const ONE_READ_FORM = bind_access_form<ModelAccess>({
 	name: 'query_cell_for_caller',
 	run: async (db, caller, seed) => {

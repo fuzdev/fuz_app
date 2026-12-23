@@ -20,8 +20,9 @@
  *   change and the row that reports it commit together or not at all.
  * - A **failure** row is written on the pool, outside the request's
  *   transaction, so it survives the rollback that usually follows it — the
- *   forensic record of a refused attempt. No response waits for it;
- *   `AppServer.close` does, bounded (`drain_inflight`).
+ *   forensic record of a refused attempt. No response waits for it, unless
+ *   `await_pending_effects` is on; `AppServer.close` does, bounded
+ *   (`drain_inflight`).
  *
  * A pool write is fail-open: a refused INSERT is counted
  * (`get_audit_write_failures`) and logged as one `error` line carrying the

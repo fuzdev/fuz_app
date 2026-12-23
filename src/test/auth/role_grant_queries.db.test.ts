@@ -731,7 +731,7 @@ describe_db(
 			assert.deepStrictEqual(result, { revoked: [], superseded_offers: [] });
 		});
 
-		test('revoke_for_scope revokes every active role_grant at the scope, role-agnostic', async () => {
+		test('revoke_for_scope revokes every unrevoked role_grant at the scope, role-agnostic', async () => {
 			const db = get_db();
 			const deps = { db };
 			const { actor_id: student_a, account_id: student_a_account } = await create_test_actor(

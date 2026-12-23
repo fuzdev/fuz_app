@@ -5,8 +5,8 @@
  * `/ready` probe core (`db/schema_ready.ts`): the committed
  * `expected_auth_schema.json` matches a fresh bootstrap (regen with
  * `UPDATE_SCHEMA_READY=1`, so the fixture can't drift from the DDLs), the
- * column query keeps the `schema_version` tracker (so a never-migrated DB fails
- * readiness), and `check_schema_drift` flags missing columns / tables.
+ * column query keeps the `schema_version` tracker, and `check_schema_drift` flags
+ * missing columns / tables.
  *
  * The committed `expected_auth_schema.json` is the canonical auth column map —
  * the column-presence set a deployed auth DB must cover.
@@ -53,8 +53,7 @@ describe('schema_ready', () => {
 
 	test('query_public_columns keeps the schema_version migration tracker', async () => {
 		const live = await query_public_columns(db);
-		// Unlike query_schema_snapshot, readiness keeps schema_version so a
-		// never-migrated DB correctly fails the drift check.
+		// Unlike query_schema_snapshot, readiness keeps schema_version.
 		assert.ok(live.schema_version, 'schema_version table present in the live column map');
 	});
 

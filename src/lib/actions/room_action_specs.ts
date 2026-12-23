@@ -82,7 +82,7 @@ export const DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION = 256;
 
 /**
  * No such room, one the caller may not join or watch (the IDOR mask), or an
- * eviction reached the join or watch in flight. A `not_found`.
+ * eviction refused the join or watch in flight. A `not_found`.
  */
 export const ERROR_ROOM_NOT_FOUND = 'room_not_found' as const;
 /** The room is at its cap, the registry's or the authorizer's lower one for this join. A `conflict`. */

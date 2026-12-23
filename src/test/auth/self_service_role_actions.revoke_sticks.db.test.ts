@@ -2,10 +2,11 @@
  * `self_service_role_set` — an admin's revoke sticks.
  *
  * Enabling a role refuses 403 `role_self_service_revoked` while an admin's
- * revoke of the account's global grant stands: no admin has granted the role
- * since (`query_account_global_role_revoke_stands`). An expiry, the account's
- * own disable, and a scoped grant's revoke never stick; an admin's assign or
- * an accepted admin offer clears it. Twin of the Rust `fuz_auth`
+ * revoke of the account's global grant stands: no one outside the account
+ * has granted it since (`query_account_global_role_revoke_stands`). An expiry,
+ * the account's own disable, and a scoped grant's revoke never stick; a later
+ * grant from outside the account (`role_grant_assign`, an accepted offer) clears
+ * it. Twin of the Rust `fuz_auth`
  * `tests/self_service_role.rs`.
  *
  * @module

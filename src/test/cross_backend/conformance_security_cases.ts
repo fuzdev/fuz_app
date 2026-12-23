@@ -52,7 +52,7 @@ const WRONG_PASSWORD = 'wrong-password-not-the-real-one';
 // The four `account_purge` rejection modes — session, api_token, a discarded
 // invalid daemon token, and a discarded browser-context daemon token — share
 // the `account_purge_credential_ceiling` equivalence group: the runner asserts
-// all four produce a BYTE-IDENTICAL 403 on each spine, so no wrong-credential
+// all four answer the same 403 and an equal body on each spine, so no wrong-credential
 // path is a fingerprinting oracle for which credential was sent. The `daemon`
 // positive control (no Origin → token honored → 400 confirm guard) is the
 // non-vacuous control standing apart from the group.
@@ -166,7 +166,7 @@ const credential_ceiling_cases: ReadonlyArray<ConformanceCase> = [
 			error_reason: ERROR_CREDENTIAL_TYPE_REQUIRED,
 			fields: { required_credential_types: ['session'] },
 			// With the `account_delete` self-path rows: the handler-enforced
-			// refusal is byte-identical to this dispatcher one.
+			// refusal has a body equal to this dispatcher one's.
 			equivalence_group: 'session_only_refusal'
 		},
 		note: 'security.md §Credential-channel gating — token minting requires a browser-context session, closing bearer/daemon-spawn-bearer persistence'
@@ -220,7 +220,7 @@ const credential_ceiling_cases: ReadonlyArray<ConformanceCase> = [
 	// Browser/CLI split (anti-replay): a VALID bearer token replayed from a
 	// browser context (Origin present) must be discarded, so an authed action
 	// sees no credential and 401s — wire-INDISTINGUISHABLE from sending nothing.
-	// The `bearer_soft_fail` equivalence group pins that byte-identity on
+	// The `bearer_soft_fail` equivalence group pins that they match on
 	// each spine: `bearer_browser` (token discarded), `malformed_bearer` (a
 	// value that cannot be a token, refused before any database work) and
 	// `anonymous` (no token) produce the same 401. The `token` principal elsewhere is the honored
@@ -256,7 +256,7 @@ const credential_ceiling_cases: ReadonlyArray<ConformanceCase> = [
 			error_reason: ERROR_AUTHENTICATION_REQUIRED,
 			equivalence_group: 'bearer_soft_fail'
 		},
-		note: 'security.md §Browser/CLI split — the no-credential baseline a discarded or malformed bearer must be byte-identical to (the equivalence group asserts the 401s match)'
+		note: 'security.md §Browser/CLI split — the no-credential baseline a discarded or malformed bearer must match (the equivalence group asserts the 401s match)'
 	}
 ];
 
@@ -385,7 +385,7 @@ const privilege_gate_cases: ReadonlyArray<ConformanceCase> = [
 		name: 'delete keeper-role account → account_delete → 403 cannot_delete_keeper',
 		request: { method: 'account_delete', as: 'keeper', params: {} },
 		expect: { status: 403, error_reason: ERROR_CANNOT_DELETE_KEEPER },
-		note: 'security.md §Authorization "Account-removal target guards" — a keeper-role account is never API-removable; auth + daemon-token resolution both pivot on it'
+		note: 'security.md §Authorization "Account-removal target guards" — a keeper-role account is never API-removable; daemon-token resolution pivots on it'
 	},
 	{
 		// The same self-delete over the keeper's API token: the handler's
@@ -462,7 +462,7 @@ const idor_and_enumeration_cases: ReadonlyArray<ConformanceCase> = [
 	{
 		// Login shadow: found-wrong-password and not-found converge on an
 		// identical {401, invalid_credentials}. The `equivalence_group` lifts
-		// the byte-identity of the two bodies — previously a TS-internal
+		// the equality of the two bodies — previously a TS-internal
 		// regression (architecture decision 8) — into the cross-impl gate, so
 		// both spines are held to "wire-indistinguishable", not just "same
 		// status + reason". (The timing floor stays TS-internal — it is not a
@@ -552,7 +552,7 @@ const phase_order_cases: ReadonlyArray<ConformanceCase> = [
 			params: { session_id: 12345 }
 		},
 		expect: { status: 401, error_reason: ERROR_AUTHENTICATION_REQUIRED },
-		note: 'security.md §Authorization "Phase ordering hides route shape from callers who lack the authority to call" — the 401 → authz → 403 → 429 → 400 dispatch order: pre-authorization auth fires before input validation, so an unauthenticated caller never learns route shape from a parse failure'
+		note: 'security.md §Authorization "Phase ordering hides the input shape from callers who lack the authority to call" — the 401 → authz → 403 → 429 → 400 dispatch order: pre-authorization auth fires before input validation, so an unauthenticated caller never learns the input shape from a parse failure'
 	},
 	{
 		// REST twin: `/password` is account + session gated; a malformed body
@@ -564,7 +564,7 @@ const phase_order_cases: ReadonlyArray<ConformanceCase> = [
 			params: { current_password: 999, new_password: false }
 		},
 		expect: { status: 401, error_reason: ERROR_AUTHENTICATION_REQUIRED },
-		note: 'security.md §Authorization "Phase ordering hides route shape from callers who lack the authority to call" — require_auth fires before body parsing, so an unauthenticated caller never sees route-shape information from input parse failures'
+		note: 'security.md §Authorization "Phase ordering hides the input shape from callers who lack the authority to call" — require_auth fires before body parsing, so an unauthenticated caller never learns the input shape from a parse failure'
 	}
 ];
 
@@ -608,7 +608,7 @@ const data_exposure_cases: ReadonlyArray<ConformanceCase> = [
 		name: 'account_token_list (keeper) → 200 never serializes token_hash',
 		request: { method: 'account_token_list', as: 'keeper' },
 		expect: { status: 200, absent_fields: ['token_hash'] },
-		note: 'security.md §API Token Security — only the blake3 hash is stored and it is never listed; the keeper always holds the seeded api token so the list is non-empty'
+		note: 'security.md §API Token Security — the raw token is never stored, and its blake3 hash is never listed; the keeper always holds the seeded api token so the list is non-empty'
 	}
 ];
 

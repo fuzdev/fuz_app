@@ -8,11 +8,10 @@
  *   - Non-existent username → `verify_dummy` called (Argon2id timing equalized)
  *   - Existing username, wrong password → `verify_password` called
  * - **Wall-clock floor** (`login denial timing floor`) — every 401 elapses at
- *   least the configured `login_fail_floor_ms`, so the cheap not-found path and
- *   the expensive found-wrong-password path converge in observed time. This is
- *   the login twin of the signup floor asserted in
+ *   least the configured `login_fail_floor_ms`, so the not-found path and the
+ *   found-wrong-password path converge in observed time. This is the login twin of the signup floor asserted in
  *   `invite_signup.integration.db.test.ts`, and pins the floor mechanism that
- *   `docs/security.md` §"Login timing" advertises.
+ *   `docs/security.md` §Account Enumeration Prevention advertises.
  *
  * @module
  */
@@ -158,10 +157,11 @@ describe('login verify_dummy behavior', () => {
 
 // --- Denial timing floor ---
 //
-// Without a floor, an attacker distinguishes the cheap not-found path from the
-// expensive found-wrong-password path (Argon2id + DB) by response time and uses
-// the gap as a username-enumeration oracle. The handler races failure work
-// against `setTimeout(floor + jitter)`, so observed time is `max(work, delay)`.
+// `verify_dummy` equalizes Argon2id on the not-found path. Without a floor, the
+// rest of the work could still tell it from the found-wrong-password path by
+// response time, a username-enumeration oracle. The handler starts the floor timer
+// before the account lookup and awaits it after the verify, so a 401 takes
+// `max(work, delay)`.
 // The default stub password deps make the work fast, so elapsed ≈ the floor.
 // Mirrors `invite_signup.integration.db.test.ts` §"signup denial timing floor".
 describe('login denial timing floor', () => {

@@ -769,7 +769,8 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 
 	test('the paths to authority are refused and survive: role_grant_offer and invite', async () => {
 		// a row delete would write no retract or invite_delete row, and deleting
-		// an accepted offer would null the provenance of the grant it made
+		// an accepted offer would leave its grant's `source_offer_id` naming a row
+		// that is gone
 		const [account] = await db.query<{ id: string }>(
 			`INSERT INTO account (username, password_hash) VALUES ('u', 'h') RETURNING id`
 		);

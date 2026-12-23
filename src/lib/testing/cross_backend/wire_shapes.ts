@@ -18,7 +18,7 @@ import { ISO8601_SECONDS } from '../../timestamp.ts';
 
 /**
  * Assert `value` is a timestamp in the spine's canonical wire shape:
- * second-precision UTC, exactly 20 characters. The TS spine emits it from
+ * second-precision UTC. The TS spine emits it from
  * the `iso8601_timestamp_column` SQL projection (`db/sql_columns.ts`) and
  * `to_iso8601_seconds` (`timestamp.ts`); the Rust spine from
  * `fuz_db::iso8601_timestamp_column` and `fuz_sys::rfc3339_now`.

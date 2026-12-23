@@ -3,11 +3,12 @@ import './assert_dev_env.ts';
 /**
  * Adversarial header tests for the proxy, origin and bearer middleware stack.
  *
- * **Importing this module mocks query modules for the whole test file**, so
- * keep `describe_standard_adversarial_headers` in a test file of its own. The
- * hoisted `vi.mock` of `testing/middleware.ts` replaces `api_token_queries`,
- * `account_queries`, and `role_grant_queries`: the queries bearer auth calls
- * become stubs, and any other export of those modules throws on access.
+ * **Importing this module mocks query modules for every import after it in the
+ * test file**; an earlier import keeps the real module. So keep
+ * `describe_standard_adversarial_headers` in a test file of its own. The hoisted
+ * `vi.mock` of `testing/middleware.ts` replaces `api_token_queries`, `account_queries`,
+ * and `role_grant_queries`: the queries bearer auth calls become stubs, and any other
+ * export of those modules throws on access.
  *
  * @module
  */

@@ -274,8 +274,9 @@ export const read_fact_bytes_from_disk = async (
  * reports no `mtime_ms` is left.
  *
  * Never throws: a `.tmp/` directory that can't be listed, a missing one
- * included, returns 0 with no log, and a file whose stat or remove fails is
- * logged at `warn` and skipped. Twin of the Rust `sweep_orphan_temps`.
+ * included, returns 0 with no log. A file whose remove fails is logged at `warn` and
+ * skipped. So is one whose `stat` throws, but Node's `stat` answers `null` for any
+ * failure, and that is skipped with no log. Twin of the Rust `sweep_orphan_temps`.
  *
  * @param options.max_age_ms - defaults to `FACT_TMP_ORPHAN_MAX_AGE_MS`
  */

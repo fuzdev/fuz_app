@@ -2,9 +2,9 @@
  * Import-graph gate: the modules a spawned process loads stay free of
  * `vitest`.
  *
- * The TS spine binary runs outside vitest, so a value import of `vitest`
- * anywhere in its static graph throws when it starts, and so does a consumer's
- * own test binary built on the same modules (fuz_forge's server build imports
+ * The TS spine binary runs outside vitest, so its static graph must hold no
+ * value import of `vitest`, and neither must that of a consumer's own test binary
+ * built on the same modules (fuz_forge's server build imports
  * `testing/app_server.ts`). Nothing in a vitest run notices, since vitest is
  * loaded there. `VITEST_FREE` names the roots that must stay free — the spine
  * binary's entries and the shared modules a test binary mounts — and this

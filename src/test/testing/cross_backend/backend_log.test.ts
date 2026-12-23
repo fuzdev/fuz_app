@@ -23,7 +23,7 @@ describe('is_backend_error_line', () => {
 		assert.ok(is_backend_error_line('2026-11-23T02:19:40.189930Z ERROR fuz_auth::bootstrap: boom'));
 	});
 
-	test("reads a Rust panic's first line, which no tracing event carries", () => {
+	test("reads a Rust panic's `panicked at` line, which no tracing event carries", () => {
 		assert.ok(
 			is_backend_error_line(
 				"thread 'tokio-runtime-worker' panicked at crates/fuz_realtime/src/ws.rs:12:5:"

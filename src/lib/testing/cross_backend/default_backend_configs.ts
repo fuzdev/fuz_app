@@ -358,7 +358,7 @@ export interface MakeDefaultRustBackendConfigOptions {
 	/** argv passed to the spawn (first entry is the binary). */
 	readonly start_command: ReadonlyArray<string>;
 	/**
-	 * Required — the `postgres://` URL of the database the harness provisioned
+	 * Required — the URL of the database the harness provisioned
 	 * for the backend (`open_test_database`, through
 	 * `create_cross_backend_global_setup`'s `cargo_binaries`): the binary connects
 	 * over the wire, to a `pglet_server` or PostgreSQL.

@@ -167,7 +167,7 @@ describe('to_api_token_id', () => {
 });
 
 describe('create_test_raw_api_token', () => {
-	test('distinct labels give distinct tokens', () => {
+	test('different labels give different tokens, trailing `A`s aside', () => {
 		assert.notStrictEqual(create_test_raw_api_token('a'), create_test_raw_api_token('b'));
 	});
 

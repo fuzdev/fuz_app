@@ -7,7 +7,7 @@
  * move exactly as an empty slot does — the 404 `cell_member` — including when
  * moved onto a taken position, since the view check sits in the move's one
  * statement. The accepted occupancy answers are pinned too: deleting a hidden
- * edge answers `deleted: true`, and a hidden occupant refuses
+ * edge answers `removed: true`, and a hidden occupant refuses
  * `cell_member_position_taken`.
  *
  * @module

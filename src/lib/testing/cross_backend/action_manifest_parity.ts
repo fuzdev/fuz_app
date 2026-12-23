@@ -5,7 +5,7 @@ import '../assert_dev_env.ts';
  * `ActionManifest`s, captured from live backends (`capture_action_manifest`)
  * or, for one side, built from a frontend's specs
  * (`assert_frontend_specs_registered`). The TS spine and the Rust
- * `testing_spine_stub` are each other's reference, as in `schema_parity.ts`.
+ * `testing_spine_stub` are each other's reference.
  *
  * ```ts
  * const manifest_a = await capture_action_manifest(ts_handle);

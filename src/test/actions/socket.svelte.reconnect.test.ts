@@ -279,7 +279,7 @@ describe('permission revoked', () => {
 		assert.strictEqual(client.last_close_reason, WS_CLOSE_PERMISSION_REVOKED_REASON);
 		assert.strictEqual(socket_status_to_async_status(client.status, client.revoked), 'initial');
 
-		// a reconnect would be refused at the role gate
+		// no reconnect on its own: the role gate may refuse it
 		vi.advanceTimersByTime(DEFAULT_RECONNECT_DELAY_MAX * 2);
 		assert.strictEqual(sockets.instances.length, 1);
 		assert.strictEqual(client.status, 'closed');

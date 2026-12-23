@@ -275,7 +275,7 @@ describe('derive_route_errors', () => {
 		);
 	});
 
-	test('each 403 gate derives its definition, in the order the gates fire', () => {
+	test('each 403 gate derives its definition', () => {
 		assert.deepStrictEqual(
 			derive_route_errors({
 				method: 'GET',

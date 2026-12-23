@@ -113,9 +113,9 @@ export const ERROR_INVALID_CREDENTIALS = 'invalid_credentials' as const;
 export const ERROR_PAYLOAD_TOO_LARGE = 'payload_too_large' as const;
 
 /**
- * The server can't serve the request for now (503): the database is unavailable
- * or a capability is at capacity (`is_service_unavailable_error`), the in-flight
- * budget for inbound JSON is full, or the server is shutting down. The Rust
+ * The server can't serve the request for now (503), such as when the database is
+ * unavailable or a capability is at capacity (`is_service_unavailable_error`), the
+ * in-flight budget for inbound JSON is full, or the server is shutting down. The Rust
  * spine's `fuz_http::SERVICE_UNAVAILABLE_REASON`.
  */
 export const ERROR_SERVICE_UNAVAILABLE = 'service_unavailable' as const;
@@ -123,7 +123,7 @@ export const ERROR_SERVICE_UNAVAILABLE = 'service_unavailable' as const;
 /** Request `Content-Length` header is not a plain run of ASCII digits. */
 export const ERROR_INVALID_CONTENT_LENGTH = 'invalid_content_length' as const;
 
-// --- Routing: what no route answers ---
+// --- Routing: what nothing else answers ---
 
 /**
  * A request whose method its path doesn't serve (405, with `Allow` naming
@@ -219,8 +219,8 @@ export const ERROR_TOKEN_FILE_MISSING = 'token_file_missing' as const;
  * durably) inside the bootstrap transaction, so the bootstrap rolled back and
  * nothing was created. A 500 with a code of its own because the operator can
  * fix it — the server user needs write access to the token's directory — and
- * then retry the same token: the window stays open. Twin of the Rust
- * `BootstrapErrorKind::TokenFileUndeletable`.
+ * then retry, with a new token if the file is already gone: the window stays open. Twin
+ * of the Rust `BootstrapErrorKind::TokenFileUndeletable`.
  */
 export const ERROR_TOKEN_FILE_UNDELETABLE = 'token_file_undeletable' as const;
 
@@ -366,7 +366,10 @@ export interface RestErrorDef<
 	readonly fields: TFields;
 	/** `loose_object({error: literal(code), ...fields})`, what the surface and the DEV check read. */
 	readonly schema: RestErrorSchema<TCode, TFields>;
-	/** Response headers a definition derives from its body (`Retry-After`). */
+	/**
+	 * Response headers a definition derives from its body (`Retry-After`), none of
+	 * them `Content-Length` or in `ROUTE_RAW_REFUSED_HEADERS`: one there answers 500.
+	 */
 	headers?(body: RestErrorBody<TCode, TFields>): Record<string, string>;
 }
 

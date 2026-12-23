@@ -28,8 +28,8 @@ export const ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN = 'GLOBAL';
 
 /**
  * The full `role_grant_offer` column set, named explicitly so a row read
- * fails loud on schema drift (see `ACCOUNT_COLUMNS` in
- * `auth/account_queries.ts` for the outage class).
+ * fails loud on schema drift (`ACCOUNT_COLUMNS` in
+ * `auth/account_queries.ts` has the reason).
  */
 export const ROLE_GRANT_OFFER_COLUMNS = [
 	'id',

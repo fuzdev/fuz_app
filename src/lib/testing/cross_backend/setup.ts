@@ -338,9 +338,9 @@ export interface BootstrappedBackendHandle extends BackendHandle {
 	 * context (any `Origin` / `Referer`).
 	 */
 	readonly keeper_daemon_transport: FetchTransport;
-	/** Keeper account JSON captured from `POST /bootstrap`. */
+	/** Keeper account JSON captured from the bootstrap response. */
 	readonly keeper_account: { readonly id: Uuid; readonly username: string };
-	/** Keeper actor JSON captured from `POST /bootstrap`. */
+	/** Keeper actor JSON captured from the bootstrap response. */
 	readonly keeper_actor: { readonly id: Uuid };
 	/**
 	 * The keeper's cookies as `name=value` pairs, for a keeper-authenticated WS

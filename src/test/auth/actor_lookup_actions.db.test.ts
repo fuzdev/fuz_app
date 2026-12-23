@@ -116,7 +116,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 		// Populate the control-plane fields on the underlying rows so the test
 		// proves the WIRE PROJECTION drops them — not that they happened to be
 		// null. `account_id` / `email` / timestamps / role state are deliberately
-		// omitted for control-plane separation + timing-oracle avoidance
+		// omitted for control-plane separation
 		// (auth/CLAUDE.md §Actor lookup / actor search; security.md §Authorization
 		// "Actor-search scope gate").
 		await db.query(`UPDATE account SET email = $1 WHERE id = $2`, [
@@ -146,7 +146,7 @@ describe_db('actor_lookup_actions', (get_db) => {
 				}' in actor_lookup row — only id/username/display_name are wire-exposed`
 			);
 		}
-		// Blocklist: name the specific control-plane / timing-oracle fields that
+		// Blocklist: name the specific control-plane fields that
 		// must never appear, so a regression message points at the threat.
 		for (const forbidden of [
 			'account_id',

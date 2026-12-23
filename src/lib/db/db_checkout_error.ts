@@ -3,9 +3,9 @@
  *
  * A request that cannot check a connection out of the pool (the wait timed out,
  * a new connection's connect timed out or was refused, the pool is closed)
- * finds the database unavailable, and every request surface answers it with a
- * 503. A query that fails on a connection already checked out throws the
- * driver's error instead, which only some SQLSTATEs turn into a 503
+ * finds the database unavailable, and is answered `service_unavailable`, a 503 over
+ * HTTP. A query that fails on a connection already checked out throws the
+ * driver's error instead, which only some SQLSTATEs turn into that answer
  * (`is_db_unavailable_error`). A `create_pg_pool` pool
  * (`db/db_pg.ts`) throws it, and `is_service_unavailable_error`
  * (`http/service_unavailable.ts`) recognizes it for the dispatcher, the route

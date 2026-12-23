@@ -1,15 +1,13 @@
 /**
- * `dev_only(get)` is the single gate that keeps internal diagnostic detail
- * out of production error responses — validation `issues` (the `error.data`
- * object on JSON-RPC errors, the `issues` field on flat REST bodies) and raw
- * exception messages (the `internal_error` 500 message on both transports). It
- * returns `get()` in development and `undefined` in production without calling
- * `get`, so `JSON.stringify` drops the field and production builds nothing.
- * Vitest runs with `DEV=true`, so the production branch — the one that
- * actually closes the leaks — is never hit incidentally. This forces
- * `DEV=false` via a scoped `esm-env` mock + a fresh module graph and asserts
- * the value is dropped and never built, pinning the production short-circuit
- * nothing else exercises.
+ * `dev_only(get)` keeps internal diagnostic detail out of production error responses —
+ * validation `issues` (the `error.data` object on JSON-RPC errors, the `issues` field
+ * on flat REST bodies) and raw exception messages (the `internal_error` 500 message on
+ * both transports). It returns `get()` in development and `undefined` in production
+ * without calling `get`, so `JSON.stringify` drops the field and production builds
+ * nothing. Vitest runs with `DEV=true`, so the production branch — the one that
+ * actually closes the leaks — is never hit incidentally. This forces `DEV=false` via a
+ * scoped `esm-env` mock + a fresh module graph and asserts the value is dropped and
+ * never built, pinning the production short-circuit nothing else exercises.
  *
  * @module
  */

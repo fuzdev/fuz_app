@@ -8,7 +8,8 @@
  * cases to `docs/security.md`.
  *
  * The relation lists and `query_cell_list` filter in SQL, before their limit;
- * the verb gates decide on the one read (`query_cell_for_caller`). This seeds a matrix — visibility × grant (none, actor-shaped and
+ * `query_cell_for_caller`, called the one read here, is a read the cell gates
+ * decide on. This seeds a matrix — visibility × grant (none, actor-shaped and
  * role-shaped, each at `viewer` and at `editor`) × owner (an actor, system)
  * — links each cell into all four
  * relation lists, and checks, for every caller kind, that each list and

@@ -82,7 +82,7 @@ export const WS_CLOSE_CONNECTION_LIMIT_REASON = 'connection limit';
  *
  * `FrontendWebsocketClient` reconnects under its ordinary backoff, and the
  * consumer re-reads whatever state it tracks. A client that reads nothing at
- * all may never see the frame — a socket whose write makes no progress is
+ * all may never see the frame — a socket whose write deadline passes is
  * dropped without one, which a browser reports as 1006. The twin of the Rust
  * spine's `WS_CLOSE_OUTBOUND_OVERFLOW`.
  */

@@ -49,7 +49,7 @@ describe('BaseServerEnv', () => {
 		assert.strictEqual(result.FUZ_BOOTSTRAP_TOKEN_PATH, undefined);
 	});
 
-	test('declares only the vars the spine reads (the Rust BaseServerEnv set)', () => {
+	test('declares only the vars the spine reads', () => {
 		assert.deepStrictEqual(Object.keys(BaseServerEnv.def).sort(), [
 			'DATABASE_URL',
 			'FUZ_ALLOWED_ORIGINS',

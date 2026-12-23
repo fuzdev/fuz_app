@@ -157,7 +157,8 @@ export interface RouteAuth {
 	 * Declare it on a route that serves account data or carries authority and
 	 * that a bearer token can reach: without it a narrowed token gets in. A
 	 * `reads_credential` route answers anonymous callers and can't declare it, so
-	 * its handler reads the account through `get_public_account`.
+	 * its handler, the RPC endpoint's aside, reads the account through
+	 * `get_public_account`.
 	 *
 	 * Route specs only: an action declaring it throws at registration, since the
 	 * dispatcher checks a token's scope against each method. See

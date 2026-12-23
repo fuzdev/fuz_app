@@ -1,6 +1,6 @@
 /**
- * Tests for `testing/set_cookie.ts` — the one `Set-Cookie` reader the test
- * helpers share, read as RFC 6265 §5.2 has a user agent read it.
+ * Tests for `testing/set_cookie.ts`, which reads a `Set-Cookie` line as
+ * RFC 6265 §5.2 has a user agent read it.
  *
  * @module
  */

@@ -283,16 +283,10 @@ describe_db('connection_closer wiring', (get_db) => {
 		});
 
 		test('account_session_revoke does NOT close on cross-account IDOR (real other-account session)', async () => {
-			// Sibling to the id-mismatch test above. The mismatch case proves
-			// `revoked: false` when the row is genuinely missing; this proves
-			// the same when the row EXISTS but belongs to another account.
-			// Both paths go through `query_session_revoke_for_account` and
-			// rely on the `account_id` predicate in the SQL — a regression
-			// that swapped to `query_session_revoke_by_hash_unscoped` (the
-			// logout variant) would still return `revoked: true` on the
-			// missing-row case here (because the row was genuinely absent)
-			// but would now reveal a *real* session belonging to another
-			// account. Only the cross-account variant catches that.
+			// Sibling to the id-mismatch test above, where the row is genuinely
+			// missing. The row exists but belongs to another account, so only the
+			// `account_id` predicate in `query_session_revoke_for_account` makes
+			// this `revoked: false`.
 			const { closer, calls } = create_recording_closer();
 			const audit_events: Array<AuditLogEvent> = [];
 			const test_app = await create_test_app({
@@ -636,11 +630,12 @@ describe_db('connection_closer wiring', (get_db) => {
 				0,
 				'closer must not fire on the not-found path — closes attacker-guessable ids otherwise'
 			);
-			// Forensics shape per `admin_actions.ts::session_revoke_all_handler`:
-			// `target_account_id` is null (FK forces it) and the probed id is
-			// preserved under `metadata.attempted_account_id`. Pins the
-			// documented contract so a refactor that drops the metadata write
-			// (or accidentally writes the bogus id into the FK column) trips here.
+			// Forensics shape per `revoke_all_for_account` in `admin_actions.ts`:
+			// `target_account_id` is null, since no live account has the id, and
+			// the probed id is preserved under `metadata.attempted_account_id`.
+			// Pins the documented contract so a refactor that drops the metadata
+			// write (or accidentally writes the bogus id into `target_account_id`)
+			// trips here.
 			const failure_audits = audit_events.filter(
 				(e) => e.event_type === 'session_revoke_all' && e.outcome === 'failure'
 			);

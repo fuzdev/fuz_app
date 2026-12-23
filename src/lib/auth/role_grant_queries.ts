@@ -26,8 +26,8 @@ import {
 
 /**
  * The full `role_grant` column set, named explicitly so a row read fails loud
- * on schema drift (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the
- * outage class). Keep in sync with `RoleGrant` and the `role_grant` migration
+ * on schema drift (`ACCOUNT_COLUMNS` in `auth/account_queries.ts` has the
+ * reason). Keep in sync with `RoleGrant` and the `role_grant` migration
  * chain in `auth/migrations.ts`.
  */
 export const ROLE_GRANT_COLUMNS = [

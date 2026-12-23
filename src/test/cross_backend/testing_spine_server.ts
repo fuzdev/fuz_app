@@ -105,7 +105,7 @@ export interface BuildSpineAppOptions {
 	/** Extract the raw TCP connection IP from a Hono context (adapter-specific). */
 	readonly get_connection_ip: (c: Context) => string | undefined;
 	/**
-	 * Path where the daemon-token producer writes the deterministic token. The
+	 * Path where the daemon-token producer writes the token. The
 	 * cross-process harness reads it after the health probe, so it must equal
 	 * `BackendConfig.bootstrap.daemon_token_path` (`{root}/run/daemon_token`).
 	 */
@@ -312,8 +312,8 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	});
 
 	// Facts dir for the disk-stream / X-Accel serving paths. The cross suite
-	// seeds embedded facts via `_testing_put_fact`, so this is unused there;
-	// it's a required option on the serve route factories.
+	// stores no file here; its missing-file case opens a path under it. It's a
+	// required option on the serve route factories.
 	const facts_dir = join(dirname(dirname(daemon_token_path)), 'facts');
 
 	// Ensure the daemon-token dir exists — `spawn_backend` creates the
@@ -437,8 +437,8 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	// The full live mount, built once for both endpoints: the RPC list and the
 	// WS list serving the same actions behind the protocol actions (see
 	// `build_full_spine_mount`). Single-sourced in `full_spine_mount.ts` so the
-	// binary, the in-process parity setup, and the `spine_method_coverage`
-	// reconciliation test all build the same list — a method can't be mounted
+	// binary and the `spine_method_coverage` reconciliation test build the same
+	// list — a method can't be mounted
 	// here and forgotten elsewhere. Its handlers notify through the backend's
 	// sender, which reaches `connection_registry` once `create_app_server`
 	// mounts it — driving `describe_role_grant_offer_notification_ws_tests`.
@@ -502,8 +502,9 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 			create_serve_fact_route_spec({ facts_dir, log })
 		],
 		// The full live RPC mount: the standard bundle plus the off-declared-surface
-		// families (`_testing_*` backdoors, the full cell verb set, the opt-in
-		// `actor_lookup` / `actor_search` resolvers). Cells / actors stay off
+		// families (`_testing_*` backdoors, the cell verbs, the opt-in
+		// `actor_lookup`, `actor_search` and `self_service_role_set`, and
+		// `peer/ping`). Cells / actors stay off
 		// `create_spine_surface_spec`, so the standard cross suite's generic
 		// round-trip never drives them (they're covered by the dedicated cell /
 		// actor cross suites).

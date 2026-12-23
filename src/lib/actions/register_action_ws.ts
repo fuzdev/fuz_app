@@ -218,8 +218,8 @@ export interface RegisterActionWsOptions {
 	 * cap (twice it, say). A message past the
 	 * frame limit is refused by the adapter without
 	 * `WS_CLOSE_MESSAGE_TOO_BIG_REASON` (`ws` closes with the code and an empty
-	 * reason, Bun drops the socket), so a frame limit equal to this cap loses
-	 * the reason a message just over it gets. A consumer that raises it passes
+	 * reason, Bun with the code and a reason of its own), so a frame limit equal to this
+	 * cap loses the reason a message just over it gets. A consumer that raises it passes
 	 * the same value to the client's
 	 * `FrontendWebsocketTransportOptions.max_message_bytes`.
 	 *
@@ -372,8 +372,8 @@ export interface RegisterActionWsResult {
  *   it was upgrading closes with `WS_CLOSE_SESSION_REVOKED`, one left with none of
  *   the `required_roles` with `WS_CLOSE_PERMISSION_REVOKED`, and one whose re-check
  *   failed with `WS_CLOSE_INTERNAL_ERROR`. Frames sent before admission wait for it.
- * - A socket the server has closed dispatches nothing more, whether or not
- *   its client answers the close.
+ * - A socket closed through the registry, or by the endpoint itself, dispatches
+ *   nothing more, whether or not its client answers the close.
  * - Every frame sent — responses, error frames, notifications — goes through
  *   the registry's outbound queue. A connection with more waiting than its
  *   `outbound_queue_bytes` budget closes with `WS_CLOSE_OUTBOUND_OVERFLOW`, and

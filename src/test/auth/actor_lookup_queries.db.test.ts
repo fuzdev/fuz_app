@@ -3,8 +3,8 @@
  *
  * Covers empty-input fast-path, single + batch resolution, the
  * info-leak audit (no `account_id` projection), and the tombstone-
- * oracle posture (unknown ids and cascade-orphaned actors drop
- * silently).
+ * oracle posture (unknown ids and actors deleted with their
+ * account drop silently).
  *
  * @module
  */
@@ -65,7 +65,7 @@ describe_db(
 				assert.strictEqual(rows[0]!.id, actor.id);
 			});
 
-			test('cascade-orphaned actor drops out silently — no never-existed/deleted distinguisher', async () => {
+			test('an actor deleted with its account drops out silently — no never-existed/deleted distinguisher', async () => {
 				const db = get_db();
 				const { account, actor } = await create_test_account_with_actor(db, { username: 'alice' });
 				await query_purge_account({ db }, account.id);

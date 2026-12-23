@@ -37,10 +37,9 @@ describe('session constants', () => {
 
 	test('SESSION_AGE_MAX matches AUTH_SESSION_LIFETIME_MS exactly', async () => {
 		// Strict equality: the cookie's signed-value lifetime and the DB
-		// session's `expires_at` are paired by `query_session_touch`'s
-		// extension model. If they drift, either DB sessions outlive cookies
-		// (active user logged out while session is alive) or cookies outlive
-		// DB sessions (cookie validates against a missing session row).
+		// session's `expires_at` are each set once, at mint. If they drift, either DB
+		// sessions outlive cookies (active user logged out while session is alive) or
+		// cookies outlive DB sessions (cookie validates against a missing session row).
 		const { AUTH_SESSION_LIFETIME_MS } = await import('#lib/auth/session_queries.ts');
 		const db_lifetime_seconds = AUTH_SESSION_LIFETIME_MS / 1000;
 		assert.strictEqual(

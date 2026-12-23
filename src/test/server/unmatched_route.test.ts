@@ -1,5 +1,5 @@
 /**
- * Tests for `server/unmatched_route.ts`: what a request no route answers gets,
+ * Tests for `server/unmatched_route.ts`: what a request nothing else answers gets,
  * over a Hono app routing on the raw path as the assembled server does.
  *
  * The live answers on both spines are the `routing:` rows of the request

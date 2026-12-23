@@ -498,7 +498,7 @@ describe_db(
 				assert.strictEqual(rows.length, 2);
 			});
 
-			test('orders deterministically by lowercased name then id', async () => {
+			test('orders by name', async () => {
 				const db = get_db();
 				const names = ['alpha-c', 'alpha-a', 'alpha-b'];
 				for (const username of names) {

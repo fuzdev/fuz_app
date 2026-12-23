@@ -23,7 +23,7 @@ import type { BackendLogConfig } from './backend_log.ts';
  * `password` to `BackendConfig.bootstrap_path`.
  */
 export interface BackendBootstrapConfig {
-	/** Path the binary reads for the bootstrap token (env: `*_BOOTSTRAP_TOKEN_PATH`). */
+	/** Path the binary reads for the bootstrap token (env: `FUZ_BOOTSTRAP_TOKEN_PATH`). */
 	readonly token_path: string;
 	/** Token text written to `token_path` before spawn. */
 	readonly token: string;

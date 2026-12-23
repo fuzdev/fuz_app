@@ -22,8 +22,8 @@
  * - **Offers before grants** — `query_revoke_role_grant` (every revoke: the
  *   admin handler's, a self-service disable's, a consumer's direct call) and
  *   `query_role_grant_revoke_for_scope` lock the offers they
- *   supersede before they update a grant, so an accept holding its offer and
- *   then inserting the grant's successor never waits on their update.
+ *   supersede before they update a grant, so a scope teardown, which locks
+ *   offers and then grants, never meets a revoke in the opposite order.
  * - **The rows a revoke and a teardown write** — `query_revoke_role_grant`
  *   takes its revokee's account row first, so a re-offer to the revokee waits
  *   or is waited for and is superseded; a scope teardown supersedes only the

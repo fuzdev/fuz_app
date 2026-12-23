@@ -677,7 +677,7 @@ export const create_account_route_specs = (
 
 				const { sessions_revoked, tokens_revoked } = change;
 
-				// Close every live connection of this account now the password
+				// Close this account's live connections in this process now the password
 				// update, the revoke-all cascade, and its audit row have committed
 				// — inline, not queued: with no route transaction, a throw later in
 				// the handler would drop a queued close while the revocation

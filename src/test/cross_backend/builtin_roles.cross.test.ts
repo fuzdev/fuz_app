@@ -1,7 +1,7 @@
 /**
  * The role-shaped suites on the builtin roles, as a backend whose registry
  * holds no app roles runs them: `cell_grant_role` granting to `ROLE_KEEPER`,
- * `cell_rules`' owner-guard case granting it too,
+ * `cell_rules`' `shared_with: 'me'` case granting it too,
  * `role_grant_offer_lifecycle` and `role_grant_participation` offering and
  * conferring `ROLE_ADMIN` (the scoped-assign and scope-teardown cases skip
  * — a builtin is global-only, a skip the suite declares itself) — and the socket-opening suites with their accounts holding

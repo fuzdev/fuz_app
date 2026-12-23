@@ -4,7 +4,7 @@
  * Covers:
  * - `cleanup_expired_role_grant_offers` emits one `role_grant_offer_expire` audit
  *   row per swept offer and returns the count, stamping `expire_audited_at`.
- * - A second run audits nothing — each expiry is audited exactly once.
+ * - A second run audits nothing — no expiry is audited twice.
  * - Terminal offers past their expiry are never swept or stamped.
  * - A re-offer clears the stamp, so the refreshed offer's expiry is audited
  *   again under the same `offer_id`.

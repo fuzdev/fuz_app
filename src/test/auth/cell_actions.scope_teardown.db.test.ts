@@ -4,7 +4,7 @@
  * A cell whose kind a registered scope kind's `cell_kind` names
  * (`create_cell_scope_kind`, read through `cell_kind_is_scope`) is a scope,
  * and its delete is the scope's teardown, in the delete's transaction: every
- * active grant at the cell revoked and every pending offer there superseded,
+ * unrevoked grant at the cell revoked and every pending offer there superseded,
  * reason `scope_destroyed` (`query_role_grant_revoke_for_scope`), with a
  * `role_grant_revoke` row per grant and a `role_grant_offer_supersede` row per
  * offer ahead of the `cell_delete` row (`emit_scope_teardown_audits`). Any

@@ -1600,8 +1600,8 @@ export const describe_rooms_ws_cross_tests = (options: RoomsWsCrossTestOptions):
 					member_id: string;
 				}>(watcher, 'room_member_left', (params) => params.member_id === member_id);
 				// a Rust join's request is dropped with its socket and stops counting as
-				// parked, where a TS one stays parked until released and its admit then
-				// refuses: the count isn't read
+				// parked, where a TS one stays parked until released and then admits
+				// nothing: the count isn't read
 				await gate_release(fixture, gate);
 				await flush([watcher]);
 				assert.deepStrictEqual(events(watcher, room_id), []);

@@ -10,6 +10,8 @@
  * auth-domain registry-of-registries). A new auth-domain bundle picked
  * up via the registry list is covered automatically; a new cell or
  * transport-level wire bundle must be spread here explicitly.
+ * `all_room_action_specs` and `all_presence_action_specs` are outside the
+ * auth-domain list too, and nothing here walks them.
  *
  * @module
  */

@@ -363,9 +363,10 @@ export const token_scope_surface_denial = (c: Context, capability: string): Resp
  * The account a `reads_credential` route, which also answers anonymous callers, may
  * act on: `null` for an anonymous caller and for a scope-narrowed API token.
  *
- * A handler reads the account through this, never off `route.credential`. A narrowed
- * token is for the RPC endpoints alone (`token_scope_admits_non_rpc`). A 403 would enforce nothing here, since the holder
- * can drop the `Authorization` header, so the token reads as the anonymous caller.
+ * Outside the RPC endpoint, a handler reads the account through this, never off
+ * `route.credential`. A narrowed token is for the RPC endpoints alone
+ * (`token_scope_admits_non_rpc`). A 403 would enforce nothing here, since the holder can
+ * drop the `Authorization` header, so the token reads as the anonymous caller.
  */
 export const get_public_account = (route: {
 	readonly credential: ResolvedAuth | null;

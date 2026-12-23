@@ -1,8 +1,9 @@
 /**
  * The Bun test-server adapter threads the endpoint's `max_message_bytes` into
  * `Bun.serve`'s `websocket.maxPayloadLength` at twice the limit — headroom so
- * a message just over the limit reaches the per-message check's 1009 (Bun
- * drops a socket past its own cap with 1006), while a grossly oversized one is
+ * a message just over the limit reaches the per-message check's
+ * `WS_CLOSE_MESSAGE_TOO_BIG_REASON` (past its own cap Bun closes with 1009 and a
+ * reason of its own), while a grossly oversized one is
  * refused before Bun buffers it toward its 16 MiB default.
  *
  * @module

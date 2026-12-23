@@ -939,7 +939,7 @@ export const create_ws_socket_events = (
 		}
 
 		// Per-message side-effect queues. `pending_effects` collects
-		// eager fire-and-forget pool writes (audit emits, etc.);
+		// eager fire-and-forget pool writes (failure audit rows, etc.);
 		// `post_commit_effects` collects deferred thunks pushed
 		// via `emit_after_commit` (WS notifications). Both flush
 		// in the `finally`.

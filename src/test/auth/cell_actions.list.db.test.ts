@@ -258,8 +258,8 @@ describe_db('cell_actions cell_list', (get_db) => {
 				'an offset would repeat a row here'
 			);
 			assert.ok(!second.result.items.some((c) => c.id === added));
-			// an edit moves a cell to the front of `updated_at`; a never-edited
-			// one sorts by its creation
+			// a `cell_update` moves a cell to the front of `updated_at`; one with
+			// no `updated_at` sorts by its creation
 			const edited = await call(
 				app,
 				cell_update_action_spec,

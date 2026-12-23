@@ -1,6 +1,5 @@
 /**
- * Shared in-process wiring for the cell cross-backend parity legs
- * (`cell_crud_parity.db.test.ts` + `cell_relations_parity.db.test.ts`).
+ * Shared in-process wiring for the cell cross-backend parity legs.
  *
  * Mounts the **full** cell RPC surface (CRUD + grant + field + member + audit)
  * on the spine RPC path — matching what the TS spine binary and the Rust

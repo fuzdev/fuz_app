@@ -10,11 +10,8 @@
  *
  * The gate headers and the credential headers — `Origin`, `Referer`, `Host`,
  * `Content-Type`, `Cookie`, `Authorization`, `X-Daemon-Token` — are read only
- * through `get_header_lines` (`http/header_lines.ts`), the lines the client
- * sent, and then by the strict readers of `http/request_headers.ts` and
- * `auth/credential_headers.ts`. A runtime's own view of a header — Hono's
- * `c.req.header`, a joined Fetch value, `@hono/node-server`'s upgrade
- * `Headers` rebuilt from Node's deduplicated view — decides nothing, so a
+ * through `get_header_lines` (`http/header_lines.ts`), and then by the strict
+ * readers of `http/request_headers.ts` and `auth/credential_headers.ts`. A
  * literal read of one of those names any other way fails here, in a listed
  * module too. Whole comment lines are left out, so a module may document
  * them.

@@ -14,9 +14,9 @@
  * can only be enabled on a backend nothing else shares. Dual-spawn so one
  * project covers both impls — mirroring `cross_backend_parity`.
  *
- * Opt-in (behind `FUZ_TEST_CROSS_BACKEND=1`); the Rust side needs a Postgres
- * the stub can reach — `npm run test:cross:security` rebuilds the stub + creates
- * its DB by default.
+ * Opt-in (behind `FUZ_TEST_CROSS_BACKEND=1`). `npm run test:cross:security`
+ * rebuilds the stub and creates its database by default; `FUZ_TEST_POSTGRES_URL`
+ * puts it on PostgreSQL.
  *
  * @module
  */
@@ -54,8 +54,7 @@ describe('Rust spine_stub', () => {
 	describe_login_security_cross_tests({
 		setup_test: default_cross_process_setup(rust, { reject_unknown_audit_metadata_keys: true }),
 		base_url: rust.config.base_url,
-		// a database server behind a pool; the TS spine here runs on one pglet-wasm
-		// connection, which refuses concurrent top-level transactions
+		// a database server behind a pool
 		concurrent_transactions: true
 	});
 	check_declared_skips({});

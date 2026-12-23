@@ -1,23 +1,12 @@
 /**
- * Expired-credential conformance cases.
+ * Expired-session conformance cases, against the database row's expiry
+ * (`query_session_get_valid`): a read (RPC `account_verify`) and a mutation
+ * (REST `POST /logout`).
  *
- * Promotes the expired-session rejection from in-process-only coverage
- * (which forged a cookie with a backdated *payload* and so only ever
- * exercised the pre-DB `parse_session_from_cookies` gate) to a cross-process assertion
- * against the authoritative server-side **DB-row** expiry gate
- * (`query_session_get_valid` — `WHERE expires_at > NOW()`). The
- * `expired_session` principal is a fresh account's session, proven live,
+ * The `expired_session` principal is a fresh account's session, proven live,
  * then expired through `_testing_shorten_credential_expiry` behind its
- * still-valid signed cookie, so resolution clears the cookie-payload gate
- * and is refused by the DB-row gate — the one the in-process payload-expiry
- * tests never reached.
- *
- * Two rows: a read path (RPC `account_verify`) and a mutation path (REST
- * `POST /logout`). The two byte-identical in-process `account_verify`
- * skips collapse into the single read row. The cookie-*payload* gate stays
- * covered by `parse_session_from_cookies`'s own unit tests (pure crypto, no DB — the
- * same TS-internal treatment architecture decision 8 gives the timing
- * floor).
+ * still-valid signed cookie, so the cookie's own expiry check passes and the
+ * row's refuses it. `parse_session_from_cookies`'s unit tests hold the cookie's.
  *
  * Every `note` cites a **public** `security.md` property (the table ships
  * in a public package — no internal-planning refs).

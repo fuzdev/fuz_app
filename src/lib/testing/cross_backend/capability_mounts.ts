@@ -269,7 +269,7 @@ const UNMATCHED_UPGRADE_404 = `404 (${ERROR_ROUTE_NOT_FOUND} or no body)`;
 
 /**
  * An anonymous RPC call: `401` mounted, `method_not_found` unmounted. Both
- * spines look a method up before they authenticate the caller.
+ * spines answer an unknown method ahead of the 401.
  */
 const rpc_probe = (declared_method: string): MountProbe => ({
 	request: (t, absent) =>

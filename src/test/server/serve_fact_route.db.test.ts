@@ -9,7 +9,7 @@
  *   across the fact's other referrers. 404 masks an unviewable cell, a
  *   missing cell, and a missing cell→fact edge identically.
  * - `GET /api/facts/:hash` — the bare-hash read, **admin only**. Non-admin
- *   callers are rejected at the auth phase (403); admins serve the bytes.
+ *   callers are rejected at the auth phase; admins serve the bytes.
  *
  * Coverage:
  * - malformed hash / cell_id param → 400 (`invalid_route_params`)
@@ -21,7 +21,7 @@
  * - embedded fact via a private cell → owner 200, anon/non-owner 404
  * - cell the caller can view but which doesn't reference the hash → 404
  *   (missing edge mask)
- * - bare-hash endpoint: anon/non-admin → 403, admin → 200
+ * - bare-hash endpoint: anon → 401, non-admin → 403, admin → 200
  * - **cross-owner dedup does not leak**: A's private cell + B's public cell
  *   reference identical bytes (one fact row); B's viewer reads via B's cell,
  *   but cannot reach A's reference, and the bare-hash endpoint admits no
@@ -321,7 +321,7 @@ describe_db('serve_fact_route', (get_db) => {
 		}
 	});
 
-	test('bare-hash endpoint is admin-only: anon → 403, non-admin → 403, admin → 200', async () => {
+	test('bare-hash endpoint is admin-only: anon → 401, non-admin → 403, admin → 200', async () => {
 		const app = await create_cell_test_app(get_db);
 		const member = await app.create_account({ username: 'bare_member' });
 		const admin = await app.create_account({ username: 'bare_admin', roles: [ROLE_ADMIN] });

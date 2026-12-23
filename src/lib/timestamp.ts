@@ -1,6 +1,6 @@
 /**
  * The canonical wire timestamp shape shared by the two spine implementations:
- * second-precision UTC, `YYYY-MM-DDTHH:MM:SSZ`, exactly 20 characters. A row sent
+ * second-precision UTC, `YYYY-MM-DDTHH:MM:SSZ`. A row sent
  * as the driver returns it, such as the table browser's (`http/db_routes.ts`),
  * doesn't have it.
  *

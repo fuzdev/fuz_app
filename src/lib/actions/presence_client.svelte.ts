@@ -388,8 +388,8 @@ export class PresenceSetState {
 
 /**
  * The presence sets one page watches and holds over one socket, for one
- * actor. See the module doc for the wiring: the client follows the connection
- * on its own, and `receive` takes the RPC client's presence notifications.
+ * actor. See the module doc for the wiring: the client follows a reactive
+ * connection on its own, and `receive` takes the RPC client's presence notifications.
  */
 export class PresenceClient {
 	readonly rpc: PresenceRpc;
@@ -464,8 +464,8 @@ export class PresenceClient {
 
 	/**
 	 * The set by id, created on first use. As with `RoomClient.room`, a
-	 * `$derived` that makes the set and reads its state in one expression never
-	 * updates: ask in one and read in another, or make the set beforehand.
+	 * `$derived` that makes the set and reads its state in one expression can miss
+	 * that state's changes: ask in one and read in another, or make the set beforehand.
 	 */
 	set(set_id: PresenceSetId): PresenceSetState {
 		const existing = this.sets.get(set_id);
@@ -546,12 +546,12 @@ export class PresenceClient {
 	/**
 	 * Read `PresenceRpc.connection`, and when it changed since the last read,
 	 * drop every watch and hold the old connection held, then converge over the
-	 * new one. The client's own effect calls it whenever the connection changes,
-	 * and it runs on its own before each request and notification; only
+	 * new one. The client's own effect calls it when a reactive `rpc.connection`
+	 * changes, and it runs on its own before each request and notification; only
 	 * `rpc.connection` is read tracked.
 	 *
-	 * Public for tests, and for the server, where the compiler makes that effect a
-	 * no-op.
+	 * When the connection isn't reactive, or on the server, where the compiler makes
+	 * that effect a no-op, call it yourself after a change.
 	 *
 	 * @mutates this - every set, when the connection changed
 	 */
@@ -786,7 +786,7 @@ export class PresenceClient {
 		if (connection === this.#connection) return;
 		const previous = this.#connection;
 		this.#connection = connection;
-		// a new connection is a fresh budget
+		// a new connection starts over, without the backoff
 		this.#clear_retry();
 		this.#retry_delay = this.#retry_delay_min;
 		if (previous !== null) {

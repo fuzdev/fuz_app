@@ -10,10 +10,9 @@
  * are privileged: they run direct DB writes, dump internal state, drive a
  * connection past its limits, evict from, withdraw from, or publish on the
  * room and presence registries, park their authorizers, or answer probes of
- * the server's own configuration — nothing the production wire exposes. Their
- * only structural fence is the daemon-token credential gate on every spec's
- * `auth` axis. This test pins that
- * wiring directly — the dispatcher's *enforcement* of the gate is covered
+ * the server's own configuration — nothing the production wire exposes. At
+ * runtime the daemon-token credential gate on every spec's `auth` axis is the
+ * only authority check. This test pins that wiring directly — the dispatcher's *enforcement* of the gate is covered
  * behaviorally (cross-process via `describe_testing_backdoor_cross_tests`, and
  * indirectly via the `account_purge` credential-ceiling conformance rows), but
  * nothing else asserts that each `_testing_*` spec actually *declares* the

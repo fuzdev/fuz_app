@@ -323,10 +323,9 @@ describe('FrontendActionsApi method signature', () => {
 
 	test('remote_notification — Promise<Result<{value: void}>> with options arg', () => {
 		// Regression pin: notifications previously emitted `=> void`, which
-		// (a) lied about the runtime (`create_remote_notification_method`
-		// returns a Promise) and (b) tripped `create_throwing_rpc_call`'s
-		// generic constraint at every consumer call site. Notifications
-		// must emit the same Promise<Result<...>> shape as request_response.
+		// lied about the runtime (`create_remote_notification_method`
+		// returns a Promise). Notifications must emit the same Promise<Result<...>> shape
+		// as request_response.
 		const imports = new ImportBuilder();
 		const sig = api_signature(create_rn('frontend'), imports);
 		assert.ok(sig.startsWith('thing_created: ('));

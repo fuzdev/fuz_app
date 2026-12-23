@@ -676,9 +676,9 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 
 		// -- a purge against the account's own writers ---------------------------
 
-		// A purge takes the account row before any other write, as every writer
-		// of the account does, so it waits on a writer holding that row rather
-		// than holding the account's credential rows the writer reaches next.
+		// A purge takes the account row before any other write, so it waits on a
+		// writer holding that row rather than holding the account's credential
+		// rows the writer reaches next.
 
 		// a login at the cap in flight: its account lock, its session inserted;
 		// its eviction runs once the purge waits

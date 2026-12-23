@@ -445,7 +445,7 @@ describe_db(
 			);
 		});
 
-		test('excluded invariants are not queried', async () => {
+		test('excluded invariants are not reported', async () => {
 			const db = get_db();
 			await db.query(`UPDATE account SET deleted_at = NOW() WHERE id = $1`, [a.account.id]);
 			assert.deepStrictEqual(

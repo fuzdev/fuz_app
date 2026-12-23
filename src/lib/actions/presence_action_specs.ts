@@ -350,8 +350,8 @@ export const presence_watch_ended_action_spec = {
 } satisfies RemoteNotificationActionSpec;
 
 /**
- * Sent once per connection and actor that lost a hold, whether or not that actor
- * stays present through another hold.
+ * Sent once for each hold the server ended, to that hold's connection, whether or not
+ * its actor stays present through another hold.
  */
 export const presence_hold_lost_action_spec = {
 	method: 'presence_hold_lost',

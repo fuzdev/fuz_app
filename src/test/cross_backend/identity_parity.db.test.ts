@@ -3,7 +3,7 @@
  *
  * Runs `describe_identity_parity_cross_tests` against the in-process Hono spine
  * surface (no process boundary), so the login canonicalization + username-or-email
- * lookup, the no-Unicode-fold-collision negative, login/signup input validation,
+ * lookup, the Turkish-`İ` no-fold negative, login/signup input validation,
  * and the username + email creation rules (ASCII-only, length/format,
  * `local@domain.tld` email shape) are verified under a plain `gro test` — the
  * cross-process leg (`spine_suites.cross.test.ts`) additionally drives the TS

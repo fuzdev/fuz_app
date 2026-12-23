@@ -76,8 +76,8 @@ export interface AdversarialTestOptions {
 	 */
 	skip_routes?: Array<string>;
 	/**
-	 * Path param values used before the generated ones, needed for a `{re}` param
-	 * whose pattern refuses the generated value (`RouteParamValues`).
+	 * Path param values used before the generated ones, needed where a param's
+	 * schema or `{re}` refuses the generated value (`RouteParamValues`).
 	 */
 	param_values?: RouteParamValues;
 }

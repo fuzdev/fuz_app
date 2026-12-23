@@ -113,7 +113,7 @@ export const create_signup_route_specs = (
 				// Per-IP rate limit, before any work. Reserved, not checked: the attempt
 				// counts against the cap until it settles below, so a concurrent burst
 				// can't all pass before any of it records, and the Argon2 hash is bounded
-				// with it. The `finally` releases whatever no branch recorded.
+				// with it. The `finally` releases whatever no branch settled.
 				const ip_key = signup_ip_rate_limiter ? rate_limit_ip_key(route.client_ip) : null;
 				const ip_reserved = await reserve_optional(signup_ip_rate_limiter, ip_key, {
 					signal: route.signal

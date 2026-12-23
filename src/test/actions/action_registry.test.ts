@@ -175,10 +175,8 @@ describe('ActionRegistry', () => {
 			assert.strictEqual(registry.broadcast_specs.length, 2);
 		});
 
-		test('backend_initiated_methods today equals broadcast_methods', () => {
-			// When local_calls or backend request_response join the surface,
-			// these will diverge. Pin the current parity so the divergence is
-			// intentional, not a quiet regression.
+		test('backend_initiated_methods equals broadcast_methods when every backend-initiated spec is a remote_notification', () => {
+			// a backend `local_call` or a backend-initiated request would part them
 			assert.deepEqual(
 				registry.backend_initiated_methods.sort(),
 				registry.broadcast_methods.sort()

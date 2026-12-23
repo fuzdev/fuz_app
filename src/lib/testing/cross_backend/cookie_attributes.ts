@@ -89,8 +89,7 @@ export const describe_cookie_attributes_cross_tests = (
 	const { setup_test, cookie_name } = options;
 	const login_path = options.login_path ?? SPINE_ACCOUNT_LOGIN_PATH;
 	const logout_path = options.logout_path ?? SPINE_ACCOUNT_LOGOUT_PATH;
-	// Fresh-keeper-per-test wipes the DB between tests, so a literal username
-	// never collides (see `setup.ts`). Each test mints it fresh.
+	// each test's setup resets the accounts, so a literal username is free
 	const username = 'cookie_attr_user';
 
 	describe('session cookie attribute parity', () => {

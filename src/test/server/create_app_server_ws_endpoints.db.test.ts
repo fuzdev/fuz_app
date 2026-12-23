@@ -838,7 +838,8 @@ describe('create_app_server.ws_endpoints', () => {
 
 	test('throws when a WsEndpointSpec path collides with a GET RouteSpec', async () => {
 		// Without this guard, the WS auto-mount (runs after `apply_route_specs`)
-		// would silently shadow the consumer's GET route — Hono is last-wins.
+		// would be silently shadowed by the consumer's GET route, which Hono runs
+		// first.
 		const stub = create_stub_upgrade();
 		const { config } = await create_test_setup();
 		const colliding_route_spec = define_route({

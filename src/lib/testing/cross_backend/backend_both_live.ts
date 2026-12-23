@@ -10,9 +10,9 @@ import '../assert_dev_env.ts';
  * boot-time limits are pinned as declared limits (`docs/security.md`
  * §Single-Process Architecture).
  *
- * The first backend bootstraps before the second is spawned, since a daemon
- * token resolves its keeper once, at boot. One test spawns the second earlier,
- * to pin the bootstrap state it read at boot. No case calls `_testing_reset`,
+ * The first backend bootstraps before the second is spawned, since a backend
+ * doesn't see a keeper that another one bootstraps after its boot. One test
+ * spawns the second earlier, to pin the bootstrap state it read at boot. No case calls `_testing_reset`,
  * which would drop what the other spine holds.
  *
  * **A declared limit** is asserted as it holds today. A cross-process close or

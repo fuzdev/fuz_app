@@ -116,7 +116,7 @@ describe('format_request_error categories', () => {
 
 	test('names that share a status share a wording, as a reason reads its status', () => {
 		for (const [name, expected] of category_cases) {
-			// the client makes it, never with a reason, so it keeps a wording of its own
+			// without a reason it keeps a wording of its own
 			if (name === 'queue_overflow') continue;
 			const status = jsonrpc_error_code_to_http_status(JSONRPC_ERROR_CODES[name]);
 			assert.strictEqual(

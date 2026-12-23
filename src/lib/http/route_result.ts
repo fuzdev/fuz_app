@@ -34,8 +34,8 @@ export interface RouteOkOptions {
 }
 
 /**
- * A success: `value` is the response body, answered as JSON at 200, with
- * `set_cookie`'s lines (`[]` for none).
+ * A success: `value` is the response body, answered as JSON, at 200 unless a
+ * middleware set another status, with `set_cookie`'s lines (`[]` for none).
  */
 export interface RouteOk<T> {
 	readonly ok: true;
@@ -91,7 +91,8 @@ export interface RouteSse {
 }
 
 /**
- * The header names a raw answer may not carry, lowercase (compared
+ * The header names a raw answer, a failure's derived headers, and
+ * `RouteSpec.response_headers` may not hold, lowercase (compared
  * case-insensitively): `Set-Cookie`, which only a success carries
  * (`RouteOkOptions.set_cookie`), and the hop-by-hop names, which are the
  * server's to write — framing, the connection, an upgrade.
@@ -159,7 +160,8 @@ export type RouteFailFields<TDef extends RestErrorDef> =
 		: never;
 
 /**
- * A success: the route answers `value` as JSON at 200.
+ * A success: the route answers `value` as JSON, at 200 unless a middleware set
+ * another status.
  *
  * Typed in a handler by the input side of the route's `output` schema
  * (`ReadonlyJson`), and sent as given: the schema's defaults and transforms

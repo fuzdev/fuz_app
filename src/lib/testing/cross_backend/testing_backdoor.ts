@@ -5,8 +5,8 @@ import '../assert_dev_env.ts';
  * the backend's declaration of which it mounts, and the credential gate on each.
  *
  * The backdoors are privileged actions of a test binary, such as a wipe of the auth tables, a
- * forged session row, or a dump of the live RPC registry. At runtime only the daemon-token
- * gate on each spec's `auth` refuses a caller. They are off the declared surface, so
+ * forged session row, or a dump of the live RPC registry. At runtime the daemon-token gate on
+ * each spec's `auth` is the only authority check. They are off the declared surface, so
  * `describe_rpc_attack_surface_tests` never reaches them, and this suite fires them with
  * other credentials instead. `docs/security.md` §Test Backdoor Actions states the property.
  *

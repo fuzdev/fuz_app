@@ -513,9 +513,10 @@ export const round_trip_uses_fresh_account = (
 ): boolean => principal === 'authed' && side_effects;
 
 /**
- * Whether a response says the request carried no valid credential: a 401
- * whose reason is `authentication_required`, or that names no reason. A 401
- * naming another reason is a handler's own answer to an authenticated call —
+ * Whether a response refuses the request as unauthenticated: a 401 whose
+ * reason is `authentication_required`, or that names no reason. A valid
+ * scope-narrowed API token gets that code too, on `GET /api/account/status`. A
+ * 401 naming another reason is a handler's own answer to an authenticated call —
  * `invalid_credentials` for a wrong current password — and is not this.
  *
  * @param reason - the refusal's reason: a REST body's `error`, a JSON-RPC

@@ -4,7 +4,7 @@
  * suite runs over its frontend's specs: the spine binary's whole live mount
  * (`create_spine_live_rpc_endpoints`) and the WebSocket-only room and
  * presence verbs, each method's input shape, auth axes, gates,
- * `side_effects`, rate-limit class, id access, and transport. The protocol
+ * `side_effects`, rate-limit class, and id access. The protocol
  * actions are out of both sides and the `_testing_*` backdoors out of the
  * server's.
  *

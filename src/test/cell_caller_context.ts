@@ -1,7 +1,7 @@
 /**
  * A request context built from a `CellCaller`, for the checks that walk
- * callers but call a read that takes a request context (the one read,
- * `query_cell_for_caller`).
+ * callers but call a read that takes a request context
+ * (`query_cell_for_caller`).
  *
  * @module
  */

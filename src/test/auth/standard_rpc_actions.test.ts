@@ -6,8 +6,8 @@
  * The inner factories are exhaustively tested elsewhere (`admin_actions.*`,
  * `role_grant_offer_actions.*`, and `account_actions.*` suites). This file
  * verifies the combiner emits every method each side exposes without
- * collisions, threads the shared `roles` option to both admin and
- * role-grant-offer, and always includes the two app-settings methods.
+ * collisions, threads `authorize` to role-grant-offer, and always includes the two
+ * app-settings methods.
  *
  * @module
  */

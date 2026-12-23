@@ -3,13 +3,13 @@
  * `FUZ_TEST_POSTGRES_URL` is set.
  *
  * The 404 (an id the PK type cannot hold) and 409 (a referenced row) answer
- * from a failed `DELETE`. On Postgres the failure aborts the route's
- * transaction, and the pg driver throws when its `COMMIT` comes back as a
- * `ROLLBACK` (`db/db_pg.ts`), so each refusal must leave the transaction
- * alive or it answers 500. PGlite and pglet commit or roll back silently, so
- * `db_routes.db.test.ts` on the default driver cannot see this; these cases
- * run the refusals here, inside the route's transaction and with
- * `transaction: false`.
+ * from a failed `DELETE`. On Postgres the failure aborts the transaction the
+ * `DELETE` ran in. Inside the route's own, the refusal's `route_fail` rolls it
+ * back. With `transaction: false` the handler's transaction commits, and the pg
+ * driver throws when that `COMMIT` comes back as a `ROLLBACK` (`db/db_pg.ts`), so
+ * there each refusal must leave the transaction alive or it answers 500. PGlite
+ * and pglet commit or roll back silently, so `db_routes.db.test.ts` on the
+ * default driver cannot see this; these cases run the refusals here, both ways.
  *
  * @module
  */

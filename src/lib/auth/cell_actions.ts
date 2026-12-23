@@ -458,7 +458,7 @@ export const create_cell_actions = (
 			throw cell_not_found_error();
 		}
 		// A cell of a registered scope kind's cell kind is a scope: its delete is
-		// the scope's teardown, every active grant at it revoked and every
+		// the scope's teardown, every unrevoked grant at it revoked and every
 		// pending offer superseded, in this transaction (the lock above is
 		// re-entrant). A miss below throws, rolling it back.
 		const teardown: RevokeForScopeResult | null =

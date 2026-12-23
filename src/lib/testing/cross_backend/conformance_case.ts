@@ -198,8 +198,9 @@ export interface ConformanceCaseExpectation {
 	/**
 	 * Names a group of cases a prober must not be able to tell apart, such as a
 	 * wrong password and an unknown account. Once the cases have run, every member
-	 * must have answered the same status and a deep-equal parsed body. Headers
-	 * aren't compared, nor the order of keys.
+	 * whose case passed must have answered the same status and a deep-equal parsed
+	 * body; an `xfail` member isn't compared. Headers aren't compared, nor the order
+	 * of keys.
 	 *
 	 * A group with fewer than two answers to compare fails. The WS leg first drops
 	 * a group with fewer than two cases it can run (`is_ws_conformance_case`).

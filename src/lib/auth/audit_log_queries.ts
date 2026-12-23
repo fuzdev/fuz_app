@@ -270,7 +270,7 @@ export const query_audit_log_list_with_usernames = async (
 
 /**
  * List `role_grant_create` and `role_grant_revoke` events with resolved
- * usernames, newest first, refused attempts (`outcome` `'failure'`) included.
+ * usernames, newest first, failure rows included.
  */
 export const query_audit_log_list_role_grant_history = async (
 	deps: QueryDeps,

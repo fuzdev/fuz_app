@@ -12,8 +12,8 @@
  *   grant, under the scope lock shared, so a caller refused the grant never
  *   learns whether the scope exists (`role_grant_scope_not_found`). A pending
  *   offer is held to both again at accept and at its grantor's next revoke
- *   (`OfferGrantorCheck`), so an offer at a scope torn down since refuses
- *   rather than minting a grant there.
+ *   (`OfferGrantorCheck`), so an offer whose scope was deleted
+ *   without a teardown refuses rather than minting a grant there.
  *
  * Twin of the Rust `fuz_auth::scope_kind` (`RoleRegistry::scope_kind_applies`,
  * `RoleRegistry::scope_exists`, `RoleRegistry::cell_kind_is_scope`).
@@ -71,7 +71,7 @@ export const grant_scope_exists = async (
  * scope of it. Twin of the Rust `fuz_cell::cell_scope::CellScopeExists`.
  *
  * Its `cell_kind` makes the `cell_delete` action a scope teardown: the delete's
- * transaction also revokes every active grant at the cell and supersedes every
+ * transaction also revokes every unrevoked grant at the cell and supersedes every
  * pending offer there, reason `scope_destroyed`
  * (`query_role_grant_revoke_for_scope`). `query_cell_delete` alone does neither.
  * A delete isn't recursive, so a scope cell beneath the deleted one stays live

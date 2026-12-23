@@ -1,5 +1,5 @@
 /**
- * Tests for backend_route_spec.ts — introspectable route spec system.
+ * Tests for `http/route_spec.ts` — introspectable route spec system.
  *
  * @module
  */

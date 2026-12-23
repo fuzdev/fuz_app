@@ -144,9 +144,9 @@ export type CellFieldListCursor = Infer<typeof CellFieldListCursor>;
  *
  * A keyset page (`db/list_page.ts`) holds up to `limit` fields (default
  * `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the caller can view. A hidden one
- * is neither listed nor counted. A cursor of the other direction is refused
- * (`cursor_invalid`), and so is a `limit` past `CELL_LIST_LIMIT_MAX` beside `with_cells`
- * (`ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT`).
+ * is neither listed nor counted. A cursor that is malformed or of the other direction
+ * is refused (`cursor_invalid`), and so is a `limit` past `CELL_LIST_LIMIT_MAX` beside
+ * `with_cells` (`ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT`).
  */
 export const CellFieldListInput = meta(
 	object({

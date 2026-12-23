@@ -5,10 +5,8 @@ import '../assert_dev_env.ts';
  * table (`origin_conformance.json`): its schemas, the pure check it answers with, its spec,
  * and the action builder.
  *
- * It is split from `testing/cross_backend/testing_reset_actions.ts`, which loads the
- * in-process app server and through it the optional `hono` peer. Nothing here loads `hono`,
- * so a consumer whose backend is a spawned Rust binary runs the table without installing it.
- * Keep it so.
+ * Nothing here loads `hono`, so a consumer whose backend is a spawned Rust binary runs
+ * the table without installing it. Keep it so.
  *
  * @module
  */

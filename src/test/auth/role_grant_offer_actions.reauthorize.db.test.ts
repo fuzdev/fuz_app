@@ -1,7 +1,7 @@
 /**
  * An offer carries its grantor's authority: the accept re-checks it before it
- * mints, and every grant revoke re-checks the revokee's outgoing offers,
- * superseding exactly the ones its remaining grants no longer authorize
+ * mints, and every revoke through `query_revoke_role_grant` re-checks the
+ * revokee's outgoing offers, superseding exactly the ones the re-check refuses
  * (`create_offer_grantor_check`, over `reauthorize`, which defaults to
  * `authorize`).
  *

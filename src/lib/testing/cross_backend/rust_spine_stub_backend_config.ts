@@ -84,7 +84,7 @@ export interface SpineStubBackendConfigOptions {
 	/** Listening port. Default `RUST_SPINE_STUB_DEFAULT_PORT`. */
 	readonly port?: number;
 	/**
-	 * The `postgres://` URL of the database provisioned for the stub
+	 * The URL of the database provisioned for the stub
 	 * (`open_test_database`) — a `pglet_server`, or PostgreSQL.
 	 */
 	readonly database_url: string;

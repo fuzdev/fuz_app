@@ -4,8 +4,8 @@
  *
  * A handler that ends a credential closes the connections it opened, once its transaction
  * commits (`queue_connection_close`). That includes `account_token_create`, for the tokens
- * its cap evicts. `account_session_revoke_all` closes all of the account's connections,
- * those an API token opened included.
+ * its cap evicts. `account_session_revoke_all` closes the account's connections in this
+ * server process, those an API token opened included.
  *
  * @module
  */

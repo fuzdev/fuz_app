@@ -7,7 +7,7 @@
  * presented alone against an authenticated RPC read and mutation, and the
  * REST routes behind `require_auth`. Each must be refused exactly as sending
  * no credential is: the
- * same 401 and a byte-identical body, so a prober can't tell a dead
+ * same 401 and an equal body, so a prober can't tell a dead
  * credential from none, nor one kind of dead credential from another. Every
  * row for a target shares one `equivalence_group` with an `anonymous` row for
  * it — the RPC rows the generated anonymous group

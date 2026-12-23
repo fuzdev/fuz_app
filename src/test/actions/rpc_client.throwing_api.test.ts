@@ -76,8 +76,8 @@ describe('create_throwing_api', () => {
 	});
 
 	test('attacker-shaped result.error cannot overwrite Error.stack / .name', async () => {
-		// Same hardening as `create_throwing_rpc_call` — only {code, data}
-		// cross onto the thrown Error; native `name` / `stack` stay intact.
+		// Only `message`, `code` and `data` cross onto the thrown Error
+		// (`to_rpc_call_error`); native `name` / `stack` stay intact.
 		const api_result = {
 			foo: async () => ({
 				ok: false as const,
