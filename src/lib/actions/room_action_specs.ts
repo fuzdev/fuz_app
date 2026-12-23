@@ -9,13 +9,8 @@
  * random `MemberId`, and a small client-encoded state), and watches (occupancy
  * without a seat). `actions/room_registry.ts` holds
  * the state and the fan-out; `actions/room_actions.ts` builds the handlers
- * over it. Every verb is WebSocket-only — a room belongs to a socket — so a
- * consumer mounts them on a WS endpoint and never on an RPC one, actor-required
- * (`acting` selects the actor on a multi-actor account), and without side
- * effects (the registry is memory, so no transaction opens). The two that
- * admit, join and watch, take a cookie session only as declared
- * (`actions/admit_action_spec.ts`; `to_room_action_specs` widens or changes
- * it); the rest take any credential.
+ * over it. Every verb is WebSocket-only, actor-required, and without side
+ * effects.
  *
  * `payload` and `state` are strings the client encodes, so both twins measure
  * their bounds alike, in UTF-8 bytes, and charge the per-connection limiter
@@ -86,18 +81,17 @@ export const DEFAULT_ROOM_MAX_WATCHES_PER_CONNECTION = 256;
 // -- Refusal reasons ------------------------------------------------------------
 
 /**
- * No such room, or one the caller may not join or watch (the IDOR mask), or
- * one an eviction closed to the request while it was in flight. A
- * `not_found`.
+ * No such room, one the caller may not join or watch (the IDOR mask), or an
+ * eviction reached the join or watch in flight. A `not_found`.
  */
 export const ERROR_ROOM_NOT_FOUND = 'room_not_found' as const;
-/** The room seats its maximum. A `conflict`. */
+/** The room is at its cap, the registry's or the authorizer's lower one for this join. A `conflict`. */
 export const ERROR_ROOM_FULL = 'room_full' as const;
 /** The caller's own leave of the room overtook the join. A `conflict`. */
 export const ERROR_ROOM_JOIN_SUPERSEDED = 'room_join_superseded' as const;
-/** A rejoin names a seat that has moved since — its actor sits elsewhere now. A `conflict`. */
+/** A rejoin names a seat that a newer join of its actor has replaced. A `conflict`. */
 export const ERROR_ROOM_SEAT_MOVED = 'room_seat_moved' as const;
-/** The caller's connection holds no seat in the room. A `conflict`. */
+/** The acting actor holds no seat in the room on this connection. A `conflict`. */
 export const ERROR_ROOM_NOT_JOINED = 'room_not_joined' as const;
 /** The addressee is not a member of the room, or is the sender's own seat. A `not_found`. */
 export const ERROR_ROOM_MEMBER_NOT_FOUND = 'room_member_not_found' as const;
@@ -112,30 +106,21 @@ export const ERROR_ROOM_WATCH_LIMIT = 'room_watch_limit' as const;
 
 /**
  * The most bytes one byte of a string can take escaped in a JSON frame:
- * `\u00XX`, for a control character without a two-byte escape. A lone
- * surrogate takes six too (`\udXXX`), from a single UTF-16 code unit.
+ * `\u00XX`, for a control character without a two-byte escape.
  */
 export const JSON_ESCAPE_MAX_EXPANSION = 6;
 
 /**
- * The bytes `text` takes inside a JSON string in a frame — what the room
- * limiter charges a payload or state, and what the frame grows by. Twin of the
- * Rust `json_escaped_len`, byte for byte over well-formed text.
+ * The bytes `text` takes inside a JSON string in a frame, without the quotes:
+ * what the room limiter charges a payload or state.
  *
- * `"` and `\` take 2; backspace, form feed, newline, carriage return, and tab
- * take 2 (`\b \f \n \r \t`); every other control character below U+0020 takes
- * 6 (`\u00XX`); everything else is its UTF-8 length — U+007F and non-ASCII
- * text are not escaped, U+2028 and U+2029 included. A surrogate pair is 4.
+ * `"`, `\`, and the control characters with a short escape (`\b \f \n \r \t`)
+ * take 2, every other one below U+0020 takes 6, and all other text takes its
+ * UTF-8 length. A lone surrogate counts 6, as `JSON.stringify` writes it. None
+ * arrives over the wire (`http/json_text.ts`), so the Rust twin, whose strings
+ * can't hold one, charges the same.
  *
- * A lone surrogate counts 6, which is what `JSON.stringify` writes for one
- * (`\udXXX`), so the count stays exactly the frame's growth for any string a
- * TS handler holds. A Rust string can't hold one, and no frame delivers one to
- * either spine: both refuse an escaped lone surrogate as a `parse_error`
- * (`http/json_text.ts`), and a raw one is invalid UTF-8 a WebSocket refuses.
- * So the twins never charge one differently over the wire.
- *
- * @param text - the payload or state
- * @returns its escaped length in bytes, without the surrounding quotes
+ * Twin of the Rust `json_escaped_len`.
  */
 export const json_escaped_len = (text: string): number => {
 	let bytes = 0;
@@ -171,9 +156,8 @@ export const json_escaped_len = (text: string): number => {
 /**
  * A room's key — an opaque string the consumer chooses and parses (a voice
  * room keyed by a space id, say): 1 to `ROOM_ID_MAX_LENGTH` printable ASCII
- * characters (`!` through `~`, so no whitespace or control characters). ASCII
- * keeps the bound one number on both twins, where a UTF-16 length and a UTF-8
- * one would differ. Twin of the Rust `RoomId::parse`.
+ * characters (`!` through `~`, so no whitespace). Twin of the Rust
+ * `RoomId::parse`.
  */
 export const RoomId = meta(hub_key_schema(ROOM_ID_MAX_LENGTH), {
 	description: `A room key: 1 to ${ROOM_ID_MAX_LENGTH} printable ASCII characters, no spaces.`
@@ -182,9 +166,8 @@ export type RoomId = Infer<typeof RoomId>;
 
 /**
  * A member's id in the room — random, so a client addresses members without
- * ever seeing a connection id. A UUID on the wire. By default each seat is a
- * member of its own, so every join, a rejoin included, gets a new one; the id
- * names the member, not the seat or connection behind it.
+ * ever seeing a connection id. A UUID on the wire. Every join, a rejoin included,
+ * gets a new one.
  */
 export const MemberId = meta(Uuid, { description: "A member's id in the room, random." });
 export type MemberId = Infer<typeof MemberId>;
@@ -219,7 +202,6 @@ export type RoomSeatLostReason = Infer<typeof RoomSeatLostReason>;
 export const RoomWatchEndedReason = literals(['removed', 'access_ended', 'room_closed']);
 export type RoomWatchEndedReason = Infer<typeof RoomWatchEndedReason>;
 
-/** One member of a room, as members and watchers see it, by its id in the room (`member_id`). */
 export const RoomMember = object({
 	member_id: MemberId,
 	actor_id: Uuid,
@@ -228,10 +210,7 @@ export const RoomMember = object({
 });
 export type RoomMember = Infer<typeof RoomMember>;
 
-/**
- * A room's members as of `seq`, each by its id in the room — what a watch
- * answers, and what `RoomRegistry.occupancy` reads.
- */
+/** A room's members as of `seq`: what a watch answers, and what `RoomRegistry.occupancy` reads. */
 export const RoomOccupancy = object({
 	room_id: RoomId,
 	seq: RoomSeq,
@@ -241,7 +220,6 @@ export type RoomOccupancy = Infer<typeof RoomOccupancy>;
 
 // -- room_join ----------------------------------------------------------------------
 
-/** Input for `room_join`. */
 export const RoomJoinInput = object({
 	room_id: meta(RoomId, { id_access: { kind: 'delegated' } }),
 	/** The member's initial state; omitted, `null` to the room until it sets one. */
@@ -273,13 +251,13 @@ export const RoomJoinOutput = object({
 export type RoomJoinOutput = Infer<typeof RoomJoinOutput>;
 
 /**
- * `room_join` — seat the caller in a room. Two phases on the server (a
- * reserve before the consumer's authorizer reads, an admit after), so an
- * eviction committing while the authorizer reads still reaches the join.
- * Charges the per-account rate-limit class (the authorizer reads the
- * database, and one account may hold many sockets) and the connection's room
- * limiter (one request, plus the state's escaped bytes). Takes a cookie
- * session only (`actions/admit_action_spec.ts`).
+ * `room_join` — seat the caller in a room. An actor holds one seat, so a join
+ * takes over the one it has, in this room or another (`room_seat_lost` with
+ * reason `moved`).
+ *
+ * Charges the per-account rate-limit class and the connection's room limiter
+ * (one request, plus the state's escaped bytes). Takes a cookie session only,
+ * unless `admit_credential_types` says otherwise (`AdmitActionSpecsOptions`).
  */
 export const room_join_action_spec = {
 	method: 'room_join',
@@ -303,11 +281,7 @@ export const room_join_action_spec = {
 
 // -- room_leave ---------------------------------------------------------------------
 
-/**
- * Input for `room_leave` and `room_unwatch`, which act on the connection's own
- * seat or watch. `room_watch` takes `RoomWatchInput`, the same shape with the
- * room's own access check.
- */
+/** Input for `room_leave` and `room_unwatch`. */
 export const RoomIdInput = object({
 	room_id: meta(RoomId, { id_access: { kind: 'own', grain: 'connection' } }),
 	acting: ActingActor
@@ -336,7 +310,6 @@ export const room_leave_action_spec = {
 
 // -- room_send ----------------------------------------------------------------------
 
-/** Input for `room_send`. */
 export const RoomSendInput = object({
 	room_id: meta(RoomId, { id_access: { kind: 'own', grain: 'connection' } }),
 	/** The addressee's member id, or `null` for every other member of the room. Required. */
@@ -368,7 +341,6 @@ export const room_send_action_spec = {
 
 // -- room_state_set -----------------------------------------------------------------
 
-/** Input for `room_state_set`. */
 export const RoomStateSetInput = object({
 	room_id: meta(RoomId, { id_access: { kind: 'own', grain: 'connection' } }),
 	/** The client-encoded state, at most the registry's `max_state_bytes` in UTF-8. */
@@ -414,10 +386,13 @@ export type RoomWatchInput = Infer<typeof RoomWatchInput>;
 
 /**
  * `room_watch` — see a room's members without joining: answers its occupancy,
- * then the member events. Two phases like a join, and on the per-account
- * rate-limit class; a watch fans out nothing, so the room limiter doesn't
- * charge it. Watching a room already watched answers its occupancy again.
- * Takes a cookie session only (`actions/admit_action_spec.ts`).
+ * and the member events follow. An event can arrive before the answer, so a client
+ * buffers them and drops those at or below the answer's `seq`. Watching a room
+ * already watched answers its occupancy again.
+ *
+ * Charges the per-account rate-limit class, and not the room limiter, since a
+ * watch fans out nothing. Takes a cookie session only, unless
+ * `admit_credential_types` says otherwise (`AdmitActionSpecsOptions`).
  */
 export const room_watch_action_spec = {
 	method: 'room_watch',
@@ -437,7 +412,10 @@ export const room_watch_action_spec = {
 export const RoomUnwatchOutput = object({ unwatched: boolean });
 export type RoomUnwatchOutput = Infer<typeof RoomUnwatchOutput>;
 
-/** `room_unwatch` — stop watching a room. Idempotent. */
+/**
+ * `room_unwatch` — stop watching a room. Idempotent. A watch still in flight is
+ * untouched: cancel its request instead.
+ */
 export const room_unwatch_action_spec = {
 	method: 'room_unwatch',
 	kind: 'request_response',
@@ -461,14 +439,12 @@ export const all_room_action_specs = [
 ] as const;
 
 /**
- * The room verbs as a consumer mounts them: `all_room_action_specs`, with
- * `room_join` and `room_watch` taking `options.admit_credential_types`
- * (`to_admit_action_spec`; a session only when omitted) — the specs
- * `create_room_actions` builds its handlers over, for a consumer's declared
- * surface.
+ * The room verbs as a consumer mounts them, for its declared surface:
+ * `all_room_action_specs`, in that order, with `room_join` and `room_watch`
+ * taking `options.admit_credential_types` (a session only when omitted). Pass
+ * the options `create_room_actions` gets.
  *
- * @param options - the credential types join and watch take
- * @returns the specs, in `all_room_action_specs` order
+ * @throws Error when `options.admit_credential_types` is empty
  */
 export const to_room_action_specs = (
 	options: AdmitActionSpecsOptions = {}
@@ -481,7 +457,6 @@ export const to_room_action_specs = (
 
 // -- Notifications ----------------------------------------------------------------
 
-/** Params of `room_member_joined`: a member joined the room. */
 export const RoomMemberJoinedParams = object({
 	room_id: RoomId,
 	seq: RoomSeq,
@@ -490,9 +465,8 @@ export const RoomMemberJoinedParams = object({
 export type RoomMemberJoinedParams = Infer<typeof RoomMemberJoinedParams>;
 
 /**
- * Params of `room_member_left`: who left (`member_id`, its id in the room),
- * never why. Only the connection that lost the seat hears why
- * (`room_seat_lost`).
+ * Params of `room_member_left`: who left, never why. Only the connection that
+ * lost the seat hears why (`room_seat_lost`).
  */
 export const RoomMemberLeftParams = object({
 	room_id: RoomId,
@@ -501,7 +475,6 @@ export const RoomMemberLeftParams = object({
 });
 export type RoomMemberLeftParams = Infer<typeof RoomMemberLeftParams>;
 
-/** Params of `room_member_state`: a member, by its id in the room (`member_id`), set its state. */
 export const RoomMemberStateParams = object({
 	room_id: RoomId,
 	seq: RoomSeq,
@@ -529,14 +502,12 @@ export const RoomSeatLostParams = object({
 });
 export type RoomSeatLostParams = Infer<typeof RoomSeatLostParams>;
 
-/** Params of `room_watch_ended`. */
 export const RoomWatchEndedParams = object({
 	room_id: RoomId,
 	reason: RoomWatchEndedReason
 });
 export type RoomWatchEndedParams = Infer<typeof RoomWatchEndedParams>;
 
-/** A member joined the room — to its other members and its watchers. */
 export const room_member_joined_action_spec = {
 	method: 'room_member_joined',
 	kind: 'remote_notification',
@@ -549,7 +520,6 @@ export const room_member_joined_action_spec = {
 	description: 'A member joined the room — to its other members and its watchers.'
 } satisfies RemoteNotificationActionSpec;
 
-/** A member left the room — to its remaining members and its watchers. */
 export const room_member_left_action_spec = {
 	method: 'room_member_left',
 	kind: 'remote_notification',
@@ -562,7 +532,6 @@ export const room_member_left_action_spec = {
 	description: 'A member left the room — to its remaining members and its watchers.'
 } satisfies RemoteNotificationActionSpec;
 
-/** A member set its state — to the room's other members and its watchers. */
 export const room_member_state_action_spec = {
 	method: 'room_member_state',
 	kind: 'remote_notification',
@@ -575,7 +544,6 @@ export const room_member_state_action_spec = {
 	description: "A member set its state — to the room's other members and its watchers."
 } satisfies RemoteNotificationActionSpec;
 
-/** A member's payload — to its addressee, or to the room minus its sender. */
 export const room_message_action_spec = {
 	method: 'room_message',
 	kind: 'remote_notification',
@@ -588,7 +556,6 @@ export const room_message_action_spec = {
 	description: "A member's payload — to its addressee, or to the room minus its sender."
 } satisfies RemoteNotificationActionSpec;
 
-/** The server ended a seat — to the seat's own connection. */
 export const room_seat_lost_action_spec = {
 	method: 'room_seat_lost',
 	kind: 'remote_notification',
@@ -601,7 +568,6 @@ export const room_seat_lost_action_spec = {
 	description: "The server ended a seat — to the seat's own connection."
 } satisfies RemoteNotificationActionSpec;
 
-/** The server ended a watch — to the watcher. */
 export const room_watch_ended_action_spec = {
 	method: 'room_watch_ended',
 	kind: 'remote_notification',
@@ -617,8 +583,7 @@ export const room_watch_ended_action_spec = {
 /**
  * The room notifications' methods, as a tuple, so `RoomNotificationMethod` is
  * their union: what `to_room_notification_handlers` (`actions/room_rpc.ts`)
- * keys its map by. In `room_notification_action_specs`' order, which a test
- * holds it to.
+ * keys its map by. In `room_notification_action_specs`' order.
  */
 export const ROOM_NOTIFICATION_METHODS = [
 	'room_member_joined',
@@ -629,10 +594,8 @@ export const ROOM_NOTIFICATION_METHODS = [
 	'room_watch_ended'
 ] as const;
 
-/** One of `ROOM_NOTIFICATION_METHODS`. */
 export type RoomNotificationMethod = (typeof ROOM_NOTIFICATION_METHODS)[number];
 
-/** The room notifications. */
 export const room_notification_action_specs: ReadonlyArray<RemoteNotificationActionSpec> = [
 	room_member_joined_action_spec,
 	room_member_left_action_spec,
@@ -646,7 +609,7 @@ export const room_notification_action_specs: ReadonlyArray<RemoteNotificationAct
  * The room notifications as handler-less actions, for a WS endpoint's action
  * list beside `create_room_actions`' verbs, so its surface lists what the
  * registry pushes as `remote_notification` methods. With no handler they never
- * reach dispatch: an inbound frame for one is answered `method_not_found`.
+ * reach dispatch: a request naming one is answered `method_not_found`.
  */
 export const room_notification_actions: ReadonlyArray<Action> = room_notification_action_specs.map(
 	(spec) => ({ spec })

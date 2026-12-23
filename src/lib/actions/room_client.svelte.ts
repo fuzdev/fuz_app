@@ -10,20 +10,16 @@
  * the page wants; one runner per room then sends whatever requests close the
  * gap, one at a time. The server dispatches a socket's requests concurrently,
  * so a leave sent right after a join could otherwise reach the registry first
- * (and refuse the join as superseded), and two state sets could land out of
+ * and leave the caller seated, and two state sets could land out of
  * order. A burst of calls converges: join, leave, join while the first join is
  * in flight sends that one join, whose seat stands; a leave while seated is
  * sent before the next join. While the socket is down nothing is sent and the
- * wants wait for it. `RoomState.send` is the exception: it goes out at once,
- * since a caller that cares about the order of its sends (the WebRTC mesh,
- * `rtc/rtc_mesh.svelte.ts`) serializes them itself.
+ * wants wait for it. `RoomState.send` waits for nothing: it goes out at once,
+ * or is refused without a seat.
  *
  * Every verb runs untracked, so a page may call `join` or `watch` from an
  * `$effect` (with `leave` or `unwatch` in its teardown) without the effect
  * depending on the room state the verb reads and writes.
- *
- * Listeners are isolated: one that throws is logged and the others still
- * hear the event, and the join, replay, or teardown that called it carries on.
  *
  * ## `seq`
  *
@@ -40,33 +36,22 @@
  *
  * ## Seats lost, and reconnects
  *
- * `room_seat_lost` ends a seat the server took: `moved` (a newer join of the
- * same actor took over, `moved_to` naming its room), or `removed`,
- * `access_ended`, or `room_closed` (an eviction). None is rejoined. One heard
- * while the join that took the seat is in flight is held until its answer, and
- * ends the seat as the answer lands; a `room_watch_ended` heard while a watch
- * is in flight is held the same way. Only the
- * connection that lost the seat hears why; the room's other members hear
- * `room_member_left`, which says who left and never why. A socket that closes
- * loses every seat and watch with it, and the client tells them apart: a seat
- * lost to the disconnect is rejoined on the next connection, naming the seat it
- * held (`rejoin_of`), and a refusal as `room_seat_moved` — the actor took a
- * seat elsewhere meanwhile — ends it as moved, so two tabs never trade a seat
- * back and forth. A rejoin refused `rate_limited` is retried after the
- * refusal's `retry_after`, still naming the seat, up to
- * `ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX` times. A rejoin refused otherwise, or
- * past those retries, gives the seat up, sets `RoomState.join_error`, and
- * listeners hear `rejoin_refused`; one that succeeds is heard as `seated` with
- * `rejoined`. Watches are taken again.
+ * When `room_seat_lost` ends the seat in `RoomState.seat`, the client doesn't
+ * rejoin, and `RoomState.ended` says why.
  *
- * The client learns of a new connection through `RoomRpc.connection`, an
- * identity that changes each time the socket opens. The client follows it on
- * its own: its constructor makes an `$effect.root` whose effect reads it and
- * calls `sync_connection`, so a close and a reopen are seen even when they
- * land in one batch, and `dispose` ends it. On the server the compiler makes
- * `$effect.root` a no-op, and nothing follows; `sync_connection` stays public
- * for that case and for tests, and runs on its own before each request and
- * notification.
+ * A seat lost to a disconnect is rejoined on the next connection, naming the
+ * seat it held (`rejoin_of`). A refusal as `room_seat_moved`, which a newer join
+ * of the actor causes, ends it as moved, so two tabs don't trade a seat back and
+ * forth. One as `rate_limited` is retried after its `retry_after`, up to
+ * `ROOM_REJOIN_RATE_LIMITED_RETRIES_MAX` times. A refusal that isn't retried
+ * gives the seat up and sets `RoomState.join_error`
+ * (`RoomListener.rejoin_refused`).
+ *
+ * A watch lost to a disconnect is asked for again once: any refusal,
+ * `rate_limited` included, ends the want and sets `RoomState.watch_error`.
+ *
+ * The client follows a reactive `RoomRpc.connection` on its own
+ * (`RoomClient.sync_connection`).
  *
  * The client sends through a `RoomRpc`, which `create_room_rpc`
  * (`actions/room_rpc.ts`) builds over the socket:
@@ -83,8 +68,6 @@
  * ```ts
  * ...to_room_notification_handlers((method, params) => rooms.receive(method, params))
  * ```
- *
- * `dispose` leaves every seat and drops every watch, for a clean teardown.
  *
  * @module
  */
@@ -134,7 +117,7 @@ export interface RoomSeat {
 /** Why the server ended the caller's seat — `room_seat_lost`, or a rejoin refused as moved. */
 export interface RoomSeatEnded {
 	reason: RoomSeatLostReason;
-	/** The room a `moved` seat moved to, `null` when not known (a rejoin refused as moved). */
+	/** The room a `moved` seat moved to. `null` for any other reason, and when a rejoin was refused as moved, which doesn't name it. */
 	moved_to: RoomId | null;
 }
 
@@ -150,9 +133,7 @@ export interface RoomSeatedDetail {
 /**
  * Why a seat ended, as `RoomListener.unseated` hears it: the caller left, the
  * socket closed (`disconnected`, rejoined on the next connection), the client
- * was disposed (`closed`), or the server ended it (`RoomSeatLostReason`:
- * `moved`; or `removed`, `access_ended`, or `room_closed`, an eviction).
- * Only `disconnected` is rejoined.
+ * was disposed (`closed`), or the server ended it (`RoomSeatLostReason`).
  */
 export type RoomUnseatedReason = 'left' | 'disconnected' | 'closed' | RoomSeatLostReason;
 
@@ -163,12 +144,27 @@ export type RoomUnseatedReason = 'left' | 'disconnected' | 'closed' | RoomSeatLo
 export type RoomSeatStatus = 'idle' | 'joining' | 'rejoining' | 'joined';
 
 /**
- * A subscriber to one room's events, in `seq` order, except a message held
- * for a join in flight, which is heard once the seat is taken, after the
- * member events that passed it. Member events come
- * through a seat or a watch alike; `seated` and `unseated` bracket a seat, and
- * `message` reaches only a seat. Every member is the room's own value, the
- * same one `RoomState.members` holds.
+ * A subscriber to one room's events. Member events come through a seat or a
+ * watch alike; `seated` and `unseated` bracket a seat, and `message` reaches
+ * only a seat. Every member is the room's own value, the same one
+ * `RoomState.members` holds.
+ *
+ * While a seat or watch stays live, events are heard in `seq` order, but for
+ * two. A message held for a join in
+ * flight is heard once the seat is taken, after the member events that passed
+ * it. The caller's own `member_state` is heard once, when its `room_state_set`
+ * is answered, or from its event if that comes first on a connection that
+ * watches.
+ *
+ * When a seat or watch ends while the request for the other is in flight, events
+ * already heard can be heard again after its answer.
+ *
+ * The members an answer brings call no handler, and neither does losing them
+ * when the seat or watch ends: after a watch's answer, read
+ * `RoomState.members`.
+ *
+ * A handler that throws is logged (`RoomClientOptions.log`), and the others still
+ * hear the event.
  */
 export interface RoomListener {
 	/** A seat was taken — `RoomState.members` already holds the room as of the answer. */
@@ -176,34 +172,30 @@ export interface RoomListener {
 	/** The seat ended. */
 	unseated?: (seat: RoomSeat, reason: RoomUnseatedReason) => void;
 	/**
-	 * The server refused to take back a seat lost to a disconnect, or had
-	 * ended the rejoined seat before its answer reached a connection that
-	 * has since closed (worded as the refusal a rejoin of it meets), so the
-	 * client gave it up: heard once the seat is unwanted and
-	 * `RoomState.join_error` holds `error`, and a refusal as `room_seat_moved`
-	 * has set `RoomState.ended` to `moved`. Heard only after `unseated` with
-	 * `disconnected`, never for a fresh join, whose refusal its `join` answers;
-	 * a `join` waiting on the rejoin also answers the refusal. A `rate_limited`
-	 * refusal is retried first, and heard here once the retries are spent.
+	 * The client gave up a seat lost to a disconnect. The seat is no longer wanted
+	 * by then, and `RoomState.join_error` holds `error`.
+	 *
+	 * `rate_limited` is heard only once the retries are spent.
+	 *
+	 * Heard only after `unseated` with `disconnected`, never for a fresh join. A
+	 * `join` waiting on the rejoin answers the refusal too.
 	 */
 	rejoin_refused?: (error: JsonrpcErrorObject) => void;
 	member_joined?: (member: RoomMember) => void;
-	/** A member left the room, by its id in the room; the room is never told why. */
+	/** A member left the room, which is never told why. */
 	member_left?: (member_id: MemberId) => void;
 	member_state?: (member: RoomMember) => void;
 	message?: (message: RoomMessageParams) => void;
 }
 
-/** Options for `RoomState.join`. */
 export interface RoomJoinOptions {
 	/**
-	 * The member state to join with, kept as `RoomState.local_state`; omitted,
-	 * the state set last (or none).
+	 * The member state to join with, kept as `RoomState.local_state` even when
+	 * the join is refused; omitted, the state set last (or none).
 	 */
 	state?: string;
 }
 
-/** Options for `RoomClient`. */
 export interface RoomClientOptions {
 	/**
 	 * The actor every verb acts as, on a multi-actor account (the `acting`
@@ -244,7 +236,7 @@ const join_superseded_error = (room_id: RoomId): JsonrpcErrorObject =>
 	});
 
 /**
- * The refusal a rejoin of a seat the server ended would have met: a moved
+ * The refusal a rejoin of a seat the server ended would usually meet: a moved
  * seat's tombstone refuses it `room_seat_moved`, and an eviction's authorizer
  * `room_not_found`.
  */
@@ -283,13 +275,13 @@ interface RoomPort {
 /**
  * One room as the client sees it: the members (through a seat, a watch, or
  * both), the caller's seat, and what the page wants of it. Built by
- * `RoomClient.room`; every verb here records a want and lets the room's runner
- * converge on it (see the module doc).
+ * `RoomClient.room`; every verb here but `send` records a want and lets the
+ * room's runner converge on it (see the module doc).
  */
 export class RoomState {
 	readonly room_id: RoomId;
 
-	/** The room's members in seating order, the caller's own seat included; empty until a seat or watch answers. */
+	/** The room's members in seating order, the caller's own seat included; empty while neither a seat nor a watch is live. */
 	members: ReadonlyArray<RoomMember> = $state.raw([]);
 	/** The caller's seat, or `null`. */
 	seat: RoomSeat | null = $state.raw(null);
@@ -302,7 +294,8 @@ export class RoomState {
 	/**
 	 * The last refusal of the seat: a join's, a rejoin's, or a state set's
 	 * while seated. `null` once a join or state set succeeds, and cleared by
-	 * the next `join` call that wants a seat; a watch's answer never touches it.
+	 * the next `join` call without a seat; a watch's answer never touches it. Set
+	 * while a `rate_limited` rejoin waits to retry too, with the seat still wanted.
 	 */
 	join_error: JsonrpcErrorObject | null = $state.raw(null);
 	/**
@@ -310,20 +303,16 @@ export class RoomState {
 	 * by the next `watch`; a join's or state set's answer never touches it.
 	 */
 	watch_error: JsonrpcErrorObject | null = $state.raw(null);
-	/** The member state the caller wants, sent with the join and with every change while seated. */
+	/** The member state the caller wants, sent with the join, and when it changes while seated (`set_state`). */
 	local_state: string | null = $state.raw(null);
-	/** Whether a seat is wanted. */
 	want_seat: boolean = $state.raw(false);
-	/** Whether a watch is wanted. */
 	want_watch: boolean = $state.raw(false);
 
 	/** The seat this room rejoins on the next connection, after a disconnect took it. */
 	rejoin_of: MemberId | null = $state.raw(null);
 
-	/**
-	 * Where the seat stands. A getter, not a `$derived`: a room outlives the
-	 * effect that first asked for it, and a `$derived` would freeze with it.
-	 */
+	// a getter, not a `$derived`: a room outlives the effect that first asked for
+	// it, and a `$derived` would freeze with it
 	get seat_status(): RoomSeatStatus {
 		return !this.want_seat
 			? 'idle'
@@ -382,7 +371,7 @@ export class RoomState {
 
 	#leave_owed = false;
 	#unwatch_owed = false;
-	/** The member state the server holds for the seat. */
+	/** The member state last sent for the seat, a refused one included. */
 	#state_sent: string | null = null;
 
 	#running = false;
@@ -451,8 +440,8 @@ export class RoomState {
 
 	/**
 	 * Stop wanting the seat: it ends here at once (`unseated` with `left`), and
-	 * the server hears a `room_leave` once the socket allows. A rejoin waiting
-	 * on a reconnect is dropped.
+	 * the server hears a `room_leave` after any request in flight. A seat whose
+	 * socket closed needs none. A rejoin waiting on a reconnect is dropped.
 	 *
 	 * @returns resolves once the room's requests have settled
 	 */
@@ -467,10 +456,11 @@ export class RoomState {
 	}
 
 	/**
-	 * Want a watch: the members without a seat. A watch the server ends
-	 * (`room_watch_ended`) is not taken again.
+	 * Want a watch: the members without a seat. A watch the server refuses
+	 * (`watch_error`) or ends (`watch_ended`) is not asked for again.
 	 *
-	 * @returns resolves once the room's requests have settled
+	 * @returns resolves once the room's requests have settled, at once while the
+	 *   socket is down, with the watch still wanted
 	 */
 	watch(): Promise<void> {
 		return untrack(() => this.#watch());
@@ -506,7 +496,16 @@ export class RoomState {
 	 * join. Only the latest state is sent; a burst sends at most one per
 	 * answer.
 	 *
-	 * @returns resolves once the room's requests have settled
+	 * A refusal, `rate_limited` included, sets `join_error`. While the seat stands
+	 * it isn't retried, and calling again with the refused state sends nothing
+	 * unless another state was sent in between.
+	 *
+	 * The refused state stays `local_state`, so the next join or rejoin sends it.
+	 * One that is too large is refused there too, and a rejoin then gives up the
+	 * seat. Setting another state replaces it.
+	 *
+	 * @returns resolves once the room's requests have settled, at once while the
+	 *   socket is down
 	 */
 	set_state(state: string): Promise<void> {
 		return untrack(() => {
@@ -624,7 +623,7 @@ export class RoomState {
 		this.#unwatch_owed = false;
 		this.#state_sent = null;
 		this.watching = false;
-		// a new connection is a fresh budget: its rejoin goes out at once
+		// the room limiter is per connection, so the rejoin on a new one goes out at once
 		this.#clear_retry();
 		this.#retry_attempts = 0;
 		if (seat) {
@@ -891,8 +890,8 @@ export class RoomState {
 		if (this.#lost(connection)) {
 			if (result.ok && this.want_seat) {
 				if (lost?.member_id === result.value.member_id) {
-					// the server ended the seat before the connection closed: never
-					// rejoined, and ended as the refusal a rejoin would have met
+					// the server ended the seat before the connection closed: given up
+					// here, not rejoined
 					const rejoin_heard = this.#rejoin_heard;
 					const error = seat_lost_error(lost);
 					this.#unwant_seat();
@@ -1036,8 +1035,8 @@ export class RoomState {
 
 /**
  * The rooms one page joins and watches over one socket, for one actor. See the
- * module doc for the wiring: the client follows the connection on its own, and
- * `receive` takes the RPC client's room notifications.
+ * module doc for the wiring: the client follows a reactive connection on its
+ * own, and `receive` takes the RPC client's room notifications.
  */
 export class RoomClient {
 	readonly rpc: RoomRpc;
@@ -1087,12 +1086,10 @@ export class RoomClient {
 
 	/**
 	 * The room by id, created on first use. A `$derived` or a template may ask
-	 * for one it hasn't made yet, but Svelte doesn't track state made in the
-	 * reaction reading it: a `$derived` that makes the room and reads its state
-	 * in one expression (`client.room(id).seat_status`) never updates. Ask in
-	 * one `$derived` and read in another, or make the room beforehand.
-	 *
-	 * @returns the room's state
+	 * for one it hasn't made yet, but a `$derived` that makes the room and reads
+	 * its state in one expression (`client.room(id).seat_status`) can miss that
+	 * state's changes. Ask in one `$derived` and read in another, or make the room
+	 * beforehand.
 	 */
 	room(room_id: RoomId): RoomState {
 		const room = this.rooms.get(room_id);
@@ -1108,10 +1105,13 @@ export class RoomClient {
 	/**
 	 * Read `RoomRpc.connection`, and when it changed since the last read, drop
 	 * every seat and watch the old connection held (seats lost this way are
-	 * rejoined), then converge every room over the new one. The client's own
-	 * effect calls it whenever the connection changes, and it runs on its own
-	 * before each request and notification; only `rpc.connection` is read
-	 * tracked.
+	 * rejoined), then converge every room over the new one. Only `rpc.connection`
+	 * is read tracked.
+	 *
+	 * The client calls it in an effect, so when a reactive `rpc.connection`
+	 * changes, and before each request and notification. When the connection isn't
+	 * reactive, or on the server, where effects don't run, call it yourself after
+	 * a change.
 	 *
 	 * @mutates this - every room, when the connection changed
 	 */
@@ -1134,12 +1134,10 @@ export class RoomClient {
 
 	/**
 	 * Take a pushed notification. A room notification is parsed with its
-	 * params schema and routed to its room; one for a room this client doesn't
-	 * hold is dropped, as is any other method (`is_room_notification_method`
-	 * tells a caller which ones are the client's).
-	 *
-	 * @param method - the notification's method
-	 * @param params - its params, unparsed
+	 * params schema and routed to its room; one that doesn't parse is logged and
+	 * dropped. One for a room this client doesn't hold is dropped, as is any other
+	 * method (`is_room_notification_method` tells a caller which ones are the
+	 * client's), and everything once the client is disposed.
 	 */
 	receive(method: string, params: unknown): void {
 		if (!is_room_notification_method(method)) return;
@@ -1180,17 +1178,18 @@ export class RoomClient {
 	}
 
 	/**
-	 * Leave every seat and drop every watch, stop following the connection,
-	 * then refuse further use. The leaves still go out: each request syncs the
-	 * connection on its own.
+	 * Refuse further use, stop following the connection, leave every seat, and
+	 * drop every watch.
 	 *
-	 * @returns resolves once the leaves have been answered (or the socket is down)
+	 * @returns resolves once the leaves have been answered (or the socket is
+	 *   down); a second call's resolves at once
 	 * @mutates this - sets `disposed`
 	 */
 	dispose(): Promise<void> {
 		return untrack(async () => {
 			if (this.disposed) return;
 			this.disposed = true;
+			// the leaves still go out: each request syncs the connection on its own
 			this.#stop_following();
 			await Promise.all([...this.#ports.values()].map((port) => port.dispose()));
 		});

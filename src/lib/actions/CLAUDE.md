@@ -673,9 +673,8 @@ holds the detail; the shape:
   a time, straight over the socket (`create_room_rpc`, `actions/room_rpc.ts`,
   over a `WsRequestSocket`), never through the RPC client's transports, whose
   HTTP fallback mounts no room verb. It follows the
-  socket's connection, rejoins a seat lost to a reconnect (and no other: a
-  seat the server ended stays ended; listeners hear a
-  rejoin as `seated` with `rejoined`, and one refused as `rejoin_refused`),
+  socket's connection, rejoins a seat lost to a disconnect (but not one
+  that ended with `room_seat_lost`),
   replays buffered events past each answer's `seq`, and hears notifications
   through the RPC client's `'receive'` handlers
   (`to_room_notification_handlers`, one per `RoomNotificationMethod`, so a

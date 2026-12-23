@@ -17,12 +17,11 @@
  * - `FUZ_ICE_URLS` — comma-separated `stun:`, `turn:`, or `turns:` URLs.
  *   Unset is no ICE servers (`ice_servers: []`, host candidates only). A blank
  *   value, a blank entry (`a,,b`, a trailing comma), any other scheme, and an
- *   entry `RTCPeerConnection` would throw on are refused: whitespace or a
- *   control character inside, a `/`, `@`, or `#` after the scheme, no host
+ *   entry with one of these faults are refused: whitespace or a control
+ *   character inside, a `/`, `@`, or `#` after the scheme, no host
  *   (`turn:?transport=udp`), any query on a `stun:` URL, and a `turn:` or
- *   `turns:` query other than exactly `transport=udp` or `transport=tcp`. A
- *   refused entry is quoted with `quote_entry`'s escapes, the Rust twin's to
- *   the character.
+ *   `turns:` query other than exactly `transport=udp` or `transport=tcp`. The
+ *   host and port are not checked further: `stun:a:99999` passes.
  * - `SECRET_FUZ_TURN_SECRET` — the relay's shared secret (coturn's
  *   `static-auth-secret`, under `use-auth-secret`). Required when any URL is
  *   `turn:` or `turns:`, refused when none is, so a secret never sits unused
@@ -42,7 +41,7 @@
  * `<expiry>:<user>`, the expiry in Unix seconds, and the credential is
  * `base64(HMAC-SHA1(secret, username))`, standard alphabet, padded. The relay
  * recomputes it and refuses a username whose expiry has passed. The room's
- * `<user>` is the member's id in the room (by default one per seat), opaque,
+ * `<user>` is the member's id in the room, opaque and new at each join,
  * so the relay's logs name no account. Synchronous (`node:crypto`'s
  * `createHmac`), since the `join_extra` hook is.
  *
@@ -76,20 +75,18 @@ export const TURN_SECRET_VAR = 'SECRET_FUZ_TURN_SECRET';
 export const TURN_TTL_SECONDS_VAR = 'FUZ_TURN_TTL_SECONDS';
 
 /**
- * The shortest secret `SECRET_FUZ_TURN_SECRET` admits, in UTF-8 bytes: the
- * floor the spine sets for its cookie keys (`SECRET_FUZ_COOKIE_KEYS`), since
- * this secret is as strong a key — anyone holding it mints relay credentials.
+ * The shortest secret `SECRET_FUZ_TURN_SECRET` admits, in UTF-8 bytes. Anyone
+ * holding it mints relay credentials, so it is held to the number the spine's
+ * cookie keys are (`SECRET_FUZ_COOKIE_KEYS`, counted there in characters).
  */
 export const TURN_SECRET_MIN_BYTES = 32;
 
 /**
- * A credential's life when `FUZ_TURN_TTL_SECONDS` is unset: 12 hours, longer
- * than a call, so a seat's relay outlives the conversation it carries (the
- * relay re-checks the credential when the client refreshes its allocation, so
- * an expired one ends the relay mid-call).
+ * A credential's life when `FUZ_TURN_TTL_SECONDS` is unset: 12 hours, meant to
+ * be longer than a call, since a seat keeps the credential its join answered.
  */
 export const DEFAULT_TURN_TTL_SECONDS = 12 * 60 * 60;
-/** The shortest life admitted: 10 minutes, coturn's default allocation lifetime. */
+/** The shortest life admitted: 10 minutes, TURN's default allocation lifetime. */
 export const TURN_TTL_SECONDS_MIN = 10 * 60;
 /**
  * The longest life admitted: 7 days. A leaked credential relays until it
@@ -155,10 +152,8 @@ export interface TurnCredential {
  * The TURN REST credential for `user`, valid until `expires_at`: coturn's
  * `use-auth-secret` scheme (module doc).
  *
- * @param secret - the relay's shared secret
  * @param expires_at - the expiry, in Unix seconds
  * @param user - the name the relay sees (a member's id in the room)
- * @returns the username and credential
  */
 export const turn_credential = (
 	secret: TurnSecret,
@@ -194,12 +189,16 @@ export interface IceServerJson {
 	credential?: string;
 }
 
-// The latest `now` admitted, in Unix seconds (about the year 5138): a
-// millisecond reading is above it for every date after March 1973
+/**
+ * The latest `now` admitted, in Unix seconds (about the year 5138): a
+ * millisecond reading is above it for every date after March 1973.
+ */
 const UNIX_SECONDS_MAX = 10 ** 11;
 
-// Unicode `White_Space` and control characters (`Cc`), the sets the Rust twin
-// checks with `char::is_whitespace` and `char::is_control`
+/**
+ * Unicode `White_Space` and control characters (`Cc`), the sets the Rust twin
+ * checks with `char::is_whitespace` and `char::is_control`.
+ */
 const WHITE_SPACE_OR_CONTROL = /[\p{White_Space}\p{Cc}]/u;
 const WHITE_SPACE_EDGES = /^\p{White_Space}+|\p{White_Space}+$/gu;
 const trim_white_space = (value: string): string => value.replace(WHITE_SPACE_EDGES, '');
@@ -222,7 +221,7 @@ const quote_entry = (entry: string): string => {
 	return quoted + '"';
 };
 
-// each URL scheme `FUZ_ICE_URLS` takes, and the kind of server it names
+/** Each URL scheme `FUZ_ICE_URLS` takes, and the kind of server it names. */
 const ICE_URL_SCHEMES: ReadonlyArray<readonly [prefix: string, kind: 'stun' | 'turn']> = [
 	['stun:', 'stun'],
 	['turn:', 'turn'],
@@ -246,8 +245,8 @@ const parse_ice_url = (
 	}
 	const [prefix, kind] = scheme;
 	const rest = entry.slice(prefix.length);
-	// the shape `RTCPeerConnection` validates, refused here so a URL every
-	// browser would throw on fails the boot instead of every call
+	// faults `RTCPeerConnection` throws on, refused here so they fail the boot
+	// instead of every call
 	if (/[/@#]/.test(rest)) return { ok: false, reason: `${quoted}: has a '/', '@', or '#'` };
 	const query_start = rest.indexOf('?');
 	const host = query_start === -1 ? rest : rest.slice(0, query_start);
@@ -269,7 +268,6 @@ const parse_ice_url = (
  * Validate the ICE env vars (module doc): the twin of the Rust
  * `IceEnv::from_vars`, rule for rule.
  *
- * @param vars - the vars as read, `IceEnvVars` or a consumer's env holding them
  * @returns `{ok: true, value}`, or `{ok: false, message}` naming the var
  */
 export const parse_ice_env = (vars: IceEnvVars): Result<{ value: IceEnv }, { message: string }> => {
@@ -345,13 +343,11 @@ export const parse_ice_env = (vars: IceEnvVars): Result<{ value: IceEnv }, { mes
  * entry with a credential expiring at `now` plus the relay's TTL; a kind with
  * no URLs has no entry.
  *
- * @param env - the parsed env
  * @param user - the name the relay sees (a member's id in the room)
  * @param now - the time, in whole Unix seconds
- * @returns the `RTCIceServer` list
- * @throws Error when `now` isn't whole Unix seconds — a fraction
- *   (`Date.now() / 1000` unfloored) or a millisecond reading (`Date.now()`),
- *   which would mint credentials living for millennia
+ * @throws Error when `now` can't be whole Unix seconds: a negative or a fraction
+ *   (`Date.now() / 1000` unfloored), or a millisecond reading (`Date.now()`),
+ *   whose credentials would live for millennia
  */
 export const ice_servers = (env: IceEnv, user: string, now: number): Array<IceServerJson> => {
 	if (!Number.isSafeInteger(now) || now < 0 || now > UNIX_SECONDS_MAX) {
@@ -375,10 +371,9 @@ export const ice_servers = (env: IceEnv, user: string, now: number): Array<IceSe
  * in the room as the TURN user. An env with no URLs answers
  * `{ice_servers: []}`.
  *
- * @param env - the parsed env
- * @param now - the clock, in whole Unix seconds; default the system clock
- * @returns the `join_extra` hook for `create_room_actions`, which throws as
- *   `ice_servers` does for a clock reading that isn't whole Unix seconds
+ * @param now - the clock, in whole Unix seconds; default the system clock. A
+ *   reading `ice_servers` throws on fails the join with its seat taken
+ *   (`RoomJoinExtra`)
  */
 export const create_ice_join_extra =
 	(env: IceEnv, now: () => number = () => Math.floor(Date.now() / 1000)): RoomJoinExtra =>

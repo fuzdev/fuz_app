@@ -24,24 +24,12 @@
  *
  * ## The consumer's seams
  *
- * - **`RoomAuthorize`** decides each join and watch: `{allow: false}` answers
- *   `room_not_found`, the same as a room that doesn't exist, so a caller
- *   learns nothing of rooms it can't enter; `{allow: true, scope,
- *   max_members}` carries the `RealtimeScope` the seat or watch is admitted under,
- *   for eviction, and an optional member cap below the registry's. It gets the
- *   caller's ids and the database, not the request's role grants: authority is
- *   read through the database inside the reserve window (`RoomAuthorize`'s doc).
- * - **Eviction** is the consumer calling `RoomRegistry.evict` after its own
- *   authority change commits — never before — queued with `queue_room_evict`,
- *   a revocation (`emit_revocation`): it runs on a commit, and also when the
- *   commit step fails, since that commit may have landed the change, and a
- *   seat or watch it should have ended would hear the room until its socket
- *   closed. Evicting for a change that didn't land ends those seats and
- *   watches as a landed one would; what an eviction means to a member (rejoin,
- *   or end and say why) is the client's to decide, and a rejoin meets the
- *   authorizer reading afresh. Only the evicted connection
- *   hears why (`room_seat_lost`, `room_watch_ended`); the room hears only
- *   that a member left.
+ * - **`RoomAuthorize`** decides each join and watch (`RoomVerdict`), reading
+ *   authority from the database after the reserve, never from the request.
+ * - **Eviction** is the consumer queuing `queue_room_evict` from the action that
+ *   takes the authority away, never evicting before its commit. Only the
+ *   evicted connection hears why (`room_seat_lost`, `room_watch_ended`); the
+ *   room hears only that a member left.
  * - **Rate limits.** `room_join` and `room_watch` carry the per-account class
  *   (`rate_limit: 'account'`, charged by the dispatcher): each runs the
  *   consumer's database authorizer, and one account may hold many sockets.
@@ -53,17 +41,11 @@
  *   member reading slower than its room sends is closed for the overflow. A join stays on it too, since its
  *   state and the seats it moves fan out to every member; a watch fans out
  *   nothing, so it costs only its account charge.
- * - **Credentials.** `admit_credential_types` names the credential types of
- *   the two that admit, `room_join` and `room_watch`: a cookie session only
- *   when omitted, so a leaked API token can't hear or see into a room
- *   (`actions/admit_action_spec.ts`), `null` for any credential. The rest take
- *   any credential: they act only on what the connection's own join or watch
- *   granted. The specs a consumer declares for its surface are
- *   `to_room_action_specs` with the same options.
- * - **`join_extra`**, a hook whose value the join answers as `extra` (`null`
- *   without one) — for what a consumer mints per seat. `create_ice_join_extra`
- *   (`actions/room_ice.ts`) is the spine's: the ICE servers a mesh's peers
- *   connect through, read from the env, with a TURN credential per seat.
+ * - **Credentials.** `admit_credential_types` names the credential types join
+ *   and watch take (`AdmitActionSpecsOptions`). Pass the same options to
+ *   `to_room_action_specs` for the declared surface.
+ * - **`join_extra`** adds a value to each join's answer (`RoomJoinExtra`), such
+ *   as `create_ice_join_extra`'s ICE servers (`actions/room_ice.ts`).
  *
  * ## A join, step by step
  *
@@ -72,16 +54,9 @@
  * is now reachable by evictions); the authorizer; then the request's own
  * signal — a client `cancel` of the join, or its socket closing, answers
  * `request_cancelled` — and `admit_seat`. A join whose socket closes
- * mid-authorizer keeps running here, unlike the Rust one, whose request future
- * is dropped; its admit refuses (`connection_closed`, answered
- * `request_cancelled`), so it seats nothing either way. A watch runs the same
- * steps through the watch halves, without the connection's limiter.
- *
- * ## One room per watch
- *
- * A watch names one room. Watching many groups in one request (a tab
- * following every group it belongs to) is `actions/presence_actions.ts`'s job,
- * whose verbs take a batch.
+ * mid-authorizer keeps running here, where the Rust one's request future is
+ * dropped; neither seats anything. A watch runs the same steps through the
+ * watch halves, without the connection's limiter.
  *
  * @module
  */
@@ -131,23 +106,12 @@ import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_acti
 export type RoomAccess = 'join' | 'watch';
 
 /**
- * What `RoomAuthorize` decides on: who asks, for which room and access.
- *
- * It carries the caller's identity, never its authority. Each field is fixed
- * for the request's life, so none can go stale between the dispatcher's
- * resolve and the authorizer's read:
- *
- * - `actor_id` — the acting actor (after the `acting` selector), the key a
- *   policy reads its grants and memberships by;
- * - `account_id` — the actor's account, which an actor never changes, for a
- *   policy keyed by account;
- * - `room_id`, `access` — the request itself.
- *
- * Whether the actor or account is still live (not soft-deleted since the
- * dispatcher resolved it) is the authorizer's to read with its grants, as any
- * live-grant read does.
+ * What `RoomAuthorize` decides on: the caller's ids, never its authority. That
+ * is the authorizer's to read through `db`, and so is whether the actor or
+ * account was soft-deleted since the dispatcher resolved it.
  */
 export interface RoomAuthorizeInput {
+	/** The acting actor, after the `acting` selector. */
 	readonly actor_id: Uuid;
 	readonly account_id: Uuid;
 	readonly room_id: RoomId;
@@ -155,11 +119,13 @@ export interface RoomAuthorizeInput {
 }
 
 /**
- * An authorizer's answer: `{allow: false}` is answered `room_not_found`, as a
- * missing room is; `{allow: true}` admits under `scope` (eviction's handle on
- * it), and `max_members`, a non-negative integer, lowers the registry's cap
- * for this join — a watch ignores it, and any other value is a bug the join
- * throws on (`RoomRegistry.admit_seat`).
+ * An authorizer's answer. `{allow: false}` is answered `room_not_found`, as a
+ * missing room is.
+ *
+ * `scope` is what an eviction by scope finds the seat or watch by; without one,
+ * no eviction by scope reaches it. `max_members` lowers the registry's cap for
+ * this join, which throws on anything but a non-negative integer. A watch
+ * ignores it.
  */
 export type RoomVerdict =
 	| { readonly allow: false }
@@ -178,27 +144,20 @@ export type RoomVerdict =
  * effects, so there is no transaction), under READ COMMITTED, and must only
  * read. A room it doesn't know is `{allow: false}`.
  *
- * **Authority is read through `db`, inside the reserve window, never from the
- * request.** The dispatcher loads the actor's role grants before the handler
- * runs, so before the reserve: a consumer's eviction (its write committed, then
- * `RoomRegistry.evict`) landing between that load and the reserve finds no
- * join in flight to reach, and a verdict on those grants would seat the
- * evicted actor. A read after the reserve sees the committed write, or the
- * eviction reaches the join — the race closes either way. So the input carries
- * the caller's ids (`RoomAuthorizeInput`), not its grants.
+ * **Read authority through `db`, never from the request.** The dispatcher loaded
+ * the actor's role grants before the reserve. An eviction landing between that
+ * load and the reserve finds no join in flight, so a verdict on those grants
+ * would seat the evicted actor (`actions/room_registry.ts`, "Two-phase join").
  *
- * A throw is a hard failure (a query that failed), answered as it is — a
- * `ThrownJsonrpcError` with its code, anything else `internal_error`.
+ * A throw fails the request with the error `to_thrown_jsonrpc_error` reads from
+ * it, such as `service_unavailable` for a failed pool checkout. Any other throw
+ * is `internal_error`, or `request_cancelled` once the request is cancelled or
+ * its socket has closed.
  */
 export interface RoomAuthorize {
 	readonly authorize: (input: RoomAuthorizeInput, db: Db) => RoomVerdict | Promise<RoomVerdict>;
 }
 
-/**
- * What `RoomJoinExtra` gets for an admitted seat: the room and the seated
- * member's id in it, never the caller's authority (the seat was admitted on
- * the authorizer's live read).
- */
 export interface RoomJoinExtraInput {
 	readonly room_id: RoomId;
 	readonly member_id: MemberId;
@@ -207,6 +166,9 @@ export interface RoomJoinExtraInput {
 /**
  * A consumer's addition to every admitted join's answer, as `extra` — a JSON
  * value; `undefined` answers `extra: null`.
+ *
+ * It must be synchronous: a promise isn't awaited, and goes out as `{}`. It runs
+ * once the member is seated, so a throw fails the join and leaves the seat taken.
  */
 export type RoomJoinExtra = (input: RoomJoinExtraInput) => unknown;
 
@@ -232,19 +194,16 @@ export interface RoomRateLimitOptions {
 }
 
 /**
- * The default budgets — the Rust `DEFAULT_ROOM_RATE_LIMIT`.
- *
- * Room for a join into a full-mesh room (an offer and its candidates to every
- * member) several times over. A full burst stays under half of a reader's
- * default outbound queue (`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`, 4 MiB), by
- * construction: a charge is exactly the bytes the payload or state adds to its
- * frame, and each charged request puts at most four frames in any other
- * reader's queue (for a join, which moves at most one seat: the moved seat
- * leaving, its `room_seat_lost`, the join's `room_member_joined`, and the
- * uncharged leave that later ends the new seat), so one member's burst queues
- * at most `max_bytes` plus four frames' fixed overhead per request.
+ * The default budgets. One connection's full burst takes less than half of a
+ * reader's default outbound queue (`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`). Twin of
+ * the Rust `DEFAULT_ROOM_RATE_LIMIT`.
  */
 export const DEFAULT_ROOM_RATE_LIMIT: RoomRateLimitOptions = Object.freeze({
+	// A charge is exactly the bytes the payload or state adds to its frame, and each
+	// charged request puts at most four frames in any other reader's queue: for a
+	// join, the moved seat leaving, its `room_seat_lost`, the `room_member_joined`,
+	// and the uncharged leave that later ends the new seat. So a burst queues at most
+	// `max_bytes` plus four frames' fixed overhead for each of `max_requests`.
 	max_requests: 300,
 	max_bytes: 1024 * 1024,
 	window_ms: 10_000
@@ -256,8 +215,12 @@ export const DEFAULT_ROOM_RATE_LIMIT: RoomRateLimitOptions = Object.freeze({
  */
 const LIMITER_SWEEP_FLOOR = 64;
 
-/** A charge the budgets can't cover: whole seconds, at least one, until they would. */
+/** A charge the budgets can't cover. */
 export interface RoomRateLimited {
+	/**
+	 * Whole seconds, at least one, until the budgets would cover it. The window's
+	 * length for a charge above a whole budget, which no wait covers.
+	 */
 	readonly retry_after: number;
 }
 
@@ -272,7 +235,7 @@ interface RoomBuckets {
 	at: number;
 }
 
-/** Ms until a bucket holding `have` covers `need`, refilling at `max` per ms; a need past the bucket's whole size waits a window. */
+/** Ms until a bucket holding `have` covers `need`, refilling at `max` per ms, or a window for a need past the bucket's whole size, which no wait covers. */
 const deficit_ms = (have: number, need: number, max: number, window: number): number => {
 	if (have >= need) return 0;
 	if (max === 0 || need > max * window) return window;
@@ -283,9 +246,8 @@ const deficit_ms = (have: number, need: number, max: number, window: number): nu
  * The room verbs' limiter, one budget pair per connection
  * (`RoomRateLimitOptions`) — the twin of the Rust `RoomRateLimiter`.
  *
- * A connection's buckets are forgotten once full again — a full bucket is what
- * a fresh one is — so the map holds only connections that spent recently,
- * swept as it grows.
+ * A connection whose buckets are full again is no different from a fresh one, so
+ * a sweep forgets it. Sweeps run as the map grows, not on a timer.
  */
 export class RoomRateLimiter {
 	readonly options: RoomRateLimitOptions;
@@ -295,11 +257,10 @@ export class RoomRateLimiter {
 	#sweep_at = 0;
 
 	/**
-	 * @param options - the budgets
 	 * @param now - the monotonic clock in ms; default `performance.now`, a test
 	 *   passes its own to drive the refill
 	 * @throws Error when a budget is not a non-negative safe integer, or the
-	 *   window is not positive
+	 *   window is not a positive finite number
 	 */
 	constructor(
 		options: RoomRateLimitOptions = DEFAULT_ROOM_RATE_LIMIT,
@@ -353,7 +314,7 @@ export class RoomRateLimiter {
 		return { ok: false, retry_after: Math.max(Math.ceil(wait / 1000), 1) };
 	}
 
-	/** Connections tracked — those whose buckets aren't full again. For tests. */
+	/** Connections tracked, those whose buckets have refilled since the last sweep included. For tests. */
 	tracked(): number {
 		return this.#buckets.size;
 	}
@@ -447,15 +408,11 @@ export interface RoomActionsDeps {
 /**
  * Queue an eviction of `target` from `registry` with `reason` on `ctx`'s
  * post-commit queue: it runs once the request's transaction commits, and also
- * when its commit step fails (module doc, "Eviction"); a handler throw drops
+ * when its commit step fails (`emit_revocation`); a handler throw drops
  * it. How a consumer's action that takes authority away — a member removed, a
  * room deleted — ends the seats and watches admitted on it. Twin of the Rust
  * `fuz_actions::room::queue_room_evict`.
  *
- * @param ctx - the request's context, carrying its `post_commit_effects`
- * @param registry - the registry to evict from
- * @param target - what to evict
- * @param reason - what the evicted hear
  * @mutates `ctx.post_commit_effects` - appends the eviction
  */
 export const queue_room_evict = (
@@ -469,11 +426,7 @@ export const queue_room_evict = (
 	});
 };
 
-/**
- * Options for `create_room_actions`: the limit, the join's `extra`, and the
- * credential types join and watch take (`AdmitActionSpecsOptions`). Every
- * one has a default, failing closed. Twin of the Rust `RoomSpecSetOptions`.
- */
+/** Options for `create_room_actions`. Twin of the Rust `RoomSpecSetOptions`. */
 export interface RoomActionsOptions extends AdmitActionSpecsOptions {
 	/**
 	 * The budgets of the per-connection limiter the verbs build
@@ -489,13 +442,7 @@ export interface RoomActionsOptions extends AdmitActionSpecsOptions {
 const room_not_found = (): ThrownJsonrpcError =>
 	jsonrpc_errors.not_found('room', { reason: ERROR_ROOM_NOT_FOUND });
 
-/**
- * The answer for a registry refusal — the codes and reasons of the Rust
- * `room_error`.
- *
- * @param error - the registry's refusal
- * @returns the error to throw
- */
+/** The error to throw for a registry refusal, with the codes and reasons of the Rust `room_error`. */
 export const to_room_jsonrpc_error = (error: RoomError): ThrownJsonrpcError => {
 	switch (error) {
 		case 'revoked':
@@ -533,14 +480,11 @@ export const to_room_jsonrpc_error = (error: RoomError): ThrownJsonrpcError => {
  * list — beside `room_notification_actions` (`actions/room_action_specs.ts`)
  * for the surface to list what the registry pushes.
  *
- * @param deps - the registry and the authorizer
- * @param options - the limit, the join's `extra`, and the credential types
- *   join and watch take, each defaulted when omitted
  * @returns the actions, over `to_room_action_specs(options)`, in its order
  * @throws Error when the limit can never cover a request the registry's
- *   bounds admit (`check_room_limits`): no request budget, or a byte budget
- *   below a max-size payload's or state's worst-case escaped charge; or when
- *   a budget is not a non-negative integer, or the window not positive
+ *   bounds admit (`check_room_limits`), a budget is not a non-negative integer,
+ *   the window is not a positive finite number, or `admit_credential_types` is
+ *   empty
  */
 export const create_room_actions = (
 	deps: RoomActionsDeps,
