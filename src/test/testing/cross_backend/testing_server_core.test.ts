@@ -1,7 +1,7 @@
 /**
  * Unit tests for `testing_server_core.ts`: `is_loopback_bind_host` — the
  * security predicate fencing the test-server binary to loopback — and
- * `start_testing_server`'s shutdown exit code.
+ * `start_testing_server`'s bind host and shutdown exit code.
  *
  * The binary ships deterministic dev secrets (fixed cookie keys + bootstrap
  * token), so binding any network-reachable interface lets anyone who knows
@@ -132,6 +132,46 @@ const shut_down_with = async (close: BuiltTestingApp['close']): Promise<Array<nu
 	await handled;
 	return exits;
 };
+
+describe('start_testing_server bind host', () => {
+	// Node resolves the host it listens on, and `[::1]` is no hostname
+	for (const [host, hostname] of [
+		['[::1]', '::1'],
+		['::1', '::1'],
+		['localhost', 'localhost']
+	] as const) {
+		test(`serves ${host} on ${hostname}`, async () => {
+			const runtime = create_mock_runtime();
+			runtime.mock_env.set('HOME', '/home/test');
+			const hostnames: Array<string> = [];
+			await start_testing_server({
+				adapter: {
+					runtime_label: 'fake',
+					runtime,
+					get_connection_ip: () => undefined,
+					prepare_websocket: () => {
+						throw new Error('no websocket in this test');
+					},
+					serve: (options) => {
+						hostnames.push(options.hostname);
+						return { shutdown: async () => {} };
+					},
+					pid: 4242,
+					register_shutdown_signals: () => {},
+					exit: (code) => {
+						throw new MockExitError(code);
+					}
+				},
+				daemon_name: 'testing_server_core_test',
+				host,
+				port: 0,
+				build_app: async () => ({ app: new Hono(), close: async () => CLEAN }),
+				log
+			});
+			assert.deepStrictEqual(hostnames, [hostname]);
+		});
+	}
+});
 
 describe('start_testing_server shutdown', () => {
 	test('exits 0 when the close drained everything', async () => {

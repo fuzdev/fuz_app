@@ -163,6 +163,9 @@ export interface StartTestingServerOptions {
 	log?: LoggerType;
 }
 
+/** Unwrap a bracketed IPv6 literal, `[::1]` to `::1`, the form a server binds. */
+const unwrap_ipv6_host = (host: string): string => host.replace(/^\[(.*)\]$/, '$1');
+
 /**
  * Loopback bind hosts — the only ones the test binary may serve on. It ships
  * deterministic dev secrets (fixed cookie keys + bootstrap token in
@@ -173,7 +176,7 @@ export interface StartTestingServerOptions {
  * Covers `localhost`, the IPv4 loopback `127.0.0.0/8`, and IPv6 `::1`.
  */
 export const is_loopback_bind_host = (host: string): boolean => {
-	const h = host.replace(/^\[(.*)\]$/, '$1'); // unwrap an `[::1]`-style IPv6 literal
+	const h = unwrap_ipv6_host(host);
 	return h === 'localhost' || h === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 };
 
@@ -224,7 +227,11 @@ export const start_testing_server = async (options: StartTestingServerOptions): 
 	});
 
 	log.info(`Listening on http://${host}:${port} (${adapter.runtime_label}, test mode)`);
-	const server = adapter.serve({ fetch: built.app.fetch, port, hostname: host });
+	const server = adapter.serve({
+		fetch: built.app.fetch,
+		port,
+		hostname: unwrap_ipv6_host(host)
+	});
 
 	let shutting_down = false;
 	const shutdown = async (): Promise<void> => {

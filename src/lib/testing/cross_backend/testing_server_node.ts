@@ -29,6 +29,13 @@ import type { ServeHandle, TestingServerAdapter } from './testing_server_core.ts
 const node_serve_handle = (server: ServerType): ServeHandle => ({
 	shutdown: () =>
 		new Promise((resolve, reject) => {
+			// `close` ends the connections idle now. One whose request is still in flight
+			// goes idle after its response, and would then hold the close for its
+			// keep-alive, seconds. `0` would mean no timeout.
+			if ('keepAliveTimeout' in server) {
+				server.keepAliveTimeout = 1;
+				server.keepAliveTimeoutBuffer = 0;
+			}
 			server.close((err) => (err ? reject(err) : resolve()));
 		})
 });
