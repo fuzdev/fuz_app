@@ -127,6 +127,15 @@ describe('parse_dotenv', () => {
 		assert.deepStrictEqual(parse_dotenv("FOO='hello' # important"), { FOO: 'hello' });
 	});
 
+	test('strips an inline comment holding a line separator that ends no line', () => {
+		for (const separator of ['\r', '\u2028', '\u2029']) {
+			assert.deepStrictEqual(parse_dotenv(`A="a" # x${separator}y\nB='b' # x${separator}y`), {
+				A: 'a',
+				B: 'b'
+			});
+		}
+	});
+
 	test('strips inline comment with no space before hash (after closing quote)', () => {
 		assert.deepStrictEqual(parse_dotenv('FOO="hello"#tight'), { FOO: 'hello' });
 	});

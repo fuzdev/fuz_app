@@ -284,6 +284,7 @@ export class RtcPeer {
 		this.#pending_candidates = [];
 		this.#pc.close();
 		this.connection_state = 'closed';
+		this.ice_connection_state = 'closed';
 		this.signaling_state = 'closed';
 		this.remote_tracks = this.#no_remote_tracks();
 	}
@@ -399,7 +400,8 @@ export class RtcPeer {
 	#on_ice_candidate(event: RTCPeerConnectionIceEvent): void {
 		if (this.closed || !event.candidate) return;
 		const json = event.candidate.toJSON();
-		if (typeof json.candidate !== 'string') return;
+		// an empty candidate is the end of one ICE generation's, as `null` is of them all
+		if (!json.candidate) return;
 		this.#send({
 			candidate: {
 				candidate: json.candidate,
@@ -413,7 +415,8 @@ export class RtcPeer {
 	#on_track(event: RTCTrackEvent): void {
 		const index = this.#pc.getTransceivers().indexOf(event.transceiver);
 		const slot = this.slots[index];
-		if (!slot) return;
+		// a section of another kind isn't the slot's (`#adopt_transceivers` logs it)
+		if (event.track.kind !== slot?.kind) return;
 		this.remote_tracks = { ...this.remote_tracks, [slot.name]: event.track };
 	}
 

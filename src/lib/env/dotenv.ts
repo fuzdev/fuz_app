@@ -97,7 +97,7 @@ const find_closing_double_quote = (value: string): number => {
  * `KEY="value" [# comment]` assignment vs. something we should leave raw.
  */
 const is_comment_or_empty_after = (value: string, pos: number): boolean =>
-	/^\s*(#.*)?$/.test(value.slice(pos + 1));
+	/^\s*(#.*)?$/s.test(value.slice(pos + 1));
 
 /**
  * Single-pass unescape for the inside of a `"..."` dotenv value.

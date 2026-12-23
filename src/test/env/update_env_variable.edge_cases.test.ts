@@ -398,6 +398,14 @@ describe('update_env_variable - CRLF line endings (current behavior)', () => {
 
 		assert.strictEqual(dir.mock_files.get('.env'), 'KEY="new"\nOTHER="keep"\r\n');
 	});
+
+	test("drops the \\r after an unquoted value's comment", async () => {
+		const dir = create_mock_dir({ '.env': 'KEY=old # c\r\nOTHER=keep\r\n' });
+
+		await update_env_variable(dir, '.env', 'KEY', 'new');
+
+		assert.strictEqual(dir.mock_files.get('.env'), 'KEY=new # c\nOTHER=keep\r\n');
+	});
 });
 
 describe('update_env_variable - file variations', () => {

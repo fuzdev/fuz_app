@@ -125,13 +125,17 @@ const extract_inline_comment = (value_part: string): string => {
 		const quote_char = trimmed_value[0]!;
 		let closing_quote_idx = trimmed_value.indexOf(quote_char, 1);
 
-		while (closing_quote_idx > 0 && is_quote_escaped(trimmed_value, closing_quote_idx)) {
-			closing_quote_idx = trimmed_value.indexOf(quote_char, closing_quote_idx + 1);
+		// single-quoted values are literal, so only a `"` can be escaped
+		if (quote_char === '"') {
+			while (closing_quote_idx > 0 && is_quote_escaped(trimmed_value, closing_quote_idx)) {
+				closing_quote_idx = trimmed_value.indexOf(quote_char, closing_quote_idx + 1);
+			}
 		}
 
 		if (closing_quote_idx !== -1) {
 			const after_quote = trimmed_value.substring(closing_quote_idx + 1);
-			const comment_match = /(\s*#.*)/.exec(after_quote);
+			// with other text after the quote, `parse_dotenv` reads the raw text as the value
+			const comment_match = /^(\s*#.*)/s.exec(after_quote);
 			const captured_comment = comment_match?.[1];
 			if (captured_comment) {
 				return captured_comment;
@@ -147,7 +151,7 @@ const extract_inline_comment = (value_part: string): string => {
 		// Require whitespace before `#` — symmetric with `parse_dotenv`, which
 		// strips `\s+#...` from unquoted values. URL fragments (no whitespace
 		// before `#`) are literal on both sides.
-		const comment_match = /(\s+#.*)/.exec(value_part);
+		const comment_match = /(\s+#.*?)\r?$/s.exec(value_part);
 		const captured_comment = comment_match?.[1];
 		if (captured_comment) {
 			return captured_comment;

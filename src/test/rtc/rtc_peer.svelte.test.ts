@@ -34,7 +34,11 @@ const ids = (): { low: MemberId; high: MemberId } => {
  * An impolite `a` and a polite `b` whose signals wait in queues until
  * `deliver` hands them across, JSON round-tripped as a room payload would be.
  */
-const create_pair = (options?: { slots?: ReadonlyArray<RtcSlot> }) => {
+const create_pair = (options?: {
+	slots?: ReadonlyArray<RtcSlot>;
+	/** `b`'s slots, `slots` when omitted. */
+	slots_b?: ReadonlyArray<RtcSlot>;
+}) => {
 	const { deps, connections, timers } = create_fake_rtc_deps();
 	const { low, high } = ids();
 	const a_to_b: Array<RtcSignal> = [];
@@ -49,7 +53,7 @@ const create_pair = (options?: { slots?: ReadonlyArray<RtcSlot> }) => {
 	const b = new RtcPeer(deps, {
 		remote_member_id: high,
 		polite: rtc_peer_is_polite(low, high),
-		slots: options?.slots,
+		slots: options?.slots_b ?? options?.slots,
 		send: (s) => b_to_a.push(clone(s))
 	});
 	const pc_a = connections[0]!;
@@ -134,6 +138,23 @@ describe('RtcPeer connecting', () => {
 		assert.strictEqual(b.remote_tracks.camera?.kind, 'video');
 		assert.strictEqual(b.remote_tracks.mic?.kind, 'audio');
 		assert.strictEqual(pc_a.offers, 1);
+	});
+
+	test('a media section of another kind than its slot leaves the slot empty', async () => {
+		const { b, pc_b, deliver } = create_pair({
+			slots: [
+				{ name: 'camera', kind: 'video' },
+				{ name: 'mic', kind: 'audio' }
+			],
+			slots_b: [
+				{ name: 'mic', kind: 'audio' },
+				{ name: 'screen_audio', kind: 'audio' }
+			]
+		});
+		await deliver();
+		assert.isNull(b.remote_tracks.mic);
+		assert.strictEqual(pc_b.getTransceivers()[0]!.direction, 'recvonly');
+		assert.strictEqual(b.remote_tracks.screen_audio, pc_b.getTransceivers()[1]!.receiver.track);
 	});
 });
 
@@ -346,6 +367,7 @@ describe('RtcPeer candidates', () => {
 	test('the end of candidates is not sent', async () => {
 		const { pc_a, a_to_b, deliver } = create_pair();
 		await deliver();
+		pc_a.emit_candidate(''); // the end of one ICE generation's
 		pc_a.emit_end_of_candidates();
 		assert.strictEqual(a_to_b.length, 0);
 	});
@@ -442,6 +464,8 @@ describe('RtcPeer close', () => {
 		assert.isTrue(pc_a.closed);
 		assert.isNull(a.remote_tracks.mic);
 		assert.strictEqual(a.connection_state, 'closed');
+		assert.strictEqual(a.ice_connection_state, 'closed');
+		assert.strictEqual(a.signaling_state, 'closed');
 
 		b.restart_ice();
 		await settle();

@@ -73,6 +73,41 @@ const comment_cases: Array<
 		'API_KEY="new_value" # comment'
 	],
 	[
+		'takes a backslash before a closing single quote literally',
+		"API_KEY='C:\\temp\\' # it's a Windows path",
+		'API_KEY',
+		'new_value',
+		'API_KEY="new_value" # it\'s a Windows path'
+	],
+	[
+		'preserves a comment holding a line separator, after a quoted value',
+		'API_KEY="old" # one\u2028two',
+		'API_KEY',
+		'new',
+		'API_KEY="new" # one\u2028two'
+	],
+	[
+		'preserves a comment holding a line separator, after an unquoted value',
+		'API_KEY=old # one\u2028two',
+		'API_KEY',
+		'new',
+		'API_KEY=new # one\u2028two'
+	],
+	[
+		'keeps nothing of a value with text after its closing single quote',
+		"API_KEY='pa\\'ss #1'",
+		'API_KEY',
+		'new',
+		'API_KEY="new"'
+	],
+	[
+		'keeps nothing of a value with text after its closing double quote',
+		'API_KEY="a"b #1"',
+		'API_KEY',
+		'new',
+		'API_KEY="new"'
+	],
+	[
 		'does not add inline comment when original has none',
 		'API_KEY="old_value"',
 		'API_KEY',
