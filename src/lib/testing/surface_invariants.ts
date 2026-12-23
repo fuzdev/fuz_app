@@ -1,19 +1,12 @@
 import './assert_dev_env.ts';
 
 /**
- * Surface invariant assertions for `AppSurface` data.
+ * Invariant assertions over an `AppSurface`, each failing on its first violation.
+ * Three runners group them:
  *
- * Two categories:
- * - **Structural** — validate internal consistency (error schema presence,
- *   descriptions, duplicates, middleware propagation, every error naming a
- *   code, error code consistency). No options needed.
- * - **Policy** — enforce security policy (sensitive routes rate-limited,
- *   no public mutations, mutation method conventions). Configurable with
- *   sensible defaults.
- *
- * Structural invariants catch schema/surface generation bugs. Policy invariants
- * catch security misconfigurations. Both propagate automatically to consumers
- * via `assert_surface_invariants`.
+ * - `assert_surface_invariants`: the structure of the routes and middleware
+ * - `assert_rpc_ws_surface_invariants`: the structure of the RPC and WS endpoints
+ * - `assert_surface_security_policy`: security policy over the routes, with options
  *
  * @module
  */
@@ -44,9 +37,7 @@ import {
 
 // --- Structural invariants ---
 
-/**
- * Every protected route has 401 in `error_schemas`.
- */
+/** Every protected route has 401 in `error_schemas`. */
 export const assert_protected_routes_declare_401 = (surface: AppSurface): void => {
 	const routes = filter_protected_routes(surface);
 	for (const route of routes) {
@@ -58,13 +49,9 @@ export const assert_protected_routes_declare_401 = (surface: AppSurface): void =
 };
 
 /**
- * Every route with an authority gate that can answer 403 declares one — a
- * role gate, or a credential-channel gate of any kind (keeper included).
- *
- * The credential half is not just the keeper routes: the session-only gates
- * point the same axis the other way and refuse with the same status, so a
- * route carrying one and no 403 schema would have its denial body go
- * unvalidated by the DEV-only error-schema check.
+ * Every route with a role gate, or a credential-channel gate of any kind (the
+ * keeper's and the session-only ones included), declares a 403. A route gated by
+ * `RouteAuth.required_scope` alone isn't checked.
  */
 export const assert_role_routes_declare_403 = (surface: AppSurface): void => {
 	const role_routes = filter_role_routes(surface);
@@ -108,9 +95,7 @@ export const assert_input_routes_declare_400 = (surface: AppSurface): void => {
 	);
 };
 
-/**
- * Every route with non-null `params_schema` declares a 400 naming `invalid_route_params`.
- */
+/** Every route with non-null `params_schema` declares a 400 naming `invalid_route_params`. */
 export const assert_params_routes_declare_400 = (surface: AppSurface): void => {
 	assert_routes_declare_400_code(
 		filter_routes_with_params(surface),
@@ -119,9 +104,7 @@ export const assert_params_routes_declare_400 = (surface: AppSurface): void => {
 	);
 };
 
-/**
- * Every route with non-null `query_schema` declares a 400 naming `invalid_query_params`.
- */
+/** Every route with non-null `query_schema` declares a 400 naming `invalid_query_params`. */
 export const assert_query_routes_declare_400 = (surface: AppSurface): void => {
 	assert_routes_declare_400_code(
 		filter_routes_with_query(surface),
@@ -130,18 +113,14 @@ export const assert_query_routes_declare_400 = (surface: AppSurface): void => {
 	);
 };
 
-/**
- * Every route has a non-empty description.
- */
+/** Every route has a non-empty description. */
 export const assert_descriptions_present = (surface: AppSurface): void => {
 	for (const route of surface.routes) {
 		assert.ok(route.description.length > 0, `${format_route_key(route)} has empty description`);
 	}
 };
 
-/**
- * No duplicate method+path pairs.
- */
+/** No duplicate method+path pairs. */
 export const assert_no_duplicate_routes = (surface: AppSurface): void => {
 	const seen: Set<string> = new Set();
 	for (const route of surface.routes) {
@@ -157,8 +136,8 @@ export const assert_no_duplicate_routes = (surface: AppSurface): void => {
  *
  * Holds by construction for a surface `generate_app_surface` builds: each
  * route's error map (`resolve_route_error_map`) already unions every applying
- * layer's definitions. It earns its place only on a surface built another
- * way — a committed snapshot read back, or one written by hand.
+ * layer's definitions. It is for a surface built another way: a committed
+ * snapshot read back, or one written by hand.
  */
 export const assert_middleware_errors_propagated = (surface: AppSurface): void => {
 	const middleware_with_errors: Array<AppSurfaceMiddleware> = surface.middleware.filter(
@@ -259,11 +238,9 @@ const each_error_branch = (
  * across the surface's routes and middleware layers fails — e.g.
  * `invalid_credentials` at both 401 and 403 would be a bug.
  *
- * Reads each body's `error` `const` (what `rest_error` writes), through every
- * branch of an `anyOf` or `oneOf` — the surface writes a status with several
- * definitions as an `anyOf` — and nested unions within them. An `error` with
- * no `const` (an `enum`, a bare string) is not read; `assert_error_codes_specific`
- * refuses the bare string.
+ * Reads each body's `error` `const`, through nested `anyOf` and `oneOf`. An `error`
+ * with no `const` (an `enum`, a bare string) is not read;
+ * `assert_error_codes_specific` refuses the bare string.
  */
 export const assert_error_code_status_consistency = (surface: AppSurface): void => {
 	// Map from error code literal → Set of status codes where it appears
@@ -303,12 +280,7 @@ export const assert_error_code_status_consistency = (surface: AppSurface): void 
 	}
 };
 
-/**
- * Extract the `error` property's JSON Schema from a route error schema.
- *
- * Navigates `schema.properties.error` — every error body is an object with
- * an `error` code. Returns `null` if the schema doesn't conform.
- */
+/** The JSON Schema of a body's `error` property, or `null` when the schema isn't an object with one. */
 const get_error_property = (schema: unknown): Record<string, unknown> | null => {
 	if (typeof schema !== 'object' || schema === null) return null;
 	const s = schema as Record<string, unknown>;
@@ -319,13 +291,8 @@ const get_error_property = (schema: unknown): Record<string, unknown> | null => 
 };
 
 /**
- * Read the branch array off a JSON Schema union, if present.
- *
- * The surface writes a status with several definitions as an `anyOf`, and a
- * `oneOf` from a JSON Schema written another way is read the same; both are
- * union-shaped for code extraction. Nested unions are not flattened, so
- * every caller must recurse through the returned branches. Returns the
- * branch array or `null` for non-union schemas.
+ * The branches of an `anyOf` or `oneOf`, or `null` for another schema. Nested
+ * unions aren't flattened, so a caller recurses.
  */
 const get_union_branches = (schema: unknown): Array<unknown> | null => {
 	if (typeof schema !== 'object' || schema === null) return null;
@@ -336,14 +303,8 @@ const get_union_branches = (schema: unknown): Array<unknown> | null => {
 };
 
 /**
- * Extract every `const` value from a JSON Schema error property, walking
- * union branches.
- *
- * Looks for `schema.properties.error.const` — what a definition's
- * `literal(code)` writes — and recurses into `anyOf` / `oneOf` branches, so
- * a code in a status of several definitions is still tracked. Returns an
- * empty array for schemas with no `const` code (an `enum`, a bare string,
- * a non-object schema).
+ * The `const` codes of a body's schema, through nested `anyOf` and `oneOf`. An
+ * `enum`'s codes aren't read.
  */
 const extract_error_consts = (schema: unknown): Array<string> => {
 	const branches = get_union_branches(schema);
@@ -362,13 +323,7 @@ const extract_error_consts = (schema: unknown): Array<string> => {
 
 // --- RPC / WS structural invariants ---
 
-/**
- * Every RPC method on every endpoint has a non-empty `description`.
- *
- * Parallel of `assert_descriptions_present` over `surface.rpc_endpoints`.
- * Empty descriptions on RPC methods leak through `library.json` codegen and
- * consumer-facing docs without the route-level check catching them.
- */
+/** Every RPC method on every endpoint has a non-empty `description`. */
 export const assert_rpc_method_descriptions_present = (surface: AppSurface): void => {
 	for (const ep of surface.rpc_endpoints) {
 		for (const method of ep.methods) {
@@ -380,13 +335,7 @@ export const assert_rpc_method_descriptions_present = (surface: AppSurface): voi
 	}
 };
 
-/**
- * Every WS method on every endpoint has a non-empty `description`.
- *
- * Parallel of `assert_descriptions_present` over `surface.ws_endpoints`.
- * Same rationale as `assert_rpc_method_descriptions_present` — codegen +
- * surface explorer consume the description, blank values surface as `''`.
- */
+/** Every WS method on every endpoint has a non-empty `description`. */
 export const assert_ws_method_descriptions_present = (surface: AppSurface): void => {
 	for (const ep of surface.ws_endpoints) {
 		for (const method of ep.methods) {
@@ -399,21 +348,11 @@ export const assert_ws_method_descriptions_present = (surface: AppSurface): void
 };
 
 /**
- * Every WS endpoint's `methods` includes every protocol action method
- * (`heartbeat`, `cancel`).
+ * Every WS endpoint's `methods` includes each of `PROTOCOL_ACTION_METHODS`.
  *
- * Consumers register WS endpoints by spreading `protocol_actions` from
- * `actions/protocol.ts` before their own actions:
- *
- * ```ts
- * ws_endpoints: [{path: '/api/ws', actions: [...protocol_actions, ...consumer_actions], ...}]
- * ```
- *
- * Forgetting the spread compiles cleanly but breaks at runtime: client-side
- * heartbeats and `cancel` notifications get `method_not_found` from the
- * dispatcher, so disconnect detection silently regresses and per-request
- * cancel never aborts the matching handler. Catch the mistake at the
- * surface layer rather than at runtime.
+ * An endpoint that declares `actions` gets them by spreading `protocol_actions`.
+ * Without the spread it still mounts, and answers a client's `heartbeat` with
+ * `method_not_found`.
  */
 export const assert_ws_endpoints_include_protocol_actions = (surface: AppSurface): void => {
 	for (const ep of surface.ws_endpoints) {
@@ -429,15 +368,11 @@ export const assert_ws_endpoints_include_protocol_actions = (surface: AppSurface
 };
 
 /**
- * WS methods follow the kind ⇔ auth biconditional emitted by surface
- * generation: `kind === 'remote_notification' ⟺ auth === null`.
+ * A WS method's `auth` is `null` exactly when its `kind` is
+ * `'remote_notification'`.
  *
- * `generate_app_surface` produces this shape directly from the action
- * spec union (notifications carry `auth: null` per `ActionSpecUnion`;
- * `request_response` carries a `RouteAuth`). The assertion guards against
- * drift if a future surface emitter, transform, or test fixture violates
- * it — and gives consumers a clear failure message when a hand-built
- * surface mocks the shape incorrectly.
+ * `ActionSpecUnion` gives a surface from `generate_app_surface` this shape, so
+ * the check is for one built another way.
  */
 export const assert_ws_notifications_have_null_auth = (surface: AppSurface): void => {
 	for (const ep of surface.ws_endpoints) {
@@ -455,36 +390,15 @@ export const assert_ws_notifications_have_null_auth = (surface: AppSurface): voi
 };
 
 /**
- * Reserved method-name prefix for the daemon-token-gated test-backdoor
- * actions (`_testing_reset`, `_testing_mint_session`, `_testing_put_fact`,
- * `_testing_drain_effects`, `_testing_schema_snapshot`). Test binaries
- * live-mount these on their RPC endpoint but they must never appear on a
- * **declared** surface.
+ * Reserved method-name prefix for the test-backdoor actions, such as
+ * `_testing_reset`. A test binary mounts them on its live RPC endpoint, and they
+ * must never be on a declared surface (`assert_no_testing_methods`).
  */
 export const TESTING_METHOD_PREFIX = '_testing_';
 
 /**
- * No `_testing_*` backdoor action ever appears as a method on the declared
- * surface (RPC or WS).
- *
- * The test-backdoor actions (`_testing_reset` et al.) are daemon-token-gated
- * privileged actions a consumer's test binary appends to its live RPC
- * endpoint at assembly time — but they are deliberately excluded from
- * surface generation (`spine_rpc_endpoints` and every consumer's
- * `create_*_app_surface_spec` omit them) so the published attack surface,
- * the committed `*_attack_surface.json` snapshot, and codegen never carry
- * a backdoor. This invariant is the structural guard against a future
- * wiring change that folds `create_testing_actions(...)` into the *declared*
- * registry instead of the live-only append — the surface stays the
- * authoritative "what the server exposes" map only if a backdoor can never
- * hide in it.
- *
- * Pairs with the wire-level negative-credential check
- * (`describe_testing_backdoor_cross_tests`, cross-process) and the
- * spec-level gate check: this one pins absence-from-surface, those pin
- * the daemon-token gate and the 401/403 behavior.
- *
- * @throws AssertionError naming the offending endpoint + method.
+ * No RPC or WS method on the declared surface is a test-backdoor action
+ * (`TESTING_METHOD_PREFIX`).
  */
 export const assert_no_testing_methods = (surface: AppSurface): void => {
 	for (const ep of surface.rpc_endpoints) {
@@ -510,32 +424,30 @@ export const assert_no_testing_methods = (surface: AppSurface): void => {
 
 // --- Policy invariants ---
 
-/**
- * Configuration for security policy invariants.
- *
- * All fields have sensible defaults. Pass overrides for project-specific needs.
- */
 export interface SurfaceSecurityPolicyOptions {
 	/**
-	 * Path patterns for routes that should be rate-limited.
-	 * Default: common sensitive REST patterns (login, signup, password, bootstrap).
-	 * `account_token_create` lives on the RPC surface; per-method RPC rate
-	 * limiting is a separate invariant if consumers want it.
+	 * Which routes must declare rate limiting: a string matches a path that
+	 * contains it, a `RegExp` one it finds a match in. A list replaces the default.
+	 * RPC methods aren't checked.
+	 *
+	 * @default [/\/login$/, /\/signup$/, /\/password$/, /\/bootstrap$/]
 	 */
 	sensitive_route_patterns?: Array<string | RegExp>;
 	/**
-	 * Routes explicitly allowed to be public mutations (e.g., webhooks, bootstrap).
-	 * Format: `'METHOD /path'` (e.g., `'POST /api/account/login'`).
+	 * Routes allowed to be public mutations, such as login and bootstrap, each as
+	 * `'METHOD /path'` (`format_route_key`).
+	 *
+	 * @default []
 	 */
 	public_mutation_allowlist?: Array<string>;
 	/**
-	 * Allowed path prefixes for keeper-protected routes.
-	 * Default: `['/api/']`. Catches keeper routes outside expected namespaces.
+	 * Path prefixes a keeper route may be under. A list replaces the default.
+	 *
+	 * @default ['/api/']
 	 */
 	keeper_route_prefixes?: Array<string>;
 }
 
-/** Default patterns for sensitive REST routes that should be rate-limited. */
 const DEFAULT_SENSITIVE_PATTERNS: Array<string | RegExp> = [
 	/\/login$/,
 	/\/signup$/,
@@ -547,8 +459,7 @@ const DEFAULT_SENSITIVE_PATTERNS: Array<string | RegExp> = [
  * Sensitive routes must declare rate limiting (`rate_limit_key` is non-null)
  * or have 429 in their error schemas.
  *
- * Matches routes against sensitive patterns and flags any that lack rate limit
- * declarations. Catches forgotten rate limiting on credential-handling routes.
+ * @param sensitive_patterns - `SurfaceSecurityPolicyOptions.sensitive_route_patterns`
  */
 export const assert_sensitive_routes_rate_limited = (
 	surface: AppSurface,
@@ -570,10 +481,9 @@ export const assert_sensitive_routes_rate_limited = (
 };
 
 /**
- * Public mutation routes (auth: none + is_mutation) must be in the allowlist.
+ * A route with no auth and a method other than `GET` must be in the allowlist.
  *
- * Catches accidentally unprotected POST/PUT/DELETE routes. Routes like login
- * and bootstrap are public mutations by design — they go in the allowlist.
+ * @param allowlist - `SurfaceSecurityPolicyOptions.public_mutation_allowlist`
  */
 export const assert_no_unexpected_public_mutations = (
 	surface: AppSurface,
@@ -593,19 +503,8 @@ export const assert_no_unexpected_public_mutations = (
 };
 
 /**
- * Routes with non-null input schemas should use POST (or other mutation methods),
- * not GET.
- *
- * GET routes with request bodies are technically allowed by HTTP but semantically
- * suspicious — they bypass browser security assumptions about GET being idempotent.
- * Query-string-driven filtering (audit log, list endpoints) should use params schemas
- * or query string parsing, not input schemas.
- *
- * Note: RPC endpoints (`create_rpc_endpoint`) use `input: literal(null)` on their
- * route specs — the dispatcher handles body/query parsing internally. Real input
- * schemas live in `rpc_endpoints` surface, not on routes; see
- * `assert_rpc_ws_surface_invariants` for the parallel checks over RPC/WS
- * method shapes.
+ * No `GET` route has an input schema. The server reads no body on a `GET`, so its
+ * fields go in a params or query schema.
  */
 export const assert_mutation_routes_use_post = (surface: AppSurface): void => {
 	const input_routes = filter_routes_with_input(surface);
@@ -617,14 +516,13 @@ export const assert_mutation_routes_use_post = (surface: AppSurface): void => {
 	}
 };
 
-/** Default allowed prefixes for keeper routes. */
 const DEFAULT_KEEPER_ROUTE_PREFIXES: Array<string> = ['/api/'];
 
 /**
- * Keeper-protected routes must be under expected path prefixes.
+ * Every keeper route, one whose credential gate admits the daemon token, is
+ * under one of `prefixes`.
  *
- * Catches keeper routes accidentally placed outside the API namespace
- * (e.g., a keeper route at `/health` or `/admin/` instead of `/api/...`).
+ * @param prefixes - `SurfaceSecurityPolicyOptions.keeper_route_prefixes`
  */
 export const assert_keeper_routes_under_prefix = (
 	surface: AppSurface,
@@ -645,16 +543,13 @@ export const assert_keeper_routes_under_prefix = (
 // --- Aggregate runners ---
 
 /**
- * Run all structural invariants. Options-free — applies universally.
+ * Run the structural invariants of the routes and middleware: a 401 on each
+ * protected route, a 403 on each role- or credential-gated one, a 400 on each that
+ * validates a body, params or a query, descriptions present, no duplicate route,
+ * middleware errors on each route they apply to, and error codes that are named,
+ * well formed, and at one status each.
  *
- * Catches schema/surface generation bugs: missing 401/403/400 declarations,
- * empty descriptions, duplicate routes, middleware-injected error codes
- * unpropagated to routes (by construction on a generated surface, so a
- * snapshot's check), an error that doesn't name its code or whose code is
- * not one, and error codes appearing at multiple statuses.
- *
- * @throws AssertionError on the first invariant violation; the message names
- *   the offending route and the missing/inconsistent field.
+ * @throws AssertionError on the first violation
  */
 export const assert_surface_invariants = (surface: AppSurface): void => {
 	assert_protected_routes_declare_401(surface);
@@ -671,21 +566,13 @@ export const assert_surface_invariants = (surface: AppSurface): void => {
 };
 
 /**
- * Run all RPC / WS structural invariants. Options-free — applies
- * universally to the `surface.rpc_endpoints` and `surface.ws_endpoints`
- * slots produced by `generate_app_surface`.
+ * Run the structural invariants of `surface.rpc_endpoints` and
+ * `surface.ws_endpoints`: descriptions present, the protocol actions on each WS
+ * endpoint, `auth: null` on WS notifications alone, and no test-backdoor action.
+ * Duplicate methods aren't checked: `compile_action_registry` refuses them at
+ * registration.
  *
- * Parallel of `assert_surface_invariants` for the non-REST surfaces.
- * Within-endpoint duplicate method names and the auth-shape biconditional
- * are already enforced at startup by `compile_action_registry` (see
- * `actions/CLAUDE.md` §Registry compile) — these assertions cover only
- * the contract-surface concerns that a runtime registration check
- * cannot: empty descriptions, missing protocol-action spread on WS
- * endpoints, kind ⇔ auth drift on WS methods, and a `_testing_*`
- * backdoor action leaking onto the declared surface.
- *
- * @throws AssertionError on the first invariant violation; the message
- *   names the offending endpoint, method, and field.
+ * @throws AssertionError on the first violation
  */
 export const assert_rpc_ws_surface_invariants = (surface: AppSurface): void => {
 	assert_rpc_method_descriptions_present(surface);
@@ -696,13 +583,12 @@ export const assert_rpc_ws_surface_invariants = (surface: AppSurface): void => {
 };
 
 /**
- * Run security policy invariants. Configurable with sensible defaults.
+ * Run the security policy invariants:
  *
- * Checks:
- * - Sensitive routes are rate-limited
- * - No unexpected public mutation routes
- * - Input schemas use mutation methods (not GET)
- * - Keeper routes under expected prefixes
+ * - sensitive routes are rate-limited
+ * - no public mutation route is outside the allowlist
+ * - no `GET` route has an input schema
+ * - keeper routes are under the expected prefixes
  *
  * @throws AssertionError on the first policy violation; the message names
  *   the offending route.

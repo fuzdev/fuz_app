@@ -3,12 +3,8 @@ import './assert_dev_env.ts';
 /**
  * Fully assembled Hono test app for integration tests.
  *
- * `create_test_app` combines `create_test_app_server` (`testing/app_server.ts`,
- * the vitest-free backend primitives) with `create_app_server`, and hands back
- * the app, the backend, the surface, and request header builders. Built inside
- * a test (its body or a `beforeEach`), the app's database is held to the
- * auth-schema invariants when the test finishes, and the app is closed then,
- * failing the test on a close that gave up on work still in flight.
+ * `create_test_app` builds one. For the backend alone, without vitest, use
+ * `create_test_app_server` (`testing/app_server.ts`).
  *
  * @module
  */
@@ -50,44 +46,23 @@ import {
 import { assert_no_audit_drift, reset_audit_drift_counters } from './audit_drift_guard.ts';
 import type { DbInvariantExclusions } from './db_invariant_queries.ts';
 
-/**
- * Configuration for `create_test_app`.
- */
 export interface CreateTestAppOptions extends TestAppServerOptions {
 	/** The session cookie's name the assembled server reads and sets. */
 	session_cookie_name: string;
-	/** Route spec factory — called with the assembled `AppServerContext`. */
 	create_route_specs: (context: AppServerContext) => Array<RouteSpec>;
 	/**
-	 * RPC endpoints mounted by `create_app_server` — eager array or
-	 * `(ctx: AppServerContext) => Array<RpcEndpointSpec>` factory. Single
-	 * source of truth; the equivalent slot under `app_options` is `Omit`'d
-	 * so setup-time path lookup and runtime dispatch read from one place.
-	 * Symmetric with the suite-level `rpc_endpoints` option on
-	 * `describe_standard_admin_integration_tests` etc.
+	 * RPC endpoints to mount, or a factory called with the assembled context, for
+	 * action handlers that close over `ctx.deps`.
 	 */
 	rpc_endpoints?: RpcEndpointsSuiteOption;
-	/**
-	 * Bootstrap config — symmetric with `AppServerOptions.bootstrap`. Same
-	 * single-source-of-truth precedent as `rpc_endpoints`: setup-time surface
-	 * generation and runtime dispatch both read this slot, so the equivalent
-	 * field under `app_options` is `Omit`'d. Discriminated union over
-	 * `{mode: 'disabled' | 'surface_only' | 'live'}`. Omit (or pass
-	 * `{mode: 'disabled'}`) for the default — no bootstrap route mounted.
-	 */
+	/** As `AppServerOptions.bootstrap`. No bootstrap route is mounted when omitted. */
 	bootstrap?: BootstrapServerOptions;
-	/**
-	 * Optional overrides for `AppServerOptions`. Excludes fields
-	 * `create_test_app` manages directly: `backend`, `session_cookie_name`,
-	 * `create_route_specs`, `rpc_endpoints`, `bootstrap` (top-level slots
-	 * above).
-	 */
+	/** Options for `create_app_server`, over the test defaults (`create_test_app`). */
 	app_options?: SuiteAppOptions;
 	/**
 	 * Database invariants left unchecked on this app's database, each with the
 	 * reason the test's state is deliberate — rows written by hand without the
-	 * cascade production runs. Every other invariant is checked when the test
-	 * that built the app finishes, and by `TestApp.assert_db_invariants`.
+	 * cascade production runs.
 	 * Never exclude a state a production path produces: that is a bug.
 	 * Validated on every call; logged once per distinct set.
 	 */
@@ -95,12 +70,8 @@ export interface CreateTestAppOptions extends TestAppServerOptions {
 }
 
 /**
- * `app_options` shape accepted by `create_test_app` and the DB-backed suite
- * helpers. Excludes fields the helpers manage directly — `backend` /
- * `session_cookie_name` / `create_route_specs` are constructed by the helper
- * itself; `rpc_endpoints` and `bootstrap` live on top-level options so
- * setup-time surface lookup and runtime dispatch read from one source of
- * truth.
+ * The `app_options` of `create_test_app`, which takes the omitted fields as options
+ * of its own, except `backend`, which it builds.
  */
 export type SuiteAppOptions = Partial<
 	Omit<
@@ -109,9 +80,6 @@ export type SuiteAppOptions = Partial<
 	>
 >;
 
-/**
- * A bootstrapped test account with credentials.
- */
 export interface TestAccount {
 	account: { id: Uuid; username: string };
 	actor: { id: Uuid };
@@ -119,32 +87,38 @@ export interface TestAccount {
 	session_cookie: string;
 	/** Raw API token for Bearer auth. */
 	api_token: string;
-	/** Build request headers with this account's session cookie. */
+	/** Build request headers with this account's session cookie, sent from `TEST_ORIGIN`. */
 	create_session_headers: (extra?: Record<string, string>) => Record<string, string>;
-	/** Build request headers with this account's Bearer token. */
+	/**
+	 * Build request headers with this account's Bearer token and no `Origin`. An
+	 * `origin` or `referer` in `extra` makes the request anonymous, since the server
+	 * discards a bearer token beside either.
+	 */
 	create_bearer_headers: (extra?: Record<string, string>) => Record<string, string>;
 }
 
 /**
- * An account `TestApp.create_account` minted in process — a `TestAccount`
- * with its API token's row id, which the cross-process fixtures don't carry.
+ * An account `TestApp.create_account` made, with its API token's row id, which the
+ * cross-process fixtures don't carry.
  */
 export interface TestAppAccount extends TestAccount {
-	/** The API token's row id (`api_token.id`), for a test that reads, narrows or revokes it. */
+	/** The API token's row id (`api_token.id`). */
 	api_token_id: string;
 }
 
 /**
- * Args for `TestApp.create_account` — mint an additional account alongside the
- * keeper. Mirrors the cross-process `CreateTestAccountOptions` (the two
- * `create_account` paths share a shape so fixture call sites read identically),
- * kept local to avoid a cross-module cycle with `cross_backend/setup.ts`.
+ * Options of `TestApp.create_account`. All but `api_token_scope` match the
+ * cross-process `CreateTestAccountOptions` in `testing/cross_backend/setup.ts`,
+ * which can't be imported here without a cycle.
  */
 export interface CreateTestAppAccountArgs {
+	/** A generated `test_user_<n>` when omitted. */
 	username?: string;
+	/** @default DEFAULT_TEST_PASSWORD */
 	password_value?: string;
+	/** @default [] */
 	roles?: Array<string>;
-	/** Optional email stored on the account row — exercises the username-or-email login lookup. */
+	/** Stored on the account row, for a login by email. */
 	email?: string;
 	/**
 	 * The API token's scope — full authority when omitted. In-process only:
@@ -153,34 +127,29 @@ export interface CreateTestAppAccountArgs {
 	api_token_scope?: TokenScope;
 }
 
-/**
- * A fully assembled test app — Hono app + backend + helpers. Never built inside
- * a concurrent test (`create_test_app` throws): build a concurrent suite's app
- * in `beforeAll` and close it in `afterAll`.
- */
 export interface TestApp {
 	app: Hono;
 	backend: TestAppServer;
 	/**
-	 * The assembled `AppServer` — reach for what `create_app_server` built
-	 * beyond the fields lifted onto `TestApp`: `audit_sse` (with
-	 * `audit_log_sse` in `app_options`), the `ws_endpoints` transports,
-	 * `bootstrap_status`, `migration_results`. Its `close` resolves the
-	 * `ShutdownDrainGivenUp` report, for a test that gives up on purpose, and
-	 * marks the app closed by the test, so the close when the test finishes
-	 * leaves the outcome to it.
+	 * The assembled `AppServer`. Its `close` resolves the `ShutdownDrainGivenUp`
+	 * report where `cleanup` throws, and the close when the test finishes then
+	 * doesn't fail the test for it.
 	 */
 	server: AppServer;
 	surface_spec: AppSurfaceSpec;
 	surface: AppSurface;
 	route_specs: Array<RouteSpec>;
-	/** Build request headers with the bootstrapped session cookie. */
+	/** `TestAccount.create_session_headers` for the bootstrapped keeper. */
 	create_session_headers: (extra?: Record<string, string>) => Record<string, string>;
-	/** Build request headers with the bootstrapped Bearer token. */
+	/** `TestAccount.create_bearer_headers` for the bootstrapped keeper. */
 	create_bearer_headers: (extra?: Record<string, string>) => Record<string, string>;
-	/** Build request headers with the daemon token (keeper auth). */
+	/**
+	 * Build request headers with the keeper's daemon token and no `Origin`. An
+	 * `origin` or `referer` in `extra` makes the request anonymous, since the server
+	 * discards a daemon token beside either.
+	 */
 	create_daemon_token_headers: (extra?: Record<string, string>) => Record<string, string>;
-	/** Create an additional account with credentials. */
+	/** Create another account beside the keeper, by inserting its rows directly. */
 	create_account: (options?: CreateTestAppAccountArgs) => Promise<TestAppAccount>;
 	/**
 	 * Check the app's database against the auth-schema invariants now, less
@@ -192,15 +161,10 @@ export interface TestApp {
 	 */
 	assert_db_invariants: () => Promise<void>;
 	/**
-	 * Cleanup resources — `AppServer.close`: stops an opted-in auth cleanup
-	 * schedule, closes live connections, drains the work in flight within its
-	 * bound (`TEST_SHUTDOWN_DRAIN_TIMEOUT_MS` unless `app_options` sets one),
-	 * disposes the limiters the server built and removes the audit listeners
-	 * and closer members it added, then the backend's `close`. The database
-	 * the app created (no `db` passed) closes with it, or, for an app built in
-	 * a test, after the invariant check when that test finishes. Idempotent. A
-	 * test that gives up on purpose calls `server.close()`, which resolves the
-	 * report instead.
+	 * Close the app (`AppServer.close`). A database the app created (no `db`
+	 * passed) closes with it or, for an app built in a test, after the invariant
+	 * check when that test finishes. A test that gives up on purpose calls
+	 * `server.close()`, which resolves the report instead.
 	 *
 	 * @throws Error naming the `ShutdownDrainGivenUp` report when the drain
 	 *   gave up on work still in flight
@@ -217,8 +181,8 @@ export interface TestApp {
 export const TEST_SHUTDOWN_DRAIN_TIMEOUT_MS = 1000;
 
 /**
- * The `create_app_server` options both test-app builders share — a fresh
- * object per call, spread ahead of the per-builder options and `app_options`.
+ * The `create_app_server` defaults of a test app, spread ahead of `app_options`. A
+ * fresh object per call.
  */
 const test_app_options = (): Pick<
 	AppServerOptions,
@@ -250,13 +214,12 @@ const format_close_given_up = (closer: string, given_up: ShutdownDrainGivenUp): 
 	`create_test_app: ${closer} gave up on work still in flight ${JSON.stringify(given_up)} — ` +
 	'a request, WS message or audit write the test left running';
 
-/** Build request headers carrying `session_cookie` in the `cookie_name` cookie. */
 const create_session_headers_builder =
 	(cookie_name: string, session_cookie: string) =>
 	(extra?: Record<string, string>): Record<string, string> =>
 		create_test_request_headers({ cookie: `${cookie_name}=${session_cookie}`, ...extra });
 
-/** Build request headers carrying `api_token` as a Bearer token. */
+/** Builds `TestAccount.create_bearer_headers`: no `Origin`, beside which the token is discarded. */
 const create_bearer_headers_builder =
 	(api_token: string) =>
 	(extra?: Record<string, string>): Record<string, string> => ({
@@ -266,37 +229,31 @@ const create_bearer_headers_builder =
 	});
 
 /**
- * Create a fully assembled test app with a Hono server, middleware, and routes.
+ * Create a test app: a bootstrapped backend (`create_test_app_server`) and the
+ * server `create_app_server` assembles over it.
  *
- * Combines `create_test_app_server` + `create_app_server` into a single call.
- * Disables every rate limiter (`rate_limiters: 'disabled_for_testing'`) and
- * logging by default (test-friendly). A limiter passed through `app_options`
- * wins over the mode, so a rate-limit test enables just the one it pins.
+ * Its logger is silent. By default it runs no auth cleanup, awaits pending effects
+ * before a response returns, and has every rate limiter off. `app_options`
+ * overrides these, and a limiter passed there turns on that one alone.
  *
- * A fresh Hono app is created each call — middleware closures bind to the
- * server's deps (db, keyring), so reuse across servers is unsafe.
- * The expensive resource (the WASM database) is cached separately in `testing/db.ts`.
+ * Built inside a test (its body or a `beforeEach`), the app lives only for that
+ * test. When the test finishes:
  *
- * Built inside a running test (its body or a `beforeEach`), it registers one
- * hook for when the test finishes: the database invariant check (skipped when
- * the test already failed, as `register_db_invariants_check` does), then the
- * close, then the audit drift check (`assert_no_audit_drift`, also skipped
- * when the test failed) — the process-wide counters reset at the test's
- * first app, so a test that fails an audit write on purpose resets its
- * counter (`reset_audit_write_failures` and kin) once it has asserted it. The close throws when it gave up on work still in flight, unless the
- * test failed or closed the app itself (`cleanup`, or `server.close()`, whose
- * outcome is the test's). So an app built in a test lives only for that test.
- * Built in `beforeAll`, nothing is registered: the suite closes the app, and
- * calls `check_db_invariants_after_all(() => test_app)`, or, when the describe
- * closes the app in its own `afterAll`, `check_db_invariants_after_suite(suite,
- * test_app)` inside that hook ahead of the close.
+ * 1. The database invariants are checked, unless the test failed.
+ * 2. The app closes. That fails the test when the close gave up on work still in
+ *    flight, unless the test failed already or closed the app itself (`cleanup`,
+ *    or `server.close()`).
+ * 3. The audit counters are checked, unless the test failed
+ *    (`assert_no_audit_drift`). They reset when the test builds its first app. A
+ *    test that moves one on purpose resets it once it has asserted it, with
+ *    `reset_audit_write_failures`, say.
  *
- * @param options - test app configuration
- * @returns a `TestApp` ready for HTTP testing
+ * Built in `beforeAll`, none of that happens. In the `afterAll` that closes the
+ * app, call `check_db_invariants_after_suite` ahead of the close.
+ *
  * @throws Error when called inside a concurrent test, whose finish vitest
- *   can't tell from a sibling's — build the app in `beforeAll` instead
- * @throws Error on an `exclude_db_invariants` entry naming no invariant or
- *   carrying no reason
+ *   can't tell from a sibling's. Build the app in `beforeAll` instead.
+ * @throws Error on exclusions `validate_db_invariant_exclusions` refuses
  */
 export const create_test_app = async (options: CreateTestAppOptions): Promise<TestApp> => {
 	const current_test = TestRunner.getCurrentTest();
@@ -318,8 +275,7 @@ export const create_test_app = async (options: CreateTestAppOptions): Promise<Te
 	announce_db_invariant_exclusions(exclude_db_invariants, 'create_test_app');
 	const test_server = await create_test_app_server(options);
 
-	// Daemon token state for keeper auth in tests.
-	// Uses a static token (no rotation) — sufficient for request-level testing.
+	// a static token, never rotated
 	const test_daemon_token = generate_daemon_token();
 	const daemon_token_state: DaemonTokenState = {
 		current_token: test_daemon_token,
@@ -429,7 +385,8 @@ export const create_test_app = async (options: CreateTestAppOptions): Promise<Te
 				}
 			}
 			const owned_by_test = closed_by_test;
-			// every close runs whatever came before; the violation is reported first
+			// every close runs whatever came before; the violation is reported ahead of
+			// their errors, and an audit drift ahead of it
 			const errors: Array<unknown> = violation ? [violation.error] : [];
 			let given_up: ShutdownDrainGivenUp | null = null;
 			try {

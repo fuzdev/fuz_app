@@ -3,36 +3,18 @@ import './assert_dev_env.ts';
 /**
  * In-process test helpers for WebSocket JSON-RPC round-trips.
  *
- * Drives `register_action_ws` without an HTTP server. Consumers supply
- * specs + handlers; the harness constructs real `WSContext` instances
- * backed by test-owned `send`/`close` pairs, fakes the authenticated
- * Hono context (`request_context`, credential type, session id, api
- * token id), and exposes a `connect()` factory returning a `WsClient`
- * per connection.
+ * `create_ws_test_harness` drives `register_action_ws` without an HTTP server:
+ * give it actions, and each `connect()` answers a `WsClient`, the interface the
+ * cross-process `testing/transports/ws_transport.ts` implements too. The
+ * predicates and frame types for its messages are in
+ * `testing/transports/ws_client.ts`. The other exports are the pieces for a test
+ * that drives a socket by hand.
  *
- * Two layers are exported:
- *
- *   - **Primitives** (`create_fake_ws`, `create_fake_hono_context`,
- *     `create_stub_upgrade`, `dispatch_ws_message`) — used by fuz_app's own dispatcher tests
- *     and by consumers wiring tight one-off tests.
- *   - **Harness** (`create_ws_test_harness`) — the high-level driver.
- *     Give it specs + handlers, get back
- *     `{registry, connect()}`. `connect()` is async and resolves after
- *     `on_socket_open` completes, so broadcasts sent immediately after
- *     `await harness.connect()` reach the client. Returns a `WsClient`
- *     (shared interface — see `transports/ws_client.ts`); the same
- *     interface is implemented by `transports/ws_transport.ts` for
- *     cross-process tests.
- *
- * Wire-frame types + predicates (`is_notification`, `is_response_for`,
- * `JsonrpcNotificationFrame`, ...) live in `transports/ws_client.ts` so
- * both in-process and cross-process drivers reference one source.
- *
- * Hono's wire upgrade is skipped — there is no server, so no runtime
- * adapter — but the full dispatch path is exercised
- * (per-action auth, input validation, `ctx.notify` back to the
- * originating socket, broadcast via `ConnectionRegistry`, and
- * close-on-revoke).
+ * A harness frame goes through the dispatcher's per-action auth, input validation,
+ * and handler, and the `ConnectionRegistry` that sends and closes. What doesn't
+ * run includes the wire upgrade and its route's guards, the re-read of the credential
+ * at admission, the live authorization phase, the role snapshot reconfirm before a
+ * commit, and the rate limiters.
  *
  * @module
  */
@@ -71,7 +53,7 @@ import {
 import { InboundBytesBudget } from '../http/inbound_budget.ts';
 
 // ---------------------------------------------------------------------
-// Primitives — used by fuz_app's own tests + consumer one-off tests.
+// Primitives
 // ---------------------------------------------------------------------
 
 /**
@@ -88,9 +70,9 @@ export interface FakeWsSocket {
 	bufferedAmount: number;
 	/** While `true`, sent frames stay in `bufferedAmount` — a client that is not reading. */
 	stalled: boolean;
-	/** Whether `terminate` was called — the socket was cut with no close frame. */
+	/** Whether `terminate` was called, cutting the socket with no close frame. */
 	terminated: boolean;
-	/** Cut the socket. Records `terminated` and empties `bufferedAmount`. */
+	/** Sets `terminated` and empties `bufferedAmount`. */
 	terminate: () => void;
 }
 
@@ -107,7 +89,6 @@ export interface FakeWs {
 	socket: FakeWsSocket;
 }
 
-/** Options for `create_fake_ws`. */
 export interface CreateFakeWsOptions {
 	/** Start with the client not reading (`FakeWsSocket.stalled`). */
 	stalled?: boolean;
@@ -116,9 +97,9 @@ export interface CreateFakeWsOptions {
 const fake_ws_text_encoder = new TextEncoder();
 
 /**
- * Build a real `WSContext` backed by in-memory `send`/`close` capture.
- * Parsing of outgoing frames is left to the caller — `sends` holds the
- * raw strings as the dispatcher wrote them.
+ * Build a real `WSContext` backed by in-memory `send`/`close` capture. `sends`
+ * holds each text frame unparsed, and `'<binary>'` for a binary one. A send after
+ * the close is recorded too.
  *
  * `readyState` reads `1` (open) until the socket is closed (`2`) or
  * terminated (`3`).
@@ -154,14 +135,17 @@ export const create_fake_ws = (options?: CreateFakeWsOptions): FakeWs => {
 	return { ws: new WSContext(init), sends, closes, socket };
 };
 
-/** Options for `create_fake_hono_context`. */
 export interface FakeHonoContextOptions {
 	credential_type: BuiltinCredentialType;
 	/** A single role to grant via `create_test_context`. */
 	role?: string;
-	/** The raw session token a `session` credential carries. Default `'s1'`. */
+	/**
+	 * The raw session token a `session` credential carries. Ignored for others.
+	 *
+	 * @default 's1'
+	 */
 	auth_session_id?: string;
-	/** The `api_token` credential's token id. Default a fresh uuid. */
+	/** The `api_token` credential's token id, a fresh uuid when omitted. */
 	api_token_id?: string;
 	/**
 	 * Override the `RequestContext` outright (for multi-role or custom
@@ -174,8 +158,7 @@ export interface FakeHonoContextOptions {
  * Build a fake Hono `Context` exposing the auth values the dispatcher
  * reads via `c.get(...)` — the `ResolvedAuth` the production auth middleware
  * sets (its session hash the key a session connection is registered under)
- * and a preset `RequestContext`. Only `.get()` is populated — no other Hono
- * context surface is simulated.
+ * and a preset `RequestContext`. It has no other member of a Hono context.
  */
 export const create_fake_hono_context = (opts: FakeHonoContextOptions): Context => {
 	const request_context =
@@ -200,17 +183,12 @@ export const create_fake_hono_context = (opts: FakeHonoContextOptions): Context 
 
 /** One upgrade that reached a `create_stub_upgrade` route. */
 export interface StubUpgradeRecord {
-	/**
-	 * The real Hono `Context` the request carried through the app's
-	 * middleware chain — session, request context, client IP, and every
-	 * other value the middleware set.
-	 */
+	/** The request's real Hono `Context`, with every value the app's middleware set. */
 	c: Context;
 	/** The events factory of the endpoint the upgrade reached. */
 	create_events: (c: Context) => WSEvents | Promise<WSEvents>;
 }
 
-/** The return of `create_stub_upgrade` — fake `upgradeWebSocket` + factory and upgrade capture. */
 export interface StubUpgrade {
 	upgradeWebSocket: UpgradeWebSocket;
 	/**
@@ -265,9 +243,9 @@ export const create_stub_upgrade = (): StubUpgrade => {
 };
 
 /**
- * Hono types `WSEvents.onMessage` as `() => void | Promise<void>`.
- * Awaits only the Promise branch so tests observe full dispatch
- * (auth, validation, handler, send).
+ * Call an `onMessage` handler and wait for its dispatch to finish (auth,
+ * validation, handler, send). Hono types the handler as returning `void`, while
+ * the one `register_action_ws` makes returns a promise.
  */
 export const dispatch_ws_message = async (
 	on_message: NonNullable<WSEvents['onMessage']>,
@@ -285,14 +263,18 @@ export const dispatch_ws_message = async (
 
 /** Auth identity for a mock connection. */
 export interface WsConnectIdentity {
-	/** Account id for the connection. Defaults to a fresh uuid per call. */
+	/** A fresh uuid for each call when omitted. */
 	account_id?: Uuid;
-	/** Credential type. Defaults to `'session'`. Keeper actions require `'daemon_token'`. */
+	/**
+	 * Keeper actions require `'daemon_token'`.
+	 *
+	 * @default 'session'
+	 */
 	credential_type?: BuiltinCredentialType;
 	/**
-	 * Session id (any string). Defaults to a fresh uuid. The connection is
-	 * registered under `hash_session_token(session_id)`, the hash the request
-	 * context middleware would have resolved.
+	 * The raw session token of a `session` connection, any string, or a fresh uuid
+	 * when omitted. The connection is registered under
+	 * `hash_session_token(session_id)`.
 	 */
 	session_id?: string;
 	/** Api token id of an `api_token` connection. Defaults to a fresh uuid; ignored for other credentials. */
@@ -301,60 +283,50 @@ export interface WsConnectIdentity {
 	roles?: Array<string>;
 }
 
-/** Options for `create_ws_test_harness`. */
 export interface CreateWsTestHarnessOptions {
 	/**
-	 * The actions registered on this endpoint — matches the shape
-	 * `register_action_ws` accepts. Each entry is a `{spec, handler?}` tuple;
-	 * shared fuz_app primitives (like `heartbeat_action`) can be spread in
-	 * alongside consumer-specific actions.
+	 * The endpoint's actions, as `register_action_ws` takes them. Spread
+	 * `protocol_actions` in for a test that sends a `heartbeat` or `peer/ping`.
 	 */
 	actions: ReadonlyArray<Action>;
 	/** Pass a pre-created registry to share with a broadcast API. */
 	registry?: ConnectionRegistry;
 	/**
-	 * Threaded through to `register_action_ws`. Defaults to `null` (off) in
-	 * tests — fake timers + receive-silence detection need explicit opt-in and
-	 * per-test tuning to avoid spurious closes.
+	 * As `RegisterActionWsOptions.receive_timeout`, but off unless set, so a silent
+	 * test socket stays open.
+	 *
+	 * @default null
 	 */
 	receive_timeout?: RegisterActionWsOptions['receive_timeout'];
-	/** Optional logger. Defaults to a silent `[ws-test]` logger. */
+	/** A silent logger when omitted. */
 	log?: Logger;
-	/** Threaded straight through to `register_action_ws`. */
 	on_socket_open?: RegisterActionWsOptions['on_socket_open'];
-	/** Threaded straight through to `register_action_ws`. */
 	on_socket_close?: RegisterActionWsOptions['on_socket_close'];
 	/**
-	 * Optional responder for **server-initiated** requests (such as
-	 * `peer/ping`, sent through `request_connection`), applied to every
-	 * `connect()`. Purely additive: with it set, an inbound server→client
-	 * request is answered rather than surfaced as a message; without it,
-	 * behavior is unchanged. Mirrors the cross-process
-	 * `create_ws_transport` seam so suite bodies share one shape.
+	 * Answers each request the server sends a client, such as a `peer/ping` sent
+	 * through `ConnectionRegistry.request_connection`. With it, those requests don't
+	 * appear in `messages`. Without it they do, and go unanswered.
+	 *
+	 * Its reply reaches the server only once `on_socket_open` has returned, so a
+	 * hook that awaits a request to its own connection gets none
+	 * (`RegisterActionWsOptions.on_socket_open`).
 	 */
 	on_request?: WsRequestResponder;
 }
 
-/** A harness instance — registry handle + connection factory. */
 export interface WsTestHarness {
 	registry: ConnectionRegistry;
 	/**
-	 * Open a mock connection. Resolves after `on_socket_open` (and the
-	 * registry's `admit`) completes, so broadcasts issued
-	 * immediately after the `await` reach the connection.
+	 * Open a mock connection. Resolves once the registry has admitted it and
+	 * `on_socket_open` has finished, so a broadcast sent right after reaches it.
 	 *
-	 * Returns the shared `WsClient` interface — same surface the
-	 * cross-process driver in `transports/ws_transport.ts` implements,
-	 * so assertion helpers and suite bodies work against either impl.
+	 * An `on_socket_open` that throws doesn't reject it: the client comes back closed
+	 * (`WsClient.close_code` is `WS_CLOSE_INTERNAL_ERROR`).
 	 */
 	connect: (identity?: WsConnectIdentity) => Promise<WsClient>;
 }
 
-/**
- * Build a `RequestContext` with a fresh UUID account/actor and role_grants
- * for the supplied roles. Used by the high-level harness so callers can
- * pass `roles: [ROLE_KEEPER, 'admin']`.
- */
+/** Build a `RequestContext` with a fresh actor holding a global role grant for each role. */
 const build_multi_role_request_context = (
 	account_id: Uuid,
 	roles: ReadonlyArray<string>
@@ -394,13 +366,8 @@ const build_multi_role_request_context = (
 };
 
 /**
- * Create a WebSocket test harness for the given specs + handlers.
- *
- * Registers against a throwaway Hono app with a fake
- * `upgradeWebSocket`; the captured events factory is invoked per
- * `connect()` with a synthesized Hono context carrying the requested
- * auth identity. Returned clients drive the real
- * `onOpen`/`onMessage`/`onClose` path against a real `WSContext`.
+ * Create a harness over a WebSocket endpoint serving `options.actions`. Handlers
+ * get a stub database (`create_stub_db`), whose queries answer no rows.
  */
 export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsTestHarness => {
 	const {
@@ -418,15 +385,12 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 	// Minimal Hono stub — `register_action_ws` only needs `.get(path, handler)`.
 	const stub_app = { get: () => stub_app } as unknown as Hono;
 
-	// Stub DB — the harness pre-bakes `RequestContext` via the test-preset
-	// escape hatch so `perform_action` skips the live authorization phase.
-	// `db.transaction(fn)` synchronously calls `fn(stub_db)` so handlers
-	// declaring `side_effects: true` execute under the same shape they
-	// would in production.
+	// the preset request contexts skip the live authorization phase, so no
+	// auth query needs a row
 	const stub_db = create_stub_db();
 
 	register_action_ws({
-		// preset request contexts skip the reconfirm, so nothing to record
+		// a role snapshot refusal isn't recorded here
 		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
 		path: '/test/ws',
@@ -548,11 +512,7 @@ export const create_ws_test_harness = (options: CreateWsTestHarnessOptions): WsT
 		});
 
 		// Resolve the (possibly async) events factory and fire onOpen
-		// before returning the client. Awaiting the hook chain here
-		// means the registry has registered the connection and any
-		// `on_socket_open` bootstrap (sending an initial snapshot,
-		// populating per-connection state) has completed by the time
-		// the caller's `await harness.connect(...)` resolves.
+		// before returning the client.
 		const factory_result = events_factory(fake_c);
 		const events = await Promise.resolve(factory_result);
 		// onOpen is typed as `void` by Hono but `register_action_ws`

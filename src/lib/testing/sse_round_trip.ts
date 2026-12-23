@@ -4,13 +4,6 @@ import './assert_dev_env.ts';
  * Schema-driven SSE route validation test suite.
  *
  * Complements `describe_round_trip_validation` (which skips SSE routes).
- * For each configured SSE route:
- * 1. Open the stream with matching auth.
- * 2. Assert the `: connected` comment is emitted.
- * 3. Fire `trigger()` — expect one `data: {...}` frame.
- * 4. Validate the payload as `{method, params}` against declared `EventSpec`s.
- * 5. Fire `session_revoke_all` for the account and assert the stream closes
- *    (when `assert_closes_on_revoke !== false`).
  *
  * @module
  */
@@ -53,7 +46,6 @@ import type { Db } from '../db/db.ts';
 import { account_session_revoke_all_action_spec } from '../auth/account_action_specs.ts';
 import { create_sse_frame_reader } from './transports/sse_frame_reader.ts';
 
-/** Config for a single SSE route under test. */
 export interface SseRouteTestSpec {
 	/** Full HTTP path of the SSE endpoint (e.g., `'/api/zap/subscribe'`). */
 	path: string;
@@ -61,6 +53,9 @@ export interface SseRouteTestSpec {
 	 * Fire an event matching one of the declared `event_specs` that should
 	 * reach the open stream. Called after the `: connected` comment is observed.
 	 * The triggered frame must be a JSON-serializable `{method, params}` payload.
+	 *
+	 * `account` is the one whose credential opened the stream, or the keeper on a
+	 * public route.
 	 */
 	trigger: (ctx: { test_app: TestApp; account: TestAccount }) => Promise<void>;
 	/**
@@ -69,57 +64,53 @@ export interface SseRouteTestSpec {
 	 */
 	event_specs?: Array<EventSpec>;
 	/**
-	 * Whether to assert the stream closes after `session_revoke_all`.
-	 * Default `true`. Set `false` for endpoints whose registry no revocation
-	 * reaches — neither joined to the backend's closer nor guarded (leaves a
-	 * TODO to fix, rather than silently passing), and for a route opened by
-	 * the keeper's daemon token or with no credential, which no session revoke
-	 * closes — the test throws naming this option when such a route leaves it
-	 * `true`.
+	 * Whether to assert the stream closes after `account_session_revoke_all`.
+	 * Set `false` for a route whose registry no revocation reaches, neither joined
+	 * to the backend's closer nor guarded. Set it too for a stream opened by the
+	 * keeper's daemon token or with no credential: left `true`, the test throws
+	 * (`pick_sse_route_principal`).
+	 *
+	 * @default true
 	 */
 	assert_closes_on_revoke?: boolean;
 }
 
-/** Options for `describe_sse_route_tests`. */
 export interface SseRouteTestOptions {
-	/** The session cookie's name. */
 	session_cookie_name: string;
 	/** Route spec factory — same shape as production. */
 	create_route_specs: (ctx: AppServerContext) => Array<RouteSpec>;
 	/** Optional overrides for `AppServerOptions`. */
 	app_options?: SuiteAppOptions;
-	/** Database factories to run tests against. Default: the default factory (`create_default_db_factory`) only. */
+	/**
+	 * Database factories to run the tests against, each its own `describe`.
+	 *
+	 * @default [create_default_db_factory(init_test_auth_schema)]
+	 */
 	db_factories?: Array<DbFactory>;
 	/**
-	 * Backend audit event callback — threaded to `create_test_app_server`.
-	 * Use to wire a close-on-revoke guard for consumer SSE registries (e.g.
+	 * The audit listener of the test app's emitter (`create_audit_emitter`'s
+	 * `on_audit_event`). Use it to wire a close-on-revoke guard for a consumer
+	 * registry (e.g.
 	 * `create_revocation_guard(create_sse_connection_closer(registry), log)`)
-	 * so `session_revoke_all` closes the tested streams — not needed for a
+	 * so `account_session_revoke_all` closes the tested streams. Not needed for a
 	 * registry the route joined to `ctx.deps.connection_closer`, which the
 	 * revoking handler closes itself.
 	 */
 	on_audit_event?: (event: AuditLogEvent) => void;
 	/**
-	 * RPC endpoint specs — required so the close-on-revoke assertion can
-	 * dispatch `account_session_revoke_all` via RPC (there is no REST
-	 * equivalent). Hard-fails via `require_rpc_endpoint_path` on setup.
+	 * The app's one RPC endpoint, serving `account_session_revoke_all`, which the
+	 * close-on-revoke assertion calls.
 	 *
-	 * Accepts either an array (eager) or a factory
-	 * `(ctx: AppServerContext) => Array<RpcEndpointSpec>` — the factory form
-	 * is required when action handlers must close over the per-test
-	 * `ctx.deps`. The factory must return the same
-	 * endpoint `path` regardless of ctx — it is invoked once at setup with
-	 * a stub ctx for path lookup and again per-test by `create_app_server`
-	 * for live dispatch.
+	 * Pass a factory when the action handlers close over `ctx.deps`. It is called
+	 * twice at setup with stub contexts, then once for each test app, and its
+	 * paths and methods must not depend on the context
+	 * (`resolve_rpc_endpoints_for_setup`).
 	 */
 	rpc_endpoints: RpcEndpointsSuiteOption;
-	/** SSE routes to exercise. */
 	routes: Array<SseRouteTestSpec>;
 }
 
-/**
- * Validate a decoded SSE `data:` frame as a JSON-RPC-style `{method, params}` payload.
- */
+/** Validate a decoded SSE `data:` frame as a JSON-RPC-style `{method, params}` payload. */
 const parse_and_validate_sse_payload = (
 	frame: string,
 	event_specs: Array<EventSpec> | undefined,
@@ -167,21 +158,23 @@ const parse_and_validate_sse_payload = (
 };
 
 /**
- * Run SSE route validation tests.
+ * Register the SSE validation tests: for each database factory, one test and one
+ * test app per route. The test:
  *
- * For each route: opens an authenticated SSE connection, asserts the
- * connected comment, fires the trigger, validates the resulting payload,
- * then asserts close-on-revoke (unless opted out).
+ * 1. Opens the stream as the principal `pick_sse_route_principal` picks.
+ * 2. Asserts that the first frame is the `: connected` comment.
+ * 3. Fires `trigger`, and validates the next frame against `event_specs`.
+ * 4. Calls `account_session_revoke_all` as the account, and asserts that the stream
+ *    closes within 2 seconds. Skipped when `assert_closes_on_revoke` is `false`.
  *
- * @throws Error at setup time when `options.rpc_endpoints` is empty — the
- *   close-on-revoke assertion dispatches `account_session_revoke_all` via
- *   RPC. Hard-fails via `require_rpc_endpoint_path`.
+ * @throws Error when called, if `options.rpc_endpoints` resolves to no endpoint or
+ *   several, or if its factory's two setup calls disagree
+ *   (`resolve_rpc_endpoints_for_setup`)
  */
 export const describe_sse_route_tests = (options: SseRouteTestOptions): void => {
-	// Hard-fail early so consumers see a clear setup error instead of a
-	// confusing test failure when `rpc_endpoints` is missing. Factory-form
-	// callers are resolved with a stub ctx purely to extract the endpoint
-	// path; real handlers run per-test via the top-level `rpc_endpoints` slot on `CreateTestAppOptions`.
+	// at setup, so a missing endpoint is a clear error rather than a confusing
+	// test failure. Only the path is read here: the handlers that serve requests
+	// come from the `rpc_endpoints` passed to `create_test_app`
 	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
 		options.rpc_endpoints,
 		options.session_cookie_name
@@ -203,9 +196,6 @@ export const describe_sse_route_tests = (options: SseRouteTestOptions): void => 
 
 					beforeAll(async () => {
 						db = await factory.create();
-						// Forward the consumer's listener through an `audit_factory`
-						// body — the sugar was removed from `TestAppServerOptions`
-						// to match the production `CreateAppBackendOptions` shape.
 						const { on_audit_event } = options;
 						const audit_factory: AuditFactory | undefined = on_audit_event
 							? (params) => create_audit_emitter({ ...params, on_audit_event })
@@ -335,17 +325,13 @@ export const describe_sse_route_tests = (options: SseRouteTestOptions): void => 
 };
 
 /**
- * The principal `describe_sse_route_tests` opens a route's stream as —
- * `pick_auth_principal`'s, except that a route admitting both the keeper's
- * daemon token and a session is opened with a session, since only a
- * session's revoke closes the stream.
+ * The principal `describe_sse_route_tests` opens a route's stream as:
+ * `pick_auth_principal`'s, except that a route admitting both the keeper's daemon
+ * token and a session is opened with a session.
  *
- * @param label - the route, for the error
- * @param auth - the route's auth
- * @param assert_closes_on_revoke - whether the test revokes the stream's sessions
- * @returns the principal
- * @throws Error when the revoke is asserted and the stream opens as the
- *   daemon token or with no credential, which no session revoke closes
+ * @param label - names the route in the error
+ * @throws Error when the revoke is asserted and the stream opens as the daemon
+ *   token or with no credential
  */
 export const pick_sse_route_principal = (
 	label: string,
@@ -389,9 +375,7 @@ const to_principal_account = (
 	}
 };
 
-/**
- * Treat the bootstrapped `TestApp` account as a `TestAccount` for revocation.
- */
+/** The bootstrapped account of a `TestApp`, as a `TestAccount`. */
 const bootstrap_as_account = (test_app: TestApp): TestAccount => ({
 	account: test_app.backend.account,
 	actor: test_app.backend.actor,

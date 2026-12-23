@@ -9,25 +9,19 @@ import './assert_dev_env.ts';
 
 import type { SetupFlowLogger } from '../dev/setup.ts';
 
-/** A `SetupFlowLogger` method name. */
 export type SetupFlowLogMethod = keyof SetupFlowLogger;
 
-/** One call a `RecordingSetupFlowLogger` got: the method and its message. */
 export type SetupFlowLogEntry = [method: SetupFlowLogMethod, msg: string];
 
 /** A `SetupFlowLogger` that records each call, in order, instead of printing. */
 export interface RecordingSetupFlowLogger extends SetupFlowLogger {
-	/** Every call, in order, as `[method, msg]`. */
 	entries: Array<SetupFlowLogEntry>;
 }
 
 /**
- * Build a `SetupFlowLogger` that records each call into `entries`, printing
- * nothing. It is a `SetupLogger` too, so a test passes one recorder to a
- * flow and to the `dev/setup.ts` helpers it calls, and asserts the whole
- * output in order.
- *
- * @returns a logger recording each call in its `entries`
+ * Build a `RecordingSetupFlowLogger`. It is a `SetupLogger` too, so a test passes
+ * one recorder to a flow and to the `dev/setup.ts` helpers it calls, and asserts
+ * the whole output in order.
  */
 export const create_recording_setup_flow_logger = (): RecordingSetupFlowLogger => {
 	const entries: Array<SetupFlowLogEntry> = [];
@@ -42,13 +36,7 @@ export const create_recording_setup_flow_logger = (): RecordingSetupFlowLogger =
 	};
 };
 
-/**
- * The messages one method of a recorder got.
- *
- * @param log - the recorder
- * @param method - which method's calls
- * @returns their messages, in order
- */
+/** The messages one method of a recorder got, in order. */
 export const setup_flow_log_messages = (
 	log: RecordingSetupFlowLogger,
 	method: SetupFlowLogMethod

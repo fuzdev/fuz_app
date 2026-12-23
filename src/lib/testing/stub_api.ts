@@ -2,8 +2,7 @@ import './assert_dev_env.ts';
 
 /**
  * Frontend test doubles for the throwing RPC client (`ThrowingApi`, what
- * `create_frontend_rpc_client` hands out as `api`): a stub holding only the
- * methods a test supplies, and the error a refused call throws.
+ * `create_frontend_rpc_client` hands out as `api`).
  *
  * @module
  */
@@ -13,14 +12,10 @@ import type { JsonrpcErrorCode, JsonrpcErrorObject } from '../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../http/jsonrpc_errors.ts';
 
 /**
- * An API object holding only `methods`; calling any other string-keyed
- * method throws naming it, so a state class reaching a method the test didn't
- * expect fails with that method's name, never "not a function" or a silent
- * `undefined`. Symbol keys, `then` and `toJSON` read `undefined`, so awaiting
- * the stub doesn't treat it as a thenable and `JSON.stringify` doesn't throw.
- *
- * @param methods - the methods the test drives, typed by the API
- * @returns the stub, typed as the whole API
+ * An API object holding only `methods`, typed as the whole API. Calling another
+ * of the API's methods throws synchronously, naming it, and reading one doesn't throw.
+ * Symbol keys, `then` and `toJSON` read `undefined`, so awaiting the stub
+ * doesn't treat it as a thenable and `JSON.stringify` doesn't throw.
  */
 export const create_stub_api = <TApi extends object>(methods: Partial<TApi>): TApi =>
 	new Proxy<Record<string | symbol, unknown>>(methods, {
@@ -40,8 +35,7 @@ export const create_stub_api = <TApi extends object>(methods: Partial<TApi>): TA
  * reads it here as in production.
  *
  * @param reason - the refusal's `data.reason`, also the message
- * @param code - the JSON-RPC code, default `forbidden`; pass the one the code under test reads
- * @returns the error to reject with
+ * @param code - the JSON-RPC code; pass the one the code under test reads
  */
 export const rpc_error = (
 	reason: string,
