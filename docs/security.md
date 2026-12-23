@@ -1538,9 +1538,9 @@ checked out keeps its 500 (the flat `internal_error`, or `text/plain`
 for idling past 30 s included: its caller sees a closed connection. A WebSocket whose post-upgrade
 admission re-read cannot check out closes 1011. No `Retry-After`: an exhausted
 pool has no known reset time. The Rust spine answers byte for byte the same.
-The wait for a free connection and a new connection's connect are bounded one
-by one, so a checkout that waits and then connects can take about twice the
-bound.
+One bound covers the wait for a free connection and a new connection's connect
+together. The Rust spine bounds them one by one, so there it can take about
+twice the bound.
 
 Audit rows written on the pool (failure rows) wait longer: `FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`
 (default 30000), so saturating the pool to shed requests does not also drop
@@ -1703,7 +1703,8 @@ would only obscure a legitimate "not yours to decide, pick the right persona"
 signal. Decline answers the same: an actor-targeted offer is its target's to
 decline as to accept. The cross-account lookup (an offer on another account) stays 404. Both
 arms hold identically on the TS and Rust spines
-(`describe_role_grant_offer_enumeration_cross_tests`).
+(`describe_role_grant_offer_enumeration_cross_tests` for the 403,
+`testing/cross_backend/id_seeding.ts` for the cross-account 404).
 
 **404-over-403 is the general mask, not a per-handler quirk.** Any
 resource-scoped lookup where existence itself is privileged returns the

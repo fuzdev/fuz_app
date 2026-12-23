@@ -16,28 +16,13 @@ import '../assert_dev_env.ts';
  * - **param** — `{name, segment, read}`: one raw path segment and what the
  *   strict segment reader reads of it — `{"value": text}` or
  *   `{"refused": reason}`.
- * - **wire** — `{name, method, target, as, origin?, host?, headers?,
- *   upgrade?, requires?, expect, expect_where_dot_segments_resolved?, note?}`:
- *   a request sent over a raw socket with its method and target written as
- *   is, by the principal `as` names (`"keeper_session"`, `"none"`, or
- *   `"invalid_session"` — the session cookie's name with a value that doesn't
- *   verify), with `origin` as its one `Origin` line, `host` as its `Host` in
- *   place of the backend's, and each of `headers` as a line of its own, as a
- *   WebSocket upgrade when `upgrade` is set, and only to a backend declaring
- *   every capability `requires` names. `expect`
- *   pins the answer's `status`, the REST `error` code, and on a JSON-RPC
- *   answer the envelope's `id` — which pins the decoding of an echoed value —
- *   with its error `code` and `data.reason`; and where the row routes, the
- *   `Allow` methods as a set (`[]` for none), a plain-text body byte for
- *   byte (`text`), the `Content-Type`'s kind of a bodiless `HEAD` answer
- *   (`media`), and whether the session cookie is cleared (`clears_session`).
- *   Never a whole JSON body, and never the DEV-only `issues`. A dot-segment
- *   row's `expect` is the answer where the router reads the raw path, and
- *   `expect_where_dot_segments_resolved` the answer where the runtime
- *   resolves dot segments first (`BackendCapabilities.runtime_resolves_dot_segments`).
+ * - **wire** — a request sent over a raw socket with its method and target written as
+ *   is, and what its answer carries (`RequestTargetConformanceWireRow`). `expect` never
+ *   pins a whole JSON body or the DEV-only `issues`.
  *
- * Wire targets name the backend's paths with `{placeholders}`
- * (`REQUEST_TARGET_CONFORMANCE_PLACEHOLDERS`), filled per backend.
+ * A wire target names a route with a `{placeholder}`
+ * (`REQUEST_TARGET_CONFORMANCE_PLACEHOLDERS`) or writes its path out, as the fact-route and
+ * dot-segment rows do.
  *
  * The legs: the TS unit test over the readers (`src/test/http/`), the Rust
  * unit test beside `fuz_http::request_target` over a byte-identical copy of
@@ -74,7 +59,6 @@ import type { GatingCapability } from './capabilities.ts';
 export const RequestTargetConformanceRefused = object({ refused: literals(PERCENT_DECODE_ERRORS) });
 export type RequestTargetConformanceRefused = Infer<typeof RequestTargetConformanceRefused>;
 
-/** One row of the `query` section. */
 export const RequestTargetConformanceQueryRow = object({
 	name: string,
 	query: nullable(string),
@@ -85,7 +69,6 @@ export const RequestTargetConformanceQueryRow = object({
 });
 export type RequestTargetConformanceQueryRow = Infer<typeof RequestTargetConformanceQueryRow>;
 
-/** One row of the `param` section. */
 export const RequestTargetConformanceParamRow = object({
 	name: string,
 	segment: string,
@@ -117,12 +100,21 @@ export const REQUEST_TARGET_CONFORMANCE_REQUIREMENTS = [
 /** The media types a wire row may pin on a bodiless answer: JSON, or plain text. */
 export const REQUEST_TARGET_CONFORMANCE_MEDIA = ['json', 'text'] as const;
 
-/** What a wire row's answer must carry. */
+/**
+ * What a wire row's answer must carry.
+ *
+ * The wire leg doesn't read `text`, `error` or `jsonrpc` of a `HEAD` answer, nor of an
+ * upgrade refusal with an empty body where `BackendCapabilities.ws_refusal_body` is
+ * `false`. On an upgrade that expects a `101` it reads the status alone.
+ */
 export const RequestTargetConformanceExpect = object({
 	status: pipe(number, integer),
 	/** The REST error body's `error` code. */
 	error: optional(string),
-	/** The JSON-RPC envelope: its `id`, and on an error its `code` and `data.reason`. */
+	/**
+	 * The JSON-RPC envelope: its `id`, which pins how an echoed value was decoded, and on an
+	 * error its `code` and `data.reason`.
+	 */
 	jsonrpc: optional(
 		object({
 			id: union([string, number, literal(null)]),
@@ -144,7 +136,6 @@ export const RequestTargetConformanceExpect = object({
 });
 export type RequestTargetConformanceExpect = Infer<typeof RequestTargetConformanceExpect>;
 
-/** One row of the `wire` section. */
 export const RequestTargetConformanceWireRow = object({
 	name: string,
 	method: string,
@@ -155,10 +146,11 @@ export const RequestTargetConformanceWireRow = object({
 	/** The `Host` to send in place of the backend's own. */
 	host: optional(string),
 	/**
-	 * Header lines to send as written (`name: value`) — a `POST`'s
-	 * `Content-Type`, so a row reaches the router and not a content-type gate.
+	 * Header lines to send as written (`name: value`), such as a `POST`'s
+	 * `Content-Type`, so the row reaches the router and not a content-type gate.
 	 */
 	headers: optional(array(string)),
+	/** Whether to send the request as a WebSocket upgrade. */
 	upgrade: optional(boolean),
 	/** The capabilities a backend must declare, every one, to be sent the row. */
 	requires: optional(pipe(array(literals(REQUEST_TARGET_CONFORMANCE_REQUIREMENTS)), min_length(1))),
@@ -173,7 +165,6 @@ export const RequestTargetConformanceWireRow = object({
 });
 export type RequestTargetConformanceWireRow = Infer<typeof RequestTargetConformanceWireRow>;
 
-/** The table, a `@fuzdev/fuz_schema` `object`. */
 export const RequestTargetConformance = object({
 	query: pipe(array(RequestTargetConformanceQueryRow), min_length(1)),
 	param: pipe(array(RequestTargetConformanceParamRow), min_length(1)),
@@ -191,7 +182,6 @@ export const REQUEST_TARGET_CONFORMANCE_PLACEHOLDERS = [
 	'health_path'
 ] as const;
 
-/** A placeholder name — see `REQUEST_TARGET_CONFORMANCE_PLACEHOLDERS`. */
 export type RequestTargetConformancePlaceholder =
 	(typeof REQUEST_TARGET_CONFORMANCE_PLACEHOLDERS)[number];
 

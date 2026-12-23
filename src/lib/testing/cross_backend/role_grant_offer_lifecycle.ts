@@ -1,10 +1,9 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for the **role-grant-offer decline and retract
- * refusals** — the error paths beneath the happy-path WS notification suite
- * (`describe_role_grant_offer_notification_ws_tests`), which is the only other
- * cross-process caller of these two verbs.
+ * Cross-backend parity suite for how a role-grant offer ends or is refused: decline,
+ * retract, a late accept, a re-offer, and what a lost grantor or recipient does to it.
+ * The notifications are `describe_role_grant_offer_notification_ws_tests`'.
  *
  * What both spines must agree on, per the handlers
  * (`auth/role_grant_offer_actions.ts` and the queries behind them):
@@ -32,9 +31,9 @@ import '../assert_dev_env.ts';
  *   recipient holds no grant of the role and the offer reads back unaccepted.
  *   A second accept of an accepted offer is the idempotent replay: it answers
  *   the grant the first one minted, and the recipient holds that one grant.
- * - **a grantor's lost authority ends its pending offers.** Revoking a
- *   grantor's grant, or deleting its account, supersedes every pending offer
- *   it made — gone from the recipient's inbox, an accept answers
+ * - **a grantor's lost authority ends its pending offers.** Revoking the only grant
+ *   that gives a grantor its authority, or deleting its account, supersedes the
+ *   pending offer it made: gone from the recipient's inbox, an accept answers
  *   `role_grant_offer_terminal`, and a `role_grant_offer_supersede` row records
  *   it (`role_grant_revoked` with the grant as cause, `account_deleted` with
  *   the account). The keeper's own `admin` grant refuses a revoke, 403
@@ -51,23 +50,19 @@ import '../assert_dev_env.ts';
  *   answers `role_grant_assign` gives the same requests — and creates
  *   nothing. A grantor without the authority to confer hears its 403
  *   `role_grant_offer_not_authorized` whatever the recipient — deleted,
- *   missing, or live — and an offer to one's own account is
+ *   missing, or live — and with the authority, an offer to one's own account is
  *   `role_grant_offer_self_target` whatever actor it names.
- * - **one audit row per success, none per refusal.** A decline writes
+ * - **a decline or retract writes one audit row, its refusal none.** A decline writes
  *   `role_grant_offer_decline` attributed to the recipient and targeting the
  *   grantor, a retract `role_grant_offer_retract` attributed to the grantor
- *   and targeting the recipient, each with its event's metadata; the refusals
- *   above write nothing. Read through `list_audit_events`, which drains first
- *   and parses each row's metadata against its event's schema.
+ *   and targeting the recipient, each with its event's metadata. Read
+ *   through `list_audit_events`, which drains first and parses each
+ *   row's metadata against its event's schema.
  *
- * Multi-step (each case needs an offer in a given state), so this is an
- * imperative suite; the single-request rows — decline and retract of an id
- * that names no offer — live in the conformance security slate. The verbs are
- * on every spine's standard RPC surface, so the suite is ungated. The keeper
- * is the grantor, so the fixture's keeper must hold `ROLE_ADMIN`
- * (`extra_keeper_roles`), and it offers an admin-grantable role — the
- * `role` option, `SPINE_PARTICIPANT_ROLE` by default; `ROLE_ADMIN` serves a
- * backend with only the builtin roles.
+ * No case is gated on a capability, so the backend must mount the admin and
+ * role-grant-offer actions, `account_delete` included, and `_testing_drain_effects`. The
+ * keeper makes most of the offers, so it must hold `ROLE_ADMIN` and have one actor (no
+ * `extra_actors`).
  *
  * @module
  */
@@ -105,12 +100,12 @@ import { SPINE_PARTICIPANT_ROLE, SPINE_RPC_PATH } from './spine_surface_constant
 /** A well-formed UUID that names no offer. */
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
-/** Options for `describe_role_grant_offer_lifecycle_cross_tests`. */
 export interface RoleGrantOfferLifecycleCrossTestOptions extends RpcPathCrossSuiteOptions {
 	/**
-	 * The role offered — one the backend's registry holds with the `admin`
-	 * grant path. Default `SPINE_PARTICIPANT_ROLE`, the spine's own; a backend
-	 * with only the builtin roles passes `ROLE_ADMIN`.
+	 * The role offered, one the backend's registry holds with the `admin`
+	 * grant path. A backend with only the builtin roles passes `ROLE_ADMIN`.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly role?: string;
 }
@@ -420,8 +415,6 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 				'an accept after retract'
 			);
 
-			// the refused accepts changed nothing: no grant, and each offer still
-			// reads as it was decided
 			assert.deepStrictEqual(await held_grant_ids(), [], 'a refused accept grants nothing');
 			const { offers } = expect_output(
 				await rpc(fixture, 'role_grant_offer_history', {}, grantor_headers),
@@ -525,7 +518,7 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 				scope_id: null
 			});
 
-			// every refusal: not a party, then already decided
+			// refusals: not a party, then already decided
 			const pending = await create_offer(fixture, recipient);
 			assert_not_found(
 				await decline(fixture, pending.id, stranger.create_session_headers()),
@@ -808,7 +801,7 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 			assert.deepStrictEqual(refusals[0], refusals[2], 'a deleted recipient: as a live one');
 			assert.deepStrictEqual(refusals[1], refusals[2], 'a missing recipient: as a live one');
 
-			// the self-target check comes first, whatever actor is named
+			// self-target is checked before the named actor
 			const self = answer(
 				await call('role_grant_offer_create', {
 					to_account_id: fixture.account.id,

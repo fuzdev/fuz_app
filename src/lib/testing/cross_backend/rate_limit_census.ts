@@ -1,30 +1,28 @@
 import '../assert_dev_env.ts';
 
 /**
- * The rate census — every side-effecting or anonymously callable RPC method a backend mounts
- * declares a rate class, or is named in an exemption table with its reason.
+ * The rate census: every side-effecting or anonymously callable RPC method a backend
+ * mounts declares a rate class, or is named in an exemption table with its reason.
  *
- * Runs over an `ActionManifest`: the live one a spawned backend dumps
- * (`describe_spine_cross_suites` captures it over `_testing_action_manifest`
- * and passes its `rate_limit_exemptions`), or one built in-process from a
- * registry (fuz_app's own unit test over the full spine mount, against
- * `SPINE_RATE_LIMIT_EXEMPTIONS`). The Rust spine runs the same rule over its
- * manifest, with an identical spine table.
+ * It runs over an `ActionManifest`: the live one a spawned backend dumps, which
+ * `describe_spine_cross_suites` captures over `_testing_action_manifest`, or one built
+ * in-process from a registry. The Rust twin, `fuz_testing/src/rate_limit_census.rs`, runs
+ * the same rule over its `ActionSpec`s, with an identical spine table.
  *
  * The rule, per manifest entry:
  *
  * - a method that is `side_effects: true`, or callable without an account
- *   (`account` not `'required'` — `'optional'` is anonymously callable too),
+ *   (`account` not `'required'`: `'optional'` is anonymously callable too),
  *   needs a `rate_limit` class or an exemption;
- * - a `_testing_*` method is out of scope — the backdoors mount only in test
+ * - a `_testing_*` method is out of scope, since the backdoors mount only in test
  *   binaries;
  * - an exemption needs a non-empty reason, and one that names no mounted method
  *   or a method that needs none is stale.
  *
  * A consumer passes only its own exemptions; the spine's
  * (`SPINE_RATE_LIMIT_EXEMPTIONS`) are inherited. An inherited entry is stale
- * only when its method is mounted and needs no exemption — a consumer may
- * leave a spine method unmounted — and a consumer entry repeating one is
+ * only when its method is mounted and needs no exemption, since a consumer may
+ * leave a spine method unmounted. A consumer entry repeating one is
  * refused, so each exemption has one owner.
  *
  * @module
@@ -34,53 +32,42 @@ import { env_value_is_blank } from '../../env/env_schemas.ts';
 import type { ActionManifest, ActionManifestEntry } from './action_manifest.ts';
 
 /**
- * The spine's own rate-limit exemptions: method → why it carries no class.
- * Empty — every side-effecting or anonymously callable spine method carries one. The Rust
- * spine keeps an identical table.
+ * The spine's own rate-limit exemptions, method → why it carries no class. Empty: every
+ * spine method that needs a class carries one. The Rust spine keeps an identical table.
  */
 export const SPINE_RATE_LIMIT_EXEMPTIONS: Readonly<Record<string, string>> = {};
 
 /** The method-name prefix of the testing backdoors, which the census skips. */
 export const RATE_LIMIT_CENSUS_SKIPPED_PREFIX = '_testing_';
 
-/** Options for `check_rate_limit_census`. */
 export interface RateLimitCensusOptions {
 	/** The backend's own exemptions, method → non-empty reason; `{}` declares none. */
 	readonly exemptions: Readonly<Record<string, string>>;
 	/**
 	 * Exemptions the backend inherits, held loosely: an entry whose method isn't
-	 * mounted is not stale. Default `SPINE_RATE_LIMIT_EXEMPTIONS`.
+	 * mounted is not stale.
+	 *
+	 * @default SPINE_RATE_LIMIT_EXEMPTIONS
 	 */
 	readonly inherited_exemptions?: Readonly<Record<string, string>>;
 }
 
 /**
  * Whether a manifest entry needs a rate class: it writes, or it is callable
- * without an account (`account` `'none'` or `'optional'`).
- *
- * @param entry - the method's manifest entry
+ * without an account (`account` `'none'` or `'optional'`). Never for a `_testing_*` method.
  */
 export const rate_limit_census_requires_class = (entry: ActionManifestEntry): boolean =>
 	!entry.method.startsWith(RATE_LIMIT_CENSUS_SKIPPED_PREFIX) &&
 	(entry.side_effects || entry.account !== 'required');
 
 /**
- * Whether an exemption or skip gives a reason: a string that isn't blank by
- * the Rust twin's rule (`env_value_is_blank`), the rule every census here
- * holds its tables to, as `fuz_testing::rate_limit_census::has_reason` does.
- *
- * @param reason - the table entry's reason
+ * Whether a census table's entry gives a reason: a string that isn't blank
+ * (`env_value_is_blank`, which reads whitespace as the Rust twin's `has_reason` does).
  */
 export const has_reason = (reason: unknown): boolean =>
 	typeof reason === 'string' && !env_value_is_blank(reason);
 
-/**
- * The census's pure half — one line per offender, every offender listed.
- *
- * @param manifest - the backend's action manifest
- * @param options - its exemptions
- * @returns one line per problem, `[]` when the census passes
- */
+/** The rate census's problems, one line each and `[]` when it passes. */
 export const check_rate_limit_census = (
 	manifest: ActionManifest,
 	options: RateLimitCensusOptions
@@ -134,11 +121,9 @@ export const check_rate_limit_census = (
 };
 
 /**
- * Throw listing every offender of the rate census — see the module doc.
+ * Assert the rate census passes.
  *
- * @param manifest - the backend's action manifest
- * @param options - its exemptions
- * @throws Error - naming every unclassed method and every stale or reasonless exemption
+ * @throws Error listing every problem `check_rate_limit_census` finds
  */
 export const assert_rate_limit_census = (
 	manifest: ActionManifest,

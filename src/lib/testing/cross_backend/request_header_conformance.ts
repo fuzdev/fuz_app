@@ -6,8 +6,7 @@ import '../assert_dev_env.ts';
  * request carrying given lines of them observably does.
  *
  * `request_header_conformance.json` (beside this module) holds one row per
- * case, `{name, lines, read, post?, upgrade?, runtime_refusals?,
- * wire_reason?, note?}`:
+ * case (`RequestHeaderConformanceRow`):
  *
  * - **lines** — header lines, each `Name: value`, one byte per character (a
  *   character U+0080–U+00FF is that byte on the wire). A name may repeat.
@@ -28,8 +27,8 @@ import '../assert_dev_env.ts';
  * - **runtime_refusals** — the runtime traits the row meets before the app
  *   runs, on a backend declaring one (`BackendCapabilities.runtime_refusals`):
  *   `empty_host` as an upgrade alone, `repeated_host` as either request.
- * - **wire_reason** — present instead of `post` and `upgrade` on a row the
- *   wire leg can't send as the row means it; the unit legs still read it.
+ * - **wire_reason** — why the wire leg doesn't send the row, on a row without
+ *   `post` and `upgrade`. The unit legs still read it.
  *
  * The legs: the TS unit test over the readers (`src/test/http/`), the Rust
  * unit test beside `fuz_http::request_headers` over a byte-identical copy of
@@ -82,7 +81,7 @@ export const RequestHeaderConformanceRead = union([
 ]);
 export type RequestHeaderConformanceRead = Infer<typeof RequestHeaderConformanceRead>;
 
-/** What a request observably does — refused with a code, or authenticated as a credential. */
+/** What a request observably does: refused with a code, or authenticated as a credential (`null` for none). */
 export const RequestHeaderConformanceOutcome = union([
 	object({
 		refused: literals([
@@ -95,7 +94,6 @@ export const RequestHeaderConformanceOutcome = union([
 ]);
 export type RequestHeaderConformanceOutcome = Infer<typeof RequestHeaderConformanceOutcome>;
 
-/** One row of the table. */
 export const RequestHeaderConformanceRow = object({
 	name: string,
 	lines: array(string),
@@ -125,7 +123,6 @@ export const REQUEST_HEADER_CONFORMANCE_PLACEHOLDERS = [
 	'foreign_origin'
 ] as const;
 
-/** A placeholder name — see `REQUEST_HEADER_CONFORMANCE_PLACEHOLDERS`. */
 export type RequestHeaderConformancePlaceholder =
 	(typeof REQUEST_HEADER_CONFORMANCE_PLACEHOLDERS)[number];
 
@@ -134,7 +131,6 @@ export type RequestHeaderConformancePlaceholders = Readonly<
 	Record<RequestHeaderConformancePlaceholder, string>
 >;
 
-/** The table, a `@fuzdev/fuz_schema` `object`. */
 export const RequestHeaderConformance = object({
 	unit_placeholders: object({
 		cookie_name: string,
@@ -157,10 +153,9 @@ export const REQUEST_HEADER_CONFORMANCE_URL: URL = new URL(
 );
 
 /**
- * Read and parse the committed table, and check each row is either a wire
- * row (`post` and `upgrade`) or names why it isn't (`wire_reason`).
+ * Read and parse the committed table.
  *
- * @throws Error when the file is off the schema, or a row is neither
+ * @throws Error when the file is off the schema, or when a row's `post`, `upgrade`, `wire_reason` and `runtime_refusals` don't fit together, with a message naming the row and the rule
  */
 export const load_request_header_conformance = (): RequestHeaderConformance => {
 	const table = parse_or_throw(
@@ -217,7 +212,7 @@ export const to_request_header_conformance_read = (
 	read: HeaderRead<string>
 ): RequestHeaderConformanceRead => (read.kind === 'one' ? { one: read.value } : read.kind);
 
-/** One header line, split at its first `:` and its value stripped of SP and HTAB, as a request-head parser reads it. */
+/** One header line, split at its first `:`. */
 export interface ParsedHeaderLine {
 	/** The name as written. */
 	readonly name: string;
@@ -228,7 +223,7 @@ export interface ParsedHeaderLine {
 /**
  * Split a `Name: value` line.
  *
- * @throws Error on a line with no `:` — the table holds none
+ * @throws Error on a line with no `:`, or with no name before it
  */
 export const parse_request_header_line = (line: string): ParsedHeaderLine => {
 	const colon = line.indexOf(':');
@@ -264,7 +259,6 @@ export const request_header_values = (
  * at both ends as `get_header_lines` strips every line.
  *
  * @param lines - `Name: value` lines
- * @returns one `Name: value` line per name
  */
 export const fold_header_lines = (lines: ReadonlyArray<string>): Array<string> => {
 	const folded: Map<string, { name: string; values: Array<string> }> = new Map();

@@ -1,10 +1,7 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-process **role-grant-offer lifecycle WS notification** suite — the
- * machinery proof for the consentful-role-grants notification fan-out across
- * any spine backend. Covers every server-initiated notification of the
- * lifecycle:
+ * Cross-process suite for the WebSocket notifications of the role-grant-offer lifecycle:
  *
  * - `role_grant_offer_received` → recipient (offer created)
  * - `role_grant_offer_accepted` → grantor (recipient accepts)
@@ -13,60 +10,24 @@ import '../assert_dev_env.ts';
  * - `role_grant_revoked` (flat, omits `revoked_by`) → revokee (active grant
  *   revoked by the `role_grant_revoke` action), for a global grant and a
  *   scoped one unless `scope_kind` is `null`
- * - `role_grant_offer_supersede` → each live party of an offer a cascade ended:
- *   an accept's siblings' grantors (`reason: 'sibling_accepted'`, the
- *   recipient being the caller), both parties of every offer a revoke ends
- *   (`reason: 'role_grant_revoked'` — the revokee's incoming siblings and its
- *   own outgoing offers), and the other party of every offer an account
- *   removal ends (`reason: 'account_deleted'`, delete and purge — gated on
- *   `capabilities.account_lifecycle` too; the removed account's socket closes
- *   and hears none of it)
+ * - `role_grant_offer_supersede`, by `reason`:
+ *   - `sibling_accepted`: the grantors of the accepted offer's siblings
+ *   - `role_grant_revoked`: both parties of every offer a revoke ends, the revokee's
+ *     incoming siblings and its own outgoing offers
+ *   - `account_deleted`: the other party of every offer an account delete or purge ends
+ *     (gated on `capabilities.account_lifecycle` too). The removed account's socket
+ *     closes and hears none of it.
  *
- * These exercise only spine primitives (accounts, role-grants, offers, WS
- * notifications) — zero consumer domain — so the suite lives here and runs
- * against any backend that mounts the standard RPC actions and a WS endpoint
- * their notifications reach: fuz_app's own spine self-tests
- * (`testing_spine_server` + the Rust `testing_spine_stub`) and downstream
- * twin-impl consumers (the fuz_forge TS/Hono + Rust `fuz_forge_server`
- * backends) alike.
+ * Each case opens the notified party's socket, drives the lifecycle RPC over HTTP, and
+ * strict-parses the frame that lands against its canonical params schema, which catches
+ * drift in a field, a null, or a timestamp. A `heartbeat` barrier then holds the socket to
+ * exactly the notifications addressed to it, each once, in order. A third account's
+ * socket, party to nothing the case drives, must have heard no notification
+ * (`assert_bystander_heard_nothing` says why the barrier makes the silence meaningful).
  *
- * Each case is a *targeted* server-initiated notification (vs the broadcast in
- * a `repo_updated`-style suite), so it opens the affected counterparty's socket,
- * drives the lifecycle RPC over HTTP, then asserts the frame lands on that
- * socket and strict-parses against the canonical wire schema — the guard
- * against serialization drift (field / null / datetime / the flat revoke shape /
- * the supersede `reason` + `cause_id`). Every case also holds a third account's
- * admitted socket open — a bystander, party to nothing the case drives — and,
- * once the targeted frame has landed, asserts the bystander received nothing
- * but the answers to its own requests, behind a `heartbeat` barrier on its
- * socket (`assert_bystander_heard_nothing` says why the barrier makes the
- * silence meaningful). A fan-out that reached past its target account fails
- * there. The target is held the same way, behind a barrier of its own: its
- * socket heard exactly the notifications the case addressed to it, each once,
- * in order — so a backend delivering one twice (a registry reached through
- * two paths) fails, which the frame's own `wait_for` can't see.
- *
- * Sends are queued on the post-commit drain (handler-emit, not audit-derived),
- * so a frame may land a beat after the RPC resolves — `WsClient.wait_for` polls
- * already-received messages then waits, absorbing the fan-out latency without a
- * sleep, and its method+predicate filter ignores unrelated frames (e.g. the
- * `received` push the recipient also gets). `ROLE_ADMIN` is the only
- * admin-grantable role; accounts that already hold it can still be offered it
- * again (a fresh pending row — the prior accept is terminal, no already-granted
- * guard), and accept stays idempotent on the role_grant while still superseding
- * pending siblings. Gated on `capabilities.ws`.
- *
- * The revoke cases revoke the revokee's only `ROLE_ADMIN` grant. On an endpoint
- * gated on that role (`ws_required_roles`) the revokee's socket loses its
- * access by the same revoke: it is closed with `WS_CLOSE_PERMISSION_REVOKED`,
- * and its notifications may or may not reach it first (nothing orders the
- * two), so the cases assert the close there — and at most the start of what it
- * would have heard, in order — and the frames on an ungated endpoint.
- *
- * Cross-process only: `create_admitted_ws_transport` needs a real bound socket, so wire
- * it from a `*.cross.test.ts` file, never an in-process setup. Authed cookies
- * come from the per-account session minted by `fixture.create_account` /
- * `fixture.create_session_headers`.
+ * **What it needs of a backend**: a real socket (cross-process only), the standard RPC
+ * actions at `SPINE_RPC_PATH`, which no option changes, a WebSocket endpoint their
+ * notifications reach, and a keeper with one actor (no `extra_actors`).
  *
  * @module
  */
@@ -144,32 +105,31 @@ const to_heard_frames = (ws: WsClient): Array<string> =>
 			return typeof method === 'string' ? method : JSON.stringify(msg);
 		});
 
-/** Configuration for `describe_role_grant_offer_notification_ws_tests`. */
 export interface RoleGrantOfferNotificationWsTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle, ...)`). */
 	readonly setup_test: SetupTest;
-	/** Backend capability flags; every case gates on `capabilities.ws`. */
+	/** Every case gates on `ws`, and the account removals on `account_lifecycle` too. */
 	readonly capabilities: BackendCapabilities;
 	/**
 	 * The roles `ws_path` gates its upgrade on (its `required_roles`), or
-	 * omitted / `[]` for an ungated endpoint. Declare them for a backend whose
-	 * socket is role-gated: revoking `ROLE_ADMIN` then closes the revokee's
-	 * socket with `WS_CLOSE_PERMISSION_REVOKED`, and the revoke case asserts
-	 * that close instead of the notification frame.
+	 * omitted / `[]` for an ungated endpoint. With `ROLE_ADMIN` among them, revoking it
+	 * closes the revokee's socket with `WS_CLOSE_PERMISSION_REVOKED`, and the global
+	 * revoke cases assert that close. The accounts the suite creates hold no other
+	 * global role, so they can't open an endpoint gated without `ROLE_ADMIN`.
 	 */
 	readonly ws_required_roles?: ReadonlyArray<string>;
 	/**
-	 * The role the scoped-revoke case assigns in a scope and revokes — one the
-	 * backend's registry holds with the `admin` grant path. Default
-	 * `SPINE_PARTICIPANT_ROLE`, the spine's own.
+	 * The role the scoped-revoke case assigns in a scope and revokes, one the
+	 * backend's registry holds with the `admin` grant path.
+	 *
+	 * @default SPINE_PARTICIPANT_ROLE
 	 */
 	readonly scoped_role?: string;
 	/**
-	 * A scope kind `scoped_role` applies to, for the scoped-revoke case; `null`
-	 * skips that case. Default `SPINE_SCOPE_KIND` (the spine participant's), or
-	 * `null` for a role that applies at the global scope only — a builtin, or
-	 * one `roles` holds with no applicable scope kind — whose skip the suite
-	 * declares itself (`to_global_only_role_reason`).
+	 * A scope kind `scoped_role` applies to, for the scoped-revoke case. `null` skips the
+	 * case, a skip the backend must declare (`check_declared_skips`). Default
+	 * `SPINE_SCOPE_KIND`. For a role that applies at the global scope only, the default is
+	 * a skip that needs no declaration (`to_global_only_role_reason`).
 	 */
 	readonly scope_kind?: string | null;
 	/**
@@ -179,21 +139,14 @@ export interface RoleGrantOfferNotificationWsTestOptions extends WsEndpointTarge
 	readonly roles?: RoleRegistry;
 	/**
 	 * Makes a live scope of `scope_kind` for the scoped-revoke case — the grant
-	 * verbs refuse a scope that doesn't exist. Default
-	 * `create_spine_space_scope` (a `space` cell, the spine's scope kind).
+	 * verbs refuse a scope that doesn't exist. The default makes a `space` cell, the
+	 * spine's scope kind.
+	 *
+	 * @default create_spine_space_scope()
 	 */
 	readonly create_scope?: CreateTestScope;
 }
 
-/**
- * Register the role-grant-offer WS notification suite — cases over a real
- * upgrade, one per server-initiated notification (received / accepted /
- * declined / retracted / revoke, global and scoped, + supersede on the accept,
- * revoke, delete and purge cascades). Each opens every party's socket, drives
- * the lifecycle RPC, and strict-parses the delivered frames against their
- * canonical params schema. Gated on `capabilities.ws`, the removals on
- * `capabilities.account_lifecycle` too.
- */
 export const describe_role_grant_offer_notification_ws_tests = (
 	options: RoleGrantOfferNotificationWsTestOptions
 ): void => {
@@ -244,24 +197,12 @@ export const describe_role_grant_offer_notification_ws_tests = (
 	 * meaningful only behind the barrier it sends first: a `heartbeat` round
 	 * trip on the bystander's socket.
 	 *
-	 * Why the barrier makes the silence a finding: both spines queue one
-	 * fan-out to every recipient in a single pass with no await in it (the TS
-	 * transport's `broadcast_filtered` loop, the Rust registry's
-	 * `deliver_all`), and neither writes a response ahead of a notification
-	 * already queued for the same connection: on both, responses and
-	 * notifications share one outbound queue. So a frame the pass addressed to the
-	 * bystander reaches it ahead of the barrier's response, and reading that
-	 * response first means the pass sent it nothing. On the TS spine this is
-	 * strict: a fan-out is sent in one synchronous closure. On the Rust spine
-	 * `deliver_all` pushes to recipients one after another on one worker
-	 * while the target's connection loop runs on another, so the target's
-	 * frame can be written while the pass is still pushing — a window the
-	 * barrier's round trip outlasts in practice. Either way the check covers
-	 * every pass of the drain, not just the one that reached the target: TS
-	 * calls every queued send in one synchronous loop
-	 * (`flush_post_commit_effects`), and `PostCommitEffects::drain_all` joins
-	 * effects whose notify futures push synchronously, so every pass
-	 * completes in the drain's first poll.
+	 * Why the barrier makes the silence a finding: on both spines a fan-out queues its frame
+	 * to every recipient in one pass with no await in it, and a connection's responses and
+	 * notifications share one queue. So a frame addressed to the bystander reaches it ahead
+	 * of the barrier's response. Every fan-out of a drain is queued in one go, so the check
+	 * covers them all. The Rust spine can write the target's frame while a pass is still
+	 * pushing, a window the round trip outlasts in practice.
 	 */
 	const assert_bystander_heard_nothing = async (bystander_ws: WsClient): Promise<void> => {
 		await bystander_ws.request(
@@ -355,11 +296,9 @@ export const describe_role_grant_offer_notification_ws_tests = (
 			async () => {
 				const fixture = await setup_test();
 
-				// Seed a second admin account — admin so it can open the
-				// ROLE_ADMIN-gated WS (forge); harmless on the auth-only spine.
-				// `create_account` rides the real offer/accept handlers (that
-				// earlier notification lands before the socket opens, so it's not
-				// the one we observe).
+				// `ROLE_ADMIN` opens a socket gated on it. `create_account` rides
+				// the real offer/accept handlers, whose notification lands before
+				// the socket opens, so it's not the one we observe.
 				const recipient = await fixture.create_account({ roles: [ROLE_ADMIN] });
 
 				const bystander_ws = await open_bystander(fixture);
@@ -385,8 +324,6 @@ export const describe_role_grant_offer_notification_ws_tests = (
 							WS_CROSS_PROCESS_TIMEOUT_MS
 						);
 
-						// Params strict-parse against the canonical wire schema — guards
-						// the serialization against field/null/datetime drift.
 						const params = parse_or_throw(RoleGrantOfferReceivedParams, frame.params);
 						assert.strictEqual(params.offer.to_account_id, recipient.account.id);
 						assert.strictEqual(params.offer.role, ROLE_ADMIN);

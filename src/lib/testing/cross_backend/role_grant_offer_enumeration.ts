@@ -2,43 +2,22 @@ import '../assert_dev_env.ts';
 
 /**
  * Cross-backend parity suite for the **role_grant_offer_accept enumeration
- * boundary** — the deliberate 403-vs-404 split on the accept path, and the
- * same 403 on the decline path: an actor-targeted offer is the target actor's
- * to decline as to accept.
+ * boundary**: the deliberate 403-vs-404 split on the accept path, and the
+ * same 403 on the decline path.
  *
- * `role_grant_offer_accept` distinguishes two denials, and the distinction is a
- * conscious decision (not an accident to mask away):
+ * - **An id that names no offer → 404** `role_grant_offer_not_found`. An offer on
+ *   another account answers the same, so a prober learns nothing. This suite sends
+ *   only the id that names none; `testing/cross_backend/id_seeding.ts` sends another account's.
+ * - **An offer on the caller's own account, targeted to a different actor (a sibling
+ *   persona) → 403** `role_grant_offer_actor_mismatch`. It discloses nothing across
+ *   accounts, and a 404 would hide a legitimate "not yours to decide, pick the right
+ *   persona" (`docs/security.md` §Authorization).
  *
- * - **a genuinely-nonexistent offer (or one on another account) → 404**
- *   `role_grant_offer_not_found`. The account-scoped IDOR guard refuses to
- *   confirm an offer id the caller's account doesn't own — so a cross-account
- *   prober learns nothing.
- * - **an offer that exists on the caller's OWN account but is targeted to a
- *   different actor (a sibling persona) → 403** `role_grant_offer_actor_mismatch`.
- *   This reveals "an offer exists for a sibling actor" to a co-account caller —
- *   but there is **no cross-account leak**: every actor in the distinction
- *   belongs to the one account already authenticated, so the 403 discloses
- *   nothing a principal can't already see about its own account. Masking this to
- *   404 would only obscure a legitimate "not yours to accept, pick the right
- *   persona" signal. So 403 is the chosen, defensible behavior — and both spines
- *   must agree on it (a future Rust or TS change that over-masked the sibling
- *   case to 404, or under-masked the cross-account case to 403, is the
- *   regression this suite catches).
- *
- * The actor-mismatch arm only fires for an *actor-targeted* offer accepted or
- * declined by a sibling actor, so the suite needs a multi-actor recipient. The keeper is the
- * only fixture account that can be seeded multi-actor (`extra_actors`), and an
- * account can't offer to itself — so the grantor is a separate admin account and
- * the recipient is the keeper (actor A = `fixture.actor` is the offer target;
- * actor B = `fixture.extra_actors[0]` is the rejected sibling).
- *
- * Multi-step (create → accept or decline) and using the `acting` selector, so
- * this is an imperative suite (not a `conformance_table` row). Both verbs are on
- * every spine's standard RPC surface, so the suite is ungated. Cross-process only: the
- * sibling-actor / actor-targeted-offer setup is a wire flow. Cited property:
- * `docs/security.md` §"Authorization" (the 404-over-403 mask is scoped to
- * cross-principal leaks; an intra-account sibling-actor offer stays a 403
- * `role_grant_offer_actor_mismatch`).
+ * The mismatch needs an account with two actors. The keeper is the only fixture
+ * account that can be seeded with more than one (`extra_actors`), and an account
+ * can't offer to itself, so the keeper is the recipient and a separate admin account
+ * (`OFFER_GRANTOR_USERNAME`) the grantor. `fixture.actor` is the offer's target, and
+ * `fixture.extra_actors[0]` the sibling refused.
  *
  * @module
  */
@@ -55,30 +34,26 @@ import { assert_iso8601_seconds } from './wire_shapes.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 import type { SetupTest } from './setup.ts';
 
-/** A well-formed UUID that never names a real offer — exercises the not-found arm. */
+/** A well-formed UUID that names no offer. */
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 /**
- * Username of the bootstrap-seeded single-actor admin grantor. The entrypoint
- * seeds it via `extra_accounts: [{username: OFFER_GRANTOR_USERNAME, roles:
- * [ROLE_ADMIN]}]`. A *separate* account is required (an account can't offer to
- * itself), and it must be single-actor so its `role_grant_offer_create` resolves
- * without an `acting` selector — which rules out the now-multi-actor keeper and
- * `fixture.create_account` (whose internal `invite_create` runs as the
- * multi-actor keeper and would hit `actor_required`).
+ * Username of the account that makes the suite's offers. The setup must seed it with
+ * `extra_accounts: [{username: OFFER_GRANTOR_USERNAME, roles: [ROLE_ADMIN]}]`.
  */
 export const OFFER_GRANTOR_USERNAME = 'offer_grantor';
 
-/** Options for the offer-enumeration parity suite. */
 export interface RoleGrantOfferEnumerationCrossTestOptions {
 	/**
-	 * Per-test fixture producer. **Must be configured with `extra_actors`** (≥1)
-	 * so the keeper is multi-actor and the sibling-actor mismatch arm is
-	 * reachable — the entrypoint passes
-	 * `default_cross_process_setup(handle, {extra_actors: [...]})`.
+	 * Per-test fixture producer. It must seed at least one of `extra_actors`, and the
+	 * `OFFER_GRANTOR_USERNAME` account in `extra_accounts`.
 	 */
 	readonly setup_test: SetupTest;
-	/** RPC endpoint path. Default `/api/rpc`. */
+	/**
+	 * RPC endpoint path.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
 }
 
@@ -110,14 +85,9 @@ export const describe_role_grant_offer_enumeration_cross_tests = (
 				sibling,
 				'suite requires the keeper seeded with an extra actor — pass extra_actors in the entrypoint'
 			);
-			// Actor A (the keeper's bootstrap actor) is the offer target; actor B
-			// (the seeded sibling) is the one that must be rejected.
+			// actor A is the offer's target, actor B (the sibling) the one refused
 			const target_actor = fixture.actor;
 
-			// Grantor must be a SEPARATE single-actor admin account (an account
-			// can't offer to itself; the keeper is multi-actor here so its own
-			// offer/invite calls would need an `acting`). Seeded via
-			// `extra_accounts` in the entrypoint.
 			const grantor = fixture.extra_accounts[OFFER_GRANTOR_USERNAME];
 			assert.ok(
 				grantor,

@@ -1,27 +1,13 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend parity suite for the `/ready` schema-drift deploy gate.
+ * Cross-backend parity suite for the `/ready` deploy gate: an anonymous `GET /ready` on a
+ * freshly bootstrapped backend answers `200` with `ready: true`. Skipped without
+ * `capabilities.ready`, whatever `ready_path` is.
  *
- * The `/ready` mechanism already ships on both twins (TS `create_ready_route_spec`
- * / `db/schema_ready.ts`; Rust `fuz_http::ready` / `fuz_db::schema_ready`), each
- * with its own drift → `503` unit tests. This suite is the missing automated
- * cross-impl gate: an anonymous `GET /ready` returns `200 {ready: true}` over
- * real HTTP on **both** spine test servers, proving the success path is wire-
- * identical and that both backends read the same committed `expected_schema.json`
- * (column-presence is engine-portable, so one fixture is the cross-impl contract).
- *
- * `/ready` is a plain public REST route — not an RPC method, not one of the six
- * REST auth routes — and it's deliberately **off** the declared spine surface
- * (`create_spine_surface_spec`), like ws/sse/cells/fact-serving. So it needs a
- * bespoke imperative suite (à la `describe_origin_cross_tests`), gated on
- * `capabilities.ready`, rather than a `conformance_table` row or generic
- * round-trip enumeration. The drift → `503` path stays per-impl unit tests.
- *
- * Runs both legs via the shared `{setup_test, capabilities}` protocol: the
- * in-process leg (`cross_backend/ready_parity.db.test.ts`, plain `gro test`) and
- * the cross-process leg (`cross_backend/spine_suites.cross.test.ts`, the TS spine
- * binaries + Rust `testing_spine_stub` over real HTTP).
+ * The route is off the declared spine surface (`create_spine_surface_spec`), so the
+ * spec-derived suites don't reach it. The `503` answers aren't covered here
+ * (`create_ready_route_spec` lists them).
  *
  * @module
  */
@@ -31,9 +17,12 @@ import { describe, assert } from 'vitest';
 import { requires, test_if } from './capabilities.ts';
 import type { CapabilityGatedCrossSuiteOptions } from './setup.ts';
 
-/** Options for the readiness-probe parity suite. */
 export interface ReadyCrossTestOptions extends CapabilityGatedCrossSuiteOptions {
-	/** Readiness probe path. Default `/ready`. */
+	/**
+	 * Readiness probe path.
+	 *
+	 * @default '/ready'
+	 */
 	readonly ready_path?: string;
 }
 
@@ -47,12 +36,7 @@ export const describe_ready_cross_tests = (options: ReadyCrossTestOptions): void
 			'anonymous GET /ready → 200 {ready: true} on a clean spine bootstrap',
 			async () => {
 				const fixture = await setup_test();
-				// Anonymous deploy-poll shape: cookie-jar-free, no Origin, no auth.
-				// `/ready` is public and outside `/api`, so neither the session /
-				// bearer middleware nor the RPC dispatcher sits in the path — exactly
-				// how a deploy gate (zap) polls it post-deploy. A freshly bootstrapped
-				// spine covers the committed expected column map, so the drift check
-				// passes.
+				// as a deploy gate polls it: no cookie, no `Origin`, no credential
 				const res = await fixture.fresh_transport({ origin: null })(ready_path, { method: 'GET' });
 				assert.strictEqual(res.status, 200, 'a clean spine bootstrap must report ready');
 				const body = (await res.json().catch(() => undefined)) as { ready?: unknown } | undefined;

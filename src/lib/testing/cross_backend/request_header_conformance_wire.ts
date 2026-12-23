@@ -10,9 +10,7 @@ import '../assert_dev_env.ts';
  * them: the runtime's HTTP parser, its view of repeated and empty lines (on
  * `@hono/node-server` a WebSocket upgrade's `Headers` are rebuilt from Node's
  * deduplicated view), and the whole middleware chain sit between the bytes
- * and the answer. It is what proves the gates read the lines the client sent
- * on every runtime and on every path, the upgrade included. It needs no
- * backdoor.
+ * and the answer.
  *
  * Every wire row is sent:
  *
@@ -27,14 +25,9 @@ import '../assert_dev_env.ts';
  *   socket answers `account_verify` as the credential named
  *   (`capabilities.ws_account_actions`; without it the `101` alone).
  *
- * A row naming one of the `runtime_refusals` the backend declares
- * (`capabilities.runtime_refusals`) instead expects the runtime's own answer, a
- * bodiless 400 before the app runs: `repeated_host` on every send, `empty_host`
- * on the upgrade alone.
- *
- * The leg adds a `Host` naming the server to a row with no `Host` line, and
- * `Content-Type: application/json` to the `POST`s of a row with no
- * `Content-Type` line. The accounts are `credential_wire.ts`'s.
+ * A row naming a refusal the backend declares in `capabilities.runtime_refusals` expects the
+ * runtime's own bodiless 400 instead, `empty_host` on the upgrade alone. The accounts are
+ * `credential_wire.ts`'s.
  *
  * **What it needs of a backend**: what `credential_conformance_wire.ts`
  * needs — `account_verify` on `rpc_path` and on the socket, the login route,
@@ -101,7 +94,6 @@ export const REQUEST_HEADER_WIRE_FOREIGN_HOST = 'rebind.example';
 /** The `{foreign_origin}` the wire leg sends — an origin no backend allows. */
 export const REQUEST_HEADER_WIRE_FOREIGN_ORIGIN = 'https://evil.example';
 
-/** Options for `describe_request_header_conformance_wire_cross_tests`. */
 export interface RequestHeaderConformanceWireCrossTestOptions {
 	/**
 	 * Per-test fixture producer (cross-process), seeding the accounts of
@@ -122,13 +114,29 @@ export interface RequestHeaderConformanceWireCrossTestOptions {
 	readonly cookie_name: string;
 	/** A valid daemon token (keeper) — `handle.daemon_token`. */
 	readonly daemon_token: string;
-	/** An origin the backend's allowlist admits. Default the origin of `base_url`. */
+	/**
+	 * An origin the backend's allowlist admits.
+	 *
+	 * @default the origin of `base_url`
+	 */
 	readonly origin?: string;
-	/** JSON-RPC endpoint path. Default `SPINE_RPC_PATH`. */
+	/**
+	 * JSON-RPC endpoint path.
+	 *
+	 * @default SPINE_RPC_PATH
+	 */
 	readonly rpc_path?: string;
-	/** WebSocket endpoint path. Default `SPINE_WS_PATH`. */
+	/**
+	 * WebSocket endpoint path.
+	 *
+	 * @default SPINE_WS_PATH
+	 */
 	readonly ws_path?: string;
-	/** REST login route path. Default `SPINE_ACCOUNT_LOGIN_PATH`. */
+	/**
+	 * REST login route path.
+	 *
+	 * @default SPINE_ACCOUNT_LOGIN_PATH
+	 */
 	readonly login_path?: string;
 }
 

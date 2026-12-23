@@ -1,24 +1,16 @@
 import '../assert_dev_env.ts';
 
 /**
- * The revocations sent on a target account's own session or by an admin that
- * the cross-process WS and SSE round-trip suites both close a live connection
- * on — one table, so a revocation added here is covered on both transports.
+ * The credential revocations that the cross-process WS and SSE round-trip suites both close
+ * a live connection on, in one table (`create_account_revocations`), so a revocation added
+ * here is covered on both transports.
  *
- * Each row drives one revocation of a target account's credentials and asserts
- * it succeeded; the suite opens the target's connections first and asserts
- * their close after. Each row says what it closes (`AccountRevocation.closes`):
- * the whole account, or only the session the revocation was sent on
- * (`POST /logout`, `account_session_revoke` of the current session), which
- * leaves the account's other credentials' connections open.
- * `describe_cross_process_ws_tests` and `describe_cross_process_sse_tests`
- * iterate `create_account_revocations`. The revocations that name another
- * credential in their input (a sibling session, one token), a cap eviction,
- * and those a suite drives differently (session revoke-all, account delete)
- * stay in their suites.
+ * Each row revokes a target account's credentials and asserts it succeeded. The suite opens
+ * the target's connections first and asserts their close after, by the row's
+ * `AccountRevocation.closes`. A revocation the suites drive on their own, such as an account
+ * delete, stays in them.
  *
- * The drivers are exported on their own for a consumer suite that closes a
- * transport of its own on the same revocations.
+ * A consumer suite with a transport of its own can call the drivers directly.
  *
  * @module
  */
@@ -41,14 +33,7 @@ import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { TestFixture } from './setup.ts';
 
-/**
- * POST a JSON body to a REST route on `account`'s session, asserting `200`.
- *
- * @param fixture - the per-test fixture whose fresh transport carries the request
- * @param account - the account whose session cookie authenticates it
- * @param path - the REST route path
- * @param body - the JSON request body
- */
+/** POST a JSON body to a REST route on `account`'s session, asserting `200`. */
 export const cross_post_as = async (
 	fixture: TestFixture,
 	account: TestAccount,
@@ -64,14 +49,8 @@ export const cross_post_as = async (
 };
 
 /**
- * Revoke the session `account`'s requests are sent on (`account_session_revoke`
- * on that session), asserting it was revoked: the session list, read on the
- * same session, names it as the current one, so the id revoked is the one the
- * caller holds rather than a sibling's.
- *
- * @param fixture - the per-test fixture whose fresh transport carries the requests
- * @param rpc_path - the RPC endpoint path
- * @param account - the account whose session cookie authenticates both calls
+ * Revoke the session `account`'s requests are sent on (`account_session_revoke`),
+ * asserting it was revoked.
  */
 export const cross_session_revoke_current = async (
 	fixture: TestFixture,
@@ -105,12 +84,9 @@ export const cross_session_revoke_current = async (
 };
 
 /**
- * Revoke every API token of `account_id` over the keeper's admin session
- * (`admin_token_revoke_all`), asserting success.
- *
- * @param fixture - the per-test fixture; its keeper holds the admin role
- * @param rpc_path - the RPC endpoint path
- * @param account_id - the account whose tokens to revoke
+ * Revoke every API token of `account_id` over the keeper's session
+ * (`admin_token_revoke_all`), asserting success. The keeper must hold the admin role
+ * and have one actor.
  */
 export const cross_admin_token_revoke_all = async (
 	fixture: TestFixture,
@@ -128,13 +104,8 @@ export const cross_admin_token_revoke_all = async (
 };
 
 /**
- * Purge `account_id` over the keeper's daemon token (`account_purge`),
- * asserting success. The request carries no `Origin`, as a daemon-token
- * caller's wouldn't.
- *
- * @param fixture - the per-test fixture
- * @param rpc_path - the RPC endpoint path
- * @param account_id - the account to purge
+ * Purge `account_id` over the keeper's daemon token (`account_purge`), asserting success.
+ * The keeper must have one actor.
  */
 export const cross_account_purge = async (
 	fixture: TestFixture,
@@ -142,6 +113,7 @@ export const cross_account_purge = async (
 	account_id: string
 ): Promise<void> => {
 	const res = await cross_rpc_call(
+		// an `Origin` line would discard the daemon token
 		fixture.fresh_transport({ origin: null }),
 		rpc_path,
 		account_purge_action_spec.method,
@@ -157,12 +129,11 @@ export const cross_account_purge = async (
  * - `account` — every connection of the target account, whatever credential
  *   opened it
  * - `session` — only the connections of the session the revocation was sent on
- *   or names (`TestAccount.create_session_headers`'s); the account's other sessions, its
- *   API tokens, and the daemon token stay valid, and their connections open
+ *   (`TestAccount.create_session_headers`'s). The account's other sessions and its
+ *   API tokens stay valid, and their connections open.
  */
 export type AccountRevocationCloses = 'account' | 'session';
 
-/** One revocation of a target account's credentials, as a row both transport suites iterate. */
 export interface AccountRevocation {
 	/** Names the revocation in a case name and a failure message. */
 	readonly label: string;
@@ -172,8 +143,8 @@ export interface AccountRevocation {
 	 */
 	readonly slug: string;
 	/**
-	 * The capability flags the revocation needs beyond the suite's transport
-	 * (and `rpc_path`, which every row needs) — passed to `requires` with it.
+	 * The capability flags the revocation needs beyond the suite's own transport flag,
+	 * to pass to `requires` with it.
 	 */
 	readonly needs: ReadonlyArray<GatingCapability>;
 	/** Which of the target's connections the revocation closes. */
@@ -186,25 +157,17 @@ export interface AccountRevocation {
 	readonly revoke: (fixture: TestFixture, target: TestAccount) => Promise<void>;
 }
 
-/** Configuration for `create_account_revocations`. */
 export interface AccountRevocationsOptions {
-	/** RPC endpoint path the admin and keeper revocations are sent to. */
+	/** RPC endpoint path, for every row but `POST /logout` and `POST /password`. */
 	readonly rpc_path: string;
-	/** REST logout route path. */
 	readonly logout_path: string;
-	/** REST password-change route path. */
 	readonly password_path: string;
 }
 
 /**
- * The revocations of a target account's credentials both transport suites
- * drive: `admin_token_revoke_all`, `POST /password`, and `account_purge`
- * (needing `account_lifecycle`) close every connection of the
- * account; `POST /logout` and `account_session_revoke` of the caller's own
- * session close only the connections of the session they end.
- *
- * @param options - the route paths
- * @returns the revocation rows, in a stable order
+ * The revocation rows both transport suites iterate: `admin_token_revoke_all`,
+ * `POST /logout`, `account_session_revoke` of the caller's own session, `POST /password`,
+ * and `account_purge`.
  */
 export const create_account_revocations = (
 	options: AccountRevocationsOptions
