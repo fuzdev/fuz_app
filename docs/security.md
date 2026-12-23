@@ -185,11 +185,11 @@ the "account not found" path to equalize Argon2id timing with the real
 `verify_password` call. A regression test asserts byte-identity of both responses —
 a change to either error message fails the test suite.
 
-**Cross-impl parity**: the found-vs-not-found byte-identity is held on both the
+**Cross-impl parity**: the found-vs-not-found match is held on both the
 TS spine and the Rust spine by the conformance suite's `equivalence_group` gate
 (`login_enumeration_shadow`) — wrong-password and account-not-found must
-produce a wire-identical `{status, body}` on each impl, so a prober hitting
-either spine cannot distinguish them. (Each
+answer the same status and a deep-equal body on each impl, so a prober hitting
+either spine cannot distinguish them by content. (Each
 spine floors its login denials and tests the floor in-process; the conformance
 runner does not compare timing.)
 
@@ -424,8 +424,7 @@ minted under the old one stop working at the relay once it drops the old secret.
 - **Blake3-hashed server-side**: Raw token is never stored — only the hash
 - **Required lifetime at mint**: `account_token_create` takes a required
   `lifetime` union — `{kind:'eternal'}` or `{kind:'ttl', days}` — with
-  deliberately no default, so `expires_at IS NULL` always means "deliberately
-  eternal"
+  deliberately no default, so a request without one is refused
 - **Browser context discard**: a bearer token sent with any `Origin` or
   `Referer` line is discarded, not rejected (§CSRF Protection, "Browser/CLI
   split")

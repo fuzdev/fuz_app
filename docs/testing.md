@@ -1610,8 +1610,8 @@ differential takes the same option.
 skip_methods?})` (`testing/cross_backend/conformance_rpc_auth.ts`) turns each
 declared RPC method's auth gates into rows — anonymous → 401, a refused
 credential channel → 403 `credential_type_required`, a missing role → 403
-`insufficient_permissions`, a malformed `acting` included — so every method's
-live gate is checked on every backend, not only the methods someone wrote a row
+`insufficient_permissions`, a malformed `acting` included — so the
+declared gates are checked live on every backend, not only the methods someone wrote a row
 for. One more row sends a foreign `acting` → 400 `actor_not_on_account`. Spread the result into
 the same case array on both legs:
 

@@ -411,9 +411,9 @@ The conformance case files, each a `ConformanceCase` array:
 | case file | rows |
 | --- | --- |
 | `conformance_proof_cases.ts` | the runner's own proof rows, the explicit `error_code` ones among them (a non-object `params` and a mutation over `GET` → 400 `invalid_request`) |
-| `conformance_security_cases.ts` | the credential ceiling, privilege gates, IDOR masks, login and signup enumeration (byte-identical `equivalence_group`s), 401-before-400 phase ordering, response-header hygiene |
+| `conformance_security_cases.ts` | the credential ceiling, privilege gates, IDOR masks, login and signup enumeration (`equivalence_group`s: the same status and body), 401-before-400 phase ordering, response-header hygiene |
 | `conformance_expiry_cases.ts` | the `expired_session` principal → 401 on a read and a mutation |
-| `conformance_dead_credential_cases.ts` | each dead credential (`tampered_cookie`, `wrong_daemon`, `unknown_bearer`, `revoked_session`, `revoked_token`, `expired_token`) on an RPC read, an RPC mutation, `POST /logout` and `POST /password` → the 401 `anonymous` gets, byte-identical per target; the tampered cookie cleared; the session-cookie controls (a login mints, a login carrying a stale cookie clears then mints, a refused login clears only, a logout clears) |
+| `conformance_dead_credential_cases.ts` | each dead credential (`tampered_cookie`, `wrong_daemon`, `unknown_bearer`, `revoked_session`, `revoked_token`, `expired_token`) on an RPC read, an RPC mutation, `POST /logout` and `POST /password` → the 401 `anonymous` gets, the same body per target; the tampered cookie cleared; the session-cookie controls (a login mints, a login carrying a stale cookie clears then mints, a refused login clears only, a logout clears) |
 | `conformance_admin_cases.ts` | offer list and history across accounts, invite errors, admin-list pagination bounds, the `audit_log_list` `event_type` length cap |
 | `conformance_acting_cases.ts` | `actor_required`, `actor_not_on_account`, the role gate over the resolved actor |
 | `conformance_actor_cases.ts` | off-surface: `actor_lookup`'s empty-`ids` bound, the `actor_search` reach rows |

@@ -1,100 +1,18 @@
 import '../assert_dev_env.ts';
 
 /**
- * Dedicated cell relation / ACL / audit parity suite for the cross-backend
- * harness — the sibling of `describe_cell_crud_cross_tests` covering every
- * cell verb beyond plain CRUD: `cell_grant_*`, `cell_field_*`,
- * `cell_member_*`, `cell_clone`, and `cell_audit_list`.
+ * Cross-backend parity suite for the cell verbs beyond CRUD: `cell_grant_*`,
+ * `cell_field_*`, `cell_member_*`, `cell_clone` and `cell_audit_list`, with
+ * `cell_list`'s `shared_with` filter and `cell_get`'s relation bundle. The
+ * sibling of `describe_cell_crud_cross_tests`.
  *
- * Like the CRUD suite (and ws / sse), these verbs are live-mounted on the
- * spine RPC path but stay off the standard declared surface, so the generic
- * `describe_rpc_round_trip_tests` never drives them. Every success response
- * is parsed against the verb's declared **output** schema, so a TS↔Rust
- * envelope drift fails the suite — not just a payload-field drift.
+ * Its grants are actor-shaped. Role-shaped grants are
+ * `describe_cell_grant_role_cross_tests`'.
  *
- * Coverage (gated on `capabilities.cell_relations`):
- *
- * - **grant lifecycle** — owner grants an actor-shaped editor; the grantee
- *   gains edit (was 404 before the grant); `cell_grant_list` is manage-tier
- *   (owner sees it, the editor gets the IDOR 404); revoke drops the edit path.
- * - **no owner principal** — a grant naming the cell's owner is refused
- *   `cell_grant_principal_is_owner`, with the owner's actor id sent lowercase
- *   or uppercase.
- * - **a live grantee** — a grant to a missing actor, and to one whose account
- *   the keeper deleted (a deleted owner's on the cell an admin now manages
- *   included), is one 404 `actor not found` with no data; a non-manager gets
- *   the same cell mask for a live actor and a missing one.
- * - **`cell_visibility_manage_only`** — the editor-grant holder can edit
- *   content but flipping `visibility` is 403 (the case the 5-verb CRUD cut
- *   couldn't reach without a grant principal).
- * - **fields** — `cell_field_set` UPSERT, forward + reverse `cell_field_list`,
- *   idempotent `cell_field_remove`.
- * - **relation-list caps** — past the default page of inbound edges, a
- *   reverse `cell_member_list` / `cell_field_list` with no `limit` answers the
- *   default page, an explicit `limit` caps it in either direction, and the
- *   forward list defaults the same — the same counts on both spines. A page is
- *   visible edges: a page's worth of private ends older than one public end
- *   still leaves the public one on an anonymous page, in all four lists. An
- *   out-of-range or mistyped `limit` (`0`, `-1`, `1.5`, past the max, `null`,
- *   a string) is `invalid_params` in every direction, and the reverse lists
- *   read oldest edge first. `cell_get`'s bundle counts the same way: hidden
- *   edges past its limit, ahead of one visible edge, leave that edge in an
- *   anonymous bundle with `*_truncated` false.
- * - **paging by cursor** — forward member positions page bytewise (`B Z Zz
- *   a a0`) with `member_pa` cursors, `with_cells` answering the one visible
- *   member cell at the reader's level and never the hidden one; the reverse list
- *   pages oldest first on a `member_ca` cursor, refused on the forward list;
- *   field names page bytewise (`a a_b aa b`, where a locale sorts `aa`
- *   ahead of `a_b`); `cell_grant_list` pages its grants on a `grant_ca`
- *   cursor.
- * - **members** — `cell_member_insert` at fractional-index positions (generated
- *   without jitter, so every run and both backends send one key sequence), forward
- *   (lex-ordered) + reverse `cell_member_list`, `cell_member_move`, idempotent
- *   `cell_member_remove`; an insert or a move onto a taken position →
- *   `invalid_params` `cell_member_position_taken`, leaving the rows as they were.
- * - **clone** — shallow copies member / field *edges* (shared `member_id` /
- *   `target_id`); deep clones each viewable member cell into a fresh cell at the
- *   same position. Both null `path` and stamp the caller as owner.
- * - **`shared_with: 'me'`** — the grant-footprint `cell_list` filter: a grantee
- *   lists exactly the cells that admit them via `cell_grant`, their own cells
- *   excluded, with the `cell_grants` enrichment keyed by cell id. Plus the two
- *   guards — null-auth is `cell_list_shared_with_requires_auth`, and any value
- *   other than `'me'` is `invalid_params` on both spines. The cross twin of
- *   the in-process `auth/cell_actions.list.db.test.ts` §"shared_with: me".
- * - **audit** — `cell_audit_list` is a global admin's alone: the admin reads
- *   the cell's timeline; the owner, an editor, a viewer and a stranger, each
- *   able to `cell_get` the public cell, get the 404 a missing id gets, as
- *   does the admin on a deleted cell. It pages: `seq_before` walks every row
- *   newest first with no gap or duplicate, `seq_before: 1` is an empty page,
- *   and an out-of-range `limit` or `seq_before`, a `null` for either, or an
- *   unknown key is `invalid_params` — the same for the owner and a stranger
- *   as for the admin, since the bounds are checked before the admin gate.
- * - **relation-read visibility** — listing edges toward a cell the caller
- *   can't view filters them out (no-existence-leak-via-edge): an anonymous
- *   viewer of a public list — and a viewer-grant holder of a private list —
- *   sees only independently-viewable member cells in the `cell_get` bundle and the
- *   forward `cell_member_list` / `cell_field_list`. The cross twin of the
- *   in-process `auth/cell_relation_visibility.db.test.ts`.
- * - **slot verbs over a hidden member cell** — `cell_member_move` reaches only
- *   the slots the forward list shows the caller: a slot holding a cell an
- *   editor can't view, or a tombstoned one, answers exactly as an empty slot
- *   (404 `cell_member`), onto a free or a taken position. Pinned as accepted:
- *   a hidden occupant still refuses `cell_member_position_taken`, and removing
- *   a hidden member or field edge answers `removed: true`.
- * - **clone bound** — a member cell past half the byte bound clones at one position
- *   and refuses at two (400 `cell_clone_too_large`), weighed per member; a
- *   cloner who can't view it clones the source without it; a patched clone's
- *   own patched clone refuses, so cloning can't grow a cell.
- * - **clone visibility** — a cloner who can view a public list but not a
- *   private member cell silently drops that member: an admin (who *can* view
- *   it) reading the clone still sees only the viewable edge, and the
- *   `cell_clone` audit row records no skipped-member count — so the source's
- *   hidden-member count can't leak to the cloner. The cross twin of
- *   `auth/cell_actions.clone.db.test.ts`.
- *
- * Only **actor-shaped** grants are exercised — role-shaped principals need a
- * closed role registry the Rust spine deliberately lacks, so role-grant
- * parity is out of scope here (the TS impl covers it in-process).
+ * Every case is gated on `capabilities.cell_relations` alone. The backend must let
+ * a non-admin create a root cell. Whatever its other flags say, it must also mount
+ * the plain cell verbs, `account_delete`, `audit_log_list` and
+ * `_testing_drain_effects`.
  *
  * @module
  */
@@ -150,7 +68,7 @@ import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** Create a cell over the wire and return its id (the parity gate parses the output). */
+/** Creates a cell over the wire and returns its id. */
 const create_cell = async (
 	t: FetchTransport,
 	rpc_path: string,
@@ -161,10 +79,8 @@ const create_cell = async (
 		.id;
 
 /**
- * Wire `pub_child` + `priv_child` under `parent` as both list members and
- * named fields, using the owner's headers (owner can edit parent + view both
- * children). The cross-process twin of the in-process `wire_children` in
- * `auth/cell_relation_visibility.db.test.ts`.
+ * Links `pub_child` then `priv_child` under `parent`, each as a list member and
+ * as a named field. `owner_h` must be able to edit `parent` and view both children.
  */
 const wire_children = async (
 	t: FetchTransport,
@@ -429,11 +345,8 @@ export const describe_cell_relations_cross_tests = (
 				const shared = await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
 				// A cell the viewer owns — owner ≠ sharee, so it must NOT appear.
 				await create_cell(t, rpc_path, viewer_h, { kind: 'note', data: {} });
-				// The grant-admit control: owner-owned but NOT granted to the viewer.
-				// Without it the semi-join is untested — the shared-with SQL's two
-				// conjuncts (created_by IS DISTINCT FROM caller AND a grant admits)
-				// would select the same set, so dropping the grant clause changes
-				// nothing. This ungranted cell is exactly what dropping it would leak.
+				// the control: the owner's, but not granted to the viewer, so a filter that
+				// dropped its grant clause would list it
 				await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
 
 				const grant = expect_output(
@@ -1339,8 +1252,8 @@ export const describe_cell_relations_cross_tests = (
 					CellFieldSetOutput
 				);
 
-				// Shallow clone: new owned cell, path nulled, member edge shares the
-				// same member_id, field edge shares the same target_id.
+				// Shallow clone: a new cell the caller owns, whose member edge shares the
+				// same member_id and field edge the same target_id.
 				const shallow = expect_output(
 					await cross_rpc_call(t, rpc_path, 'cell_clone', { source_id: source }, h),
 					CellCloneOutput
@@ -2003,8 +1916,7 @@ export const describe_cell_relations_cross_tests = (
 				);
 
 				// No skipped-child count surfaced in the clone's audit row — the
-				// hidden child's existence must not leak to the cloner. (`_testing_reset`
-				// wiped audit_log at setup, so this is the only cell_clone event.)
+				// hidden child's existence must not leak to the cloner.
 				const events = await list_audit_events(fixture, { event_type: 'cell_clone' }, rpc_path);
 				const ev = events.find(
 					(e) => (e.metadata as { new_id?: unknown } | null)?.new_id === clone.id

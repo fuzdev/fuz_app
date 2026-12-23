@@ -1652,7 +1652,7 @@ conformance cases assert _expected behavior_ — the security negatives
 (must be refused / must not leak / found-vs-not-found same shape) a
 wire-shape check passes green on even when behavior is wrong.
 
-- `conformance_case.ts` — the `ConformanceCase` type (data, never parsed): `{name, request: {method, params?, params_json?, as, acting?, verb?}, expect: {status, error_reason?, error_code?, fields?, absent_fields?, headers?, set_cookie?, equivalence_group?}, note?, xfail?}`. `method` resolves its schemas from the live registry (RPC) or the REST auth routes. `as` is a closed `ConformancePrincipal` — fixture accessors, never inline minting; what each principal sends and which leg refuses it is on the type. `acting` (`ConformanceActingBinding`) has the runner fill `params.acting` with a real actor id. Beyond status and reason (`error_reason: null` pins an RPC denial carrying no `data.reason`): `error_code` (else the status's default JSON-RPC code), `equivalence_group` (members answer byte-identical `{status, body}`), `headers` (present-and-equal, or `null` for absent), `set_cookie` (a `SessionCookieEffect`; **omitted means `'none'`**). Always checked: no fingerprint header (`FINGERPRINT_HEADERS`), and no session cookie minted outside 2xx. `check_conformance_cases` refuses a row that can't mean anything.
+- `conformance_case.ts` — the `ConformanceCase` type (data, never parsed): `{name, request: {method, params?, params_json?, as, acting?, verb?}, expect: {status, error_reason?, error_code?, fields?, absent_fields?, headers?, set_cookie?, equivalence_group?}, note?, xfail?}`. `method` resolves its output schema from the live registry (RPC) or the REST auth routes. `as` is a closed `ConformancePrincipal` — fixture accessors, never inline minting; what each principal sends and which leg refuses it is on the type. `acting` (`ConformanceActingBinding`) has the runner fill `params.acting` with a real actor id. Beyond status and reason (`error_reason: null` pins an RPC denial carrying no `data.reason`): `error_code` (else the status's default JSON-RPC code), `equivalence_group` (members answer the same status and a deep-equal body), `headers` (present-and-equal, or `null` for absent), `set_cookie` (a `SessionCookieEffect`; **omitted means `'none'`**). Always checked: no fingerprint header (`FINGERPRINT_HEADERS`), and no session cookie minted outside 2xx. `check_conformance_cases` refuses a row that can't mean anything.
 - `conformance_table.ts` — `describe_conformance_table_tests({cases, setup_test, surface_source, capabilities, rpc_endpoints, live_rpc_endpoints?, session_cookie_name, principals?, ws?, suite_name?})`, on the Tier 1 fixture protocol, so **one case array runs in-process and cross-process**. Methods resolve from `rpc_endpoints`, then `live_rpc_endpoints` (methods kept off the declared surface; fuz_app's is `create_spine_live_rpc_endpoints()`) — `resolve_conformance_rpc_endpoints`; `send_conformance_case` is the send half the differential shares; `role_holder` / `wrong_role` read an `extra_accounts` username named in `principals`. `ws` (cross-process only) re-sends each case `is_ws_conformance_case` admits as one frame on a socket the principal opens, under the same expectations; an equivalence group left with one member there is dropped.
 - `conformance_principal.ts` — `resolve_conformance_principal(fixture, as, principals?, resolved_rpc_endpoints?)` → the transport and headers a `ConformancePrincipal` sends with; also used by suites that send a principal's requests themselves (`describe_rpc_adversarial_cross_tests`), and apart from the table's WS leg so an HTTP-only suite reaches no socket transport.
 - `session_cookie_effect.ts` — `SessionCookieEffect` (`'none' | 'clear' | 'set' | 'clear_then_set'`) read off a response's `Set-Cookie` lines (`classify_session_cookie_effect`), spelled through the spine's own cookie formatters so a drifted attribute classifies as `null`; shared by the runner's `expect.set_cookie` and the differential.
@@ -1668,19 +1668,19 @@ wire-shape check passes green on even when behavior is wrong.
   keeper) → 403 `credential_type_required` with `required_credential_types`;
   for `roles` on a method admitting a session, `fresh_non_admin` → 403
   `insufficient_permissions` with `required_roles`, a malformed `acting`
-  included on an actor-bound method; public methods get nothing. One row more, on
+  included on an actor-bound method; public and identity-optional methods get nothing. One row more, on
   the first method that can carry it: a foreign `acting` → 400
-  `actor_not_on_account`. Params are `generate_valid_body` minus its generated `acting`
-  (read before validation, so the generator's id would answer
+  `actor_not_on_account`. Params are `generate_valid_body` minus any generated `acting`
+  (read before validation, so a made-up id would answer
   `actor_not_on_account`), so a missing gate reaches the handler rather than
   a 400. On an actor-bound method the credential and role rows bind
   `acting: 'principal'` instead — both spines resolve the acting actor before
   the credential gate, so a keeper with a second actor (`extra_actors`) would
   otherwise answer `actor_required` — and the rows hold for a single-actor and
-  a multi-actor keeper alike. The rows pin each
-  gate, not its order against validation (the security slate's
-  401-before-400 rows do). Skips `PROTOCOL_ACTION_METHODS` (fixed shared specs,
-  WS-scoped — `cancel` has no reply, `peer/ping` is public — and covered by
+  a multi-actor keeper alike. The malformed
+  `acting` row also pins the role gate ahead of validation; the security slate's
+  401-before-400 rows do it for the 401. Skips `PROTOCOL_ACTION_METHODS` (fixed
+  shared specs — `cancel` has no reply, `peer/ping` is public — and covered by
   the WS suites). Given the live mount, the `_testing_*` backdoors get rows too:
   each is daemon-token-gated, so anonymous → 401 and the keeper's session and
   API token → 403 `credential_type_required`. Exists

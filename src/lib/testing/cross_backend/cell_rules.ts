@@ -1,15 +1,8 @@
 import '../assert_dev_env.ts';
 
 /**
- * Cross-backend suite for the **verb-level cell rules**: what the access rules
- * of fuz_app's `docs/security.md` §Authorization say a caller gets back from
- * the public verbs, held over the wire on every spine. The cases are listed on
- * `describe_cell_rules_cross_tests`.
- *
- * Each case states one rule and holds no more of it than the other cell
- * suites leave unheld: `cell_crud` reads a deleted cell back only through
- * `cell_get`, `cell_relations` leaves out a cell the caller owns that grants
- * it nothing.
+ * Cross-backend suite for the cell access rules of `docs/security.md`
+ * §Authorization, as the public verbs apply them on every spine.
  *
  * @module
  */
@@ -45,57 +38,26 @@ import { cross_account_purge } from './revocation_drivers.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
-/** Options for `describe_cell_rules_cross_tests`. */
 export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/**
-	 * The role the owner-guard case grants, which the `CELL_ROLE_HOLDER_USERNAME`
-	 * account the setup seeds must hold and the backend's cell role registry
-	 * must know — `cell_grant_role`'s role, and its default `CELL_EDITOR_ROLE`.
-	 * It must not be `ROLE_ADMIN` (an admin reaches every cell; `cell_grant_role`
-	 * refuses it too, and both suites share the role): the call throws.
-	 * `ROLE_KEEPER` serves a backend
-	 * with only the builtin roles.
+	 * The role the `shared_with: 'me'` case grants. Default `CELL_EDITOR_ROLE`. The
+	 * `CELL_ROLE_HOLDER_USERNAME` account must hold it, and the backend's cell
+	 * role registry must know it.
+	 *
+	 * The call throws on `ROLE_ADMIN`, since an admin reaches every cell.
+	 * `ROLE_KEEPER` serves a backend with only the builtin roles.
 	 */
 	readonly role?: string;
 }
 
 /**
- * Cross-backend parity for the verb-level cell rules:
+ * Registers the cell rules suite.
  *
- * - **no listing form returns a deleted cell**, whatever grants it kept — to
- *   its owner, a `viewer` grantee and a global admin (granted too), a private
- *   cell deleted with its grants and its edges left in place is gone from
- *   `cell_list` (general and by `ids`), `shared_with: 'me'` (the grantee and
- *   the admin), `cell_field_list` and `cell_member_list` in both directions,
- *   and `cell_get` (404 `cell_not_found`); a live twin with the same grants
- *   and edges stays in every list, and both were listed before the delete.
- * - **`shared_with: 'me'` leaves out a cell the caller owns** — an owner can't
- *   grant itself, so the role holder grants its own role on a cell it owns;
- *   that cell stays out of its `shared_with` list while another owner's cell
- *   carrying the same grant is in it, and its general list has both.
- * - **a system cell is edited by a global admin alone** — an owner grants an
- *   `editor` grant, which edits, then the owner's account is purged
- *   (`account_purge`), leaving the cell's `created_by` null; the grantee still
- *   reads it (`can_edit: false`), its edit is refused 404 `cell_not_found` as
- *   any edit it can't make is, and a global admin's edit succeeds.
- * - **a grantee revokes its own grant and no other's** — of an `editor` and a
- *   `viewer` grantee of one private cell, each revoking the other's grant is
- *   refused 404 `cell_grant_not_found` and both still read the cell; the
- *   editor's revoke of its own answers `still_admitted: false` and it reads
- *   the cell no more, while on a public cell a self-revoke answers `true`.
- * - **a root's owner doesn't read another's contribution under it** — a
- *   private contribution under a public root, by another account, answers the
- *   root's owner 404 `cell_not_found` until a grant admits it.
+ * The setup must seed `CELL_ROLE_HOLDER_USERNAME` through `extra_accounts`,
+ * holding `role`, as `describe_cell_grant_role_cross_tests` needs too.
  *
- * The owner-guard case seeds `CELL_ROLE_HOLDER_USERNAME` holding `role`, as
- * `describe_cell_grant_role_cross_tests` does; `describe_spine_cross_suites`
- * passes both suites `suite_roles.cell_grant`. Gated on
- * `capabilities.cell_relations` (the deleted-cell case also `cell_crud`, the
- * system-cell case also `account_lifecycle`).
- *
- * `cell_clone`'s child load (`query_cell_load_many_within`) is not a listing
- * form here: the member list filters its ids first, so its deleted-cell clause
- * is held in-process only.
+ * Gated on `capabilities.cell_relations`. The deleted-cell case also needs
+ * `cell_crud`, and the system-cell case `account_lifecycle`.
  */
 export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptions): void => {
 	const { setup_test, capabilities } = options;
@@ -270,7 +232,7 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 					{ label: 'admin', h: admin_h, shared: true }
 				];
 				const ids = [doomed.id, live.id];
-				/** Every listing form, each with the ids it answers `h` among `ids`. */
+				/** Which of `ids` each listing form answers `h`. `shared_with` is asked only when `shared`. */
 				const listings = async (
 					h: Headers,
 					shared: boolean

@@ -1,13 +1,11 @@
 import '../assert_dev_env.ts';
 
 /**
- * The conformance principals' credentials: how each `ConformancePrincipal`
- * resolves onto the transport and headers it sends with, read from the
- * per-test `TestFixture` — the table (`describe_conformance_table_tests`)
- * and the suites that send a principal's requests themselves
- * (`describe_rpc_adversarial_cross_tests`). Its own module, apart from the
- * table's WebSocket leg, so a suite resolving principals over HTTP reaches
- * no socket transport.
+ * How each `ConformancePrincipal` resolves, from the per-test `TestFixture`, onto
+ * the transport and headers its requests are sent with.
+ *
+ * Apart from `testing/cross_backend/conformance_table.ts` and its WebSocket leg,
+ * so that a suite resolving principals over HTTP reaches no socket transport.
  *
  * @module
  */
@@ -22,57 +20,41 @@ import { assert_credential_authenticates, type TestFixture } from './setup.ts';
 import { mint_narrowed_api_token } from './narrowed_api_token.ts';
 
 /**
- * Names a seeded `extra_accounts` username for the `role_holder` /
- * `wrong_role` principals — the only two that aren't backed by an
- * always-available fixture accessor. Suites exercising those principals
- * declare the matching `extra_accounts` at setup and name them here.
+ * The `extra_accounts` usernames behind the `role_holder` and `wrong_role`
+ * principals. The setup must seed each.
  */
 export interface ConformancePrincipalConfig {
-	/** `extra_accounts` username for the `role_holder` principal. */
 	readonly role_holder?: string;
-	/** `extra_accounts` username for the `wrong_role` principal. */
 	readonly wrong_role?: string;
 }
 
-/** A resolved principal: the transport + headers a case fires through. */
+/** The transport and headers a principal's requests are sent with. */
 export interface ResolvedConformancePrincipal {
 	readonly transport: FetchTransport;
 	readonly headers: Record<string, string>;
 	/**
-	 * Suppress the default `Origin` header on the request. Required for
-	 * non-browser credential probes (bearer / daemon) — `bearer_auth`
-	 * discards the token when `Origin` / `Referer` is present.
+	 * Whether the request must carry no `Origin`, which would discard a bearer or
+	 * daemon token as sent by a browser. When set, `transport` adds none, but
+	 * `rpc_call_raw` does unless it is given `suppress_default_origin`.
 	 */
 	readonly suppress_default_origin?: boolean;
 	/**
-	 * The actor of the account the credential names — what the `principal`
-	 * acting binding writes. Absent for principals that present no live account.
+	 * The actor of the account the credential names, which the `principal` acting
+	 * binding writes. Absent for a principal that arrives anonymous.
 	 */
 	readonly actor_id?: string;
 }
 
-/**
- * A deliberately malformed `X-Daemon-Token` value for the `invalid_daemon`
- * principal. Fails the `DaemonToken` schema (not 43 base64url chars), so
- * the daemon-token middleware soft-fail-discards it rather than authenticating
- * — the request falls through with no identity, surfacing
- * `credential_type_required` on a daemon-gated action (matching the Rust
- * spine's `None`). Sent over a no-Origin transport so it lands on the
- * invalid-token path, not the browser-context discard.
- */
+/** Fails the daemon token's shape check (43 base64url characters), so it is discarded. */
 const INVALID_DAEMON_TOKEN_VALUE = 'not-a-valid-daemon-token';
 
 /**
- * The `wrong_daemon` principal's token: well-shaped (43 base64url characters),
- * so it passes the shape precheck and is refused by the compare — never the
- * server's, whose tokens are random.
+ * Passes the shape check, so the compare is what refuses it. The server's tokens
+ * are random, never this one.
  */
 const WRONG_DAEMON_TOKEN_VALUE = 'A'.repeat(43);
 
-/**
- * The `unknown_bearer` principal's token: well-shaped (the prefix and 43
- * base64url characters), so it costs the lookup no row answers.
- */
+/** Passes the shape check, so the lookup finding no row is what refuses it. */
 const UNKNOWN_BEARER_TOKEN_VALUE = `${API_TOKEN_PREFIX}${'A'.repeat(43)}`;
 
 if (!is_daemon_token_shaped(WRONG_DAEMON_TOKEN_VALUE)) {
@@ -83,9 +65,9 @@ if (!is_api_token_shaped(UNKNOWN_BEARER_TOKEN_VALUE)) {
 }
 
 /**
- * The keeper's session cookie with its MAC corrupted: the first character of
- * the signature (after the last `.`) changed, so the signature keeps its
- * shape and the keyring refuses it on the compare, not the shape check.
+ * Changes the first character of the cookie's signature (after the last `.`). The
+ * signature keeps its shape, so the keyring refuses it on the compare and not on
+ * the shape check.
  */
 const tamper_session_cookie = (cookie: string): string => {
 	const dot = cookie.lastIndexOf('.');
@@ -96,7 +78,7 @@ const tamper_session_cookie = (cookie: string): string => {
 	return `${cookie.slice(0, dot + 1)}${first === 'A' ? 'B' : 'A'}${cookie.slice(dot + 2)}`;
 };
 
-/** A dead bearer presented alone: no cookie, no `Origin`, so the token is looked up. */
+/** A bearer token presented alone: no cookie, and no `Origin`, so the token is looked up. */
 const as_lone_bearer = (fixture: TestFixture, token: string): ResolvedConformancePrincipal => ({
 	transport: fixture.fresh_transport({ origin: null }),
 	headers: { authorization: `Bearer ${token}` },
@@ -104,23 +86,14 @@ const as_lone_bearer = (fixture: TestFixture, token: string): ResolvedConformanc
 });
 
 /**
- * Mint the `scoped_token` principal's narrowed bearer token over the
- * production `account_token_create` path.
+ * Mints the `scoped_token` principal's token through `account_token_create`, over
+ * the keeper's session since that method admits no other credential.
  *
- * Minted rather than seeded, and minted *here* rather than in a case. The
- * seed stays `full` because `_testing_reset`'s api token backs every other
- * bearer principal, and a case that minted its own credential would be the
- * setup-DSL trap the case schema exists to avoid.
+ * Minted here and not seeded: the keeper's seeded token backs `token` and
+ * `bearer_browser`, so narrowing it would narrow them too.
  *
- * `account_token_create` is session-only, so this runs over the keeper's
- * session — which also makes the mint itself a live assertion that a narrowed
- * scope is *accepted* at the mint boundary, not merely stored.
- *
- * The token is then proven to authenticate as the keeper, alone, on the method
- * it admits (`assert_credential_authenticates`), so every case sent as the
- * principal rests on a working credential of the expected account: a refusal
- * can only be its scope or its channel, never a token that authenticates as
- * no one or as another account.
+ * The token is then proven to authenticate as the keeper on the method it admits,
+ * so a refusal is never a dead token's.
  */
 const mint_scoped_token = async (
 	fixture: TestFixture,
@@ -160,23 +133,18 @@ const mint_scoped_token = async (
 };
 
 /**
- * Map a `ConformancePrincipal` onto the transport + headers it
- * authenticates with, reading exclusively from the per-test `TestFixture`.
+ * The transport and headers a `ConformancePrincipal` sends with.
  *
- * The always-available principals resolve from fixture accessors (the dead
- * credentials that need a server-side state — a revoked session or token, an
- * expired token — from the fixture's `mint_*` seams); `role_holder` /
- * `wrong_role` read a seeded `extra_accounts` entry named via
- * `options.principals` (throws a clear setup error when unconfigured);
- * `scoped_token` mints its narrowed credential over the production path.
- * Also used outside the table by suites that send a principal's requests
- * themselves (`describe_rpc_adversarial_cross_tests`).
+ * Some principals cost requests or writes on each call. `scoped_token` mints and
+ * proves a new token, `fresh_non_admin` creates an account, and the revoked and
+ * expired ones run the fixture's `mint_*`, which can throw.
  *
- * @param fixture - the per-test fixture
- * @param as - the principal
- * @param principals - usernames for `role_holder` / `wrong_role`
- * @param resolved_rpc_endpoints - the endpoints `scoped_token` mints through
- * @returns the transport and headers the principal sends with
+ * @param principals - the seeded usernames, needed for `role_holder` and `wrong_role`
+ * @param resolved_rpc_endpoints - needed for `scoped_token`, which looks up
+ *   `account_token_create` and `SCOPED_TOKEN_ADMITTED_METHOD` in it
+ * @throws Error when `role_holder` or `wrong_role` has no username in `principals`
+ *   or no such seeded account, or when `scoped_token` lacks either method, is
+ *   refused its mint, or mints a token that doesn't authenticate as the keeper
  */
 export const resolve_conformance_principal = async (
 	fixture: TestFixture,
@@ -186,16 +154,13 @@ export const resolve_conformance_principal = async (
 ): Promise<ResolvedConformancePrincipal> => {
 	switch (as) {
 		case 'keeper':
-			// Keeper carries its session cookie via `create_session_headers`
-			// (in-process the transport is stateless; cross-process the jar
-			// also holds it — the explicit header is the same value).
 			return {
 				transport: fixture.transport,
 				headers: fixture.create_session_headers(),
 				actor_id: fixture.actor.id
 			};
 		case 'daemon':
-			// Daemon-token is a non-browser credential — empty jar + no Origin.
+			// no Origin, or the token would be discarded as a browser's
 			return {
 				transport: fixture.fresh_transport({ origin: null }),
 				headers: fixture.create_daemon_token_headers(),
@@ -203,16 +168,6 @@ export const resolve_conformance_principal = async (
 				actor_id: fixture.actor.id
 			};
 		case 'invalid_daemon':
-			// A malformed `X-Daemon-Token` carried ALONGSIDE the keeper's session
-			// cookie, over a non-browser (no-Origin) transport. The invalid daemon
-			// token is soft-fail-discarded (matching the Rust spine's `None`), so
-			// auth falls through to the session leg: the request authenticates as
-			// the keeper-via-session (clearing `require_auth`), then the daemon-gated
-			// action's credential-type gate refuses the session credential →
-			// `403 credential_type_required`. No-Origin keeps the daemon token on
-			// the invalid-token path, NOT the browser-context discard. Without the
-			// base credential this would 401 (anonymous) — the session is what makes
-			// the *credential-type* gate, not the auth gate, the refusing layer.
 			return {
 				transport: fixture.fresh_transport({ origin: null }),
 				headers: fixture.create_session_headers({
@@ -222,23 +177,14 @@ export const resolve_conformance_principal = async (
 				actor_id: fixture.actor.id
 			};
 		case 'daemon_browser':
-			// A VALID `X-Daemon-Token` carried in a browser context (default Origin
-			// present) ALONGSIDE the keeper's session cookie. The daemon-token
-			// middleware discards a header-bearing daemon token as browser context
-			// (mirroring the bearer guard + the Rust spine's `is_browser_context`),
-			// so the valid token is dropped and auth falls through to the session
-			// leg → keeper-via-session → a daemon-gated action refuses the session
-			// credential with `credential_type_required`. Origin is NOT suppressed —
-			// its presence is the browser-context signal under test. Unlike the
-			// `daemon` principal (no Origin → token honored → reaches the 400 confirm
-			// guard), the 403 here proves the valid token was discarded, not honored.
+			// the Origin stays: it is what gets the valid token discarded
 			return {
 				transport: fixture.transport,
 				headers: fixture.create_session_headers(fixture.create_daemon_token_headers()),
 				actor_id: fixture.actor.id
 			};
 		case 'token':
-			// Bearer is discarded in a browser context — empty jar + no Origin.
+			// no Origin, or the token would be discarded as a browser's
 			return {
 				transport: fixture.fresh_transport({ origin: null }),
 				headers: fixture.create_bearer_headers(),
@@ -246,23 +192,12 @@ export const resolve_conformance_principal = async (
 				actor_id: fixture.actor.id
 			};
 		case 'bearer_browser':
-			// A VALID bearer api-token in a browser context (default Origin
-			// present), fresh jar so no session rides alongside. The bearer
-			// middleware discards a header-bearing token as browser context
-			// (mirroring the daemon guard + the Rust spine's `is_browser_context`),
-			// so the request arrives anonymous → an authed action 401s. Origin is
-			// NOT suppressed (its presence is the browser-context signal) — the
-			// inverse of the `token` principal, which suppresses it so the same
-			// token is honored. The 401 proves the valid token was discarded, not
-			// honored (a non-discarding leg would authenticate → 200).
+			// the Origin stays: it is what gets the valid token discarded
 			return {
 				transport: fixture.fresh_transport(),
 				headers: fixture.create_bearer_headers()
 			};
 		case 'malformed_bearer': {
-			// The keeper's valid token minus its last character — prefixed, one char
-			// short — over the same no-Origin, empty-jar transport as `token`, so the
-			// shape precheck (not the browser-context discard) is what refuses it.
 			const valid = fixture.create_bearer_headers().authorization;
 			if (!valid)
 				throw new Error(`conformance: principal 'malformed_bearer' found no bearer header`);
@@ -273,9 +208,7 @@ export const resolve_conformance_principal = async (
 			};
 		}
 		case 'scoped_token': {
-			// A narrowed bearer, otherwise identical to `token` — empty jar + no
-			// Origin, so the credential is honored rather than browser-discarded
-			// and the scope gate is what any denial comes from.
+			// no Origin, or the token would be discarded as a browser's
 			const token = await mint_scoped_token(fixture, resolved_rpc_endpoints);
 			return {
 				transport: fixture.fresh_transport({ origin: null }),
@@ -296,9 +229,7 @@ export const resolve_conformance_principal = async (
 			};
 		}
 		case 'expired_session':
-			// fresh jar, so the expired cookie is the only one sent: its signed
-			// payload verifies, and its row's passed `expires_at` is what the
-			// DB-row expiry gate refuses
+			// fresh jar, so the expired cookie is the only one sent
 			return {
 				transport: fixture.fresh_transport(),
 				headers: { cookie: await fixture.mint_expired_session() }
