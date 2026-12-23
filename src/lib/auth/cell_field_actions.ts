@@ -1,35 +1,23 @@
 /**
- * Cell-field RPC handlers.
+ * The handlers of the cell-field verbs, bound to the specs in
+ * `auth/cell_field_action_specs.ts`. A field belongs to its source, so writing one
+ * takes the caller's edit level there.
  *
- * Three `request_response` actions bound to the specs in
- * `auth/cell_field_action_specs.ts`:
+ * - `cell_field_set` — edit on the source and view of the target, read under the
+ *   source's row lock (`require_link_end_viewable`). A repeat of the same set is a
+ *   write like any other.
+ * - `cell_field_remove` — edit on the source. A field whose target the caller can't view
+ *   is removed too, and answers `removed: true`, since the field list is the source
+ *   editor's.
+ * - `cell_field_list` — view of the cell named, the source (forward) or the target
+ *   (reverse), then only the fields whose other end the caller may view, filtered in
+ *   SQL before the limit.
  *
- * - `cell_field_set` — admin / owner / editor-grant on `source` may set;
- *   `target` must be view-admitted, read under the source's row lock
- *   (`require_link_end_viewable`), so a caller can't link to a cell they
- *   couldn't otherwise see. Idempotent UPSERT on `(source_id, name)`.
- * - `cell_field_remove` — admin / owner / editor-grant on `source`.
- *   Idempotent: `removed: false` when no row matched. Answers by name, not
- *   target: an edge to a target the caller can't view removes as
- *   `removed: true`, since the field list is the source editor's. The target
- *   cell is untouched.
- * - `cell_field_list` — bidirectional, a page of up to `limit` fields
- *   whose other end the caller may view (filtered in SQL, before the
- *   limit). Forward (pass `source_id`) is gated on view of the source
- *   and pages the fields whose target is viewable (strict
- *   target-visibility). Reverse (pass `target_id`) has 2-layer authz: gate
- *   on view of the target first, then page the fields whose source is
- *   viewable.
+ * A miss and a level too low answer the same 404, as in `auth/cell_actions.ts`.
  *
- * IDOR-mask 404s on cell-miss / cell-unviewable, mirroring the existence-
- * leak guards in `auth/cell_actions.ts` / `auth/cell_grant_actions.ts`.
- *
- * A field set, and a field remove that removes a row, is a content write to
- * the source: it moves the source's `revision`, under the source's row lock
- * (`lock_editable_cell`).
- *
- * Audit events `cell_field_set` / `cell_field_remove` carry IDs only — see
- * `auth/cell_field_audit_metadata.ts`.
+ * A set, and a remove that removes a field, is a content write to the source: it moves
+ * the source's `revision` under its row lock (`lock_editable_cell`) and writes an
+ * audit row (`auth/cell_field_audit_metadata.ts`).
  *
  * @module
  */
@@ -94,8 +82,7 @@ import type {
 
 export const to_cell_field_json = (row: CellFieldRow): CellFieldJson => ({
 	source_id: row.source_id,
-	// `cell_field.name` is a DB-shape string, written only through
-	// `cell_field_set`'s `CellFieldName`; brand it at the wire boundary
+	// `cell_field.name` is typed `string` on the row; brand it at the wire boundary
 	name: row.name as CellFieldName,
 	target_id: row.target_id,
 	created_at: row.created_at
@@ -109,9 +96,6 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 	): Promise<CellFieldSetOutput> => {
 		const auth = ctx.auth;
 		await lock_editable_cell(ctx, auth, input.source_id);
-		// Target must be view-admitted, read under the source's lock — otherwise
-		// a caller could probe for the existence of private cells by trying to
-		// point a field at them (and observe whether the call 404s vs. succeeds).
 		await require_link_end_viewable(ctx, auth, input.target_id);
 		const row = await query_cell_field_set(ctx, {
 			source_id: input.source_id,
@@ -184,15 +168,11 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 				reason: ERROR_CURSOR_INVALID
 			});
 		}
-		// an omitted limit is the default page, either direction
 		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
 		const caller = cell_caller_from_auth(auth);
 		let page: ListPage<CellFieldJson>;
 		let far_ends: Array<Uuid>;
 		if (forward) {
-			// Forward listing: gate on view of the source, then page the fields
-			// whose target the caller may view (strict target-visibility, in SQL
-			// before the limit).
 			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id!);
 			const rows = await query_cell_field_list_for_source(ctx, caller, source.id, {
 				// one past the page, to learn whether a next one exists
@@ -209,12 +189,9 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			);
 			far_ends = page.items.map((f) => f.target_id);
 		} else {
-			// Reverse listing: 2-layer authz. First, view of the target.
-			// Without this, the count of returned rows leaks "at least N
-			// viewable cells link to this private target."
+			// View of the target first. Without it, the count of returned rows leaks
+			// "at least N viewable cells link to this private target."
 			const { cell: target } = await require_viewable_cell(ctx, auth, input.target_id!);
-			// Then page the fields whose source the caller may view — filtered in
-			// SQL before the limit, so hidden sources never crowd out visible ones.
 			const edge = after?.position.edge;
 			const rows = await query_cell_field_list_for_target(ctx, caller, target.id, {
 				limit: limit + 1,

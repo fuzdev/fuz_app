@@ -1,9 +1,6 @@
 /**
- * Audit-log metadata schemas for `cell_field_set` / `cell_field_remove`.
- *
- * IDs only — same discipline as the cell + cell_grant envelopes (audit
- * logs store references, not denormalized strings). Apps register these
- * via `extra_events:` on `create_audit_log_config`.
+ * Audit metadata schemas of `cell_field_set` and `cell_field_remove`, registered
+ * through `cell_audit_events`.
  *
  * @module
  */
@@ -13,10 +10,8 @@ import { loose_object, optional, string, type Infer } from '@fuzdev/fuz_schema/s
 import { Uuid } from '../primitive_schemas.ts';
 
 /**
- * Metadata envelope for `cell_field_set`. Emitted on every successful
- * create OR update path (UPSERT on `(source_id, name)`); the audit
- * reader correlates create-vs-update via repeated `(source_id, name)`
- * if needed.
+ * Metadata of `cell_field_set`, written on every set: a new field, a re-point, and a
+ * repeat of the same set alike, with nothing to tell them apart.
  */
 export const CellFieldSetAuditMetadata = loose_object({
 	source_id: Uuid,

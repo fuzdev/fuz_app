@@ -1,59 +1,38 @@
 /**
- * Generic cell RPC action handlers.
+ * The handlers of the generic cell verbs, bound to the specs in
+ * `auth/cell_action_specs.ts`. App vocabulary, such as a kind's shape, stays out:
+ * it is the consumer's `validate_data`.
  *
- * The generic `request_response` actions bound to the specs in
- * `auth/cell_action_specs.ts`:
+ * Who may call each verb, by the caller's level on the cell (`CellAccess`):
  *
- * - Mutations: `cell_create`, `cell_update`, `cell_delete`, `cell_clone`.
- * - Reads: `cell_get`, `cell_list`.
+ * - `cell_create` — any acting actor, who owns the cell (`created_by`). A parent has
+ *   to be one the caller can view, and a mounted `authorize_create` narrows it further.
+ *   A non-`null` `path` is admin-only.
+ * - `cell_get` — view, so anyone for a public cell.
+ * - `cell_update` — edit. A `path`, `null` included, is admin-only, and changing
+ *   `visibility` needs manage.
+ * - `cell_delete` — manage (admin or owner), so an editor-grant holder edits a cell but
+ *   can't delete it. A delete can't be undone, ends every grant's access and the
+ *   owner's, and on a scope's cell tears the scope down.
+ * - `cell_list` — anyone, for the cells they may view. A caller with no acting actor
+ *   sees public cells only, and is refused the `created_by` and `shared_with` filters.
+ * - `cell_clone` — an acting actor who can view the source. Each cell it writes passes
+ *   `validate_data` and `authorize_create` as a parentless `cell_create` does, and one
+ *   refused refuses the whole clone.
  *
- * Authorization model:
+ * Rules the verbs share:
  *
- * - `cell_create` is authenticated at the spec level. The handler stamps
- *   `created_by` from `auth.actor.id`. `path` writes are admin-only —
- *   non-admin callers supplying `path` get `ERROR_CELL_PATH_ADMIN_ONLY`.
- * - `cell_get` is `optional` auth at the spec level. Per-row authorization
- *   on the one read (`query_cell_for_caller`). Misses + unauthorized reads both 404,
- *   so private-cell existence doesn't leak through the wire. Bundled
- *   relations are filtered to viewable targets (strict target-visibility).
- * - `cell_update` is authenticated at the spec level with per-row
- *   edit enforcement (`lock_editable_cell`). `path` writes are admin-only;
- *   `visibility` writes require the manage tier.
- * - `cell_delete` is authenticated at the spec level with per-row
- *   manage enforcement (admin / owner, `require_manageable_cell`): an editor-grant holder
- *   edits a cell but can't delete it. A delete can't be undone, ends every
- *   grant's access and the owner's, and on a scope's cell tears the scope
- *   down.
- * - **Content writes.** `cell_update` carrying `data` or `path` moves the
- *   cell's `revision`, as the field and member verbs do for the cell they
- *   write through, each under the cell's row lock (`lock_editable_cell`).
- * - `cell_list` is `optional` auth at the spec level, a keyset page. The
- *   SQL-side visibility predicate in `query_cell_list` admits a caller with
- *   no acting actor to public-only rows and authed callers to owned +
- *   public + grant-admitted rows; admin sees all. SQL-side because
- *   post-filtering in JS would silently truncate pages. The handler rejects
- *   the `created_by` and `shared_with` filters for a caller with no acting
- *   actor (account-id enumeration guard), and a page field beside an `ids`
- *   batch.
- * - Every verb answering a cell projects it for the caller's level
- *   (`to_cell_json`): `updated_by` below edit and `grant_count` below manage
- *   are `null`.
- *
- * - `cell_create`, `cell_update`, and `cell_clone` gate the fact refs their
- *   `data` introduces on **possession**: a non-admin write may add a ref only
- *   to a fact its acting actor holds, else 403 `ERROR_CELL_REF_NOT_HELD` —
- *   answered from `fact_holder` rows alone, so it says nothing about whether a
- *   fact exists. Refs a cell (or a clone's source row) already carries stay
- *   admitted. The last gate before the write; see `auth/cell_ref_admission.ts`.
- *
- * Mutations emit `cell_create` / `cell_update` / `cell_delete` audit
- * events via `deps.audit.emit(...)`. The `AuditLogConfig` threaded through
- * the consumer's `audit_factory` (see `create_app_backend`) must declare
- * the cell event types (see `auth/cell_audit_metadata.ts`).
- *
- * App vocabulary (e.g., collection / entry kinds) lives in client-side
- * helpers and per-app `validate_data` deps — this layer is generic-only
- * by construction.
+ * - A missing cell and one below the level the verb needs answer the same
+ *   `cell_not_found` 404, so a private cell's existence doesn't leak. The narrower
+ *   refusals (a `path`, a `visibility` change, a denied create, a fact ref) are 403s.
+ * - A `cell_update` with `data` or `path` moves the cell's `revision`, under its row
+ *   lock (`lock_editable_cell`), as the field and member verbs do for the cell they
+ *   write.
+ * - A cell is answered as the caller's level sees it (`to_cell_json`).
+ * - A fact ref that `data` introduces has to be one the acting actor holds, unless a
+ *   global admin writes it (`auth/cell_ref_admission.ts`).
+ * - A create, update, delete, and clone each write one cell audit row in the request's
+ *   transaction. Register the event types with `cell_audit_events`.
  *
  * @module
  */
@@ -165,30 +144,22 @@ import type { CellAuditMetadata, CellCloneAuditMetadata } from './cell_audit_met
 import { cell_data_to_json, type CellData } from './cell_data_schema.ts';
 import type { CellCreateAuthorize } from './cell_create_authorize.ts';
 
-/**
- * Dependencies for `create_cell_actions`.
- *
- * `validate_data` is the optional sub-API hook for per-kind shape
- * validation (e.g., a collection/entry registry), the TS twin of the Rust
- * `CellDataValidator`. It is called as `(kind, data)` — `kind` is the cell's
- * top-level `kind` column, so it dispatches on it: the input's on create, the
- * existing cell's on an update carrying `data` (`kind` is write-once), the
- * source's for every row a clone writes (on the merged data). It accepts or
- * throws, never rewrites: the handler stores the caller's `data` as sent, and
- * it must not mutate it. A thrown `SchemaError`
- * (`parse_or_throw`) becomes the standard `invalid_params` JSON-RPC error so
- * per-kind validation failures surface to clients with code -32602 (not
- * -32603 / internal); throw a `JsonrpcError`
- * (`jsonrpc_errors.invalid_params` with a reason) to choose the reason. When
- * omitted, payloads pass through as-is.
- *
- * `authorize_create` is the create-gate hook (see `CellCreateAuthorize`),
- * asked on every create and every cell a clone writes. Required, `undefined`
- * when none is mounted — then create is open — so a mount that forgets it is
- * a type error, not an open gate.
- */
 export type CellActionDeps = ActionFactoryDeps & {
+	/**
+	 * Checks the shape of `data` against the cell's `kind` before it is stored, on a
+	 * create, on an update carrying `data`, and for every cell a clone writes, the patch
+	 * merged. So stored `data` that a newer validator refuses fails a clone, unless the
+	 * patch fixes it. Omitted, any `data` passes.
+	 *
+	 * It accepts or throws, and must not mutate `data`, which is what gets stored. A
+	 * thrown `SchemaError` (`parse_or_throw`) becomes `invalid_params`. To give a reason,
+	 * throw `jsonrpc_errors.invalid_params` with one.
+	 */
 	validate_data?: CellDataValidator;
+	/**
+	 * Asked on every create, and for every cell a clone writes. Required, so that a mount
+	 * can't leave the gate off by omission: `undefined` lets any acting actor create.
+	 */
 	authorize_create: CellCreateAuthorize | undefined;
 };
 
@@ -205,12 +176,7 @@ const path_taken_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
  * A cell row as a caller at `access` sees it on the wire: `updated_by` is
  * `null` below edit and `grant_count` below manage, so who last edited a cell
  * and how many grants it carries are told only to those who could act on
- * them. `created_by` stays, as the byline. The level is required, so no verb
- * answers a cell without one. Twin of the Rust `cell_to_value`.
- *
- * @param row - the cell
- * @param access - the caller's level on it
- * @returns the wire cell
+ * them. `created_by` stays, as the byline. Twin of the Rust `cell_to_value`.
  */
 export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 	id: row.id,
@@ -231,16 +197,12 @@ export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 });
 
 /**
- * A relation list's far-end cells, `with_cells`: each id's cell once, in the
- * order `ids` first names it, as `caller` may see it — a live cell it may view,
- * with its level's two nulls (`to_cell_json`). The list already kept only the
- * edges whose far end `caller` may view; one deleted or hidden since that read
- * is left out. Twin of the Rust `far_end_cells`.
+ * The far-end cells of a relation list's page (`with_cells`), each once, in the
+ * order `ids` first names it, projected for `caller` (`to_cell_json`). One
+ * deleted, or hidden from `caller`, is left out, though the page's edges may still
+ * name it. Twin of the Rust `far_end_cells`.
  *
- * @param deps - query deps
- * @param caller - the caller, as the list bound it
  * @param ids - the page's far ends, in edge order, repeats allowed
- * @returns the cells, in the order `ids` first names them
  */
 export const query_far_end_cells_json = async (
 	deps: QueryDeps,
@@ -259,37 +221,24 @@ export const query_far_end_cells_json = async (
 	return cells;
 };
 
-/**
- * The `{cell_id, kind?, path?}` envelope of the `cell_create` /
- * `cell_update` / `cell_delete` audit rows, `kind` and `path` omitted when
- * null. Relation-graph mutations are tracked independently via per-row
- * `cell_member_*` / `cell_field_*` events.
- */
 const cell_mutation_metadata = (row: CellRow): CellAuditMetadata => ({
 	cell_id: row.id,
 	...(row.kind !== null ? { kind: row.kind } : {}),
 	...(row.path !== null ? { path: row.path } : {})
 });
 
-/**
- * Options for `create_cell_actions`.
- *
- * `roles` is the mounting's role registry — the one its auth surface is built
- * over. `cell_delete` reads its scope kinds (`cell_kind_is_scope`): deleting a
- * cell of a kind a registered scope kind's scopes are
- * (`create_cell_scope_kind`) tears that scope down. Twin of the Rust
- * `CellSpecSetOptions.roles`.
- */
 export interface CellActionsOptions {
+	/**
+	 * The registry the auth surface is built over. `cell_delete` reads its scope kinds:
+	 * deleting a cell whose kind is a registered scope's (`create_cell_scope_kind`) tears
+	 * that scope down. Twin of the Rust `CellSpecSetOptions.roles`.
+	 */
 	readonly roles: RoleRegistry;
 }
 
 /**
- * Create the generic cell RPC actions.
- *
- * @param deps - `CellActionDeps`
- * @param options - the role registry: `cell_delete`'s scope kinds
- * @returns the cell CRUD and clone actions
+ * Create the generic cell RPC actions, `cell_clone` included. `create_all_cell_actions`
+ * adds the grant, field, member, and audit verbs.
  */
 export const create_cell_actions = (
 	deps: CellActionDeps,
@@ -328,21 +277,13 @@ export const create_cell_actions = (
 				{ reason: ERROR_CELL_KIND_EMPTY }
 			);
 		}
-		// Per-kind shape validation (sub-API). Unknown kinds pass through;
-		// known kinds with malformed payloads surface as invalid_params.
 		const kind = input.kind ?? null;
 		validate_data_or_throw(kind, input.data);
 		const parent_id = input.parent_id ?? null;
-		// Directory tree: resolve the governing `root_id` from the parent. Runs
-		// whether or not an authorizer is mounted — `root_id` is written
-		// regardless, and an unviewable parent 404-masks the attempt (the same
-		// IDOR mask the read path uses; never reveals a hidden container). A root
-		// creation (`parent_id` null/absent) has `root_id = null`. When the parent
-		// is not the root, the root is read **in-tx** for its liveness: a missing
-		// or soft-deleted root answers `cell_not_found` like a missing parent
-		// (soft delete doesn't cascade, so a live parent can sit under a
-		// tombstoned root), so nothing is written pointing at the tombstone, and
-		// an authorizer never sees a root id it can't read.
+		// Resolve `root_id` from the parent, mounted authorizer or not. A root other
+		// than the parent is read for its liveness: a delete doesn't cascade, so a
+		// live parent can sit under a deleted root. The reads take no lock, so a
+		// delete of either that commits after them isn't caught.
 		let root_id: Uuid | null = null;
 		let parent_kind: string | null = null;
 		if (parent_id !== null) {
@@ -354,10 +295,6 @@ export const create_cell_actions = (
 				if (!root) throw cell_not_found_error();
 			}
 		}
-		// Parent-aware create authorizer (opt-in). Runs after shape validation
-		// and after the parent-resolve (a hidden parent already 404-masked).
-		// `{allow: false}` for a *viewable* parent / a root creation is a 403
-		// `forbidden` (not the 404 mask).
 		if (authorize_create) {
 			const verdict = await authorize_create.authorize(
 				auth,
@@ -404,16 +341,11 @@ export const create_cell_actions = (
 		const auth = ctx.auth;
 		// a path resolves to its live cell's id, then reads as an id does
 		const id = input.id !== undefined ? input.id : await query_cell_id_by_path(ctx, input.path!);
-		// One read: the cell and the caller's level on it. A miss and a cell
-		// the caller can't view answer the same 404, so a private cell's
-		// existence doesn't leak.
+		// One read: the cell and the caller's level on it.
 		const read = id === null ? null : await query_cell_for_caller(ctx, auth, id);
 		if (!read || read.access === 'none') throw cell_not_found_error();
 		const row = read.cell;
-		// The bundle reads only edges whose far end the caller may view, the
-		// filter applied before the limit, so hidden edges neither take a slot
-		// nor count: `*_truncated` means more edges the caller may view. One
-		// read past the cap detects truncation without a count query.
+		// One row past the cap detects truncation without a count query.
 		const caller = cell_caller_from_auth(auth);
 		const [fields, members] = await Promise.all([
 			query_cell_field_list_for_source(ctx, caller, row.id, {
@@ -424,10 +356,6 @@ export const create_cell_actions = (
 			})
 		]);
 		const can_edit = cell_access_edits(read.access);
-		// `can_grant` gates the share UI — managing grants is a manage-tier
-		// affordance (admin / owner), so it tracks `'manage'` rather than the
-		// broader `can_edit` (editor-grant holders edit, but the share list is
-		// the manager's to curate).
 		const can_grant = read.access === 'manage';
 		const fields_truncated = fields.length > CELL_RELATIONS_BUNDLE_LIMIT;
 		const fields_visible = fields_truncated ? fields.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : fields;
@@ -475,13 +403,7 @@ export const create_cell_actions = (
 				reason: ERROR_CELL_VISIBILITY_MANAGE_ONLY
 			});
 		}
-		// Per-kind shape validation when `data` is supplied, against the
-		// cell's `kind`. Patch-only — we don't validate the existing
-		// row's data on update (validation is for incoming patches). `data`
-		// writes fully replace, so the patch IS the post-update state. A stray
-		// `kind` inside it is rejected (kind is the write-once top-level column —
-		// `cell_update` cannot change it, structurally: it is not even a field on
-		// `CellUpdateInput`).
+		// `data` replaces the whole, so what is checked is what gets stored.
 		if (input.data !== undefined) {
 			reject_kind_in_data(input.data);
 			validate_data_or_throw(cell.kind, input.data);
@@ -568,28 +490,13 @@ export const create_cell_actions = (
 	};
 
 	/**
-	 * Insert one cloned cell row owned by the caller.
+	 * Insert one cloned cell row, owned by the caller, parentless and with no `path`.
+	 * It copies no fields or members: `clone_handler` does.
 	 *
-	 * `data` is `{...source.data, ...patch}` — patch wins last for
-	 * predictable merge semantics. `path` is always nulled (admin-only
-	 * paths can't auto-clone — no admin escalation through clone).
-	 * Relations (`cell_field`, `cell_member`) are NOT copied here; the
-	 * caller copies fields shallowly and walks members per the clone
-	 * semantics in `clone_handler`. Provenance lives only in the
-	 * `cell_clone` audit row's `source_id`; `data` carries no
-	 * server-stamped provenance fields.
-	 *
-	 * Each cloned row is a creation — a fresh, unparented cell of the
-	 * source's kind — so a mounted `authorize_create` gates it exactly as it
-	 * gates a parentless `cell_create`: `{allow: false}` is the same 403
-	 * `cell_create_forbidden`. So clone is no side door past the
-	 * creation policy: a caller denied a root `cell_create` of some kind can't
-	 * clone a viewable cell of that kind into one they own.
-	 *
-	 * Each row then passes ref admission against **its own source row's** refs
-	 * (`require_new_refs_held`): what the source already carries is cloned
-	 * without holding it, and only a ref the root's `patch` adds needs
-	 * possession.
+	 * The row passes `validate_data`, `authorize_create`, and the ref gate, in
+	 * `cell_create`'s order, so a caller denied creating a kind can't clone a cell of it
+	 * into one they own. The ref gate admits the refs of the row's own source, so only a
+	 * ref the patch adds has to be held.
 	 */
 	const clone_one_cell_row = async (
 		ctx: ActionContext | ActionActorContext,
@@ -598,13 +505,7 @@ export const create_cell_actions = (
 		options: { patch_data?: CellData }
 	): Promise<CellRow> => {
 		const merged_data = merge_clone_data(source, options.patch_data);
-		// Per-kind shape validation runs on the merged result (sub-API), under
-		// the source's kind (the clone inherits it). Source rows are validated
-		// on their original create; the patch could violate the kind shape
-		// (e.g., remove a required field).
 		validate_data_or_throw(source.kind, merged_data);
-		// Creation-capability gate, after the shape check (the `cell_create`
-		// order). The clone is parentless, so no `parent_kind` / `root_id`.
 		if (authorize_create) {
 			const verdict = await authorize_create.authorize(
 				auth,
@@ -623,25 +524,17 @@ export const create_cell_actions = (
 				});
 			}
 		}
-		// Possession-gated ref admission against the source row's refs: a clone
-		// carries what the source already serves to this caller; a patch adding a
-		// ref needs the caller to hold it.
 		await require_new_refs_held(ctx, auth, source.refs, cell_data_to_json(merged_data));
 		return query_cell_create(ctx, {
 			data: cell_data_to_json(merged_data),
-			// Clone inherits the source's kind verbatim — kind is fixed at
-			// birth and a `with_data_patch` can't reach the column.
 			kind: source.kind,
 			visibility: source.visibility,
-			path: null, // admin-only paths cannot auto-clone
+			path: null,
 			created_by: auth.actor.id
 		});
 	};
 
-	/**
-	 * The data a clone of `source` stores. Both sides are `CellData` (loose
-	 * objects), so a patch-last shallow merge composes cleanly.
-	 */
+	/** The data a clone of `source` stores: a shallow merge, the patch's keys winning. */
 	const merge_clone_data = (source: CellRow, patch: CellData | undefined): CellData =>
 		patch !== undefined ? { ...source.data, ...patch } : source.data;
 
@@ -656,8 +549,6 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellCloneOutput> => {
 		const auth = ctx.auth;
-		// 404 covers both miss and unauthorized read — same shape as cell_get
-		// so the existence of private cells doesn't leak through clones.
 		const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id);
 
 		// A patch is wire-supplied `data` — reject a stray `kind` (kind is the
@@ -711,11 +602,8 @@ export const create_cell_actions = (
 			for (const cell of member_rows) member_cells.set(cell.id, cell);
 		}
 
-		// `cell_clone_action_spec.side_effects = true`, so the RPC
-		// dispatcher already wraps the handler in a transaction —
-		// `ctx.db` is transaction-scoped. Every write below participates
-		// in that single transaction and rolls back together on any
-		// failure. No nested `ctx.db.transaction(...)` here.
+		// The dispatcher runs the handler in one transaction (the spec's `side_effects`),
+		// so a failure below rolls back every write.
 		const cloned_root = await clone_one_cell_row(ctx, source, auth, {
 			patch_data: input.with_data_patch
 		});
@@ -724,9 +612,6 @@ export const create_cell_actions = (
 		// targets the source did (fields are JSON references, not
 		// contents). Cloning `foo` should not deep-clone `foo.author`.
 		for (const f of source_fields) {
-			// Route through the query layer (not raw SQL) for parity with the
-			// member-copy path below. The clone target is fresh, so the UPSERT's
-			// `ON CONFLICT` is a no-op — behaviorally a plain insert.
 			await query_cell_field_set(ctx, {
 				source_id: cloned_root.id,
 				name: f.name,
@@ -742,8 +627,8 @@ export const create_cell_actions = (
 		for (const member of source_members) {
 			let member_id = member.member_id;
 			if (deep) {
-				// absent: deleted or turned private between the member read and the
-				// bulk load. Dropped silently, as a hidden member is.
+				// absent: deleted, or hidden from the caller, since the member read.
+				// Dropped silently, as a hidden member is.
 				const cell = member_cells.get(member.member_id);
 				if (cell === undefined) continue;
 				member_id = (await clone_one_cell_row(ctx, cell, auth, {})).id;
@@ -756,8 +641,6 @@ export const create_cell_actions = (
 			});
 		}
 
-		// `kind` is the source's (not the cloned row's) so the audit trail
-		// attributes the clone to the source's shape.
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_clone', {
 			source_id: source.id,
 			new_id: cloned_root.id,
@@ -774,8 +657,8 @@ export const create_cell_actions = (
 		ctx: ActionContext
 	): Promise<CellListOutput> => {
 		const auth = ctx.auth;
-		// An `ids` batch is never paged: a page field beside it would cut the
-		// batch short with nothing saying so. A `null` cursor is the first page.
+		// An `ids` batch is never paged: a `limit` or `cursor` beside it would cut
+		// the batch short with nothing saying so. A `null` cursor is the first page.
 		const ids_batch = input.ids !== undefined;
 		if (
 			ids_batch &&
@@ -790,9 +673,9 @@ export const create_cell_actions = (
 		}
 		// A caller with no acting actor — unauthenticated, or account-grain (an
 		// account with several actors naming none) — is the anonymous caller.
-		// `created_by` from one is a soft account-id enumeration probe ("does
-		// account X have any public cells?"), and `shared_with: 'me'` resolves to
-		// the acting actor's grants, so both need an actor.
+		// `created_by` from one would probe actor ids ("does actor X have any
+		// public cells?"), and `shared_with: 'me'` resolves to the acting actor's
+		// grants, so both need an actor.
 		const actor_less = auth === null || auth.actor === null;
 		if (actor_less && input.created_by !== undefined) {
 			throw jsonrpc_errors.invalid_params('cell_list created_by requires authentication', {
@@ -817,10 +700,6 @@ export const create_cell_actions = (
 				reason: ERROR_CURSOR_INVALID
 			});
 		}
-		// The caller the SQL view predicate binds — the acting actor, the
-		// global admin flag, and the actor's active role grants for the
-		// `cell_grant` role-shaped EXISTS (a NULL `scope_id` is a global
-		// grant); an account-grain caller binds as anonymous.
 		const caller = cell_caller_from_auth(auth);
 		// A batch names at most `CELL_LIST_LIMIT_MAX` ids, so it fits one page
 		// of the cap whole.

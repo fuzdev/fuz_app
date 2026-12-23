@@ -1,12 +1,8 @@
 /**
- * Cell-field RPC specs — declarative contract for the three named-relation
- * verbs (`set` / `delete` / `list`).
+ * Specs of the three cell-field verbs (`set` / `remove` / `list`).
  *
- * `(source_id, name) → target_id` edges modeled after JSON object
- * key/value pairs. One target per `(source_id, name)` pair: re-setting a
- * name overwrites the prior target. `cell_field_list` is bidirectional:
- * pass `source_id` for forward fields, `target_id` for reverse upfields
- * (the latter has 2-layer authz — see handler).
+ * A field is a `(source_id, name) → target_id` edge, modeled after a JSON object's
+ * key and value: one target per name, and setting a name again overwrites it.
  *
  * @module
  */
@@ -43,17 +39,16 @@ export const ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET =
 // -- Shared schemas ---------------------------------------------------------
 
 /**
- * Field name grammar — fuz snake_case identifier convention. Anchored
- * `^[a-z][a-z0-9_]{0,63}$`: leading letter, alphanumeric + underscore
- * trailing, 64-char cap. No reserved names yet. A name carries no `.`, so a
- * list cursor carries it raw (`db/list_page.ts`'s `'name'` natural kind, which
- * spells the same grammar).
+ * The field name grammar: lowercase letters, digits, and underscores, starting with a
+ * letter, at most 64 characters. A name carries no `.`, so a list cursor carries it
+ * raw: `ListPageNaturalKind`'s `'name'` spells the same grammar, and the two change
+ * together.
  */
 export const CELL_FIELD_NAME_REGEX = /^[a-z][a-z0-9_]{0,63}$/;
 export const CellFieldName = brand(pipe(string, regex(CELL_FIELD_NAME_REGEX)), 'CellFieldName');
 export type CellFieldName = Infer<typeof CellFieldName>;
 
-/** Wire-format for a `cell_field` row. ISO `created_at`, branded UUIDs. */
+/** A field on the wire. `created_at` is when it was last set, not first. */
 export const CellFieldJson = object({
 	source_id: Uuid,
 	name: CellFieldName,
@@ -65,8 +60,8 @@ export type CellFieldJson = Infer<typeof CellFieldJson>;
 // -- cell_field_set ---------------------------------------------------------
 
 /**
- * Input for `cell_field_set`. UPSERT on `(source_id, name)` — re-issuing
- * the same input updates `target_id` and bumps `created_at`.
+ * Input for `cell_field_set`. Setting a name again re-points it and resets its
+ * `created_at`, even to the same target.
  */
 export const CellFieldSetInput = object({
 	source_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell whose field to set.' }),
@@ -84,8 +79,8 @@ export type CellFieldSetOutput = Infer<typeof CellFieldSetOutput>;
 // -- cell_field_remove ------------------------------------------------------
 
 /**
- * Input for `cell_field_remove`. Idempotent: a successful response is
- * returned even when no row matched; the target cell is untouched.
+ * Input for `cell_field_remove`. A name the source has no field of answers
+ * `removed: false`, not an error.
  */
 export const CellFieldRemoveInput = object({
 	source_id: meta(Uuid, {
@@ -141,19 +136,17 @@ export const CellFieldListCursor = list_page_cursor_schema([
 export type CellFieldListCursor = Infer<typeof CellFieldListCursor>;
 
 /**
- * Input for `cell_field_list`. Pass `source_id` for forward fields or
- * `target_id` for reverse upfields — exactly one; both or neither is
- * `invalid_params` with `ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET`,
- * from the handler (the schema leaves both optional). Reverse listing has 2-layer authz (target view-check
- * gates the call; per-source view-check filters the rows).
+ * Input for `cell_field_list`. Give exactly one of `source_id` (its fields, in `name`
+ * order, compared bytewise) and `target_id` (the fields pointing at it, oldest first).
+ * Both or neither is `invalid_params`
+ * (`ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET`), and a cell the caller can't view
+ * is a 404.
  *
- * Either direction returns a keyset page (`db/list_page.ts`) of up to `limit`
- * fields (default `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the
- * caller can view — the view check runs before the limit, so a field whose
- * far end is hidden is neither listed nor counted. Forward lists a source's
- * fields in `name` order, compared bytewise; reverse lists the fields
- * pointing at a target oldest first. A cursor of one direction is refused in
- * the other (`cursor_invalid`). `with_cells` adds each listed far end's cell.
+ * A keyset page (`db/list_page.ts`) holds up to `limit` fields (default
+ * `CELL_RELATION_LIST_LIMIT_DEFAULT`) whose other end the caller can view. A hidden one
+ * is neither listed nor counted. A cursor of the other direction is refused
+ * (`cursor_invalid`), and so is a `limit` past `CELL_LIST_LIMIT_MAX` beside `with_cells`
+ * (`ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT`).
  */
 export const CellFieldListInput = meta(
 	object({
@@ -181,10 +174,10 @@ export const CellFieldListInput = meta(
 export type CellFieldListInput = Infer<typeof CellFieldListInput>;
 
 /**
- * Output for `cell_field_list`: a keyset page of fields, with `cells` beside
- * it when the input asked `with_cells` — each distinct far end of the page's
- * fields once (the target forward, the source reverse), in the order the
- * fields first name it, as the caller may see it.
+ * Output for `cell_field_list`: a keyset page of fields. `cells`, set when the input
+ * asked `with_cells`, holds each distinct far end once (the target forward, the source
+ * reverse), in the order the fields first name it, as the caller may see it. One deleted
+ * or hidden since the fields were read is missing from it.
  */
 export const CellFieldListOutput = object({
 	items: array(CellFieldJson),

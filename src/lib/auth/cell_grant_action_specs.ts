@@ -1,15 +1,9 @@
 /**
- * Cell-grant ACL RPC specs — declarative contract for the three
- * `cell_grant_*` verbs (`create`, `revoke`, `list`).
+ * Specs of the three cell-grant verbs (`create` / `revoke` / `list`).
  *
- * The grant primitive is a resource-side ACL: each row admits a
- * principal (actor or role+scope) at a level (viewer / editor) on a
- * single cell. Owner is implicit on `cell.created_by` and never appears
- * in the grant list.
- *
- * Principal is `{actor_id}` or `{role, scope_id?}` — no name resolver on
- * this verb. Callers pick an actor by id via `actor_search` (debounced
- * prefix search) and submit the resolved id directly.
+ * Grants are a cell's own access list: each admits a principal, an actor or a role at
+ * an optional scope, at a level on that one cell. The owner is implicit in
+ * `cell.created_by` and never a grant's principal.
  *
  * @module
  */
@@ -44,7 +38,10 @@ import {
 
 // -- Error reasons ----------------------------------------------------------
 
-/** Error reason — grant id did not resolve, or caller may not see it. */
+/**
+ * Error reason — `cell_grant_revoke` revoked nothing. It covers a grant the caller may
+ * not revoke as well as a missing one.
+ */
 export const ERROR_CELL_GRANT_NOT_FOUND = 'cell_grant_not_found' as const;
 
 /**
@@ -72,16 +69,17 @@ export const ERROR_CELL_GRANT_NOT_AUTHORIZED = 'cell_grant_not_authorized' as co
 
 // -- Shared schemas ---------------------------------------------------------
 
-/** Grant level — view-only or view-plus-edit. */
+/**
+ * Grant level — view-only or view-plus-edit. On a cell with no owner, an `editor`
+ * grant gives view alone.
+ */
 export const CellGrantLevel = literals(['viewer', 'editor']);
 export type CellGrantLevel = Infer<typeof CellGrantLevel>;
 
 /**
- * Wire-input principal. Discriminated by `kind`. Actor-shaped principals
- * carry a resolved `actor_id` — the picker UI runs `actor_search` to
- * convert a typed name to an id before this verb is called. A role-shaped
- * principal's `role` is a `RoleName`, so a string off the name grammar is
- * refused as `invalid_params` before the handler's role-registry check.
+ * Who a grant admits. An actor is named by id, which a picker finds with
+ * `actor_search`. A role also has to be registered, which the handler checks
+ * (`ERROR_CELL_GRANT_UNKNOWN_ROLE`).
  */
 export const CellGrantPrincipalInput = tagged_union('kind', [
 	object({
@@ -100,9 +98,9 @@ export const CellGrantPrincipalInput = tagged_union('kind', [
 export type CellGrantPrincipalInput = Infer<typeof CellGrantPrincipalInput>;
 
 /**
- * Wire-format for a cell_grant row. Mirrors `CellJson`'s shape — ISO-string
- * `created_at`, branded UUIDs, principal columns surfaced as-is. Caller
- * inspects `actor_id` xor `role` to render the right principal label.
+ * A grant on the wire. Exactly one of `actor_id` and `role` is set, and `scope_id` only
+ * beside a `role`. `granted_by` is who last wrote it, and `created_at` is when it was
+ * first made.
  */
 export const CellGrantJson = object({
 	id: Uuid,
@@ -139,8 +137,9 @@ export type CellGrantCreateOutput = Infer<typeof CellGrantCreateOutput>;
 // -- cell_grant_revoke ------------------------------------------------------
 
 /**
- * Input for `cell_grant_revoke`. `grant_id` declares `manage`: manage of the
- * grant's cell, or the grant's own holder.
+ * Input for `cell_grant_revoke`. `grant_id` declares `manage` of the grant's cell, and
+ * two others are admitted: the actor an actor-shaped grant names, and the steward of a
+ * scoped role grant's scope, where the consumer mounts a `CellGrantRevokeAuthorize`.
  */
 export const CellGrantRevokeInput = object({
 	grant_id: meta(Uuid, { id_access: { kind: 'manage' }, description: 'Grant to revoke.' }),
@@ -149,10 +148,9 @@ export const CellGrantRevokeInput = object({
 export type CellGrantRevokeInput = Infer<typeof CellGrantRevokeInput>;
 
 /**
- * Output for `cell_grant_revoke`. `still_admitted` is `true` when the
- * caller retains some admit path on the cell after the revoke (other
- * grant, ownership, admin). Always `true` for a manager's revoke; a
- * self-revoker or a scope steward may hold no other path.
+ * Output for `cell_grant_revoke`. `still_admitted` is whether the caller can view the
+ * cell after the revoke, by any path, a public cell's included. Always `true` for a
+ * manager's revoke.
  */
 export const CellGrantRevokeOutput = object({
 	ok: literal(true),

@@ -27,90 +27,51 @@ import type {} from '../schema_meta.ts';
 import { CellData } from './cell_data_schema.ts';
 
 /**
- * Cell visibility — the coarse-grained access-control axis for a cell.
- * Sibling to `cell_grant` (the fine-grained allowlist of actor- /
- * role-shaped principals at `viewer` / `editor` levels). Together they
- * form the cell-layer access-control surface:
+ * Who may read a cell. `'public'`: everyone, signed in or not. `'private'`, the
+ * default: a global admin, the owner, and those a `cell_grant` admits. Neither value
+ * lets anyone edit.
  *
- * - `cell.visibility = 'public'` admits everyone, including
- *   unauthenticated visitors. `cell_grant` rows still apply for edit-
- *   level admit; read is universal.
- * - `cell.visibility = 'private'` (default) restricts read to admin /
- *   owner (`created_by`) / `cell_grant`-admitted callers.
- *
- * Stored as a top-level PG enum column (`cell.visibility`) — NOT inside
- * `cell.data`, which is content metadata only. The view rule reads
- * the column directly.
+ * A top-level column, not a field of `data`.
  */
 export const CellVisibility = literals(['private', 'public']);
 export type CellVisibility = Infer<typeof CellVisibility>;
 
-/**
- * Wire form for `cell.path`.
- *
- * At the spec level we only enforce that the value is a non-empty string
- * with a sane upper bound — the cell layer is generic and doesn't impose
- * a path grammar. App-side curation (well-known names like `/map/main`,
- * `/site/events`) is admin-driven. The bound is in UTF-16 code units.
- */
+/** The longest `cell.path`, in UTF-16 code units. */
 export const CELL_PATH_LENGTH_MAX = 256;
 
 /**
- * Branded so the type system distinguishes a validated path from any other
- * string. Construct by parsing it (`parse(CellPath, s)`) at external
- * boundaries; the RPC dispatcher does this automatically when the wire schema (`CellCreateInput`,
- * `CellGetInput`, `CellUpdateInput`, `CellListInput`) is parsed at the entry
- * point. Frontend callers handing a raw string to `api.cell_*` cast at the
- * callsite (`as CellPath`) — the runtime check still runs server-side.
+ * A cell's path, a lookup alias unique among live cells, such as `/map/main`: any
+ * non-empty string up to `CELL_PATH_LENGTH_MAX`. The cell layer imposes no grammar,
+ * and the verbs let only an admin write a path.
+ *
+ * Branded: get one with `parse_or_throw(CellPath, s)`. A client may cast instead, as the
+ * server parses it again.
  */
 export const CellPath = brand(bounded_string({ min: 1, max: CELL_PATH_LENGTH_MAX }), 'CellPath');
 export type CellPath = Infer<typeof CellPath>;
 
 /**
- * Maximum length of a cell `kind` on the wire, in UTF-16 code units (what
- * `String.length` measures; enforced by `bounded_string`) — on `cell_create`,
- * and on the `cell_list` filter. The cell layer imposes no grammar on `kind`; the bound
- * is there because the tag is copied into every audit row the cell's
- * mutations write. The same bound a cell field name carries
- * (`CELL_FIELD_NAME_REGEX`), the cell layer's other machine-readable tag,
- * and the same value as the Rust spine's `CELL_KIND_LENGTH_MAX`.
+ * The longest cell `kind` on the wire, in UTF-16 code units. It is bounded because
+ * audit rows copy it. The Rust spine's `CELL_KIND_LENGTH_MAX` has the same value.
  */
 export const CELL_KIND_LENGTH_MAX = 64;
 
-/**
- * The largest `cell.revision` — the column is a PostgreSQL `integer`, so a
- * wire revision past it names none (twin of the Rust `CELL_REVISION_MAX`,
- * `i32::MAX`).
- */
+/** The largest `cell.revision`: the column is a PostgreSQL `integer`. */
 export const CELL_REVISION_MAX = 2_147_483_647;
 
-/**
- * A content revision on the wire — `cell.revision`, the content version: an
- * integer from `0` to `CELL_REVISION_MAX`. Twin of the Rust `CellRevision`.
- */
+/** A cell's content version on the wire, `CellJson.revision`. */
 export const CellRevision = pipe(number, safe_integer, min_value(0), max_value(CELL_REVISION_MAX));
 export type CellRevision = Infer<typeof CellRevision>;
 
 /**
- * Wire form for a cell row. `data` is the typed-but-permissive `CellData`
- * shape (kind / label / summary typed-and-optional, additional fields
- * pass through). Per-kind shape validation is sub-API and handled by
- * the app's `validate_data` deps callback (see `auth/cell_actions.ts`).
+ * A cell on the wire. Its fields and members aren't on it: `cell_get` bundles them
+ * (`CellGetOutput`), and the relation lists page them.
  *
- * `visibility` is the access-control axis — a top-level column on the
- * row, not a field inside `data`. `cell_grant` and `visibility` are the
- * two ACL surfaces; both live as peers, not embedded in content.
+ * `updated_by` is `null` to a caller below edit on the cell, and `grant_count` to one
+ * below manage (`to_cell_json`).
  *
- * `path` is the global namespace axis (no tenant/hub scoping).
- *
- * Relations (`members`, `fields`) are NOT carried on the cell row — they
- * live in the `cell_member` / `cell_field` sibling tables. Bundled arrays
- * appear on `CellGetOutput`; other read verbs (`cell_list`) do not bundle.
- *
- * Two fields depend on the caller's level on the cell (`to_cell_json`):
- * `updated_by` is `null` to a caller below edit, and `grant_count` to one
- * below manage. Who last edited a cell is usually a grant's holder, and who
- * holds grants is the manager's to list; `created_by` stays, as the byline.
+ * `updated_by` and `updated_at` move on a `cell_update`, and not on a field or member
+ * write, which moves `revision` alone.
  */
 export const CellJson = object({
 	id: Uuid,

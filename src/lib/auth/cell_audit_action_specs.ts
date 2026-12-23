@@ -1,22 +1,12 @@
 /**
- * `cell_audit_list` RPC — per-cell audit timeline.
+ * The `cell_audit_list` spec: a cell's audit timeline, the events whose metadata
+ * names the cell, newest first. A `cell_member_move` names only the list, so it isn't
+ * on the member's timeline.
  *
- * Returns audit-log rows whose metadata names this cell on any of the
- * `(cell_id, source_id, list_id, member_id, target_id, new_id)` keys
- * used by the cell-domain event types. Only a global `admin` reads it: the
- * timeline reveals who touched the cell, so it is gated above every cell
- * level, the owner's included. Everyone else gets the `cell_not_found` 404 a
- * missing id gets, as does an admin naming a missing or deleted cell.
- *
- * Read-only; no audit side effect. Returns one page, newest first: at most
- * `limit` events (default `CELL_AUDIT_LIST_LIMIT_DEFAULT`, at most
- * `CELL_AUDIT_LIST_LIMIT_MAX`) with `seq < seq_before` when the cursor is
- * given. The output carries no cursor: the caller pages on with the last
- * event's `seq`, so every row stays reachable however many newer rows name
- * the cell. A walk is not a snapshot: a row whose transaction commits after a
- * page covering its `seq` was read is missed by that walk and appears on the
- * next walk from the top. Rate-classed `'account'`, since a caller can page
- * the whole history.
+ * The output carries no cursor. Page on with the last event's `seq` as `seq_before`:
+ * a page shorter than `limit` is the last. A walk is not a snapshot: a row whose
+ * transaction commits after a page covering its `seq` was read is missed by that walk
+ * and appears on the next walk from the top.
  *
  * @module
  */
@@ -42,20 +32,8 @@ import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { AuditEventTypeName, AuditOutcome } from './audit_log_schema.ts';
 
 /**
- * Wire shape for a single cell-audit row. Narrower than
- * `AuditLogEventJson` — `account_id` and `target_account_id` are
- * deliberately omitted so this verb does NOT surface the actor↔account
- * join. `target_actor_id` and `metadata` are dropped too: `target_actor_id`
- * is NULL for every cell-domain event (the grant recipient lives inside
- * `metadata.principal` on grant rows, not on the audit-log top-level
- * field); `metadata` is unread by the timeline UI.
- *
- * `ip` is also omitted: it is PII about the actors who touched the cell,
- * and this per-cell timeline has no need for it (admins reach the full
- * `audit_log` surface, which carries `ip`, through the admin audit verbs).
- *
- * All omitted fields can be re-added under a richer event-detail view later —
- * keep the wire surface honest about what consumers use.
+ * A cell audit event on the wire. Narrower than `AuditLogEventJson`: it leaves out the
+ * metadata, the `ip`, and the account and target ids, which the admin audit verbs carry.
  */
 export const CellAuditEventJson = object({
 	id: Uuid,
@@ -73,13 +51,6 @@ export const CELL_AUDIT_LIST_LIMIT_DEFAULT = 50;
 /** The largest `limit` `cell_audit_list` accepts. */
 export const CELL_AUDIT_LIST_LIMIT_MAX = 200;
 
-/**
- * Input for `cell_audit_list`. `limit` and `seq_before` are optional, not
- * nullable: an explicit `null` is refused. Like the other cell list bounds,
- * a refusal is the plain `invalid_params` with no declared reason, and the
- * schema step runs before the admin gate, so a non-admin sees the same 400 an
- * admin does.
- */
 export const CellAuditListInput = object({
 	cell_id: meta(Uuid, {
 		id_access: { kind: 'admin', gate: 'field' },
@@ -110,6 +81,7 @@ export const cell_audit_list_action_spec = {
 	input: CellAuditListInput,
 	output: CellAuditListOutput,
 	async: true,
+	// a read, but one caller can page through the whole history
 	rate_limit: 'account',
 	description:
 		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `list_id`, `member_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'

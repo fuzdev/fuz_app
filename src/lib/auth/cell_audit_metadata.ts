@@ -1,8 +1,6 @@
 /**
- * Audit-log metadata schemas for the cell layer's mutation events.
- *
- * Apps register these via `extra_events:` on `create_audit_log_config`
- * alongside any app-defined event types.
+ * Audit metadata schemas of the generic cell verbs, registered through
+ * `cell_audit_events`.
  *
  * @module
  */
@@ -22,14 +20,10 @@ import {
 import { Uuid } from '../primitive_schemas.ts';
 
 /**
- * Shared metadata envelope for cell mutations. `kind` and `path` are
- * captured at emit-time so the audit-log viewer can show useful context
- * for soft-deleted rows even after the cell snapshot is gone. Relation
- * membership is tracked independently via the `cell_member_*` /
- * `cell_field_*` per-row audit events.
- *
- * Loose object: per-kind handlers may extend the metadata without spec
- * churn.
+ * Metadata of `cell_create`, `cell_update`, and `cell_delete`. `kind` and `path` are
+ * copied from the cell, after the change for an update, so the log shows them after the
+ * cell is deleted. Each is absent when null. Field and member writes have events of their
+ * own.
  */
 export const CellAuditMetadata = loose_object({
 	cell_id: Uuid,
@@ -39,19 +33,12 @@ export const CellAuditMetadata = loose_object({
 export type CellAuditMetadata = Infer<typeof CellAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_clone`.
+ * Metadata of `cell_clone`, the one event a clone writes: the cells, fields, and
+ * members it copies emit none of their own.
  *
- * `source_id` and `new_id` capture the source → clone edge. `deep` flags
- * whether members were walked. `member_count` reports the number of
- * member cells actually cloned (post-skip). `kind` is captured at emit-time so
- * an operator can filter the audit log by source shape (e.g., "every
- * collection clone").
- *
- * No skipped-member count is recorded: surfacing how many members the
- * caller couldn't view would leak the source's hidden-member count to the
- * cloner (who owns — and can audit — the clone). Non-viewable members are
- * dropped silently, as every relation read drops a target the caller can't
- * view.
+ * `member_count` is how many member cells were copied, so it is `0` for a shallow
+ * clone, which shares the source's. `kind` is the source's, absent when null. Nothing
+ * records the members left out because the caller can't view them.
  */
 export const CellCloneAuditMetadata = loose_object({
 	source_id: Uuid,

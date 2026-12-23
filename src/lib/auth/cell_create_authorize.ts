@@ -1,7 +1,7 @@
 /**
  * The create authorizer — the consumer's rule for who may create what, as a
- * root or under a parent. Twin of the Rust `fuz_cell_actions` create
- * authorizer.
+ * root or under a parent. Twin of the create authorizer in the Rust
+ * `fuz_cell_actions/src/cell_action_specs.rs`.
  *
  * @module
  */
@@ -12,47 +12,42 @@ import type { RequestActorContext } from './request_context.ts';
 import type { CellData } from './cell_data_schema.ts';
 
 /**
- * Input to `CellCreateAuthorize.authorize` — the TS twin of the Rust
- * `CellCreateAuthorizeInput`. **Parent-aware**: it carries the directory
- * context (`parent_id`, the parent's `kind`, the handler-resolved `root_id`),
- * so the authorizer checks the edge without a read of its own.
+ * What a `CellCreateAuthorize` decides on: the new cell, and where in the directory
+ * tree it goes.
  */
 export interface CellCreateAuthorizeInput {
-	/** The cell's `kind` (the top-level `cell.kind` value); `null` for a typeless cell. */
+	/** The new cell's `kind`, `null` for a typeless cell. */
 	kind: string | null;
-	/** The cell `data` the create writes (kind-free — a `kind` key is rejected upstream). For content-aware rules (e.g. a pre-screen). */
+	/** The `data` to be stored, for content-aware rules (e.g. a pre-screen). On a clone, the patch is merged. */
 	data: CellData;
 	/** The immediate container. `null` = a root; otherwise a cell created under that parent. */
 	parent_id: Uuid | null;
-	/** The immediate container's `kind` column, read by the handler with the parent — so an authorizer checks the parent → child edge (which kinds may sit under which) without a read of its own. `null` for a root and for a typeless parent. */
+	/** The immediate container's `kind`, so a rule on which kinds may sit under which needs no read of its own. `null` for a root and for a typeless parent. */
 	parent_kind: string | null;
-	/** The governing root of the directory subtree (`parent.root_id ?? parent.id`). `null` for a root. A missing or soft-deleted root answers `cell_not_found` before the authorizer runs. */
+	/** The governing root of the directory subtree (`parent.root_id ?? parent.id`). `null` for a root. */
 	root_id: Uuid | null;
 }
 
 /**
- * An authorizer's decision — the TS twin of the Rust `CellCreateVerdict`.
- * `{allow: false}` denies: the handler surfaces a 403 `cell_create_forbidden`
- * for a viewable parent or a root creation.
+ * An authorizer's decision. `{allow: false}` answers the caller a 403
+ * `cell_create_forbidden`.
  */
 export interface CellCreateVerdict {
 	allow: boolean;
 }
 
 /**
- * Opt-in, parent-aware create authorizer — the TS twin of the Rust
- * `CellCreateAuthorize` trait. Omitted = open create.
+ * Opt-in gate on cell creation, mounted as `CellActionDeps.authorize_create`: may *this
+ * actor* create *this kind* here?
  *
- * `authorize` gates both roots (`parent_id = null`) and cells created under a
- * parent, and every cell `cell_clone` writes (as a parentless create of the
- * source's kind); it answers "may *this actor* create *this kind* here?". It
- * runs after `validate_data` and after the handler resolves the parent (an
- * unviewable parent or a missing or soft-deleted root already 404-masks
- * before this runs). `ctx` is the request's: every caller has side effects,
- * so `ctx.db` is the request transaction, and an impl needing more than the
- * input (a content pre-screen, say) reads through it. **Read-only** — the
- * authorizer decides, it never writes; a write would commit or roll back with
- * the request, and nothing enforces this but the impl.
+ * `authorize` is asked on every `cell_create`, and for every cell `cell_clone` writes,
+ * as a parentless create of its original's kind. It runs after `validate_data`, and after
+ * the parent is resolved: a parent the caller can't view, or a missing or deleted root,
+ * has already answered 404.
+ *
+ * `ctx.db` is the request transaction, for a rule needing more than the input (a content
+ * pre-screen, say). **Read-only** — the authorizer decides, it never writes; a write
+ * would commit or roll back with the request, and nothing enforces this but the impl.
  */
 export interface CellCreateAuthorize {
 	authorize: (

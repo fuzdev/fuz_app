@@ -1,12 +1,7 @@
 /**
- * Audit-log metadata schemas for the `cell_grant` ACL events.
- *
- * IDs only — no display-name snapshots. By convention audit logs store
- * references, not denormalized strings; viewer tooling resolves
- * `actor_id` → `actor.name`, `scope_id` → scope name, etc. at read time.
- *
- * Apps register these via `extra_events:` on `create_audit_log_config`
- * alongside the other cell metadata schemas.
+ * Audit metadata schemas of `cell_grant_create` and `cell_grant_revoke`, registered
+ * through `cell_audit_events`. Actors and scopes are recorded by id, with no snapshot of
+ * a display name: a viewer resolves those when it reads.
  *
  * @module
  */
@@ -24,12 +19,7 @@ import {
 import { Uuid } from '../primitive_schemas.ts';
 import { CellGrantLevel } from './cell_grant_action_specs.ts';
 
-/**
- * Principal columns as stored on `cell_grant`. Discriminated by which
- * keys are present: `{actor_id}` for an actor-shaped grant,
- * `{role, scope_id}` for a role-shaped grant. Actor-shaped grants
- * carry only the id; names are never persisted in the audit envelope.
- */
+/** Who the grant admits: `{actor_id}` or `{role, scope_id}`, told apart by which keys are present. */
 export const CellGrantPrincipalAuditMetadata = union([
 	loose_object({ actor_id: Uuid }),
 	loose_object({ role: string, scope_id: nullable(Uuid) })
@@ -37,12 +27,8 @@ export const CellGrantPrincipalAuditMetadata = union([
 export type CellGrantPrincipalAuditMetadata = Infer<typeof CellGrantPrincipalAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_grant_create`.
- *
- * Emitted on every successful create OR re-share update path
- * (UPSERT-on-unique-index). The audit reader correlates create-vs-update
- * via `grant_id` if needed; the design doesn't require distinguishing
- * the two at the metadata level.
+ * Metadata of `cell_grant_create`, written for a new grant and a re-grant alike. A
+ * re-grant to the same principal repeats the `grant_id`.
  */
 export const CellGrantCreateAuditMetadata = loose_object({
 	cell_id: Uuid,
@@ -53,15 +39,10 @@ export const CellGrantCreateAuditMetadata = loose_object({
 export type CellGrantCreateAuditMetadata = Infer<typeof CellGrantCreateAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_grant_revoke`.
- *
- * `self: true` distinguishes the recipient-side "leave shared cell"
- * path (actor-shaped grant where the principal actor === caller
- * actor) from a delegator-side revoke, and `steward: true` a scope
- * steward's revoke of a scoped role-shaped grant, admitted by the
- * consumer's `CellGrantRevokeAuthorize`. Single event type for all
- * three — the boolean is enough for forensic review and avoids
- * surface-doubling with parallel events.
+ * Metadata of `cell_grant_revoke`. `self` marks a grant that named the caller, an
+ * admin's own included, and `steward` a revoke that the consumer's
+ * `CellGrantRevokeAuthorize` admitted. With neither, a manager revoked a grant that
+ * doesn't name them.
  */
 export const CellGrantRevokeAuditMetadata = loose_object({
 	cell_id: Uuid,

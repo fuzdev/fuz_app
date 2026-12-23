@@ -1476,8 +1476,8 @@ order, compared bytewise (`v1.member_pa.<position>`, `v1.field_na.<name>`), and
 reverse oldest edge first (`v1.member_ca.<micros>.<list_id>.<position>`,
 `v1.field_ca.<micros>.<source_id>.<name>`, since an edge has no id of its
 own); a cursor of the other direction is refused. A page holds only edges
-whose far end the caller may view, and `with_cells: true` adds `cells`, each
-far end once, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
+whose far end the caller may view, and `with_cells: true` adds the far
+ends' `cells`, each once, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
 `cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and members
 the caller may view; `fields_truncated` / `members_truncated` say more such
 edges exist, and a hidden edge neither takes a slot nor counts.
@@ -1523,7 +1523,7 @@ on the request context; the list queries filter by the same view
 predicate, with a `CellCaller` from `cell_caller_from_auth`. Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
-`path` writes are admin-only and visibility writes need the manage tier — both
+`path` writes are admin-only and changing `visibility` needs the manage tier — both
 answer `403`, not the masking `404`. `cell_delete` needs the manage tier too,
 and refuses with the masking `404`: an `editor` grant edits a cell but never
 deletes it. A cell's audit timeline (`cell_audit_list`) is no level's: only a

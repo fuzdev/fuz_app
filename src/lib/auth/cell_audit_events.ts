@@ -1,18 +1,6 @@
 /**
- * Canonical cell-layer audit event registry.
- *
- * Maps every cell-domain `event_type` a cell handler emits to its
- * metadata schema. Consumers register the whole bundle in one shot via
- * `create_audit_log_config({extra_events: {...cell_audit_events, ...}})`
- * so the cell handlers' `deps.audit.emit(...)` calls validate against the
- * extended registry. Spreading lets an app fold its own event types in
- * alongside.
- *
- * Aggregator module by design — not a compat shim. The per-event metadata
- * schemas live in their own files (`auth/cell_audit_metadata.ts`,
- * `auth/cell_grant_audit_metadata.ts`, `auth/cell_field_audit_metadata.ts`,
- * `auth/cell_member_audit_metadata.ts`); this module is the single registration
- * surface that keeps the keys in lockstep with the handlers.
+ * The cell layer's audit event types and their metadata schemas, gathered from the
+ * `auth/cell_*audit_metadata.ts` modules for a consumer to register at once.
  *
  * @module
  */
@@ -35,11 +23,12 @@ import {
 } from './cell_member_audit_metadata.ts';
 
 /**
- * Cell-layer `event_type → metadata schema` map for `extra_events`.
+ * Every cell event type the cell handlers emit, with its metadata schema. The read
+ * verbs emit none.
  *
- * Covers the generic cell verbs' mutation events plus the grant /
- * field / member relation events. Read-only verbs (`cell_get`, `cell_list`,
- * `cell_*_list`, `cell_audit_list`) emit nothing and are absent here.
+ * Spread it into the consumer's registry:
+ * `create_audit_log_config({extra_events: {...cell_audit_events, ...}})`. A row of an
+ * unregistered type is still written, and each logs an error.
  */
 export const cell_audit_events: Readonly<Record<string, AnySchema>> = {
 	cell_create: CellAuditMetadata,
