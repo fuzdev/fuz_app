@@ -572,7 +572,9 @@ export const create_ws_socket_events = (
 	// Receive-silence watchdog. Seeded at admission so the first window is
 	// exempt (cold-start grace — avoid killing mid-handshake sockets).
 	// Bumped by onMessage. Any incoming activity counts, not just
-	// heartbeats — chatty clients don't need to send extras.
+	// heartbeats — chatty clients don't need to send extras. A monotonic
+	// reading (`performance.now()`), so a wall clock step doesn't count as
+	// silence or hide it.
 	let last_receive_time: number = 0;
 	let receive_timer: ReturnType<typeof setInterval> | null = null;
 	const stop_receive_timer = () => {
@@ -800,10 +802,9 @@ export const create_ws_socket_events = (
 		// can land there): its abort listener has already run, so nothing
 		// would ever stop the timer.
 		if (receive_timeout !== null && receive_tick_interval !== null && !phase_is('ended')) {
-			last_receive_time = Date.now();
+			last_receive_time = performance.now();
 			receive_timer = setInterval(() => {
-				const now = Date.now();
-				const silence = now - last_receive_time;
+				const silence = Math.round(performance.now() - last_receive_time);
 				if (silence >= receive_timeout) {
 					log.info(
 						`receive timeout (${silence}ms) — closing ${WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT}`,
@@ -1150,7 +1151,7 @@ export const create_ws_socket_events = (
 					return;
 				}
 				queued_bytes += bytes;
-				last_receive_time = Date.now();
+				last_receive_time = performance.now();
 				return new Promise<void>((resolve, reject) => {
 					queued_frames.push({ data: event.data, resolve, reject });
 				});
@@ -1168,7 +1169,7 @@ export const create_ws_socket_events = (
 				return;
 			}
 			// only a frame that is accepted counts as activity
-			last_receive_time = Date.now();
+			last_receive_time = performance.now();
 			return handle_frame(event.data, connection_id);
 		},
 		onClose: async (event, ws) => {

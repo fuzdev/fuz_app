@@ -72,6 +72,29 @@ describe('register_action_ws receive timeout', () => {
 		assert.strictEqual(h.fake.closes[0]!.code, WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT);
 	});
 
+	test('a wall clock step neither closes a live socket nor keeps a silent one open', async () => {
+		for (const step of [3_600_000, -3_600_000]) {
+			vi.useFakeTimers();
+			const h = await build_harness({
+				handlers: { echo: () => ({ value: 'x' }) },
+				receive_timeout: 400
+			});
+			await h.on_open();
+
+			vi.setSystemTime(Date.now() + step);
+			vi.advanceTimersByTime(399);
+			assert.strictEqual(h.fake.closes.length, 0, `step ${step}: closed inside the timeout`);
+
+			vi.advanceTimersByTime(200);
+			assert.deepStrictEqual(
+				h.fake.closes.map((close) => close.code),
+				[WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT],
+				`step ${step}: closed past the timeout`
+			);
+			vi.useRealTimers();
+		}
+	});
+
 	test('cold-start grace — no close before timeout elapses since open', async () => {
 		vi.useFakeTimers();
 		const h = await build_harness({

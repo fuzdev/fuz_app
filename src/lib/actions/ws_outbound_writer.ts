@@ -45,10 +45,11 @@
  *
  * ## Deadlines
  *
- * - **A frame**: bytes the socket's buffer still holds
- *   `WS_WRITE_STALL_TIMEOUT` after they were handed to it mean the client is
- *   not reading. The writer discards what waits, reports the stall, and cuts
- *   the socket with no close frame (the client sees an abnormal close, 1006).
+ * - **A frame**: the deadline covers the bytes in the socket's buffer when it
+ *   starts. Any of them still there `WS_WRITE_STALL_TIMEOUT` later mean the
+ *   client is not reading: the writer discards what waits, reports the stall,
+ *   and cuts the socket with no close frame (the client sees an abnormal close,
+ *   1006). A frame handed over meanwhile may wait up to twice as long.
  * - **A close frame**: a close still unwritten `WS_CLOSE_WRITE_TIMEOUT` after
  *   `close` cuts the socket the same way, so a closed connection whose client
  *   stopped reading does not hold its buffered frames for the runtime's own
@@ -83,15 +84,14 @@ import {
 } from './transports.ts';
 
 /**
- * How long bytes handed to a socket may stay unwritten in its buffer before
- * the connection is dropped (module doc, "Deadlines"). Equal to
+ * How long the bytes in a socket's buffer when a write deadline starts may stay
+ * there before the connection is dropped (module doc, "Deadlines"). Equal to
  * `DEFAULT_PEER_REQUEST_TIMEOUT`: a server-initiated request that cannot even
  * be written within its own reply deadline has already failed. Same value as
  * the Rust spine's `WS_WRITE_STALL_TIMEOUT`.
  *
- * The deadline covers the bytes in the buffer when it starts, not progress: a
- * client taking them too slowly to finish inside it is dropped the same way,
- * and reconnects.
+ * The deadline is total, not a progress check: a client taking the bytes too
+ * slowly to finish inside it is dropped the same way, and reconnects.
  */
 export const WS_WRITE_STALL_TIMEOUT = 10_000;
 
@@ -153,9 +153,9 @@ export interface WsOutboundWriterOptions {
 	/** The byte budget of the frames waiting for the socket. */
 	max_bytes: number;
 	/**
-	 * Called once when a write deadline passes, after the writer discarded what
-	 * was waiting and before it cuts the socket. The owner removes the
-	 * connection and logs.
+	 * Called once, when a write deadline passes with bytes it covered still
+	 * unwritten, after the writer discarded what was waiting and before it cuts
+	 * the socket. The owner removes the connection and logs.
 	 */
 	on_stall: (stall: WsOutboundStall) => void;
 	/** Logger for a socket that throws on a send or a cut; `null` silences it. */
@@ -175,6 +175,15 @@ const set_unref_timeout = (fn: () => void, ms: number): ReturnType<typeof setTim
 	if (typeof timer === 'object' && 'unref' in timer) timer.unref();
 	return timer;
 };
+
+/** Whether the buffer is read with Bun's `getBufferedAmount()` (`read_buffered_bytes`). */
+const is_bun_socket = (ws: WSContext): boolean =>
+	typeof (ws.raw as { getBufferedAmount?: unknown } | null | undefined)?.getBufferedAmount ===
+	'function';
+
+/** The header length of an unmasked WebSocket frame, which Bun's buffer counts too. */
+const frame_header_bytes = (payload_bytes: number): number =>
+	payload_bytes < 126 ? 2 : payload_bytes < 65536 ? 4 : 10;
 
 /**
  * The bytes handed to `ws` that its runtime has not yet written — `0` for a
@@ -392,9 +401,18 @@ export class WsOutboundWriter {
 			this.#head = frame.next;
 			if (this.#head === null) this.#tail = null;
 			this.#budget.release(frame.bytes);
-			this.#handed_since_stall_start += frame.bytes;
-			if (!this.#write(frame.text) && stop_when_refused) break;
+			const before = buffered;
+			const written = this.#write(frame.text);
 			buffered = read_buffered_bytes(this.#ws);
+			if (written) {
+				// Bun's send can write out earlier bytes too, so its growth is too small.
+				// Elsewhere the growth is what the buffer counted for the frame, which its
+				// byte length is not: Node's `ws` counts a string's UTF-16 units, and a
+				// web-standard `WebSocket` counts no header.
+				this.#handed_since_stall_start += is_bun_socket(this.#ws)
+					? frame.bytes + frame_header_bytes(frame.bytes)
+					: buffered - before;
+			} else if (stop_when_refused) break;
 			frame = this.#head;
 		}
 		return buffered;
@@ -444,18 +462,28 @@ export class WsOutboundWriter {
 		}, this.#poll_delay);
 	}
 
-	/** The write deadline passed: discard, report, and cut the socket. */
+	/**
+	 * The write deadline passed: discard, report, and cut the socket, unless what the
+	 * deadline covered was written since the last poll.
+	 */
 	#stall(): void {
 		this.#stall_timer = null;
 		if (this.#state !== 'open') return;
-		this.#state = 'ended';
-		this.#clear_poll_timer();
 		let buffered_bytes = 0;
+		let written = false;
 		try {
 			buffered_bytes = read_buffered_bytes(this.#ws);
+			written = buffered_bytes <= this.#handed_since_stall_start;
 		} catch {
 			// a socket that cannot be read is cut all the same
 		}
+		if (written) {
+			// starts a new deadline when anything is still unwritten
+			this.#drain();
+			return;
+		}
+		this.#state = 'ended';
+		this.#clear_poll_timer();
 		const stall: WsOutboundStall = {
 			queued_bytes: this.#budget.queued_bytes,
 			queued_frames: this.#budget.queued_frames,

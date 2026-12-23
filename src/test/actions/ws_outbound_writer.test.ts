@@ -350,6 +350,28 @@ describe('WsOutboundWriter write deadline', () => {
 		assert.strictEqual(fake.socket.terminated, false);
 	});
 
+	test('bytes written just before the deadline, after the last poll, do not drop the client', async () => {
+		vi.useFakeTimers();
+		const fake = create_fake_ws({ stalled: true });
+		const { writer, stalls } = create_writer(fake, 1_000_000);
+		const big = 'x'.repeat(WS_WRITE_HIGH_WATER_BYTES);
+		writer.push(big);
+		writer.push('b');
+		// the polls are up to 32 ms apart, so none falls in the last millisecond
+		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT - 1);
+		assert.deepStrictEqual(fake.sends, [big]);
+		fake.socket.bufferedAmount = 0;
+		await vi.advanceTimersByTimeAsync(1);
+		assert.deepStrictEqual(stalls, []);
+		assert.strictEqual(fake.socket.terminated, false);
+		assert.deepStrictEqual(fake.sends, [big, 'b'], 'the frame that waited goes out');
+
+		// that frame is held to a deadline of its own
+		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT);
+		assert.strictEqual(stalls.length, 1);
+		assert.strictEqual(fake.socket.terminated, true);
+	});
+
 	test('the deadline covers the bytes buffered when it started, not later frames', async () => {
 		vi.useFakeTimers();
 		const fake = create_fake_ws({ stalled: true });
@@ -367,6 +389,97 @@ describe('WsOutboundWriter write deadline', () => {
 		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT);
 		assert.strictEqual(stalls.length, 1);
 		assert.strictEqual(fake.socket.terminated, true);
+	});
+
+	test('a frame handed over behind the covered bytes is not cut at their deadline', async () => {
+		vi.useFakeTimers();
+		const fake = create_fake_ws({ stalled: true });
+		// Node's `ws` counts each frame's header too
+		let unwritten = 0;
+		Object.defineProperty(fake.socket, 'bufferedAmount', {
+			get: () => unwritten,
+			set: (value: number) => {
+				unwritten = value > unwritten ? value + 2 : value;
+			}
+		});
+		const { writer, stalls } = create_writer(fake, 1_000_000);
+		writer.push('a');
+		writer.push('b');
+		await flush_pump();
+		assert.deepStrictEqual(fake.sends, ['a', 'b']);
+		// the client takes the first frame, and the second stays: 1 byte and its header
+		unwritten = 3;
+		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT);
+		assert.deepStrictEqual(stalls, []);
+		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT);
+		assert.strictEqual(stalls.length, 1);
+	});
+
+	test('a send that writes out earlier bytes too does not hold its own frame to their deadline', async () => {
+		vi.useFakeTimers();
+		// Bun: a send first writes out what the socket has room for
+		let buffered = 0;
+		let room = 0;
+		const ws = new WSContext({
+			send: (data) => {
+				const written = Math.min(room, buffered);
+				room -= written;
+				buffered += (data as string).length + 2 - written;
+			},
+			close: () => {},
+			raw: { getBufferedAmount: () => buffered, terminate: () => {} },
+			readyState: 1
+		});
+		const stalls: Array<WsOutboundStall> = [];
+		const writer = new WsOutboundWriter({
+			ws,
+			max_bytes: 1_000_000,
+			on_stall: (stall) => stalls.push(stall),
+			log: null
+		});
+		writer.push('x'.repeat(100));
+		await vi.advanceTimersByTimeAsync(1000);
+		room = 1000;
+		writer.push('y'.repeat(50));
+		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT - 1000);
+		assert.deepStrictEqual(stalls, []);
+		await vi.advanceTimersByTimeAsync(WS_WRITE_STALL_TIMEOUT);
+		assert.strictEqual(stalls.length, 1);
+	});
+
+	test.each([
+		// Node's `ws` counts a string's UTF-16 units and each frame's header
+		['UTF-16 units', '漢'.repeat(100), (text: string) => text.length + 4],
+		// a web-standard `WebSocket` counts no header
+		['no header', 'x', (text: string) => text.length]
+	])('a client that reads nothing is cut on time: a buffer counting %s', async (_, text, count) => {
+		vi.useFakeTimers();
+		let buffered = 0;
+		const ws = new WSContext({
+			send: (data) => {
+				buffered += count(data as string);
+			},
+			close: () => {},
+			raw: {
+				get bufferedAmount() {
+					return buffered;
+				},
+				terminate: () => {}
+			},
+			readyState: 1
+		});
+		const stalls: Array<WsOutboundStall> = [];
+		const writer = new WsOutboundWriter({
+			ws,
+			max_bytes: 1_000_000,
+			on_stall: (stall) => stalls.push(stall),
+			log: null
+		});
+		for (let elapsed = 0; elapsed < WS_WRITE_STALL_TIMEOUT; elapsed += 1000) {
+			writer.push(text);
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+		assert.strictEqual(stalls.length, 1);
 	});
 
 	test('a busy connection whose client keeps reading is not dropped', async () => {
