@@ -1,16 +1,9 @@
 import './assert_dev_env.ts';
 
 /**
- * Gen-time helper for the `/ready` schema-drift probe's committed fixture.
- *
- * A consumer commits an `expected_schema.json` (the column map a fresh full
- * migration-chain bootstrap produces) and serves it through
- * `create_ready_route_spec`. This helper keeps the regenerate-and-verify test
- * that guards that fixture to ~10 lines: it introspects a freshly-bootstrapped
- * DB, writes the fixture when an update flag is set, and reads it back so the
- * caller can assert the committed copy equals a fresh bootstrap — the assertion
- * that fails when the fixture drifts from the DDLs, so the runtime expectation
- * can't silently fall behind.
+ * The test helper behind a consumer's committed `expected_schema.json`, the column map
+ * its `/ready` route checks the live database against (`create_ready_route_spec`). A
+ * test on it fails when the file no longer matches what the migrations produce.
  *
  * @module
  */
@@ -20,31 +13,29 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import type { Db } from '../db/db.ts';
 import { query_public_columns, type ExpectedSchema } from '../db/schema_ready.ts';
 
-/** Options for `sync_expected_schema_fixture`. */
 export interface SyncExpectedSchemaFixtureOptions {
-	/** A bootstrapped DB — the consumer has run its full migration chain on it. */
+	/** A database the consumer's full migration chain has run on. */
 	db: Db;
-	/** Committed fixture location — an `import.meta.url`-relative URL or a path. */
+	/** The committed file, as a `file:` URL or a path. */
 	fixture_url: URL | string;
 	/**
-	 * When true, overwrite the fixture with the live column map instead of just
-	 * reading it. Drive from an env flag (e.g. `UPDATE_SCHEMA_READY === '1'`).
+	 * Whether to overwrite the file with the live column map before reading it. Set it
+	 * from an env flag. The two maps then always match, so that run checks nothing.
+	 * @default false
 	 */
 	update?: boolean;
 }
 
-/** The live column map and the committed fixture, for a `deepEqual` assertion. */
 export interface SyncExpectedSchemaFixtureResult {
-	/** Columns introspected from the live, freshly-bootstrapped DB. */
+	/** The columns of `db`, the `schema_version` table's included (`query_public_columns`). */
 	live: Record<string, Array<string>>;
-	/** The committed fixture (re-read after writing when `update`). */
+	/** The file's contents, read after any update. */
 	committed: ExpectedSchema;
 }
 
 /**
- * Introspect the live (bootstrapped) DB's columns, write them to the committed
- * fixture when `update`, then read the committed fixture back. The caller
- * asserts `deepEqual(live, committed)`:
+ * Read a migrated database's columns and the committed fixture, for the caller to
+ * assert equal:
  *
  * ```ts
  * const {live, committed} = await sync_expected_schema_fixture({
@@ -55,11 +46,7 @@ export interface SyncExpectedSchemaFixtureResult {
  * assert.deepEqual(live, committed);
  * ```
  *
- * When `update` writes the fixture it emits raw `JSON.stringify` (one array
- * element per line). `gro format` leaves JSON untouched and the regen test compares values, not
- * formatting, so the layout is cosmetic.
- *
- * @returns the live column map and the committed map (post-write when `update`)
+ * @throws Error when the file doesn't exist and `update` isn't set
  */
 export const sync_expected_schema_fixture = async (
 	options: SyncExpectedSchemaFixtureOptions

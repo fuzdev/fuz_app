@@ -1,13 +1,11 @@
 import './assert_dev_env.ts';
 
 /**
- * Schema-driven value generation helpers for testing.
+ * Generates valid values from `@fuzdev/fuz_schema` schemas, for the route params
+ * and request bodies of the adversarial and round-trip suites.
  *
- * Walks `@fuzdev/fuz_schema` schemas to generate valid values for route
- * params, request bodies, and URL paths. Used by adversarial input,
- * adversarial 404, and round-trip validation test suites. A value that is no
- * schema throws, and so does an input no body can be generated for, rather
- * than yielding no body.
+ * The generators know common shapes, not every schema. `generate_valid_body` throws
+ * when what it built doesn't parse. The others that can miss say what they give then.
  *
  * @module
  */
@@ -39,35 +37,17 @@ import {
 import { assert_validation_schema, format_issues } from '../schema_issues.ts';
 
 /**
- * The JSON Schema of a field's input side — where its format, pattern and
- * bounds live.
+ * The JSON Schema of what a field accepts as input, to read its format, pattern and
+ * bounds from.
  *
- * Rendered with `io: 'input'`, so a field carrying a `transform` in a pipe
- * (`Username`) still yields the constraints its input is checked against;
- * the default output side throws on a transform. A pipe yields its input
- * side only, so constraints of the stage after it are not here. A
- * `nullable` field renders as `anyOf: [{…}, {type: 'null'}]`, or a bare
- * type as `type: [type, 'null']`;
- * its one non-null branch or type is returned, so the bounds, pattern and
- * `type` read the same as on the bare field. A union of two or more non-null
- * branches returns the whole schema — its branches' bounds are no single
- * field's bounds.
+ * - Of a `nullable` field it is the schema without the `null`, except that a union of
+ *   several bare types keeps it in its `type` array (`['string', 'number', 'null']`).
+ * - Constraints after a `transform` in a `pipe` are not in it.
+ * - What JSON Schema can't express, such as a `check` or a `bigint`, is left out, so
+ *   parse a value built from it with the field itself.
  *
- * It renders with `unrepresentable: 'any'`: a part JSON Schema can't say (a
- * `check` or a `bigint`) is left out or `{}`, and the bounds around it still
- * read, so a `pipe(string, max_length(n), check(…))` keeps its `maxLength` —
- * every case the generators build from it is checked against the field itself
- * before it's used. What the emitter refuses even then (an entry named like a
- * member of `Object.prototype`, metadata that isn't JSON) throws: a mistake in
- * the schema, not a gap in JSON Schema.
- *
- * A `check` is never here: JSON Schema can't express one, so a bound a check
- * enforces (a code-point length, a cross-field rule) generates no boundary
- * case.
- *
- * @param field_schema - the field to read
- * @returns the field's input-side JSON Schema
- * @throws Error when the emitter refuses `field_schema` with `unrepresentable: 'any'`
+ * @throws Error when `to_json_schema` refuses the field outright, such as an object
+ *   with an entry named like a member of `Object.prototype`
  */
 export const to_field_json_schema = (field_schema: AnySchema): Record<string, unknown> => {
 	const json: Record<string, unknown> = to_json_schema(field_schema, {
@@ -88,14 +68,14 @@ export const to_field_json_schema = (field_schema: AnySchema): Record<string, un
 };
 
 /**
- * The format constraint a field's input-side JSON Schema carries: its
- * `format` (e.g. `'uuid'`, `'email'`), `'pattern'` for a regex, or `null`.
- * A union (`anyOf` of several non-null branches) answers its first branch
- * carrying one — a value violating every branch is what the caller needs,
- * and the generators check the field refuses the candidate.
+ * The format of a field's JSON Schema: its `format` (`'uuid'`, `'email'`), else
+ * `'pattern'` when it has a `pattern`, else `null`. A union gives that of its first
+ * branch with either.
  *
- * @param json - a field's JSON Schema, as `to_field_json_schema` returns it
- * @returns the format, `'pattern'`, or `null`
+ * An `allOf` isn't read, which is where several patterns go: two regexes give `null`,
+ * and so does a `uuid` followed by a regex.
+ *
+ * @param json - as `to_field_json_schema` returns it
  */
 export const detect_json_schema_format = (json: Record<string, unknown>): string | null => {
 	if (typeof json.format === 'string') return json.format;
@@ -110,31 +90,16 @@ export const detect_json_schema_format = (json: Record<string, unknown>): string
 	return null;
 };
 
-/**
- * Detect format constraints on a field from its input-side JSON Schema
- * (`to_field_json_schema`). Returns the format string (e.g. `'uuid'`,
- * `'email'`), `'pattern'` for a regex, or `null`.
- */
+/** A field's format, `'pattern'`, or `null` (`detect_json_schema_format`). */
 export const detect_format = (field_schema: AnySchema): string | null =>
 	detect_json_schema_format(to_field_json_schema(field_schema));
 
 /**
- * Extract a candidate value from a JSON Schema `pattern` when the shape is a
- * fixed-length hex character class, optionally behind a literal prefix —
- * covers bare digests (blake3 64-char lowercase hex, sha256, md5) and the
- * algorithm-tagged form the fact store addresses bytes by
- * (`^blake3:[0-9a-f]{64}$` → `blake3:` + 64 zeros).
+ * A string of zeros for a `pattern` that is a fixed-length lowercase or mixed-case hex
+ * class, behind an optional `prefix:`, such as `^[0-9a-f]{64}$` or
+ * `^blake3:[0-9a-f]{64}$`. `null` for any other pattern.
  *
- * Coverage today:
- * - Optional prefix: alphanumeric, starting with a letter, ending in `:`
- *   (`blake3:`, `sha256:`). A `_`-joined prefix over a base64url class is
- *   the sibling shape — see `generate_prefix_slug_pattern_value`.
- * - Character class must be exactly `[0-9a-f]` or `[0-9a-fA-F]` (the JSON
- *   Schema carries the regex source verbatim — no character-class reordering).
- * - Fixed-length quantifier `{N}`.
- *
- * Returns `null` when the pattern doesn't match the expected shape; the
- * caller then falls through to its other candidates.
+ * `generate_prefix_slug_pattern_value` covers a `prefix_` before a base64url class.
  */
 const generate_hex_pattern_value = (pattern: string): string | null => {
 	const match = /^\^(?:([A-Za-z][A-Za-z0-9]*):)?\[0-9a-f(?:A-F)?\]\{(\d+)\}\$$/.exec(pattern);
@@ -146,31 +111,12 @@ const generate_hex_pattern_value = (pattern: string): string | null => {
 };
 
 /**
- * Extract a candidate value from a JSON Schema `pattern` when the shape is a
- * prefix-lengthed slug — a fixed literal prefix followed by `_` and a
- * base64url-style character class of fixed length. Covers `ApiTokenId`
- * (`tok_[A-Za-z0-9_-]{12}`) and any similarly-shaped branded id.
+ * The prefix and a run of `x` for a `pattern` that is `prefix_` before a fixed-length
+ * base64url class, such as the `^tok_[A-Za-z0-9_-]{12}$` of `ApiTokenId`. `null` for
+ * any other pattern.
  *
- * Returns the prefix followed by the right number of `x` characters (which
- * satisfy every base64url-style character class). Returns `null` when the
- * pattern doesn't match the expected shape.
- *
- * Coverage today:
- * - Prefix must start with a letter and be alphanumeric (e.g. `tok_`, `ses_`).
- * - Character class must be exactly `[A-Za-z0-9_-]` (the JSON Schema carries
- *   the regex source verbatim — no character-class reordering).
- * - Fixed-length quantifier `{N}`.
- *
- * Known gaps (will fall through to the absolute-path / URL candidates or
- * the base `xxxxxxxxxx` string — may or may not satisfy the refinement):
- * - Digit-only classes (e.g. `^ord_\d{8}$`) — `x`-fill fails.
- * - Base64 with `+/=` (e.g. `^b64_[A-Za-z0-9+/=]{N}$`) — character class
- *   doesn't match the detection regex. `x`-fill would still satisfy the
- *   refinement if the detection were widened.
- * - No-prefix fixed-length slugs (e.g. `^[A-Za-z0-9_-]{43}$` — daemon
- *   token shape) are not matched here; `generate_hex_pattern_value` is the
- *   hex sibling, and it covers both the bare and the `prefix:`-tagged form.
- * Widen the detection regex when a new branded shape surfaces.
+ * Among those are a digit class, a base64 class with `+/=`, and a base64url class
+ * with no prefix. Widen the regex when a branded id needs one.
  */
 const generate_prefix_slug_pattern_value = (pattern: string): string | null => {
 	const match = /^\^([A-Za-z][A-Za-z0-9]*)_\[A-Za-z0-9_-\]\{(\d+)\}\$$/.exec(pattern);
@@ -246,8 +192,10 @@ export interface ObjectSchemaView {
 	field_schema: (name: string) => AnySchema | undefined;
 }
 
-// the fields of `schema` when its innermost layer is an object schema, else
-// `null`; throws for a value that is no schema
+/**
+ * The fields of `schema` when its innermost layer is an object schema, else `null`.
+ * Throws for a value that is no schema.
+ */
 const to_object_view = (schema: AnySchema, label: string): ObjectSchemaView | null => {
 	assert_validation_schema(schema, label);
 	const entries = get_schema_entries(schema);
@@ -268,11 +216,8 @@ const to_object_view = (schema: AnySchema, label: string): ObjectSchemaView | nu
 };
 
 /**
- * The fields of an object schema and the schema of each, through its
- * wrappers: a schema whose innermost layer is an object schema
- * (`get_schema_entries`, `get_schema_fields`).
+ * The fields of an object schema and the schema of each, read through its wrappers.
  *
- * @param schema - an object schema, possibly wrapped
  * @param label - names the schema in the error
  * @throws Error naming `label` when `schema` is no object schema, or no schema
  */
@@ -288,7 +233,11 @@ export const to_object_schema_view = (schema: AnySchema, label: string): ObjectS
 
 // --- generating values ---
 
-/** Generate a string that satisfies minLength/maxLength/pattern constraints via JSON Schema. */
+/**
+ * A string the field accepts, the first of a list of candidates shaped by its JSON
+ * Schema. When the field refuses them all, the plain run of `x` comes back, so the
+ * caller parses the result.
+ */
 const generate_valid_string = (field_schema: AnySchema): string => {
 	let min_length = 0;
 	let max_length = Infinity;
@@ -330,7 +279,7 @@ const generate_valid_string = (field_schema: AnySchema): string => {
 	// Email-shaped refinement (the `Email` primitive: loose `local@domain.tld`).
 	// The base `x`-fill has no `@`, so an email-pattern field needs a shaped
 	// candidate — the regex form exposes a `pattern`, not the `format: 'email'`
-	// the `case 'email'` switch arm keys on.
+	// that `generate_valid_value` checks for.
 	const as_email = 'test@example.com';
 	if (accepts(field_schema, as_email)) return as_email;
 
@@ -346,16 +295,16 @@ const generate_valid_string = (field_schema: AnySchema): string => {
 	const segments = `${base}/${base}`;
 	if (accepts(field_schema, segments)) return segments;
 
-	return base; // fall through — generate_valid_body will report the failure
+	return base; // refused too, for the caller to find
 };
 
-// the element schema of an array field
+/** The element schema of an array field. */
 const to_array_element = (field_schema: AnySchema): AnySchema | undefined => {
 	const base = unwrap_schema(field_schema);
 	return base.kind === 'array' ? base.def : undefined;
 };
 
-// the first option of a union field
+/** The first option of a union field. */
 const to_first_union_option = (field_schema: AnySchema): AnySchema | undefined => {
 	const base = unwrap_schema(field_schema);
 	if (base.kind === 'union') return base.def[0];
@@ -363,7 +312,7 @@ const to_first_union_option = (field_schema: AnySchema): AnySchema | undefined =
 	return undefined;
 };
 
-// the values a literal or enum field accepts, in declared order
+/** The values a literal or enum field accepts, in declared order. */
 const to_literal_values = (field_schema: AnySchema): ReadonlyArray<unknown> => {
 	const base = unwrap_schema(field_schema);
 	if (base.kind === 'literal') return [base.def];
@@ -372,11 +321,14 @@ const to_literal_values = (field_schema: AnySchema): ReadonlyArray<unknown> => {
 };
 
 /**
- * Generate a valid-ish value for a field based on its base type.
+ * A sample value for a field, by the kind of its innermost schema. Parse the result:
+ * it is one the field refuses when the generator doesn't know the shape, such as a
+ * `bigint` or an unusual pattern.
+ *
+ * A union gives a value of its first option, and an array or record is empty unless
+ * the array has a minimum length.
  *
  * @param field - the field's info, from `to_object_schema_view`
- * @param field_schema - the field's schema
- * @returns the value, checked by the caller against the whole schema
  */
 export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySchema): unknown => {
 	const format = detect_format(field_schema);
@@ -387,14 +339,14 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 			if (format === 'date-time') return '2020-01-01T00:00:00.000Z';
 			return generate_valid_string(field_schema);
 		case 'number': {
-			// 1, unless the schema's bounds rule it out (`.negative()`, `.min(10)`)
+			// 1, unless the schema's bounds rule it out
 			for (const candidate of [1, -1, 0]) {
 				if (accepts(field_schema, candidate)) return candidate;
 			}
 			const json = to_field_json_schema(field_schema);
 			if (typeof json.minimum === 'number') return Math.ceil(json.minimum);
 			if (typeof json.maximum === 'number') return Math.floor(json.maximum);
-			return 1; // fall through — generate_valid_body will report the failure
+			return 1; // refused too, for the caller to find
 		}
 		case 'boolean':
 			return true;
@@ -411,8 +363,8 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 		case 'object': {
 			// recurse with the same optional-field fallback as the top level, so a
 			// nested refine over optional fields (exactly-one-of) is satisfied;
-			// a nested object that still fails is returned as built, and the
-			// top-level parse reports it
+			// a nested object that still fails is returned as built, for the
+			// caller to find
 			const view = to_object_view(field_schema, `generate_valid_value: field '${field.name}'`);
 			if (view) return generate_valid_object_from_view(view, field_schema).value;
 			return {};
@@ -426,9 +378,6 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 			return {};
 		case 'union':
 		case 'tagged_union': {
-			// Pick the first variant and recurse. Picking the first option is a
-			// pragmatic default; consumers needing a specific branch can pass
-			// an override via the relevant test helper.
 			const first = to_first_union_option(field_schema);
 			if (first) {
 				return generate_valid_value({ ...field, base_type: to_base_type(first) }, first);
@@ -436,9 +385,6 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 			return 'test_value';
 		}
 		case 'literal': {
-			// the first literal satisfies a literal field as well as a required
-			// discriminator of a discriminated union's variant — without this
-			// branch the literal would fall through to the default and break parse
 			const values = to_literal_values(field_schema);
 			return values.length > 0 ? values[0] : 'test_value';
 		}
@@ -451,32 +397,28 @@ export const generate_valid_value = (field: SchemaFieldInfo, field_schema: AnySc
 	}
 };
 
-/** What `generate_valid_object` returns: the object and its last parse. */
+/** What `generate_valid_object` returns. */
 export interface GeneratedObject {
 	value: Record<string, unknown>;
-	/** The last `parse` of `value` against the schema — the caller decides whether a failure throws. */
+	/** The `parse` of `value` against the schema. It can be a failure. */
 	result: SchemaResult<unknown>;
 }
 
 /**
- * Generate a valid object for an object schema: its required and defaulted
- * fields first; when `schema` still refuses it, each optional field alone on
- * top of those, in declaration order, taking the first that parses; and
- * failing that, the optional fields added one at a time, in declaration
- * order, until it parses. The fill covers a refine over optional fields
- * (at least one of, exactly one of, both of), which the required-only object
- * can't satisfy, and the single-field pass keeps an unrelated optional field
- * declared ahead of the refined ones (an `acting`, a note) out of the object.
+ * Generate an object for an object schema, trying in order until `schema` accepts one:
  *
- * Shared by the top-level body generators and `generate_valid_value`'s
- * nested-object case, so a refined object validates the same way at any depth.
+ * 1. its required fields and those with a default
+ * 2. those and one optional field, each alone, in declaration order
+ * 3. those and the optional fields added one at a time, in declaration order
  *
- * @param object_schema - the object whose fields are generated: an object
- *   schema, possibly wrapped
- * @param schema - the schema the object must satisfy, refinements included
- *   (`object_schema` or a schema wrapping it)
- * @returns the generated object and its last `parse` result — the caller
- *   decides whether a failure throws
+ * So a check over optional fields (at least one of, exactly one of, both of) is met,
+ * and where one is enough, the unrelated ones stay out.
+ *
+ * When none is accepted the last one tried comes back, with its failed `result`.
+ *
+ * @param object_schema - the schema whose fields are generated, possibly wrapped
+ * @param schema - what the object must satisfy: `object_schema`, or a schema that
+ *   adds checks to it
  * @throws Error when `object_schema` is no object schema, or no schema
  */
 export const generate_valid_object = (
@@ -514,14 +456,9 @@ const is_optional_field = (field: SchemaFieldInfo): boolean =>
 type OptionalCandidate = readonly [name: string, generate: () => unknown];
 
 /**
- * `start` as is when `schema` accepts it; else `start` plus each candidate
- * alone, in order, taking the first that parses; else the candidates added
- * one at a time, in order, until it parses.
- *
- * @param schema - the schema the object must satisfy
- * @param start - the fields every result keeps
- * @param candidates - the optional fields, in declaration order
- * @returns the object and its last parse
+ * `start` when `schema` accepts it, else the first object it accepts of `start` plus
+ * each candidate alone, then of `start` plus the candidates added one at a time. When
+ * it accepts none, `start` with every candidate, and the failed parse.
  */
 const fill_optional_fields = (
 	schema: AnySchema,
@@ -550,22 +487,21 @@ const fill_optional_fields = (
 };
 
 /**
- * A valid object that carries `field`, built from `base`, a valid object of
- * `object_schema` — the body a case breaking `field` changes, so the case
- * breaks that field and nothing else. `base` itself when it carries the
- * field. Otherwise the field takes a generated value and joins `base`, with
- * the optional fields `base` omits filled as `generate_valid_object` fills
- * them (a pair rule: adding `scope_kind` needs `scope_id`); failing that, it
- * replaces `base`'s optional fields, refilled the same way around it (an
- * exactly-one-of rule: adding `slug` means dropping `id`).
+ * A valid object that carries `field`, built from the valid object `base`, so that
+ * breaking the field breaks nothing else. It is the first of these that `schema`
+ * accepts:
  *
- * @param object_schema - the object schema `base` is an instance of,
- *   possibly wrapped
- * @param schema - the schema the object must satisfy, refinements included
- * @param base - a valid object, the generated or seeded base
- * @param field - the field the object must carry
- * @returns the object, or `null` when no object the generator can build
- *   carries the field and passes `schema`
+ * 1. `base` itself, when it carries the field
+ * 2. `base` with a generated value of the field, and the optional fields it lacks
+ *    filled as `generate_valid_object` does (adding `scope_kind` needs `scope_id`)
+ * 3. the same with `base`'s optional fields dropped, and put back only as needed
+ *    (adding `slug` means dropping `id`)
+ *
+ * `null` when it accepts none.
+ *
+ * @param object_schema - the schema whose fields are generated, possibly wrapped
+ * @param schema - what the object must satisfy: `object_schema`, or a schema that
+ *   adds checks to it
  * @throws Error when `object_schema` is no object schema, or no schema
  */
 export const generate_valid_object_with_field = (
@@ -642,19 +578,11 @@ const to_numeric_bounds = (schema: AnySchema): { min: Array<number>; max: Array<
 };
 
 /**
- * A string a URL-sourced field accepts — a route param or a query value, which
- * arrive as strings whatever the schema parses them into. The nil UUID for a
- * UUID field; else the first the field accepts of `test_value`, the generated
- * valid value written as a string, `1`, `0`, `true` and `false`, the field's
- * JSON Schema `default` or lower bound written as a string, each
- * `min_value` and `max_value` bound anywhere in the schema written as an
- * integer (a string parsed into an integer whose range excludes the small
- * candidates, `to_numeric_bounds`), and a string synthesized from the field's
- * constraints.
+ * A string that a URL-sourced field accepts, a route param or a query value, whatever
+ * the schema parses it into. `null` when the field refuses every candidate the
+ * generator tries, which doesn't mean that it accepts no string.
  *
  * @param field - the field's info, from `to_object_schema_view`
- * @param field_schema - the field's schema
- * @returns the string, or `null` when no candidate passes
  */
 export const generate_valid_string_param = (
 	field: SchemaFieldInfo,
@@ -689,15 +617,12 @@ export const generate_valid_string_param = (
 };
 
 /**
- * The input a body is generated for: `null` for a void or null input
- * (`is_void_schema`, `is_null_schema`), which takes no body, else its object
- * view (`to_object_schema_view`).
+ * The object view of the input a body is generated for (`to_object_schema_view`), or
+ * `null` for an input that is exactly void or null, which takes no body.
  *
- * @param input_schema - a route's or action's input schema
  * @param label - names the input in the error
- * @throws Error naming `label` when the input is no schema, or is
- *   neither void, null, nor an object schema — no body can be generated for
- *   it, and no body is not the same as one the generator can't build
+ * @throws Error naming `label` for any other input, a void or null under a wrapper
+ *   such as `optional` among them
  */
 export const to_body_input = (input_schema: AnySchema, label: string): ObjectSchemaView | null => {
 	if (is_null_schema(input_schema) || is_void_schema(input_schema)) return null;
@@ -718,69 +643,49 @@ export const to_body_input = (input_schema: AnySchema, label: string): ObjectSch
 };
 
 /**
- * The `Content-Type` a well-formed request to a route sends: `application/json`,
- * or `application/octet-stream` for a `raw_body` route. Every `POST` route
- * refuses anything else with 415 before its other gates run (see
- * `http/simple_request.ts`), so a probe of those gates must send it, body or
- * not. Other methods don't check it, so sending it there is harmless.
- *
- * @param route - the route spec or surface route (reads `raw_body`)
+ * The `Content-Type` to send to a route: `application/json`, or
+ * `application/octet-stream` for a `raw_body` route. Send it on every `POST`, with a
+ * body or not: a `POST` route checks it before its other gates, and answers 415 to one
+ * it refuses (`is_post_content_type_refused`).
  */
 export const to_route_content_type = (route: { raw_body?: boolean }): string =>
 	route.raw_body ? 'application/octet-stream' : 'application/json';
 
 /**
- * Caller-supplied path param values, keyed by route key (`format_route_key`,
- * `'METHOD /path'`) and then by param name — what the suites that resolve a
- * route's path (`resolve_valid_path`) fill a param with before generating
- * one. A route needs an entry when a param of it is a `:name{re}` whose
- * pattern refuses every value the generator reaches, as a `{.+\.git}` refuses
- * `test_<name>`. Each value is the param as the handler reads it, unencoded.
- * Values are always percent-encoded, so a `{re}` that needs a literal `/` can't
- * be met by a supplied value: its `/` arrives as `%2F`.
+ * Path param values by route key (`format_route_key`, `'METHOD /path'`) and then param
+ * name, which the suites use in place of generated ones (`resolve_valid_path`). A key
+ * that names no route is ignored.
+ *
+ * A route needs an entry when a param's schema, or the pattern of a `:name{re}`,
+ * refuses the value `resolve_valid_path` generates, as `{.+\.git}` refuses
+ * `test_<name>`.
+ *
+ * Write each value unencoded, as the handler reads it. It is percent-encoded, so a `/`
+ * goes out as `%2F` and can't meet a pattern that needs a literal `/`.
  */
 export type RouteParamValues = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 /**
- * Resolve a route path with valid-ish param values so params validation passes.
- * Used when testing input on routes that also have params.
+ * Fill the params of a route path, optional ones included. Each takes the first of:
  *
- * The template is read as Hono reads it (`split_route_template`,
- * `parse_route_param`): only a whole param segment — `:name` or `:name{re}`,
- * optional or not — is filled, so a `:` inside a literal segment
- * (`/v1/files:upload`) stays, and a `{re}` goes with its param. An optional
- * param is filled too.
+ * - its value in `param_values`, percent-encoded
+ * - `test_<name>`, unless the param's schema refuses it
+ * - the nil UUID, for a UUID
+ * - a string built from the param's schema, percent-encoded, or `test_<name>` when it
+ *   holds a `/`
  *
- * A value in `param_values` is used first, percent-encoded. Otherwise,
- * without a params schema (or for a param the schema doesn't name) each
- * param becomes `test_<name>` — fine for an unconstrained segment. With
- * one, `test_<name>` is still preferred wherever the field schema accepts
- * it, because the param name in the URL is what makes a failure message
- * readable. Only a segment that refuses it falls through: a `uuid` param
- * takes the nil UUID (the fast path — by far the most common shape), and
- * anything else is synthesized by `generate_valid_string`, so a
- * format-constrained segment (a `blake3:…` fact hash, a `tok_…` id)
- * resolves to a value its schema accepts instead of a `test_<name>` that
- * 400s before the route's real gates run. The synthesized value is
- * percent-encoded, and a value containing `/` is refused (it would silently
- * add a path segment and route elsewhere) — both fall back to `test_<name>`.
+ * The params schema can still refuse the filled params. That gives no error here, and
+ * the request gets a 400: supply values it accepts in `param_values`. A param with an
+ * unusual pattern, or parsed into a number, usually needs one.
  *
- * A `{re}` param's value, supplied or not, must match its pattern, grouped
- * and anchored as Hono's RegExpRouter reads it — the stricter of its
- * routers' readings, as TrieRouter leaves a top-level alternation ungrouped
- * (`compile_route_param_pattern`, over the percent-encoded value the router
- * matches) — or the request would reach no route; no value is
- * guessed from the pattern. A supplied value the URL would normalize away
- * (`''`, `.`, `..`) is refused by name.
+ * The value of a `:name{re}` param, supplied or not, must match the pattern in its
+ * percent-encoded form, which is what the router matches.
  *
- * @param path - the route's path template
  * @param params_schema - the route's params schema, an object schema
- * @param param_values - the route's supplied param values by name, its entry of `RouteParamValues`
- * @throws Error when `params_schema` is no object schema, or no schema;
- *   when `param_values` names no param of the path; when a supplied value is
- *   `''`, `.` or `..`, or holds a lone surrogate, which can't be encoded; and
- *   when a `{re}` param's value is one its pattern refuses, naming the route
- *   and the param
+ * @param param_values - the route's entry of `RouteParamValues`
+ * @throws Error when `params_schema` is no object schema; when `param_values` names no
+ *   param of the path, or supplies `''`, a lone surrogate, or a `.` or `..`, which the
+ *   URL resolves away; and when a param's value doesn't match its pattern
  */
 export const resolve_valid_path = (
 	path: string,
@@ -802,7 +707,7 @@ export const resolve_valid_path = (
 		return encodeURIComponent(generated);
 	};
 	const encode_supplied = (name: string, supplied: string): string => {
-		// the URL drops an empty segment's meaning and resolves `.` and `..` away
+		// a bare param matches no empty segment, and the URL resolves `.` and `..` away
 		if (supplied === '' || supplied === '.' || supplied === '..') {
 			throw new Error(
 				`resolve_valid_path: the value supplied for the param \`${name}\` of \`${path}\` is ${JSON.stringify(
@@ -852,15 +757,11 @@ export const resolve_valid_path = (
 };
 
 /**
- * Generate a valid request body for a route's or action's input schema.
+ * Generate a request body that a route's or action's input schema accepts, or
+ * `undefined` for a void or null input, which takes none.
  *
- * @param input_schema - the input schema
- * @returns a generated body that passes the schema, or `undefined` for a void
- *   or null input, which takes no body
- * @throws Error if the input is no schema, or is neither void, null,
- *   nor an object schema, or if the generated body fails the input — catching
- *   broken `generate_valid_value` logic early with the parse's issues instead
- *   of a confusing 400 in downstream tests
+ * @throws Error when the input is not an object, void or null schema
+ *   (`to_body_input`), or when it refuses the generated body, with the parse's issues
  */
 export const generate_valid_body = (
 	input_schema: AnySchema

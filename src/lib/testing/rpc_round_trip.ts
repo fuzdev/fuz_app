@@ -1,28 +1,15 @@
 import './assert_dev_env.ts';
 
 /**
- * Schema-driven round-trip validation for RPC endpoints.
+ * Round-trip tests over a backend's RPC methods: each is called with generated
+ * params, and what it answers must be well-formed JSON-RPC, a success matching
+ * the method's output schema.
  *
- * For every RPC method, generates valid params and fires JSON-RPC requests
- * (POST for all methods, GET for reads), validating that responses are
- * well-formed JSON-RPC. Successful responses are validated against the
- * method's declared output schema. DB-backed via the suite's `setup_test`
- * fixture-producing callback.
- *
- * Cadence: per-describe `setup_test()` call (see `testing/round_trip.ts` module
- * docstring). The generic POST and GET cases fire one JSON-RPC envelope per
- * method-direction against shared principals (an authed account, an admin
- * account, the keeper). A side-effecting method called as the authed account
- * runs on a fresh account of its own (`round_trip_uses_fresh_account`):
- * the generated params of a self-targeting method act on the caller — an
- * `account_delete` with no `account_id` deletes it, an
- * `account_session_revoke_all` ends its session — and on the shared account
- * that would leave every later call refused as unauthenticated. A 401 to any
- * non-public call fails (`assert_rpc_authenticated`), so a credential lost
- * some other way goes red rather than vacuous. The `success_fixtures` case
- * also mutates — each fixture builds a row and the call revokes, deletes, or
- * decides it — so it runs last on the describe's fixture, and each factory
- * seeds its own rows.
+ * The tests share one fixture, with an authed account, an admin account and the
+ * keeper. A side-effecting method called as the authed account runs on a fresh
+ * account of its own, so a self-delete can't take the shared credential with it
+ * (`round_trip_uses_fresh_account`). The success fixtures change rows, so their
+ * test is registered last.
  *
  * @module
  */
@@ -73,85 +60,66 @@ import {
 } from './integration_helpers.ts';
 import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
 
-/** Options for `describe_rpc_round_trip_tests`. */
 export interface RpcRoundTripTestOptions {
-	/** Per-test fixture-producing function (per-describe cadence). */
+	/** Builds the fixture every test shares, called once, in `beforeAll`. */
 	setup_test: SetupTest;
 	/**
-	 * App surface (with route + RPC endpoint specs) for RPC endpoint
-	 * enumeration. Constructed in TS by the consumer; same shape for
-	 * in-process and cross-process tests.
+	 * The declared surface. A method on `rpc_endpoints` that it doesn't list, by
+	 * endpoint path and name, is not called over POST or GET, and nothing reports it.
 	 */
 	surface_source: AppSurfaceSpec;
-	/**
-	 * The session cookie's name — only needed to resolve factory-form `rpc_endpoints`
-	 * against a stub `AppServerContext` at setup time (the actions' input
-	 * schemas drive params generation; auth/dispatch run against the real
-	 * backend through the fixture's transports).
-	 */
+	/** The session cookie's name, read only to resolve an `rpc_endpoints` factory at setup. */
 	session_cookie_name: string;
 	/**
-	 * RPC endpoint specs — eager array or factory. The factory must return
-	 * the same endpoint `path` + `spec.method` list regardless of ctx
-	 * (invoked once at setup with a stub ctx; the real per-test live
-	 * dispatch goes through whatever the backend was started with).
+	 * The RPC endpoints whose methods are called, for their specs: the handlers that
+	 * answer are the backend's own. A factory is called twice at setup, with stub
+	 * contexts, and must give the same paths and methods both times
+	 * (`resolve_rpc_endpoints_for_setup`).
 	 */
 	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
-	 * Methods to skip, by name (e.g., `'zap_plan'`). An entry naming no method
-	 * on the RPC endpoints throws at collection.
+	 * Methods the POST and GET tests skip, by name (`'zap_plan'`). An entry naming no
+	 * method on `rpc_endpoints` throws at collection. A skipped method's
+	 * `success_fixtures` entry still runs.
 	 */
 	skip_methods?: Array<string>;
-	/** Override generated params for specific methods (method name → params). */
+	/**
+	 * Params to send in place of the generated ones, by method name. A key that names
+	 * no method is ignored.
+	 */
 	input_overrides?: Map<string, Record<string, unknown>>;
 	/**
-	 * Success-case fixtures for methods whose **populated success body** the
-	 * generic nil-id input can't reach — referential reads (`*_get`, `*_log`)
-	 * whose required ids must point at existing rows. Maps method name to an
-	 * async factory that receives the per-test `fixture` (so it can seed the
-	 * referenced state — e.g. create a repo via `fixture.transport` +
-	 * `fixture.create_session_headers()`) and returns the params that drive a
-	 * **success** response.
+	 * Factories that make a method succeed, by method name, for a method whose
+	 * generated ids name no row: the generic tests accept the refusal it answers, so
+	 * its output may never be checked. Each builds the row it needs and returns the
+	 * params to POST. The response must then be a success that matches the method's
+	 * `output`.
 	 *
-	 * Distinct from `input_overrides`, which only swaps the request params; the
-	 * response may still be a valid *error* envelope (missing-row `not_found`),
-	 * which the generic loop accepts. A `success_fixtures` entry **asserts the
-	 * response is `ok`** and validates `result` against the method's `output`
-	 * schema — so a backend that drops a field, or errors where the other
-	 * backend succeeds, fails loud. This is the success-shape parity check the
-	 * nil-id round-trip structurally cannot perform (it only ever sees error
-	 * envelopes for referential methods).
-	 *
-	 * Fired as POST. The factory runs against the shared per-describe fixture,
-	 * so it must not assume a clean slate between entries (seed unique state).
-	 * By default the request carries the identity the generic loop picks for
-	 * the method's auth (`authed` / `admin` / keeper); a case that returns
-	 * `headers` sends those instead — for methods whose row must belong to the
-	 * caller (revoking one's own token or session, retracting one's own offer).
-	 * `create_spine_rpc_success_fixtures` (`cross_backend/rpc_success_fixtures.ts`)
+	 * The factories run in turn on the shared fixture, so each seeds rows of its own.
+	 * A name that `rpc_endpoints` or the surface lacks fails the test.
+	 * `create_spine_rpc_success_fixtures` (`testing/cross_backend/rpc_success_fixtures.ts`)
 	 * builds the map for the standard spine methods.
 	 */
 	success_fixtures?: RpcSuccessFixtures;
 }
 
-/** One success-fixture request: the params, and optionally the caller's headers. */
+/** One success-fixture request. */
 export interface RpcSuccessFixtureCase {
-	/** Params that drive a success response. */
 	params: Record<string, unknown>;
 	/**
-	 * Auth headers to send in place of the identity the suite picks from the
-	 * method's auth — for a row that only its owner may act on. They must
-	 * carry a session `Cookie`: the request goes through a cookie-free
-	 * transport with the default `Origin` (`fixture.fresh_transport()`), so a
-	 * bearer or daemon token here would be discarded as browser context.
+	 * Auth headers to send in place of those `pick_rpc_auth` picks for the method,
+	 * for a row that only its owner may act on.
+	 *
+	 * They must carry a session `Cookie`. Cross-process the request goes out with an
+	 * `Origin`, and the server discards a bearer or daemon token sent with one.
 	 */
 	headers?: Record<string, string>;
 }
 
-/** One success-fixture factory: builds the row against the per-test fixture, then returns the request. */
+/** Builds the rows a method needs to succeed, then returns the request. The fixture is the one the whole suite shares. */
 export type RpcSuccessFixture = (fixture: TestFixture) => Promise<RpcSuccessFixtureCase>;
 
-/** Success-case fixtures, method name → async factory. See `RpcRoundTripTestOptions.success_fixtures`. */
+/** Success fixtures by method name (`RpcRoundTripTestOptions.success_fixtures`). */
 export type RpcSuccessFixtures = Map<string, RpcSuccessFixture>;
 
 /** A picked principal and the headers that carry its credential. */
@@ -161,11 +129,10 @@ export interface RpcRoundTripAuth {
 }
 
 /**
- * Pick the principal matching an RPC method's auth requirement
- * (`pick_auth_principal`, shared with the REST round-trip), and the headers
- * carrying its credential. Accepts any `KeeperHeaderProvider` — both `TestApp`
- * (in-process) and `TestFixture` (cross-backend) satisfy the shape
- * structurally.
+ * The principal an RPC method is called as (`pick_auth_principal`), and the headers
+ * that carry its credential. Send them through `to_principal_transport`.
+ *
+ * @param keeper - a `TestApp` or a `TestFixture`
  */
 export const pick_rpc_auth = (
 	method: AppSurfaceRpcMethod,
@@ -181,27 +148,20 @@ export const pick_rpc_auth = (
 };
 
 /**
- * Guard against a refusal that says the call carried no valid credential
- * when it carried one (`is_unauthenticated_refusal`). The round-trip sends
- * every non-public method a live credential its auth admits, so such a 401
- * means the backend failed to authenticate it — most often because an earlier
- * call destroyed it (a self-delete, a revoke-all), which would turn every
- * later method's coverage into a vacuous refusal. A public method may still
- * answer 401 (a login with a wrong password), and so may a handler refusing
- * an authenticated call with a reason of its own (`invalid_credentials`).
+ * Fail when a response refuses the credential of a non-public call, which would
+ * otherwise pass as a well-formed error with the method never reached:
  *
- * A 403 `credential_type_required` fails too: the principal was picked
- * because the method's auth admits its credential type
- * (`pick_auth_principal`), so that refusal means the credential never
- * arrived as sent — dropped on the way, or another one answering in its
- * place (a daemon token discarded as browser context behind a session
- * cookie). A method admitting no credential the round trip sends (a session
- * or the daemon token) can't be driven here; skip it.
+ * - a 401 whose reason is `authentication_required`, or that names none
+ *   (`is_unauthenticated_refusal`). The likely cause is an earlier call that
+ *   destroyed the credential. A 401 with a reason of its own, such as
+ *   `invalid_credentials`, is the handler's answer and passes.
+ * - a 403 `credential_type_required`. Either the credential was dropped or
+ *   replaced on the way, or the method admits `'api_token'` alone, which no
+ *   principal sends. Skip such a method.
  *
- * @param method - the RPC method name
- * @param status - the HTTP status
- * @param body - the parsed response body (or raw text when not JSON)
- * @param principal - the principal the call was sent as
+ * A `'public'` call always passes.
+ *
+ * @param body - the parsed response body, or its text when it isn't JSON
  */
 export const assert_rpc_authenticated = (
 	method: string,
@@ -235,17 +195,9 @@ export const assert_rpc_authenticated = (
 };
 
 /**
- * Guard against silent parity gaps: a method enumerated from the local action
- * surface that the remote backend answers with `method not found` (-32601)
- * means the backend is missing an implementation the local surface advertises.
- * That is a well-formed JSON-RPC error, so the round-trip's
- * `assert_jsonrpc_error_response` branch would otherwise accept it as a pass —
- * masking missing methods across coequal backends. Fail loud instead, before
- * the generic error-envelope acceptance runs.
- *
- * Only `JSONRPC_METHOD_NOT_FOUND` trips this — every other well-formed error
- * (validation, `not_found` from missing DB state, auth denials) stays a valid
- * round-trip outcome.
+ * Fail on `method not found` (-32601). It is a well-formed JSON-RPC error, so the
+ * checks after this one would pass a backend that lacks a method the local
+ * surface has.
  */
 const assert_method_implemented = (method: string, body: unknown): void => {
 	if (is(JsonrpcErrorResponse, body) && body.error.code === JSONRPC_METHOD_NOT_FOUND) {
@@ -257,10 +209,8 @@ const assert_method_implemented = (method: string, body: unknown): void => {
 };
 
 /**
- * Read a response body as JSON, falling back to the raw text — a crashed
- * backend may answer with a non-JSON body (an HTML or plain-text 500), and
- * the round-trip must report that response, not a JSON parse error with no
- * method attached.
+ * Read a response body as JSON, or as its raw text when it doesn't parse, so a
+ * crash page is reported with its method rather than as a JSON parse error.
  */
 const read_rpc_body = async (res: Response): Promise<unknown> => {
 	const text = await res.text();
@@ -275,27 +225,15 @@ const read_rpc_body = async (res: Response): Promise<unknown> => {
 const INTERNAL_ERROR_HTTP_STATUS = jsonrpc_error_code_to_http_status(JSONRPC_INTERNAL_ERROR);
 
 /**
- * Guard against a backend that crashes on schema-valid input. A response is
- * a crash when any of these holds:
+ * Fail on a crash: HTTP 500, which an uncaught throw and an unmapped error code both
+ * answer, an `internal_error` (-32603), or any status from 500 up with no JSON-RPC error
+ * envelope.
  *
- * - its HTTP status is the one `internal_error` maps to (500) — what an
- *   uncaught throw and an unmapped error code both answer
- * - its JSON-RPC code is `internal_error` (-32603)
- * - its status is ≥500 and its body is not a well-formed JSON-RPC error
- *   envelope (an HTML or plain-text crash page)
+ * Another status from 500 up passes with an envelope, since a handler answers one such as
+ * `service_unavailable` (503) on purpose, for a dependency the tests don't provide.
  *
- * Any other ≥500 that carries a well-formed envelope with a declared code
- * passes like a 4xx: `service_unavailable` (503), `timeout` (504), or a
- * consumer's own code declared with `register_jsonrpc_error_code` (a 502).
- * Those are server conditions a handler declares on purpose — a dependency
- * the test environment doesn't provide — while an undeclared 500 or -32603
- * is a handler that failed where it owed an answer.
- *
- * @param method - the RPC method name
- * @param status - the HTTP status
- * @param body - the parsed response body (or raw text when not JSON)
- * @param expected - what the call owed: a refusal (the generic nil-id loop)
- *   or a success (a declared success fixture), for the failure message
+ * @param body - the parsed response body, or its text when it isn't JSON
+ * @param expected - what the call owed, for the failure message
  */
 const assert_not_crash = (
 	method: string,
@@ -342,7 +280,6 @@ const assert_rpc_refusal = (
 	assert_jsonrpc_error_response(body);
 };
 
-/** An RPC method the round trip drives: on a setup endpoint and the surface, not skipped. */
 interface DrivableRpcMethod {
 	path: string;
 	action: RpcAction;
@@ -350,9 +287,8 @@ interface DrivableRpcMethod {
 }
 
 /**
- * The methods the round trip's POST and GET tests drive, in endpoint order:
- * each on a setup endpoint whose path the surface lists, named by the
- * surface, and not in `skip_methods`.
+ * The methods the POST and GET tests call, in endpoint order: each on a setup
+ * endpoint, listed by the surface under the same path, and not in `skip_set`.
  */
 const collect_drivable_rpc_methods = (
 	rpc_endpoints: ReadonlyArray<RpcEndpointSpec>,
@@ -373,37 +309,35 @@ const collect_drivable_rpc_methods = (
 };
 
 /**
- * Run schema-driven round-trip validation for RPC endpoints.
+ * Register round-trip tests for the methods of `rpc_endpoints` that the surface
+ * lists too. Each is called over POST with generated params, and over GET as well
+ * when it has `side_effects: false`.
  *
- * For each method:
- * 1. Generate valid params from the action's input schema
- * 2. Fire a POST request with JSON-RPC envelope
- * 3. For `side_effects: false` methods, also fire a GET request
- * 4. Validate response is well-formed JSON-RPC; successful responses are
- *    also validated against the method's declared output schema
+ * A success must match the method's `output`. A well-formed JSON-RPC error passes,
+ * since generated ids name no row, except:
  *
- * Error responses (from missing DB state, etc.) are expected and validated
- * as well-formed JSON-RPC errors. Successful responses are validated against
- * `action.spec.output`. Two error classes fail loud instead of passing as a
- * valid envelope: `method not found` (-32601) means the backend is missing a
- * method the local surface advertises (`assert_method_implemented`), and a
- * crash — HTTP 500, `internal_error` (-32603), or a ≥500 with no JSON-RPC
- * envelope — means the backend failed on schema-valid input
- * (`assert_not_crash`). A declared ≥500 code (`service_unavailable`,
- * `timeout`) passes as a refusal. A method the suite can't drive generically
- * goes in `skip_methods`; one whose generated params can't reach its handler
- * gets an `input_overrides` entry.
+ * - `method not found` (-32601): the backend lacks the method
+ * - a crash: HTTP 500, `internal_error` (-32603), or any status from 500 up with
+ *   no JSON-RPC envelope. Another declared code, such as `service_unavailable`
+ *   (503), passes.
+ * - a refusal of the credential sent (`assert_rpc_authenticated`)
+ *
+ * The 403 of a method whose role the keeper lacks passes too, with its handler never
+ * reached.
+ *
+ * A method that can't be called this way goes in `skip_methods`. One whose params can't
+ * be generated, or whose generated params can't reach its handler, takes an
+ * `input_overrides` entry.
+ *
+ * Each test stops at its first failure, and calls no method after it.
  *
  * @throws Error at collection when a `skip_methods` entry names no method on
- *   the RPC endpoints
+ *   `rpc_endpoints`, or when an `rpc_endpoints` factory's two calls disagree
  */
 export const describe_rpc_round_trip_tests = (options: RpcRoundTripTestOptions): void => {
 	const skip_set = new Set(options.skip_methods);
-	// Resolve factory-form endpoints once for setup-time iteration (method
-	// enumeration, surface lookup). The live dispatcher runs against
-	// whatever the backend was started with — `action.spec.method` /
-	// `.input` / `.output` are ctx-independent, so the stub-resolved specs
-	// match what the running backend serves.
+	// for the specs alone: a factory's `method`, `input` and `output` don't depend
+	// on its ctx, so they match what the running backend serves
 	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
 		options.rpc_endpoints,
 		options.session_cookie_name
@@ -417,8 +351,7 @@ export const describe_rpc_round_trip_tests = (options: RpcRoundTripTestOptions):
 		'a method on the RPC endpoints'
 	);
 
-	// the methods the POST and GET tests drive — on a setup endpoint and the
-	// surface, not skipped — one list, so a test with none reports a skip
+	// one list, built at collection, so a test with no method reports a skip
 	const drivable = collect_drivable_rpc_methods(
 		rpc_endpoints_for_setup,
 		surface_rpc_endpoints,

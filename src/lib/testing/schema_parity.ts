@@ -1,42 +1,10 @@
 import './assert_dev_env.ts';
 
 /**
- * Cross-impl schema parity — structural diff + assertion over two
- * `SchemaSnapshot`s captured via `query_schema_snapshot`.
- *
- * Two live impls (TS fuz_app vs Rust spine) are each other's parity
- * reference. After both bootstrap, snapshot each, diff, fail loudly on
- * drift. The diff entries name the specific divergence (column type,
- * missing index, constraint absent on one side) so the error
- * message points at the source.
- *
- * Consumer pattern (in a dual-impl runner or fuz_app's own
- * cross-backend tests):
- *
- * ```ts
- * const snapshot_a = await query_schema_snapshot(db_after_ts_bootstrap);
- * const snapshot_b = await query_schema_snapshot(db_after_rust_bootstrap);
- * assert_schema_snapshots_equal(snapshot_a, snapshot_b, {a: 'ts', b: 'rust'});
- * ```
- *
- * Non-coverage — drift the gate does **not** detect:
- *
- * - regular triggers (`pg_trigger`); `CONSTRAINT TRIGGER` is captured via
- *   pg_constraint, but standalone `CREATE TRIGGER` is not
- * - views, materialized views, functions, procedures
- * - table storage parameters (fillfactor, tablespace, autovacuum settings)
- * - column physical order — the snapshot keys columns by name, so two
- *   impls with the same columns in different declaration order compare
- *   equal (functional parity is preserved; `SELECT *` ordering is not)
- * - `COMMENT ON ...`
- * - the `schema_version` migration tracker (always excluded — framework
- *   bookkeeping, not domain schema)
- * - permissions / `GRANT`s
- *
- * None of these are used by the current fuz_app auth schema. Extend
- * `query_schema_snapshot` + `SchemaDiff` if a consumer's schema reaches
- * for them; omitting them today keeps the diff surface focused on what
- * fuz_app actually emits.
+ * Compares two database schemas (`SchemaSnapshot`), or two migration trackers
+ * (`MigrationTracker`), such as those a TS and a Rust backend leave after each
+ * bootstraps a database of its own. Each pair has a diff function, and an assertion
+ * whose message lists every difference.
  *
  * @module
  */
@@ -50,7 +18,7 @@ import type {
 	TableSnapshot
 } from './schema_introspect.ts';
 
-/** Structured drift entry. `where` is the named source impl ('a' or 'b'). */
+/** One difference between two snapshots. `where` is the side that has the item. */
 export type SchemaDiff =
 	| { readonly kind: 'table_only_in'; readonly where: 'a' | 'b'; readonly table: string }
 	| {
@@ -113,11 +81,20 @@ const get_own = <T>(record: Record<string, T>, name: string): T | undefined =>
 	Object.hasOwn(record, name) ? record[name] : undefined;
 
 /**
- * Structural diff between two snapshots — empty array means parity holds.
+ * The differences between two snapshots, empty when they agree: tables in name order,
+ * each with its columns, indexes and constraints, then sequences, then enum types.
  *
- * Order of diffs is deterministic: tables in sorted order (with
- * column/index/constraint sub-diffs grouped per table), then sequences.
- * Consumers can rely on this for stable diff output.
+ * Only what `query_schema_snapshot` reads is compared. Differences it can't show
+ * include:
+ *
+ * - a column's position, its length, precision or scale (`varchar(10)`), a generated
+ *   column against a plain one, and identity `ALWAYS` against `BY DEFAULT`
+ * - a sequence's start, increment and cycle
+ * - triggers. A `CONSTRAINT TRIGGER` is compared by name and deferral, not by event or
+ *   function.
+ * - views, functions and procedures
+ * - row-level security, grants, comments, `UNLOGGED` and a table's storage parameters
+ * - the `schema_version` rows, which `assert_migration_trackers_equal` compares
  */
 export const diff_schema_snapshots = (a: SchemaSnapshot, b: SchemaSnapshot): Array<SchemaDiff> => {
 	const diffs: Array<SchemaDiff> = [];
@@ -286,16 +263,13 @@ const diff_enum = (
 	}
 };
 
-/** Labels used in formatted output — defaults to `'a'` and `'b'`. */
+/** The names of the two sides in printed output, `'a'` and `'b'` by default. */
 export interface SchemaDiffLabels {
 	readonly a?: string;
 	readonly b?: string;
 }
 
-/**
- * Render a diff list as a human-readable multi-line string. Empty diffs
- * produce an empty string.
- */
+/** Render differences as indented text, or `''` for none. */
 export const format_schema_diffs = (
 	diffs: ReadonlyArray<SchemaDiff>,
 	labels: SchemaDiffLabels = {}
@@ -370,20 +344,22 @@ export const format_schema_diffs = (
 };
 
 /**
- * Throw if the two snapshots disagree. The error message names the impls
- * (via `labels`) and lists every diff, so the failure is self-diagnosing.
+ * Assert that two snapshots agree, as `diff_schema_snapshots` compares them.
  *
- * Consumers wire this after bootstrapping each impl against an isolated DB:
+ * Bootstrap each backend on an empty database before its snapshot:
  *
  * ```ts
- * await drop_recreate_db('zzz_test');
+ * // `drop_recreate_db` and `spawn_backend` are the caller's own
+ * await drop_recreate_db('app_test');
  * await spawn_backend(ts_config);
- * const snapshot_ts = await query_schema_snapshot(db, {});
- * await drop_recreate_db('zzz_test');
+ * const snapshot_ts = await query_schema_snapshot(db);
+ * await drop_recreate_db('app_test');
  * await spawn_backend(rust_config);
- * const snapshot_rust = await query_schema_snapshot(db, {});
+ * const snapshot_rust = await query_schema_snapshot(db);
  * assert_schema_snapshots_equal(snapshot_ts, snapshot_rust, {a: 'ts', b: 'rust'});
  * ```
+ *
+ * @throws Error listing every difference, with the sides named by `labels`
  */
 export const assert_schema_snapshots_equal = (
 	a: SchemaSnapshot,
@@ -402,11 +378,9 @@ export const assert_schema_snapshots_equal = (
 };
 
 /**
- * Structured migration-identity drift entry. Keyed on `(namespace, name)` —
- * the `schema_version` PK — so a name rename and a partitioning change both
- * surface as `tracker_row_only_in`, a re-order surfaces as
- * `tracker_sequence_differs`, and an entry the two ran with different texts as
- * `tracker_checksum_differs`.
+ * One difference between two migration trackers, whose rows are matched by
+ * `(namespace, name)`. A migration renamed or moved to another namespace gives a
+ * `tracker_row_only_in` for each side.
  */
 export type MigrationTrackerDiff =
 	| {
@@ -433,11 +407,8 @@ export type MigrationTrackerDiff =
 const tracker_key = (namespace: string, name: string): string => `${namespace}\0${name}`;
 
 /**
- * Structural diff between two migration trackers — empty array means the two
- * spines recorded byte-identical migration identity. Keyed on
- * `(namespace, name)`; sequence and checksum mismatches on a shared key are
- * reported too, a checksum only one side recorded among them.
- * Deterministic order: shared/missing rows in sorted `(namespace, name)` order.
+ * The differences between two migration trackers, in `(namespace, name)` order, empty
+ * when they agree. A checksum that only one side recorded counts as one.
  */
 export const diff_migration_trackers = (
 	a: MigrationTracker,
@@ -446,9 +417,7 @@ export const diff_migration_trackers = (
 	const diffs: Array<MigrationTrackerDiff> = [];
 	const a_by_key = new Map(a.entries.map((e) => [tracker_key(e.namespace, e.name), e]));
 	const b_by_key = new Map(b.entries.map((e) => [tracker_key(e.namespace, e.name), e]));
-	// Union keyed by `(namespace, name)`; the value is a reference entry (from
-	// whichever side has it) used to recover namespace/name for the diff — so a
-	// row present on only one side needs no non-null assertion.
+	// each value is the entry of a side that has the row, for its namespace and name
 	const by_key = new Map([...a_by_key, ...b_by_key]);
 	for (const [key, ref] of [...by_key].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))) {
 		const ea = a_by_key.get(key);
@@ -493,10 +462,6 @@ export const diff_migration_trackers = (
 	return diffs;
 };
 
-/**
- * Render migration-tracker diffs as a human-readable multi-line string.
- * Empty diffs produce an empty string.
- */
 const format_migration_tracker_diffs = (
 	diffs: ReadonlyArray<MigrationTrackerDiff>,
 	labels: SchemaDiffLabels = {}
@@ -535,17 +500,15 @@ const format_migration_tracker_diffs = (
 };
 
 /**
- * Throw if the two spines' `schema_version` trackers disagree — the gate for
- * the swap-freely invariant (any consumer can swap TS↔Rust over one DB without
- * re-bootstrapping). This catches what `assert_schema_snapshots_equal` is blind
- * to by design: the snapshot excludes the tracker, so a migration-name or
- * partitioning divergence that yields an identical *schema* (e.g. `cell_v0` vs
- * `full_cell_schema`, or a table bundled into one namespace vs isolated in its
- * own) passes schema parity but breaks the runner's positional name-prefix
- * check at boot (`name-divergence-at-N`). Two texts that differ only in a comment
- * pass it too, and break the checksum check of an append-only namespace
- * (`checksum-mismatch`). The error names the impls and lists
- * every diff.
+ * Assert that two migration trackers agree, so that either backend can boot on a
+ * database the other migrated.
+ *
+ * `assert_schema_snapshots_equal` can't see this. Two backends can build the same
+ * tables from migrations with different names or texts, and the second to boot on a
+ * shared database can then refuse it, with a `MigrationError` such as
+ * `name-divergence-at-N` or `checksum-mismatch`.
+ *
+ * @throws Error listing every difference, with the sides named by `labels`
  */
 export const assert_migration_trackers_equal = (
 	a: MigrationTracker,

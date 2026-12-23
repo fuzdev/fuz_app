@@ -1,37 +1,15 @@
 import './assert_dev_env.ts';
 
 /**
- * PostgreSQL schema introspection — produces a normalized, JSON-serializable
- * snapshot of a database's structure for cross-impl parity checks.
+ * Reads a database's structure into a `SchemaSnapshot`, and its migration tracker into
+ * a `MigrationTracker`, for `testing/schema_parity.ts` to compare. It runs on
+ * PostgreSQL, PGlite and pglet.
  *
- * The snapshot covers:
+ * Index and constraint definitions are kept as the engine renders them. Take both
+ * snapshots of a comparison on PostgreSQL: pglet's index definitions leave out parts
+ * (`QuerySchemaSnapshotOptions.accept_pglet_index_definitions`).
  *
- * - Tables with columns (data type, nullability, default, identity)
- * - Indexes with canonical Postgres-rendered definitions
- * - Constraints (CHECK, FOREIGN KEY, PRIMARY KEY, UNIQUE, EXCLUSION)
- * - Sequences with data type — distinguishes `int4` (SERIAL) from `int8`
- *   (BIGSERIAL)
- * - Enum types (`CREATE TYPE ... AS ENUM`) with labels in declared order —
- *   so a label set / ordering drift in a consumer's enum is a gated fact,
- *   not invisible
- *
- * Designed for `pg_catalog` introspection — it runs on PostgreSQL, PGlite and
- * pglet. The snapshot is fully deterministic: every collection sorts by
- * a stable key and excludes time-varying fields like `applied_at`.
- *
- * Index and constraint definitions are compared as the engine renders them,
- * so both sides of a parity comparison need engines that render alike. pglet
- * leaves an index's modifiers out of `pg_indexes.indexdef` — per-key sort
- * direction, `NULLS` placement, operator classes, `NULLS NOT DISTINCT` — and
- * that misleads a comparison in both directions: a pglet snapshot diffed
- * against a PostgreSQL one reports every index that uses a modifier, with
- * identical DDL on both sides (a false difference), and two pglet snapshots
- * agree when the two schemas differ only in a modifier (a false agreement).
- * So `query_schema_snapshot` throws on pglet when the snapshot holds an
- * index, unless the caller passes `accept_pglet_index_definitions`. Take both
- * snapshots of a parity comparison on PostgreSQL.
- *
- * Paired with `testing/schema_parity.ts` for comparison + assertion helpers.
+ * `query_schema_snapshot` has a Rust twin, `fuz_db/src/schema_snapshot.rs`.
  *
  * @module
  */
@@ -52,36 +30,26 @@ import {
 import type { Db } from '../db/db.ts';
 import { query_schema_version_has_checksum } from '../db/migrate.ts';
 
-/**
- * Per-column structural metadata. The schema is the canonical source
- * for the column shape — `SchemaSnapshot` reuses it as the cross-impl
- * `_testing_schema_snapshot` RPC action's wire validator, so the
- * introspection type and the wire contract can't drift apart.
- */
 export const ColumnSnapshot = strip_object({
-	/** SQL standard type name from `information_schema.columns.data_type`. */
+	/**
+	 * The type's name in `information_schema` (`integer`), `ARRAY` for an array and
+	 * `USER-DEFINED` for an enum. A length or precision is not in it.
+	 */
 	data_type: string,
-	/** Postgres-native type name from `information_schema.columns.udt_name`. */
+	/** The Postgres type name (`int4`), which names an array's element type (`_int4`) and an enum. */
 	udt_name: string,
-	/** `true` when the column accepts NULL. */
 	is_nullable: boolean,
 	/** Default-value expression as Postgres reports it, or `null` if none. */
 	column_default: nullable(string),
-	/** `true` when the column was declared GENERATED ... AS IDENTITY. */
+	/** Whether the column is an identity one, `ALWAYS` or `BY DEFAULT`. */
 	is_identity: boolean,
-	/**
-	 * The column's collation from `information_schema.columns.collation_name`
-	 * (`C` for `cell_member.position`), or `null` for the database default and a
-	 * type with no collation. A locale orders a text key differently from `C`,
-	 * so a twin declaring a different collation is drift.
-	 */
+	/** The column's collation, or `null` for the database default and a type with none. */
 	collation_name: nullable(string)
 });
 export type ColumnSnapshot = Infer<typeof ColumnSnapshot>;
 
-/** Per-table structural metadata. */
 export const TableSnapshot = strip_object({
-	/** Column metadata keyed by column name (sorted on serialization). */
+	/** Columns by name, sorted by it. Their order in the table is not kept. */
 	columns: record(ColumnSnapshot),
 	/** Index definitions as Postgres renders them via `pg_indexes.indexdef`. */
 	indexes: array(strip_object({ name: string, definition: string })),
@@ -90,84 +58,62 @@ export const TableSnapshot = strip_object({
 });
 export type TableSnapshot = Infer<typeof TableSnapshot>;
 
-/** Sequence metadata — `data_type` is `bigint` (BIGSERIAL) or `integer` (SERIAL). */
+/** A sequence's type: `bigint` for a `BIGSERIAL`, `integer` for a `SERIAL`. */
 export const SequenceSnapshot = strip_object({
 	data_type: string
 });
 export type SequenceSnapshot = Infer<typeof SequenceSnapshot>;
 
-/**
- * Enum-type metadata — the labels of a `CREATE TYPE ... AS ENUM`, captured in
- * `pg_enum.enumsortorder` (declaration) order. Order is significant: a Postgres
- * enum's labels are an ordered set, and reordering them is a schema change, so
- * the parity diff compares the arrays positionally.
- */
+/** A `CREATE TYPE … AS ENUM` type. */
 export const EnumTypeSnapshot = strip_object({
-	/** Enum labels in declared order. */
+	/** The labels in declared order, which is part of the type. */
 	labels: array(string)
 });
 export type EnumTypeSnapshot = Infer<typeof EnumTypeSnapshot>;
 
 /**
- * Normalized database schema snapshot for parity comparison — the single
- * source of truth for the snapshot shape across the introspection query
- * (`query_schema_snapshot`), the diff comparator (`testing/schema_parity.ts`), and
- * the cross-impl RPC action's wire validator (`testing/cross_backend/testing_reset_actions.ts`).
- *
- * All fields are deterministically ordered on capture so structural equality
- * via `JSON.stringify` or per-key comparison yields stable results.
+ * A database schema's structure, every collection sorted by name. JSON-serializable: it
+ * is also the result the `_testing_schema_snapshot` RPC action answers
+ * (`testing/cross_backend/testing_reset_actions.ts`), so a change of shape has to be
+ * made in the Rust spine too.
  */
 export const SchemaSnapshot = strip_object({
-	/** Tables keyed by name. */
+	/** Base tables by name, without the `schema_version` migration tracker. */
 	tables: record(TableSnapshot),
-	/** Sequences keyed by name. */
+	/** Sequences by name, without those of identity columns. */
 	sequences: record(SequenceSnapshot),
-	/** Enum types (`CREATE TYPE ... AS ENUM`) keyed by name; labels in declared order. */
 	enums: record(EnumTypeSnapshot)
 });
 export type SchemaSnapshot = Infer<typeof SchemaSnapshot>;
 
 /**
- * A single `schema_version` tracker row — the migration-identity primitive.
- *
- * Where `SchemaSnapshot` is provenance-agnostic (it captures the resulting
- * tables and deliberately *excludes* the tracker), this **is** the tracker:
- * the `(namespace, name, sequence, checksum)` the migration runner records per
- * applied migration. `sequence` carries order; `name` carries identity (the PK is
- * `(namespace, name)`); `checksum` is the text the row is accepted as. The cross-impl gate diffs these between the two
- * bootstrapped spines so a migration-name or partitioning drift — invisible
- * to the schema snapshot — is a gated fact, not a latent interop break.
+ * A `schema_version` row, which the migration runner writes for each migration it
+ * applies. `(namespace, name)` is its key.
  */
 export const MigrationTrackerEntry = strip_object({
-	/** Migration namespace (e.g. `fuz_auth`, `fuz_cell`). */
+	/** Such as `fuz_auth` or `fuz_cell`. */
 	namespace: string,
-	/** Migration name within the namespace (e.g. `full_cell_schema`). */
+	/** Such as `full_cell_schema`. */
 	name: string,
-	/** Per-namespace apply order, starting at 0. */
+	/** The order the migration was applied in within its namespace, from 0. */
 	sequence: pipe(number, safe_integer),
-	/** The `migration_checksum` of the text it's accepted as, `null` on a row recorded without one. */
+	/**
+	 * The `migration_checksum` of the SQL text the row is accepted as, or `null` on a row
+	 * recorded without one.
+	 */
 	checksum: nullable(string)
 });
 export type MigrationTrackerEntry = Infer<typeof MigrationTrackerEntry>;
 
-/**
- * The full `schema_version` tracker as a deterministically-ordered list,
- * wrapped in an object so it round-trips cleanly as a JSON-RPC result.
- * Sorted by `(namespace, sequence)` on capture.
- */
+/** Every `schema_version` row, ordered by namespace and then `sequence`. */
 export const MigrationTracker = strip_object({
 	entries: array(MigrationTrackerEntry)
 });
 export type MigrationTracker = Infer<typeof MigrationTracker>;
 
 /**
- * Read every `schema_version` row into a deterministic `MigrationTracker`.
- *
- * The migration-identity twin of `query_schema_snapshot`: that captures the
- * resulting schema (and excludes this tracker); this captures the tracker
- * rows themselves, so the cross-impl gate can assert the two spines record
- * byte-identical migration identity. A tracker without the `checksum` column
- * reads as holding none.
+ * Read the `schema_version` rows. In a table without the `checksum` column, which an
+ * older migration runner created, every checksum reads `null`.
  */
 export const query_migration_tracker = async (db: Db): Promise<MigrationTracker> => {
 	const checksum_sql = (await query_schema_version_has_checksum(db))
@@ -188,29 +134,25 @@ export const query_migration_tracker = async (db: Db): Promise<MigrationTracker>
 	};
 };
 
-/** Filter options for `query_schema_snapshot`. */
 export interface QuerySchemaSnapshotOptions {
 	/**
-	 * Schema name to introspect — defaults to `'public'`. Single-schema only;
-	 * cross-schema introspection isn't a current need.
+	 * The one schema to read. One that doesn't exist reads as empty, with no error.
+	 * @default 'public'
 	 */
 	readonly schema?: string;
 	/**
-	 * Tables to exclude from the snapshot. The `schema_version` migration
-	 * tracker is always excluded — it's framework bookkeeping created by the
-	 * migration runner, identical across impls, and not part of any
-	 * consumer's domain schema.
+	 * Tables to leave out beside `schema_version`, which always is. Their sequences and
+	 * enum types stay in the snapshot.
 	 */
 	readonly exclude_tables?: ReadonlyArray<string>;
 	/**
-	 * Take the snapshot on pglet even though it holds indexes. Default `false`:
-	 * pglet's `pg_indexes.indexdef` omits index modifiers (sort direction,
-	 * `NULLS` placement, operator classes, `NULLS NOT DISTINCT`), so the
-	 * snapshot's index definitions cannot be compared with another engine's,
-	 * and do not tell two pglet schemas apart when they differ only in a
-	 * modifier. Pass `true` only where no index definition is compared —
-	 * reading tables, columns, constraints, sequences or enums off the
-	 * snapshot. No effect on PostgreSQL or PGlite.
+	 * Allow a snapshot with indexes on pglet, for a caller that compares no index
+	 * definition. No effect on another engine.
+	 *
+	 * pglet's `pg_indexes.indexdef` leaves out sort direction, `NULLS` placement, operator
+	 * classes and `NULLS NOT DISTINCT`. Against PostgreSQL an index with any of them shows
+	 * a difference that isn't there, and between two pglet snapshots a real one is missed.
+	 * @default false
 	 */
 	readonly accept_pglet_index_definitions?: boolean;
 }
@@ -280,19 +222,13 @@ const contype_to_kind = (contype: string): string => {
 };
 
 /**
- * Introspect a live database into a deterministic `SchemaSnapshot`.
+ * Read a live database's tables, columns, indexes, constraints, sequences and enum
+ * types. Views, functions and triggers are among what it leaves out
+ * (`diff_schema_snapshots`), and so are named `NOT NULL` constraints, which
+ * `ColumnSnapshot.is_nullable` covers.
  *
- * Reads `information_schema` and `pg_catalog` to capture tables, columns,
- * indexes, constraints, and sequences.
- *
- * The `schema_version` migration tracker never appears in the `tables`
- * field — it's framework bookkeeping created by the migration runner,
- * identical across consumers, and would only add noise.
- *
- * @param db - the database to introspect
- * @param options - schema, table excludes, and the pglet opt-in
- * @returns the snapshot, every collection sorted
- * @throws Error on pglet when the snapshot holds an index and `accept_pglet_index_definitions` is not set — its index definitions omit modifiers, so a comparison built on them is wrong in both directions
+ * @throws Error on pglet when a table in the snapshot has an index, unless
+ *   `accept_pglet_index_definitions` is set
  */
 export const query_schema_snapshot = async (
 	db: Db,
@@ -312,8 +248,7 @@ export const query_schema_snapshot = async (
 	);
 	const table_names = table_rows.map((r) => r.table_name).filter((n) => !exclude_tables.has(n));
 
-	// Columns — batched in one query, grouped client-side. udt_name
-	// distinguishes int4 from int8 (SERIAL vs BIGSERIAL).
+	// Columns — batched in one query, grouped client-side.
 	const column_rows = await db.query<ColumnRow>(
 		`SELECT table_name, column_name, data_type, udt_name, is_nullable,
 		        column_default, is_identity, collation_name
@@ -336,11 +271,9 @@ export const query_schema_snapshot = async (
 	// Constraints — pg_get_constraintdef produces a canonical text rendering, and
 	// relname the bare table name, which `conrelid::regclass::text` would quote
 	// or schema-qualify.
-	// Skip NOT NULL constraints (`contype = 'n'`): a named `pg_constraint` row
-	// per NOT NULL column is something an engine may or may not catalog
-	// (PostgreSQL 18, PGlite 0.5 and pglet 0.1 each do), and nullability is
-	// already captured per-column by `is_nullable` — including the rows would
-	// report an engine-cataloging difference as drift between two backends.
+	// Skip NOT NULL constraints (`contype = 'n'`): an engine may not catalog them,
+	// so the rows could read as drift between two backends. `is_nullable` has the
+	// nullability.
 	const constraint_rows = await db.query<ConstraintRow>(
 		`SELECT cls.relname AS table_name,
 		        c.conname,
