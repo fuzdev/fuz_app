@@ -1,21 +1,11 @@
 /**
- * Raw queries against the `cell_field` table.
+ * Queries on `cell_field`: named edges from one cell to another, a row for each
+ * `(source_id, name) → target_id`. A source has one target per name. For several,
+ * point the name at a cell and list them as its members (`db/cell_member_queries.ts`).
  *
- * Named-relation primitive: each row is `(source_id, name) → target_id`,
- * a JSON-object-shaped edge from one cell to another. `(source_id, name)`
- * is unique — one target per name per source. Multiplicity by composition
- * (target a collection cell whose `members[]` are the multi-valued tags),
- * not by allowing duplicate field rows.
- *
- * Reads filter both endpoints by `cell.deleted_at IS NULL` so relations
- * dangling off a soft-deleted cell don't surface to the live graph, and the
- * list reads apply the view predicate (`db/cell_access_sql.ts`) to the far end
- * before `LIMIT` — a page is up to `limit` edges whose far end the caller can
- * view.
- *
- * `query_cell_field_set` upserts on the `(source_id, name)` PK so
- * re-pointing a name updates `target_id` in place — JSON-object semantics
- * (`obj.foo = bar` overwrites whatever was there).
+ * No query checks that a cell whose id it takes is live, or that the caller has access to
+ * it: gate each first. No write moves the source's `revision`: lock the source before the write
+ * (`query_cell_lock_for_write`), and call `query_cell_bump_revision` after it.
  *
  * @module
  */
@@ -37,7 +27,6 @@ import {
 	type ListPagePosition
 } from './list_page.ts';
 
-/** Row shape returned by `cell_field` SELECTs. */
 export interface CellFieldRow {
 	source_id: Uuid;
 	name: string;
@@ -46,11 +35,10 @@ export interface CellFieldRow {
 }
 
 /**
- * The full `cell_field` column set, named explicitly so a row read fails
- * loud on schema drift (see `CELL_COLUMNS` in `db/cell_queries.ts`). Column
- * order mirrors the Rust twin's `field_columns(alias)` (`fuz_cell`). Keep in
- * sync with `CellFieldRow` and the `cell_field` DDL in
- * `db/cell_migrations/full_cell_schema.sql`.
+ * The `cell_field` columns, named so that a read fails when the database lacks one
+ * (`CELL_COLUMNS`). Keep in sync with `CellFieldRow`, the DDL in
+ * `db/cell_migrations/full_cell_schema.sql`, and the order of the Rust twin's
+ * `field_columns` (`fuz_cell`).
  */
 export const CELL_FIELD_COLUMNS = [
 	'source_id',
@@ -59,10 +47,9 @@ export const CELL_FIELD_COLUMNS = [
 	'created_at'
 ] as const satisfies ReadonlyArray<keyof CellFieldRow>;
 
-/** The `cell_field` timestamp override, by row qualifier (`''` bare, `f` for the cell-joined reads). */
+/** The timestamp override by row qualifier: `''` for a bare read, `f` for one joined to `cell`. */
 const cell_field_expr = iso8601_timestamp_expr(CELL_FIELD_COLUMNS, ['created_at']);
 
-/** Input for `query_cell_field_set`. */
 export interface CellFieldSetQueryInput {
 	source_id: Uuid;
 	name: string;
@@ -70,17 +57,10 @@ export interface CellFieldSetQueryInput {
 }
 
 /**
- * Insert or update a field row.
+ * Point the source's `name` at a target, replacing the one it had. Setting a name
+ * again resets its `created_at`, even to the same target.
  *
- * UPSERT on `(source_id, name)` — re-setting the same name updates
- * `target_id` and bumps `created_at` (timestamp reflects last write).
- * Idempotent at the row level: caller can re-issue with the same input
- * without checking existence first.
- *
- * @param deps - query deps
- * @param input - source, name, target
- * @returns the inserted-or-updated row
- * @mutates `cell_field` - inserts or updates one row
+ * @returns the row as written
  */
 export const query_cell_field_set = async (
 	deps: QueryDeps,
@@ -98,12 +78,9 @@ export const query_cell_field_set = async (
 };
 
 /**
- * Remove a field row by primary key. Returns the removed row so callers
- * can audit the prior target_id without a pre-fetch.
+ * Remove a field.
  *
- * @returns the removed row, or `null` when no row matched (idempotent
- *   remove: a 200 response is correct even when nothing was removed)
- * @mutates `cell_field` - deletes one row
+ * @returns the removed row, or `null` when the source has no field of that name
  */
 export const query_cell_field_remove = async (
 	deps: QueryDeps,
@@ -119,21 +96,11 @@ export const query_cell_field_remove = async (
 };
 
 /**
- * Forward fields list (`source.fields[]`), ordered by `name` bytewise.
+ * A source's fields, ordered by `name` bytewise. Leaves out a field whose target is
+ * soft-deleted or hidden from `caller`, before the limit.
  *
- * The column's own `COLLATE "C"` orders it, so both spines' engines agree
- * whatever the database's collation and the primary key serves the order.
- *
- * Up to `limit` fields whose target is live and one `caller` may view
- * (`can_view_cell_sql`, applied before the limit); `name_after` pages on.
- * The source-view gate is the caller's responsibility.
- *
- * @param deps - query deps
- * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
- * @param source_id - source cell id
- * @param options - `limit` caps the row count (omitted = unbounded); `name_after`
- *   resumes after a name (keyset pagination)
- * @returns matching rows in bytewise `name` order
+ * @param options.limit - omitted, every field
+ * @param options.name_after - reads only the names after this one
  */
 export const query_cell_field_list_for_source = async (
 	deps: QueryDeps,
@@ -157,28 +124,18 @@ export const query_cell_field_list_for_source = async (
 	);
 };
 
-/** A reverse-list field row, with its `created_at` in micros, the cursor's edge position. */
+/** A field row with its `created_at` in microseconds, for the page cursor. */
 export interface CellFieldEdgeRow extends CellFieldRow {
 	page_micros: string;
 }
 
 /**
- * Reverse fields list (`target.upfields[]`), oldest field first: the field
- * row's `created_at` (a re-point resets it), then its source's id, then its
- * name bytewise — the order the `field_ca` cursor
- * (`CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR`) pages.
+ * The fields that point at a target, oldest first by `created_at`, then by source
+ * id, then by name bytewise. Leaves out a field whose source is soft-deleted or hidden from
+ * `caller`, before the limit.
  *
- * Up to `limit` fields whose source is live and one `caller` may view —
- * filtered before the limit (`can_view_cell_sql`), so sources the caller
- * can't see never crowd out ones it can. `after` pages on. The target-view
- * gate is the caller's responsibility.
- *
- * @param deps - query deps
- * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
- * @param target_id - target cell id
- * @param options - `limit` caps the row count (omitted = unbounded); `after`
- *   resumes after a field: its `created_at` micros and source id, and its name
- * @returns matching rows, oldest field first, each with its `page_micros`
+ * @param options.limit - omitted, every field
+ * @param options.after - reads only the fields after this one: its `page_micros` and source id, and its name
  */
 export const query_cell_field_list_for_target = async (
 	deps: QueryDeps,

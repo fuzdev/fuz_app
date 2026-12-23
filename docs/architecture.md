@@ -217,9 +217,9 @@ creation authorizer gates on — a top-level column, not a `data` field), and
 fact refs derived from `data` (string values that are exactly a fact hash).
 Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_member` (ordered) —
 and resource-side ACL in `cell_grant`. Authorization is SQL
-(`db/cell_access_sql.ts`): a gate reads the cell and the caller's level on it
-(`none`, `view`, `edit` or `manage`) in one statement, `query_cell_for_caller`
-on the request context,
+(`db/cell_access_sql.ts`): a gate reads the caller's level on the cell
+(`none`, `view`, `edit` or `manage`) in one statement on the request context,
+`query_cell_for_caller` (with the row) or `query_cell_access_for_caller`,
 and the lists filter by the same view predicate, with strict
 relation-read visibility filtering and `404`-masking. The RPC surface is a
 set of generic verbs; `cell_list`, the relation lists (both directions) and

@@ -1,23 +1,11 @@
 /**
- * Raw queries against the `cell_member` table.
+ * Queries on `cell_member`: a list's members, a row for each
+ * `(list_id, position) → member_id`. `position` is a fractional index, ordered
+ * bytewise. A position holds one cell, and a cell can sit at several.
  *
- * List membership: each row is `(list_id, position) → member_id`.
- * `position` is opaque text (fractional-indexing key) — lex ordering is
- * the contract. The PK on `(list_id, position)` enforces one cell per
- * slot but allows the same `member_id` to appear at multiple positions
- * (the primitive is JSON-array-shaped — ordered multiset, not set;
- * domain dedup rules ride on top).
- *
- * Reads filter both endpoints by `cell.deleted_at IS NULL` so members
- * dangling off a soft-deleted cell don't surface, and the list reads apply
- * the view predicate (`db/cell_access_sql.ts`) to the far end before `LIMIT` —
- * a page is up to `limit` edges whose far end the caller can view.
- *
- * `query_cell_member_insert` returns the inserted row OR throws the
- * underlying `23505` (Postgres unique violation) on a `(list_id,
- * position)` collision. Handlers convert this into the
- * `cell_member_position_taken` JSON-RPC error so the client retries with a
- * refreshed bracket.
+ * No query checks that a cell whose id it takes is live, or that the caller has access to
+ * it: gate each first. No write moves the list's `revision`: lock the list before the write
+ * (`query_cell_lock_for_write`), and call `query_cell_bump_revision` after it.
  *
  * @module
  */
@@ -39,7 +27,6 @@ import {
 	type ListPagePosition
 } from './list_page.ts';
 
-/** Row shape returned by `cell_member` SELECTs. */
 export interface CellMemberRow {
 	list_id: Uuid;
 	position: string;
@@ -48,11 +35,10 @@ export interface CellMemberRow {
 }
 
 /**
- * The full `cell_member` column set, named explicitly so a row read fails
- * loud on schema drift (see `CELL_COLUMNS` in `db/cell_queries.ts`). Column
- * order mirrors the Rust twin's `member_columns(alias)` (`fuz_cell`). Keep in
- * sync with `CellMemberRow` and the `cell_member` DDL in
- * `db/cell_migrations/full_cell_schema.sql`.
+ * The `cell_member` columns, named so that a read fails when the database lacks one
+ * (`CELL_COLUMNS`). Keep in sync with `CellMemberRow`, the DDL in
+ * `db/cell_migrations/full_cell_schema.sql`, and the order of the Rust twin's
+ * `member_columns` (`fuz_cell`).
  */
 export const CELL_MEMBER_COLUMNS = [
 	'list_id',
@@ -61,10 +47,9 @@ export const CELL_MEMBER_COLUMNS = [
 	'created_at'
 ] as const satisfies ReadonlyArray<keyof CellMemberRow>;
 
-/** The `cell_member` timestamp override, by row qualifier (`''` bare, `m` for the cell-joined reads). */
+/** The timestamp override by row qualifier: `''` for a bare read, `m` for one joined to `cell`. */
 const cell_member_expr = iso8601_timestamp_expr(CELL_MEMBER_COLUMNS, ['created_at']);
 
-/** Input for `query_cell_member_insert`. */
 export interface CellMemberInsertQueryInput {
 	list_id: Uuid;
 	position: string;
@@ -72,15 +57,10 @@ export interface CellMemberInsertQueryInput {
 }
 
 /**
- * Insert one member row at the caller-supplied `position`.
+ * Insert a member at `position`.
  *
- * Throws on `(list_id, position)` collision (Postgres `23505`); handler
- * callers detect via `is_pg_unique_violation` and surface as
- * `cell_member_position_taken`. Helper-side jitter (`fractional_index`)
- * makes the collision rate negligible at realistic UX concurrency, so
- * the throw is the cold-path safety net, not the hot path.
- *
- * @mutates `cell_member` - inserts one row
+ * Throws the driver's unique violation (`is_pg_unique_violation`) when the position is
+ * taken. The member there can be one the list reads leave out.
  */
 export const query_cell_member_insert = async (
 	deps: QueryDeps,
@@ -96,31 +76,12 @@ export const query_cell_member_insert = async (
 };
 
 /**
- * Move a member row from `position_old` to `position_new` (same list),
- * reaching only a slot the forward list shows `caller`.
+ * Move a member to another position in its list.
  *
- * The member cell's liveness and the view predicate (`can_view_cell_sql`) sit in
- * the UPDATE's own `WHERE`, so one statement decides under the slot's row
- * lock, reading the member cell's visibility from the statement's snapshot: a slot whose member cell is tombstoned or hidden from `caller` matches no
- * row and answers `null`, exactly as an empty slot does, whether or not
- * `position_new` is taken. A check after the write would refuse a hidden
- * slot moved onto a taken position as a collision and so tell it from an
- * empty one.
+ * Throws the driver's unique violation (`is_pg_unique_violation`) when `position_new` is
+ * taken by another member.
  *
- * Throws `23505` when a matched row collides with an existing row at
- * `position_new`, so handlers can surface `cell_member_position_taken`. The
- * caller-supplied `position_new` is what fractional-indexing produced for
- * the new slot — collisions are rare but the error path keeps the client
- * truthful. The list-edit gate is the caller's responsibility.
- *
- * @param deps - query deps
- * @param caller - who is moving; `CELL_CALLER_UNRESTRICTED` filters nothing
- * @param list_id - list id
- * @param position_old - the slot to move
- * @param position_new - the slot to move it to
- * @returns the updated row, or `null` when no slot at `position_old` holds a
- *   live member cell `caller` may view (including a race with a deleter)
- * @mutates `cell_member` - updates one row's `position`
+ * @returns the row as written, or `null` when `position_old` is empty or its member's cell is soft-deleted or hidden from `caller`, even when `position_new` is taken
  */
 export const query_cell_member_move = async (
 	deps: QueryDeps,
@@ -129,6 +90,8 @@ export const query_cell_member_move = async (
 	position_old: string,
 	position_new: string
 ): Promise<CellMemberRow | null> => {
+	// The view check is in the `WHERE`: made after the write, a collision would tell a
+	// hidden slot from an empty one.
 	const row = await deps.db.query_one<CellMemberRow>(
 		`WITH ${caller_role_grants_cte('$6', '$7')}
 		 UPDATE cell_member
@@ -147,12 +110,10 @@ export const query_cell_member_move = async (
 };
 
 /**
- * Remove one member row by `(list_id, position)`. Returns the removed
- * row so callers can audit `member_id` after the removal without a
- * pre-fetch.
+ * Remove the member at a position. It takes no caller, so it also removes one whose cell
+ * is hidden from the caller or soft-deleted, which `query_cell_member_move` doesn't reach.
  *
- * @returns the removed row, or `null` when nothing matched
- * @mutates `cell_member` - deletes one row
+ * @returns the removed row, or `null` when the position is empty
  */
 export const query_cell_member_remove = async (
 	deps: QueryDeps,
@@ -168,21 +129,11 @@ export const query_cell_member_remove = async (
 };
 
 /**
- * Forward members list (a list's members), ordered by `position` compared
- * bytewise: the column is `COLLATE "C"` (the order a fractional index needs,
- * whatever the database's collation), so the primary key serves the order and
- * the cursor's comparison.
+ * A list's members, ordered by `position` bytewise. Leaves out a member whose cell is
+ * soft-deleted or hidden from `caller`, before the limit.
  *
- * Up to `limit` members whose member cell is live and one `caller` may view
- * (`can_view_cell_sql`, applied before the limit); `position_after` pages on.
- * The list-view gate is the caller's responsibility.
- *
- * @param deps - query deps
- * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
- * @param list_id - list id
- * @param options - `limit` caps the row count (omitted = unbounded);
- *   `position_after` resumes after a position (keyset pagination)
- * @returns matching rows in bytewise `position` order
+ * @param options.limit - omitted, every member
+ * @param options.position_after - reads only the positions after this one
  */
 export const query_cell_member_list_for_list = async (
 	deps: QueryDeps,
@@ -206,28 +157,18 @@ export const query_cell_member_list_for_list = async (
 	);
 };
 
-/** A reverse-list member row, with its `created_at` in micros, the cursor's edge position. */
+/** A member row with its `created_at` in microseconds, for the page cursor. */
 export interface CellMemberEdgeRow extends CellMemberRow {
 	page_micros: string;
 }
 
 /**
- * Reverse members list (the lists holding a cell), oldest member first: the member row's
- * `created_at`, then its list's id, then its position bytewise — the order
- * the `member_ca` cursor (`CELL_MEMBER_LIST_REVERSE_CURSOR_GRAMMAR`) pages.
+ * The member rows that hold a cell, one for each position it has in each list, oldest
+ * first by `created_at`, then by list id, then by position bytewise. Leaves out a row
+ * whose list is soft-deleted or hidden from `caller`, before the limit.
  *
- * Up to `limit` members whose list is live and one `caller` may view —
- * filtered before the limit (`can_view_cell_sql`), so lists the caller
- * can't see never crowd out ones it can. `after` pages on, past the member at
- * that `(created_at, list_id, position)`. The gate on viewing the member cell is the
- * caller's responsibility.
- *
- * @param deps - query deps
- * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
- * @param member_id - member cell id
- * @param options - `limit` caps the row count (omitted = unbounded); `after`
- *   resumes after a member: its `created_at` micros and list id, and its position
- * @returns matching rows, oldest member first, each with its `page_micros`
+ * @param options.limit - omitted, every row
+ * @param options.after - reads only the rows after this one: its `page_micros` and list id, and its position
  */
 export const query_cell_member_list_for_member = async (
 	deps: QueryDeps,

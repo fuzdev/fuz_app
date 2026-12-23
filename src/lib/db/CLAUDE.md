@@ -159,7 +159,7 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `data` field (`idx_cell_kind` partial-active). `cell.parent_id` / `root_id`
   (nullable self-FKs to `cell.id`) are the **directory tree** — immediate
   container + governing root (`root_id = parent.root_id ?? parent.id`, null for a
-  root), immutable in v1 (`idx_cell_root` partial-active for subtree feeds).
+  root), set at create and carried on no update path (`idx_cell_root` partial-active for subtree feeds).
   `cell.revision integer` is the content version: `+ 1` per content write
   (`data` / `path`, a field or member write on the cell); visibility, grant and
   soft-delete writes leave it. Nullable `created_by` FK to `actor` (NULL =
@@ -175,16 +175,14 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   `cell_delete`'s after its scope lock),
   `query_cell_lock_for_grant` (the grant verbs' share lock, which takes turns
   with it), `query_cell_bump_revision`,
-  `_list_by_kind`, `query_cell_for_caller` (the one read every per-cell gate
-  but the edit gate and a link's far end takes, on the caller's request
+  `_list_by_kind`, `query_cell_for_caller` (a gate's read, on the caller's request
   context: the row with the caller's `CellAccess` from one statement; null
   for a missing or deleted cell,
   `access: 'none'` for a hidden one; under a row lock it runs as its own
   statement after the lock, since a READ COMMITTED subquery keeps the
   snapshot of the statement that waited),
-  `query_cell_access_for_caller` (that statement projecting the level alone:
-  the edit gate's reads before and after its lock, a link's far-end check, and the
-  grant revoke's `still_admitted`),
+  `query_cell_access_for_caller` (that statement projecting the level alone,
+  for a gate that doesn't need the row),
   the generic `query_cell_list` (one keyset page, `list_page.ts`, of rows
   with the caller's level, `access`: filter + SQL-side view predicate
   `can_view_cell_sql`, bound through one `caller: CellCaller`; the `kind`
@@ -211,10 +209,10 @@ The wire schemas + RPC handlers + authz predicates for this layer live in
   actor's cell a grant admits the caller to), the `caller_role_grants_cte` their role-shaped
   arms read, and `CellCaller` (the caller it binds, on `kind`: `anonymous`,
   an `actor` with its role grants — only an acting actor holds any — or
-  `unrestricted`, which filters nothing and only the lists take;
+  `unrestricted`, which the view rule admits to every cell;
   `cell_caller_from_auth` builds one from a request context, an
-  account-grain caller as `anonymous`, and the one read builds its own, so
-  it can't read as `unrestricted`). `query_cell_list`
+  account-grain caller as `anonymous`, and the gates' reads build their own, so
+  they can't read as `unrestricted`). `query_cell_list`
   embeds it, and the relation lists apply it to the
   far end before `LIMIT`. Twin of the Rust `fuz_cell::cell_access_sql`,
   held to it by the rendered `src/test/db/cell_access_fragments.sql`.

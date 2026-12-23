@@ -1,21 +1,18 @@
 /**
- * The cell rules in SQL: the view predicate a query applies to a cell row
- * before `LIMIT`, so a page holds only rows the caller may view, and the
- * caller's level on a cell.
+ * The cell rules in SQL: whether a caller may view a cell (`can_view_cell_sql`), and the
+ * caller's level on it (`cell_access_sql`).
  *
- * `can_view_cell_sql` is the one SQL form of the view rule: `query_cell_list`
- * embeds it, and the relation lists apply it to the cell at the other end of
- * each edge. `cell_access_sql` answers the caller's `CellAccess` on a cell,
- * its view arm that same predicate. `cell_shared_with_caller_sql` is
- * the `shared_with: 'me'` list's rule, the caller's grant footprint.
- * `query_cell_for_caller` (`db/cell_queries.ts`) is the one read every cell
- * gate decides on: a cell with the caller's level on it. Each
- * binds the caller through a `CellCaller`, which `cell_caller_from_auth`
- * builds from a request context, and the role-shaped arms read the
- * `caller_role_grants` CTE `caller_role_grants_cte` defines. Twin of the
- * Rust `fuz_cell::cell_access_sql`: each fragment's text is held to the Rust
- * render through the rendered file `src/test/db/cell_access_fragments.sql`,
- * which the Rust crate keeps a byte copy of.
+ * `query_cell_list` and the relation lists apply the view rule before `LIMIT`, so
+ * a hidden cell never takes a place in a page. A gate decides on the level, read by
+ * `query_cell_for_caller` or `query_cell_access_for_caller` (`db/cell_queries.ts`).
+ *
+ * Each rule binds its caller through a `CellCaller`. A query that embeds a rule
+ * also defines the `caller_role_grants` CTE (`caller_role_grants_cte`), which the
+ * grant arms read.
+ *
+ * Twin of the Rust `fuz_cell::cell_access_sql`. Each fragment's text is held to
+ * the Rust render through `src/test/db/cell_access_fragments.sql`, which the Rust
+ * crate keeps a byte copy of.
  *
  * @module
  */
@@ -25,8 +22,8 @@ import { has_scoped_role, type RequestContext } from '../auth/request_context.ts
 import { ROLE_ADMIN } from '../auth/role_schema.ts';
 
 /**
- * One of a caller's active role grants, as the view predicate reads it: the
- * role and the scope it is held at (`null` = a global grant).
+ * A role grant a caller holds: the role and the scope it is held at (`null` for a
+ * global grant).
  */
 export interface CellCallerRoleGrant {
 	readonly role: string;
@@ -34,59 +31,46 @@ export interface CellCallerRoleGrant {
 }
 
 /**
- * The caller a cell rule binds — what the rules read off the request context,
- * as one of three arms on `kind`:
+ * The caller a cell rule binds:
  *
- * - `anonymous` — no acting actor: admitted by the public arm alone. An
- *   account-grain caller is anonymous here too, since it acts as no actor
- *   and holds no role grants (`cell_caller_from_auth`).
- * - `actor` — an acting actor with its active role grants. Role grants need
- *   an acting actor, so only this arm carries any.
- * - `unrestricted` — a server-side read that filters nothing
- *   (`CELL_CALLER_UNRESTRICTED`), spelled out rather than posing as an admin.
+ * - `anonymous`: no acting actor. Only `public` cells admit it.
+ * - `actor`: an acting actor with its active role grants.
+ * - `unrestricted`: the server itself. The view rule admits it to every cell, and
+ *   its level is `'manage'`.
+ *
+ * `cell_caller_from_auth` builds one from a request context.
  */
 export type CellCaller =
 	| { readonly kind: 'anonymous' }
 	| {
 			readonly kind: 'actor';
-			/** The acting actor — the owner arm and the actor-shaped grant arm. */
 			readonly actor_id: Uuid;
-			/** Whether the actor holds the global admin role — the arm that admits every cell. */
+			/** Whether the actor holds the global `admin` role, which admits every cell. */
 			readonly is_admin: boolean;
-			/** The actor's active role grants — the role-shaped grant arm. */
+			/** The actor's active role grants, which role-shaped cell grants are matched against. */
 			readonly role_grants: ReadonlyArray<CellCallerRoleGrant>;
 	  }
 	| { readonly kind: 'unrestricted' };
 
-/** An anonymous caller — admitted by the public arm alone. */
 export const CELL_CALLER_ANONYMOUS: Extract<CellCaller, { kind: 'anonymous' }> = {
 	kind: 'anonymous'
 };
 
 /**
- * A server-side read that filters nothing, for a caller that acts for the
- * server itself (a seed). A request's read binds its own caller instead.
+ * For a read made for the server itself, such as a seed. A request's read binds
+ * its own caller (`cell_caller_from_auth`).
  */
 export const CELL_CALLER_UNRESTRICTED: Extract<CellCaller, { kind: 'unrestricted' }> = {
 	kind: 'unrestricted'
 };
 
 /**
- * The `CellCaller` the SQL cell rules bind for `auth`: the acting actor, the
- * global `admin` grant, and the role grants a role-shaped cell grant is
- * matched against — the context's, active-filtered at load
- * (`query_role_grant_find_active_for_actor`), so expiry is not judged again; a
- * mutation's pre-commit reconfirm (`confirm_role_grants_active`) refuses one
- * revoked before its commit or expired before its transaction began.
+ * The `CellCaller` for a request context. `null` and an account-only context, which
+ * acts as no actor, are anonymous. It never gives the unrestricted caller.
  *
- * The admin bypass is the **global** `admin` grant
- * (`has_scoped_role(auth, ROLE_ADMIN, null)`), never a scoped one. An
- * account-grain context binds as anonymous: it acts as no actor and holds no
- * role grants, so for cells it is admitted exactly as anonymous is. Never the
- * unrestricted caller.
- *
- * @param auth - request context, or `null` for unauthenticated callers
- * @returns the caller
+ * `is_admin` is the global `admin` grant, never a scoped one. The role grants are
+ * the context's, filtered to active ones when it was loaded and not checked again here.
+ * `confirm_role_grants_active` checks them again before a mutation commits.
  */
 export const cell_caller_from_auth = (auth: RequestContext | null): CellCaller => {
 	if (auth === null || auth.actor === null) return CELL_CALLER_ANONYMOUS;
@@ -98,29 +82,19 @@ export const cell_caller_from_auth = (auth: RequestContext | null): CellCaller =
 	};
 };
 
-/**
- * Where a query binds the `CellCaller` facts the fragments read
- * (`can_view_cell_sql`, `cell_access_sql`) — each a `$N` placeholder.
- */
+/** The `$N` placeholders where a query binds the caller (`cell_caller_params`). */
 export interface CellCallerSqlParams {
 	/** The global-admin flag (`bool`). */
 	readonly is_admin: string;
-	/** The acting actor (`uuid`, NULL when anonymous) — the owner arm and the actor-shaped grant arm. */
+	/** The acting actor (`uuid`), NULL when there is none. */
 	readonly actor_id: string;
 }
 
 /**
- * The caller's bind values, in the order `[is_admin, actor_id, roles,
- * scope_ids]` — the arm unzipped into the four parameters the SQL reads.
+ * The caller's four bind values, in the order `[is_admin, actor_id, roles, scope_ids]`.
  *
- * The role grants travel as pairs and are unzipped here into the parallel
- * arrays `caller_role_grants_cte` unnests, so the arrays are parallel by
- * construction. `unrestricted` binds the admin flag with no actor, the one
- * arm of `can_view_cell_sql` that admits every cell; `anonymous` binds no
- * actor, no admin flag and no role grants.
- *
- * @param caller - who is reading
- * @returns the four bind values
+ * `roles` and `scope_ids` are parallel arrays, which `caller_role_grants_cte`
+ * unnests. An unrestricted caller binds the admin flag and no actor.
  */
 export const cell_caller_params = (
 	caller: CellCaller
@@ -141,14 +115,11 @@ export const cell_caller_params = (
 };
 
 /**
- * The `caller_role_grants` CTE body (no `WITH`): the caller's
- * `(role, scope_id)` pairs, unnested once per query from the parallel arrays
- * `cell_caller_params` binds at placeholders `roles` and `scope_ids`, so the
- * grant arms read one set of pairs rather than each re-scanning `unnest`.
+ * The `caller_role_grants` CTE, without its `WITH`: the caller's `(role, scope_id)`
+ * pairs, which the grant arms of the cell rules read.
  *
  * @param roles - the placeholder of the roles array (`text[]`)
- * @param scope_ids - the placeholder of the scope-id array (`uuid[]`)
- * @returns the CTE body
+ * @param scope_ids - the placeholder of the scope ids (`uuid[]`), parallel to `roles`
  */
 export const caller_role_grants_cte = (roles: string, scope_ids: string): string =>
 	`caller_role_grants AS (
@@ -156,14 +127,13 @@ export const caller_role_grants_cte = (roles: string, scope_ids: string): string
 	 )`;
 
 /**
- * The `cell_grant` admits-caller predicate over grant alias `g_alias`: an
- * actor-shaped grant matches the actor at placeholder `actor_id`; a
- * role-shaped grant matches a `(role, scope_id)` pair in the
- * `caller_role_grants` CTE (a NULL grant `scope_id` matches any scope).
+ * Whether the `cell_grant` row `g_alias` names the caller. An actor-shaped grant
+ * names its actor. A role-shaped grant names a caller holding its role at its
+ * scope, or at any scope when its `scope_id` is NULL.
  *
- * @param g_alias - the `cell_grant` alias in the enclosing query
+ * Needs `caller_role_grants_cte` in the query.
+ *
  * @param actor_id - the placeholder of the caller's actor (`uuid`)
- * @returns the SQL predicate
  */
 export const cell_grant_admits_caller_sql = (g_alias: string, actor_id: string): string => `(
 	     (${actor_id}::uuid IS NOT NULL AND ${g_alias}.actor_id = ${actor_id})
@@ -178,16 +148,10 @@ export const cell_grant_admits_caller_sql = (g_alias: string, actor_id: string):
 	   )`;
 
 /**
- * The view rule over the cell alias `c_alias`: admin, the owner, `public`, or
- * a `cell_grant` of any level admitting the caller.
+ * The view rule over the cell `c_alias`: it admits an admin, the owner, everyone
+ * on a `public` cell, and an actor a `cell_grant` of any level names.
  *
- * Reads the caller at `params`; the grant arms need the
- * `caller_role_grants_cte` in scope. Liveness (`deleted_at IS NULL`) is the
- * query's own clause.
- *
- * @param c_alias - the `cell` alias in the enclosing query
- * @param params - where the query binds the caller
- * @returns the SQL predicate (parenthesized)
+ * Needs `caller_role_grants_cte` in the query. It doesn't check `deleted_at`: the query does.
  */
 export const can_view_cell_sql = (c_alias: string, params: CellCallerSqlParams): string => {
 	const { is_admin, actor_id } = params;
@@ -203,40 +167,28 @@ export const can_view_cell_sql = (c_alias: string, params: CellCallerSqlParams):
 };
 
 /**
- * A caller's level on a cell, each including the ones before it: `'manage'`
+ * A caller's level on a cell, each including the ones after it: `'manage'`
  * (the cell's deletion, visibility and grants), `'edit'` (its content, fields
  * and members), `'view'`, or `'none'`. The cell's audit timeline is no level's:
  * only a global `admin` reads it (`cell_audit_list`).
  */
 export type CellAccess = 'none' | 'view' | 'edit' | 'manage';
 
-/**
- * Whether a level reaches edit (`'edit'` or `'manage'`): what the write gates
- * and `cell_get`'s `can_edit` ask of a `CellAccess`.
- *
- * @param access - the caller's level
- * @returns whether the caller edits the cell
- */
+/** Whether a level lets the caller edit the cell: `'edit'` or `'manage'`. */
 export const cell_access_edits = (access: CellAccess): boolean =>
 	access === 'edit' || access === 'manage';
 
 /**
- * The caller's `CellAccess` on the cell alias `c_alias`, as a SQL text
- * expression, highest arm first:
+ * The caller's `CellAccess` on the cell `c_alias`, as a SQL `text` expression. The
+ * first that holds:
  *
- * - `'manage'` — the global admin flag, or the owner (`created_by` is the
- *   acting actor). A system cell (`created_by` NULL) has no owner.
- * - `'edit'` — the cell is owned and an `editor` grant admits the caller.
- * - `'view'` — `can_view_cell_sql` itself, so the level and the list filter
- *   can't disagree.
- * - `'none'` otherwise.
+ * - `'manage'`: an admin, the owner (`created_by`), or an unrestricted caller.
+ * - `'edit'`: an `editor` grant names the caller, and the cell has an owner. On a
+ *   cell with a NULL `created_by` that grant gives only `'view'`.
+ * - `'view'`: `can_view_cell_sql` admits the caller.
+ * - `'none'`.
  *
- * An unrestricted caller (`CELL_CALLER_UNRESTRICTED`) reads as `'manage'`. Needs
- * the `caller_role_grants_cte` in scope; liveness is the query's own clause.
- *
- * @param c_alias - the `cell` alias in the enclosing query
- * @param params - where the query binds the caller
- * @returns the SQL expression (parenthesized), of type `text`
+ * Needs `caller_role_grants_cte` in the query. It doesn't check `deleted_at`: the query does.
  */
 export const cell_access_sql = (c_alias: string, params: CellCallerSqlParams): string => {
 	const { is_admin, actor_id } = params;
@@ -255,24 +207,16 @@ export const cell_access_sql = (c_alias: string, params: CellCallerSqlParams): s
 };
 
 /**
- * The `shared_with: 'me'` rule over the cell alias `c_alias`: a cell another
- * actor owns that a `cell_grant` admits the caller at placeholder `actor_id`
- * to, by a grant of any level, as in `can_view_cell_sql`. The caller's grant
- * footprint, so no admin bypass and no public arm.
+ * The `shared_with: 'me'` rule over the cell `c_alias`: a cell the caller doesn't
+ * own that a `cell_grant` of any level names them on. A cell with no owner counts.
+ * Being an admin, or the cell being `public`, admits nothing here.
  *
- * One `EXISTS`: the planner pulls it up to a semi-join on every supported
- * Postgres, where an `IN` under an `OR` stays a hashed subplan and falls to a
- * per-row scan once the grant set outgrows hash memory. Every plan still
- * scans `cell`; no form starts from the caller's grants, since the role arm
- * of `cell_grant_admits_caller_sql` reads every role-shaped grant.
+ * Needs `caller_role_grants_cte` in the query. It doesn't check `deleted_at`: the query does.
  *
- * The caller is never the owner. `IS DISTINCT FROM`, not `<>`, so a system
- * cell (NULL `created_by`) a grant admits the caller to still lists. Needs
- * the `caller_role_grants_cte` in scope; liveness is the query's own clause.
+ * Keep the grant check one `EXISTS`, which the planner can turn into a semi-join. It
+ * can't for an `IN` under an `OR`.
  *
- * @param c_alias - the `cell` alias in the enclosing query
  * @param actor_id - the placeholder of the caller's actor (`uuid`)
- * @returns the SQL predicate (parenthesized)
  */
 export const cell_shared_with_caller_sql = (c_alias: string, actor_id: string): string => `(
 	     ${actor_id}::uuid IS NOT NULL

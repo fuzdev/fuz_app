@@ -1,22 +1,14 @@
 /**
- * Raw queries against the `cell` table.
+ * Queries on the `cell` table.
  *
- * Convention: `deps: QueryDeps` first, no audit side effects, mutations
- * return the affected row (or `null` for not-found).
+ * Only the reads that take a caller check access. The others answer any cell, so
+ * their caller gates first.
  *
- * `cell.refs` is derived from `data` on every create and update via
- * `derive_cell_refs` (depth-first walk for string values that are exactly a
- * fact hash). Callers never pass `refs` directly — the column is a derived
- * projection of `data`, what fact serving admits a read through and what
- * cell ref admission (`auth/cell_ref_admission.ts`) gates on a write.
+ * A soft-deleted cell reads as missing, and its `path` is free for another cell. Only
+ * `query_cell_get` and `query_cell_list` can include one (`include_deleted`).
  *
- * Soft delete via `deleted_at`. All `get` / `list` queries exclude
- * tombstones by default; `include_deleted: true` opts in for admin /
- * audit views.
- *
- * `path` uniqueness is global, enforced by `idx_cell_path_unique` (partial
- * on active rows). Path reuse after soft delete falls out of the partial
- * index — queries do not need special handling.
+ * `refs` is derived from `data` by every write of `data` (`derive_cell_refs`), so no
+ * input takes it.
  *
  * @module
  */
@@ -52,22 +44,11 @@ import type { RequestContext } from '../auth/request_context.ts';
 import type { CellVisibility } from '../auth/cell_json_schema.ts';
 
 /**
- * Row shape returned by `cell` SELECTs. `data` is typed as `CellData` —
- * the storage layer trusts the wire validation; the row is what was
- * written, and the wire validates `CellData` on every write.
+ * A `cell` row and its `grant_count`. `data` is typed as `CellData` and not checked on
+ * read.
  *
- * Parent↔child membership and named relations live in the `cell_member` /
- * `cell_field` sibling tables (see `db/cell_member_queries.ts` /
- * `db/cell_field_queries.ts`). The cell row carries identity + content only.
- *
- * `grant_count` is a derived projection (correlated subquery against
- * `cell_grant` keyed by `cell_id`, served by `idx_cell_grant_cell`) —
- * not a table column. New cells naturally land at 0.
- *
- * Never answered as it is: `updated_by` is told only to a caller who edits
- * the cell and `grant_count` only to one who manages it, so the wire shape is
- * `to_cell_json(row, access)`, with the caller's level. The Rust twin's row
- * doesn't serialize, for the same reason.
+ * Answer a client with `to_cell_json(row, access)`, never the row: `updated_by` is
+ * only for a caller who edits the cell, and `grant_count` for one who manages it.
  */
 export interface CellRow {
 	id: Uuid;
@@ -78,26 +59,28 @@ export interface CellRow {
 	refs: Array<FactHash> | null;
 	parent_id: Uuid | null;
 	root_id: Uuid | null;
-	/** The content version — `0` at birth, `+ 1` per applied content write. */
+	/**
+	 * The content version: `0` at creation. A `query_cell_update` with `data` or `path` adds
+	 * one. The field and member queries don't: call `query_cell_bump_revision` with them.
+	 */
 	revision: number;
 	created_at: string;
 	updated_at: string | null;
 	deleted_at: string | null;
 	created_by: Uuid | null;
 	updated_by: Uuid | null;
+	/** How many `cell_grant` rows the cell has. */
 	grant_count: number;
 }
 
 /**
- * The full `cell` column set, named explicitly so a row read fails loud on
- * schema drift — a `SELECT *` silently omits a dropped column and the
- * `deleted_at IS NULL`-shaped predicates on the hydrated row then misread
- * `undefined` (see `ACCOUNT_COLUMNS` in `auth/account_queries.ts` for the
- * outage class). Column order mirrors the Rust twin's `cell_columns(alias)`
- * (`fuz_cell`), which decodes the same projection positionally. The derived
- * `grant_count` is not a column — `cell_row_projection` appends it. Keep
- * in sync with `CellRow` and the `cell` DDL in
- * `db/cell_migrations/full_cell_schema.sql`.
+ * The `cell` columns, named so that a read fails when the database lacks one. A
+ * `SELECT *` would leave it out silently, and a missing `deleted_at` would then read as
+ * `undefined`. `grant_count` isn't a column: `cell_row_projection` adds it.
+ *
+ * Keep in sync with `CellRow`, the DDL in `db/cell_migrations/full_cell_schema.sql`,
+ * and the order of the Rust twin's `cell_columns` (`fuz_cell`), which decodes by
+ * position.
  */
 export const CELL_COLUMNS = [
 	'id',
@@ -116,52 +99,40 @@ export const CELL_COLUMNS = [
 	'updated_by'
 ] as const satisfies ReadonlyArray<Exclude<keyof CellRow, 'grant_count'>>;
 
-/** The `cell` timestamp override, by row qualifier — the one `cell_row_projection` is given. */
+/** The timestamp override by row qualifier, for `cell_row_projection`. */
 const cell_expr = iso8601_timestamp_expr(CELL_COLUMNS, ['created_at', 'updated_at', 'deleted_at']);
 
 /**
- * The full `CellRow` projection — `CELL_COLUMNS` qualified by `alias` plus
- * the derived `grant_count` (a correlated subquery against `cell_grant`,
- * served by `idx_cell_grant_cell`) — used by every cell-row SELECT /
- * RETURNING. `alias` is the row qualifier: the table name (`'cell'`) for
- * single-table reads + `RETURNING`, the query alias (`'c'`) for
- * `query_cell_list`. Twin of `fuz_cell`'s `cell_columns(alias)`.
+ * The SQL projection that reads a whole `CellRow`: `CELL_COLUMNS` and the
+ * `grant_count`. For your own reads of `cell` use this. A row read with `CELL_COLUMNS` alone
+ * typechecks as a `CellRow` but has no `grant_count`, and `to_cell_json` then answers a
+ * manager without one.
  *
- * `::int` narrows the count from `bigint` so the JS row hydrates a `number`
- * rather than a bigint primitive — counts on a single cell are trivially
- * within int32.
+ * Twin of `fuz_cell`'s `cell_columns`.
  *
- * Exported for consumers writing their own cell-row reads: `CELL_COLUMNS`
- * alone hydrates a row without `grant_count`, which typechecks as a
- * `CellRow` but fails at `to_cell_json` — this is the projection that
- * actually produces one.
+ * @param alias - the row qualifier: the query's alias for `cell`, or `cell` itself when it has none, as in a `RETURNING`
  */
 export const cell_row_projection = (alias: string): string =>
 	`${qualify_columns(CELL_COLUMNS, alias, cell_expr(alias))}, (SELECT COUNT(*)::int FROM cell_grant WHERE cell_id = ${alias}.id) AS grant_count`;
 
 /**
- * Input for `query_cell_create`. `refs` is derived from `data`. `kind` is
- * the write-once capability axis (`cell.kind` column) — set here at INSERT
- * and absent from `CellUpdatePatch`, so it can never change post-create.
- * `parent_id` / `root_id` are the directory-tree columns the handler derives
- * (parent containment, governing root) — likewise write-once, never on
- * `CellUpdatePatch`. A cell is born at `revision` `0`.
+ * Input for `query_cell_create`. `kind`, `parent_id`, and `root_id` are set here or
+ * never: `query_cell_update` doesn't take them.
  */
 export interface CellCreateQueryInput {
 	data: Json;
 	kind?: string | null;
+	/** @default 'private' */
 	visibility?: CellVisibility;
 	path?: string | null;
 	parent_id?: Uuid | null;
+	/** The parent's `root_id`, or the parent's id when it is a root. Not derived here, or checked against `parent_id`. */
 	root_id?: Uuid | null;
+	/** The owner. Omitted, the cell has none. */
 	created_by?: Uuid | null;
 }
 
-/**
- * Patch for `query_cell_update`. Fields left `undefined` are unchanged;
- * `path` may be explicitly set to `null` to clear. `refs` is re-derived
- * from `data` whenever `data` is updated.
- */
+/** What `query_cell_update` changes. An `undefined` field is left as it is, and `null` clears `path` or `updated_by`. */
 export interface CellUpdatePatch {
 	data?: Json;
 	visibility?: CellVisibility;
@@ -169,7 +140,6 @@ export interface CellUpdatePatch {
 	updated_by?: Uuid | null;
 }
 
-/** Common pagination + tombstone-visibility options for list queries. */
 export interface CellListOptions {
 	limit?: number;
 	offset?: number;
@@ -177,18 +147,10 @@ export interface CellListOptions {
 }
 
 /**
- * Insert a cell row, deriving `refs` from `data`, at `revision` `0`.
+ * Insert a cell, at `revision` `0` with `updated_at` and `updated_by` NULL.
  *
- * `updated_by` is left NULL on insert — same convention as `updated_at`
- * (NULL until first update). The "last modifier" stamp is meaningful only
- * after a real edit; copying the creator's id into `updated_by` at create
- * time would make a no-op update by a different actor look authored by
- * the creator.
- *
- * @param deps - query deps
- * @param input - data, optional visibility, path, and ownership
- * @returns the inserted row
- * @mutates `cell` - inserts one row
+ * Throws the driver's unique violation (`is_pg_unique_violation`) when a live cell has the
+ * `path`.
  */
 export const query_cell_create = async (
 	deps: QueryDeps,
@@ -215,12 +177,10 @@ export const query_cell_create = async (
 };
 
 /**
- * Fetch a cell by id. Excludes soft-deleted rows by default.
+ * A cell by id, or `null` when there is none or it is soft-deleted. It checks no access
+ * (`query_cell_for_caller` does).
  *
- * @param deps - query deps
- * @param id - cell id
- * @param options - `include_deleted: true` returns tombstones
- * @returns the row or `null` when not found (or soft-deleted and not requested)
+ * @param options.include_deleted - also answers a soft-deleted cell
  */
 export const query_cell_get = async (
 	deps: QueryDeps,
@@ -238,36 +198,31 @@ export const query_cell_get = async (
 	return row ?? null;
 };
 
-/** Where the one read binds the caller, after the cell id at `$1`. */
+/** Where the caller reads bind the caller, after the cell id at `$1`. */
 const FOR_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$2', actor_id: '$3' };
 
-/** The one read's role-grants CTE, which both of its statements open with. */
 const CELL_FOR_CALLER_CTE = `WITH ${caller_role_grants_cte('$4', '$5')}`;
 
-/** The caller's level (`access`), the column both statements select. */
 const CELL_FOR_CALLER_ACCESS = `${cell_access_sql('c', FOR_CALLER_PARAMS)} AS access`;
 
 /**
- * The one read's source and filter, shared by both statements, so the level
- * and the live-row rule can't differ between them.
+ * The source and filter of both caller reads, shared so that the level and the live-row
+ * rule can't differ between them.
  */
 const CELL_FOR_CALLER_TAIL = `
 		 FROM cell c
 		 WHERE c.id = $1 AND c.deleted_at IS NULL`;
 
-/** `query_cell_for_caller`'s statement: the row and the caller's level. */
 const CELL_FOR_CALLER_SQL = prepared_sql(`${CELL_FOR_CALLER_CTE}
 		 SELECT ${cell_row_projection('c')},
 		   ${CELL_FOR_CALLER_ACCESS}${CELL_FOR_CALLER_TAIL}`);
 
-/** `query_cell_access_for_caller`'s statement: the caller's level alone. */
 const CELL_ACCESS_FOR_CALLER_SQL = prepared_sql(`${CELL_FOR_CALLER_CTE}
 		 SELECT ${CELL_FOR_CALLER_ACCESS}${CELL_FOR_CALLER_TAIL}`);
 
-/** The row `CELL_FOR_CALLER_SQL` answers. */
 type CellForCallerRow = CellRow & { access: CellAccess };
 
-/** The one read's bind values for `auth` and the cell `id`, `$1` through `$5`. */
+/** The caller reads' bind values, `$1` through `$5`. */
 const cell_for_caller_params = (
 	auth: RequestContext | null,
 	id: Uuid
@@ -277,27 +232,19 @@ const cell_for_caller_params = (
 ];
 
 /**
- * Fetch a live cell by id with the caller's `CellAccess` on it
- * (`cell_access_sql`), in one statement — the one read every cell gate
- * decides on.
+ * A live cell by id with the caller's level on it (`cell_access_sql`), read in one
+ * statement. A cell the caller can't view answers its row at `'none'`: treat it as a miss.
  *
- * `null` for a missing or soft-deleted id; a cell the caller can't view
- * answers its row at `'none'`, and the caller masks it as the miss, so each
- * costs this one query. The caller is a request context, never a bare
- * `CellCaller` (`cell_caller_from_auth` binds it), so a gate can't read as the unrestricted
- * caller, which would be the manager of everything. A caller other than the
- * requester (a context read afresh) passes its own context.
+ * It takes a request context and not a `CellCaller`, so that a gate can't read as
+ * the unrestricted caller, which manages every cell.
  *
- * Under a row lock, read the level with this as a second statement after the
- * lock, never as a column of the locking `SELECT`: at READ COMMITTED a lock
- * that waited re-reads only the row it locked, while a subquery on
- * `cell_grant` keeps the statement's first snapshot, so a grant revoked during
- * the wait would still admit.
+ * To decide under a row lock, run this as a second statement after the lock,
+ * never as a column of the locking `SELECT`. At READ COMMITTED a lock that waited
+ * re-reads only the row it locked. A subquery on `cell_grant` keeps the statement's
+ * first snapshot, so a grant revoked during the wait would still admit.
  *
- * @param deps - query deps
- * @param auth - the caller's request context, or `null` for an unauthenticated one
- * @param id - cell id
- * @returns the row and the caller's level on it, or `null` when no live cell has the id
+ * @param auth - `null` for an unauthenticated caller
+ * @returns `null` when no live cell has the id
  */
 export const query_cell_for_caller = async (
 	deps: QueryDeps,
@@ -312,20 +259,12 @@ export const query_cell_for_caller = async (
 };
 
 /**
- * The caller's `CellAccess` on a live cell, without the row:
- * `query_cell_for_caller`'s statement projecting the level alone, for a
- * decision that already holds the row or needs none of it (the level read
- * again after a row lock, the grant revoke's `still_admitted`), so it doesn't
- * fetch `data`, which can reach the cell's size limit.
+ * The caller's level on a live cell, as `query_cell_for_caller` reads it, without the
+ * row. For a decision that doesn't need the row, whose `data` can be large. Under a row
+ * lock, run it as its own statement after the lock (`query_cell_for_caller`).
  *
- * `null` for a missing or soft-deleted id, `'none'` for a cell the caller
- * can't view, as `query_cell_for_caller` answers. The rule about a row lock
- * there holds here: run this as its own statement after the lock.
- *
- * @param deps - query deps
- * @param auth - the caller's request context, or `null` for an unauthenticated one
- * @param id - cell id
- * @returns the caller's level on the cell, or `null` when no live cell has the id
+ * @param auth - `null` for an unauthenticated caller
+ * @returns `'none'` for a cell the caller can't view, and `null` when no live cell has the id
  */
 export const query_cell_access_for_caller = async (
 	deps: QueryDeps,
@@ -338,14 +277,8 @@ export const query_cell_access_for_caller = async (
 };
 
 /**
- * Whether a live (not soft-deleted) cell of `kind` has this id — what a
- * cell-backed scope kind's `exists` reads (`create_cell_scope_kind`). Twin of
- * the Rust `fuz_cell::cell_queries::query_cell_live_of_kind`.
- *
- * @param deps - query deps
- * @param id - cell id
- * @param kind - the `cell.kind` it must have
- * @returns whether such a cell exists
+ * Whether a live cell of `kind` has this id. Twin of the Rust
+ * `fuz_cell::cell_queries::query_cell_live_of_kind`.
  */
 export const query_cell_live_of_kind = async (
 	deps: QueryDeps,
@@ -360,16 +293,10 @@ export const query_cell_live_of_kind = async (
 };
 
 /**
- * The id of the live cell at `path`, reading nothing else: what `cell_get`
- * resolves a path to before its gated read, so a path lookup doesn't load
- * the row twice. Excludes soft-deleted rows, as `query_cell_get_by_path` does;
- * the global partial unique index on `path WHERE deleted_at IS NULL`
- * guarantees at most one result. Twin of the Rust
- * `fuz_cell::cell_queries::query_cell_id_by_path`.
+ * The id of the live cell at `path`, or `null`. It checks no access: read the cell by the id
+ * with `query_cell_for_caller`.
  *
- * @param deps - query deps
- * @param path - the named lookup alias (e.g. `/map/main`)
- * @returns the cell's id, or `null` when no live cell has the path
+ * Twin of the Rust `fuz_cell::cell_queries::query_cell_id_by_path`.
  */
 export const query_cell_id_by_path = async (
 	deps: QueryDeps,
@@ -382,15 +309,7 @@ export const query_cell_id_by_path = async (
 	return row?.id ?? null;
 };
 
-/**
- * Fetch a cell by `path`. Excludes soft-deleted rows; the global partial
- * unique index on `path WHERE deleted_at IS NULL` guarantees at most one
- * result.
- *
- * @param deps - query deps
- * @param path - the named lookup alias (e.g. `/map/main`)
- * @returns the row or `null` when not found
- */
+/** The live cell at `path`, or `null`. It checks no access. */
 export const query_cell_get_by_path = async (
 	deps: QueryDeps,
 	path: string
@@ -405,14 +324,9 @@ export const query_cell_get_by_path = async (
 };
 
 /**
- * Bulk-load active cell rows by id, **no visibility filter applied** — the
- * full rows, for a caller that returns them. A caller that copies them reads
- * `query_cell_load_many_within`.
- * Soft-deleted rows are excluded so relations to tombstones never surface.
- *
- * @param deps - query deps
- * @param ids - cell ids to load (duplicates are harmless)
- * @returns active rows in arbitrary order (caller indexes by `id`)
+ * The live cells among `ids`, in no particular order. It checks no access
+ * (`query_cell_load_many_within` does). An id with no live cell is left out, and a repeated one answers
+ * one row.
  */
 export const query_cell_load_many = async (
 	deps: QueryDeps,
@@ -428,14 +342,9 @@ export const query_cell_load_many = async (
 };
 
 /**
- * The bytes of `data` as jsonb text — what `query_cell_load_many_within`
- * weighs, for a value not stored yet. Asked of the database so both spines
- * measure alike. It can exceed the JSON the value arrived as: jsonb text
- * spaces its separators and writes a number out in full.
- *
- * @param deps - query deps
- * @param data - the value to weigh
- * @returns the size in bytes
+ * The size of `data` in bytes of jsonb text, as `query_cell_load_many_within` weighs a stored
+ * cell. It can exceed the size of the JSON sent: jsonb text spaces its separators and writes
+ * a number out in full.
  */
 export const query_cell_data_bytes = async (deps: QueryDeps, data: Json): Promise<number> =>
 	assert_row(
@@ -446,21 +355,16 @@ export const query_cell_data_bytes = async (deps: QueryDeps, data: Json): Promis
 	).bytes;
 
 /**
- * Bulk-load the active cells among `ids` that `caller` may view, refusing a
- * set too large to copy.
+ * The live cells among `ids` that `caller` can view, in no particular order, or `null` when
+ * their `data` weighs more than `data_bytes_max` in all. An id left out weighs nothing.
  *
- * Each occurrence in `ids` counts, so a cell named twice weighs twice — what a
- * copy of every slot would write. The weight is the `data` in bytes of jsonb
- * text. One statement checks the view, weighs, and loads, so no row is loaded
- * past the bound and none can grow or turn private between the steps.
- * Soft-deleted rows, ids with no row, and cells the caller can't view are
- * absent and weigh nothing.
+ * For copying cells, a copy for each id given: a repeated id weighs once for each time, and
+ * answers one row.
  *
- * @param deps - query deps
- * @param caller - who is reading; `CELL_CALLER_UNRESTRICTED` filters nothing
- * @param ids - cell ids to load, one per copy
- * @param data_bytes_max - the most the copies' `data` may total
- * @returns active rows in arbitrary order (caller indexes by `id`), or `null` past the bound
+ * One statement checks the view, weighs, and loads, so no row is loaded past the bound, and
+ * none can grow or turn private between the steps.
+ *
+ * @param data_bytes_max - in bytes of jsonb text (`query_cell_data_bytes`)
  */
 export const query_cell_load_many_within = async (
 	deps: QueryDeps,
@@ -498,17 +402,14 @@ export const query_cell_load_many_within = async (
 };
 
 /**
- * Lock a live cell's row for a content write or a `cell_delete`, and read it under the lock.
- * The lock is `FOR NO KEY UPDATE`, the strength of the write's own `UPDATE`,
- * so two content writes to one cell take turns, and the relation rows the
- * write inserts (whose foreign keys share-lock their endpoints) never wait on
- * it. The first lock a content write takes on the cell row; `cell_delete`
- * takes it after its scope lock and before a scope's teardown.
+ * Lock a live cell's row for a content write or a delete, until the transaction ends, and
+ * read it under the lock.
  *
- * @param deps - query deps (in the write's transaction)
- * @param id - cell id
- * @returns the row as locked, or `null` when no live row matched
- * @mutates `cell` - row-locks one row until the transaction ends
+ * The lock is `FOR NO KEY UPDATE`, which two writes to one cell take in turn. It
+ * doesn't block the foreign keys of a field or member row inserted meanwhile. Take it before
+ * any role grant's lock: the other order can deadlock (`query_cell_delete`).
+ *
+ * @returns the row as locked, or `null` when no live cell has the id. After a wait, `grant_count` can be the count from before it
  */
 export const query_cell_lock_for_write = async (
 	deps: QueryDeps,
@@ -524,19 +425,14 @@ export const query_cell_lock_for_write = async (
 };
 
 /**
- * Lock a live cell's row for a grant change (`cell_grant_create`,
- * `cell_grant_revoke`), and read the two columns the change decides on.
- * The lock is `FOR SHARE`, the weakest that conflicts with a content write's
- * `FOR NO KEY UPDATE` (`query_cell_lock_for_write`), so a grant change and a
- * content write to one cell take turns: a write that read its level before the
- * change commits first, and one that locks after it reads the changed level.
- * Two grant changes share it. Read the caller's level as a second statement
- * after it (`query_cell_access_for_caller`).
+ * Lock a live cell's row for a change to its grants, until the transaction ends.
  *
- * @param deps - query deps (in the grant change's transaction)
- * @param id - cell id
- * @returns the row's `id` and `created_by` as locked, or `null` when no live row matched
- * @mutates `cell` - share-locks one row until the transaction ends
+ * The lock is `FOR SHARE`, the weakest that conflicts with a content write's
+ * (`query_cell_lock_for_write`), so the change and a write take turns, and two grant changes
+ * don't wait on each other for it. Read the caller's level after it, as a second
+ * statement (`query_cell_access_for_caller`).
+ *
+ * @returns `null` when no live cell has the id
  */
 export const query_cell_lock_for_grant = async (
 	deps: QueryDeps,
@@ -552,22 +448,13 @@ export const query_cell_lock_for_grant = async (
 };
 
 /**
- * Update a cell. Fields left `undefined` in the patch keep their existing
- * value; explicit `null` writes `NULL`. `refs` is re-derived from `data`
- * whenever the patch updates `data`. `updated_at` is bumped to `NOW()`
- * on every successful update.
+ * Update a live cell. A patch with `data` or `path` adds one to `revision`, even when
+ * the value is the same. Every call sets `updated_at`, even with an empty patch.
  *
- * A patch carrying `data` or `path` is a content write: `revision` moves on
- * by one in the same statement.
- * A patch of `visibility` (or `updated_by`) alone is not — it moves no
- * revision.
+ * Throws the driver's unique violation (`is_pg_unique_violation`) when another live cell
+ * has the `path`.
  *
- * @param deps - query deps
- * @param id - cell id
- * @param patch - subset of mutable fields
- * @returns the updated row, or `null` when no row matched (already deleted or
- *   never existed)
- * @mutates `cell` - updates one row
+ * @returns the row as written, or `null` when no live cell has the id
  */
 export const query_cell_update = async (
 	deps: QueryDeps,
@@ -607,16 +494,11 @@ export const query_cell_update = async (
 };
 
 /**
- * Move a cell's `revision` on by one — a content write made through another
- * table (a field set or removed on it, a member inserted, moved or removed
- * under it). Leaves `updated_by` and `updated_at`: the cell's own columns
- * didn't change. The callers hold the row lock already
+ * Add one to a cell's `revision`, for a content write made in another table: a field
+ * or a member of the cell. It leaves `updated_at` and `updated_by`. Lock the row first
  * (`query_cell_lock_for_write`).
  *
- * @param deps - query deps
- * @param id - the cell whose content the write changed
- * @returns the row as written, or `null` when no live row matched
- * @mutates `cell` - moves `revision` on one row
+ * @returns the row as written, or `null` when no live cell has the id
  */
 export const query_cell_bump_revision = async (
 	deps: QueryDeps,
@@ -632,24 +514,21 @@ export const query_cell_bump_revision = async (
 };
 
 /**
- * Soft-delete a cell. Sets `deleted_at = NOW()`, `updated_at = NOW()`,
- * and `updated_by = options.deleted_by` (or `NULL`). No-op when the row
- * is already deleted.
+ * Soft-delete a cell. It also sets `updated_at`, and `updated_by` to `deleted_by` or
+ * NULL. The cells under it stay live.
  *
- * Takes no scope lock and tears no scope down. A caller deleting a cell that
- * may be a role-grant scope (`create_cell_scope_kind`) takes
- * `query_scope_lock_exclusive` first, holding no row, then locks the cell's
- * row (`query_cell_lock_for_write`), and only then ends the scope's grants and
- * offers (`query_role_grant_revoke_for_scope`), as the `cell_delete` action
- * does for a cell of a registered scope kind: a content write holds the row
- * and takes its role grants last, so grants first and the row after would
- * deadlock with it. Not recursive: a descendant stays live.
+ * It ends no role grants. For a cell that is a role-grant scope
+ * (`create_cell_scope_kind`), do what the `cell_delete` action does, in this order:
  *
- * @param deps - query deps
- * @param id - cell id
- * @param options - `deleted_by` records who triggered the delete
- * @returns `true` when a row was soft-deleted, `false` when no active row matched
- * @mutates `cell` - sets `deleted_at` on one row
+ * 1. `query_scope_lock_exclusive`, holding no row
+ * 2. `query_cell_lock_for_write`
+ * 3. `query_role_grant_revoke_for_scope`
+ * 4. this
+ *
+ * A content write locks the cell's row and then its role grants, so ending the grants
+ * before locking the row can deadlock with one.
+ *
+ * @returns `false` when no live cell has the id
  */
 export const query_cell_delete = async (
 	deps: QueryDeps,
@@ -669,13 +548,10 @@ export const query_cell_delete = async (
 };
 
 /**
- * List active cells with the given `kind`, newest first (ties by `id`). Uses the
- * `idx_cell_kind` index (`cell.kind = ?`).
+ * The live cells of a kind, newest first by `created_at`, then by id descending. It checks no
+ * access: `query_cell_list` does.
  *
- * @param deps - query deps
- * @param kind - `cell.kind` value to match (e.g. `'collection'`, `'entry'`)
- * @param options - pagination
- * @returns matching active rows
+ * @param options.limit - omitted, every cell of the kind
  */
 export const query_cell_list_by_kind = async (
 	deps: QueryDeps,
@@ -693,15 +569,9 @@ export const query_cell_list_by_kind = async (
 	);
 
 /**
- * The tag a `cell_list` cursor names (`db/list_page.ts`): `cell_`, then the
- * field's initial, `c` (`created_at`) or `u` (`updated_at`), then the
- * direction's, `d` or `a` — `cell_cd`, `cell_ca`, `cell_ud`, `cell_ua`. A
- * cursor minted under one order is refused under another. Twin of the Rust
- * `cell_list_order_tag`.
- *
- * @param order_by - the sort field
- * @param order_direction - the sort direction
- * @returns the cursor tag
+ * The order's tag in a `cell_list` cursor (`db/list_page.ts`): `cell_cd`, `cell_ca`,
+ * `cell_ud`, or `cell_ua`, for `created_at` or `updated_at`, descending or
+ * ascending. Twin of the Rust `cell_list_order_tag`.
  */
 export const cell_list_order_tag = (
 	order_by: CellListOrderBy,
@@ -710,66 +580,19 @@ export const cell_list_order_tag = (
 	`cell_${order_by === 'updated_at' ? 'u' : 'c'}${order_direction === 'asc' ? 'a' : 'd'}`;
 
 /**
- * A `cell_list` sort key's SQL over the cell alias `c`: `created_at`, or for
- * `updated_at` the cell's last edit, its creation until a first one —
- * `COALESCE(updated_at, created_at)`, never null, so it holds a keyset
- * position and a new cell sorts where its creation puts it. Twin of the Rust
- * `CellListOrderBy::key_sql`.
+ * The SQL sort key over the alias `c`. `updated_at` is NULL until the first
+ * `query_cell_update` or delete, and until then the cell sorts by its creation, so the key is
+ * never NULL. Twin of the Rust `CellListOrderBy::key_sql`.
  */
 const cell_list_key_sql = (order_by: CellListOrderBy): string =>
 	order_by === 'updated_at' ? 'COALESCE(c.updated_at, c.created_at)' : 'c.created_at';
 
 /**
- * Filterable list query for the generic `cell_list` RPC: one keyset page
- * (`db/list_page.ts`) of the cells the caller may view, each with the
- * caller's level on it (`access`) and its page position (`page_micros`).
+ * One page of the cells the caller may view (`can_view_cell_sql`) that match every
+ * filter given, each with the caller's level (`access`) and its page position (`page_micros`).
  *
- * Takes a flat filter shape (single optional clause per dimension; the
- * `cell_list` API explicitly does NOT support OR'd alternatives within a
- * dimension — keep it simple) plus an optional caller-aware visibility
- * predicate.
- *
- * The visibility predicate is the view rule (`can_view_cell_sql`):
- *
- * ```
- * (is_admin
- *  OR (actor_id IS NOT NULL AND created_by = actor_id)
- *  OR cell.visibility = 'public'
- *  OR (actor_id IS NOT NULL AND <grant admits caller>))
- * ```
- *
- * where `is_admin` and `actor_id` are the caller's bind values
- * (`cell_caller_params`): an `unrestricted` caller binds `is_admin`, an
- * `anonymous` one no actor.
- *
- * The grants branch is a SQL `EXISTS`
- * over `cell_grant`, parameterized by the caller's `actor_id` and the
- * parallel `(role[], scope_id[])` arrays `cell_caller_params` unzips from
- * the caller's role grants. The
- * caller's role_grants are materialized once via a `caller_role_grants`
- * CTE so the role-grant `unnest` isn't re-scanned per outer row. Empty
- * role_grant arrays are fine: the CTE yields zero rows, the inner EXISTS
- * returns false, and the actor-grant branch still fires for actor-shaped
- * grants.
- *
- * `shared_with_caller_only: true` (`shared_with: 'me'` at the wire layer)
- * swaps the visibility predicate for `cell_shared_with_caller_sql`: cells
- * another actor owns that a grant of any level admits the caller to. It does
- * NOT bypass for admin: an admin asking "what's shared with me" wants their
- * own grant footprint, not every cell. Both shapes scan `cell`.
- *
- * Rows come in the order's key (`created_at`, or
- * `COALESCE(updated_at, created_at)`) then `id`, both in the order's
- * direction, after `params.after` when given, so a page boundary between
- * equal timestamps is stable and a row added between two fetches doesn't
- * shift the next page. Reads `params.limit` rows: a caller building a page
- * reads one past it (`to_list_page`).
- *
- * Soft-deleted rows are excluded by default; opt-in via `include_deleted`.
- *
- * @param deps - query deps
- * @param params - filter + visibility + order + position
- * @returns matching rows in the page's order, each with `access` and `page_micros`
+ * Ordered by the sort field, then by id in the same direction. To learn whether there
+ * is a next page, ask for one row more than the page holds (`to_list_page`).
  */
 export const query_cell_list = async (
 	deps: QueryDeps,
@@ -779,22 +602,9 @@ export const query_cell_list = async (
 	const order_direction = params.order_direction ?? 'desc';
 	const shared_with_caller_only = params.shared_with_caller_only === true;
 
-	// Column references and `$N::type` placeholders are interpolated; user
-	// values flow exclusively through the parameterized array below.
-	//
-	// `starts_with(path, $5)` is used instead of `LIKE $5 || '%'` so caller-
-	// supplied wildcards (`%`, `_`, `\`) match literally — Postgres 11+ has
-	// the function and pglite/PG 16 supports it.
-	//
-	// Two SQL shapes share the same positional layout, the caller at
-	// `$6`–`$9` (`cell_caller_params`, whose role-grant arrays are unzipped
-	// from pairs, so `unnest` never null-pads one into an any-scope grant),
-	// and the position after, when given, at `$15`–`$16`:
-	//
-	// - `shared_with_caller_only: false` — the visibility predicate
-	//   (admin / public / owner / grant-admits).
-	// - `shared_with_caller_only: true` — the caller's grant footprint
-	//   (`cell_shared_with_caller_sql`).
+	// Both builders share the placeholders below: the caller at `$6` to `$9`
+	// (`cell_caller_params`), and `after`, when given, at `$15` and `$16`.
+	// Only placeholders and column names are interpolated, never a value.
 	const { after } = params;
 	const sql = (shared_with_caller_only ? build_shared_with_sql : build_general_sql)(
 		order_by,
@@ -819,27 +629,17 @@ export const query_cell_list = async (
 	]);
 };
 
-/**
- * The caller's `(role, scope_id)` role_grant pairs, materialized once per
- * query so the role-grant predicate doesn't re-scan `unnest()` per outer row.
- * Shared by both SQL shapes.
- */
 const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 
-/** Where `query_cell_list` binds the caller for the level it projects. */
+/** Where `query_cell_list` binds the caller. */
 const LIST_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$6', actor_id: '$7' };
 
-/**
- * A `cell_list` shape's projection: the row, the caller's level on it
- * (`access`), and its position under the order's key (`page_micros`).
- */
 const list_projection = (order_by: CellListOrderBy): string =>
 	`${cell_row_projection('c')}, ${cell_access_sql('c', LIST_CALLER_PARAMS)} AS access, ${list_page_key_micros_sql(cell_list_key_sql(order_by))} AS page_micros`;
 
 /**
- * The optional filters both `cell_list` shapes take, each off when its
- * parameter is NULL. The tombstone clause and the visibility predicate are
- * each shape's own.
+ * The filters of both `query_cell_list` statements, each off when its parameter is NULL.
+ * `starts_with` rather than `LIKE`, so a `%` or `_` in the prefix is literal.
  */
 const LIST_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
 	   AND ($12::text IS NULL OR c.visibility = $12::text)
@@ -850,7 +650,6 @@ const LIST_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
 	   AND ($13::uuid IS NULL OR c.root_id = $13)
 	   AND ($14::uuid IS NULL OR c.parent_id = $14)`;
 
-/** A `cell_list` shape's tail: the position after, when given, then the order and the limit. */
 const list_tail = (
 	order_by: CellListOrderBy,
 	order_direction: ListPageDirection,
@@ -865,10 +664,7 @@ const list_tail = (
 	 LIMIT $10`;
 };
 
-/**
- * General `cell_list` SQL: cell-driven scan, the view rule
- * (`can_view_cell_sql`) as the visibility predicate.
- */
+/** The `query_cell_list` statement for every cell the caller may view. */
 const build_general_sql = (
 	order_by: CellListOrderBy,
 	order_direction: ListPageDirection,
@@ -881,14 +677,8 @@ ${LIST_FILTERS_SQL}
 	   AND ${can_view_cell_sql('c', LIST_CALLER_PARAMS)}${list_tail(order_by, order_direction, has_after)}`;
 
 /**
- * Shared-with-me `cell_list` SQL: the general shape's filters, with the
- * caller's grant footprint (`cell_shared_with_caller_sql`, the caller at
- * `$7`) in place of the visibility predicate. The handler refuses a caller
- * with no acting actor first; the fragment refuses a NULL actor again.
- *
- * `$6` (admin bypass) is not consulted by the filter: an admin asking
- * "what's shared with me" wants their grant footprint, not every cell. It
- * still reads in the projected level, where an admin manages every cell.
+ * The `query_cell_list` statement for `shared_with_caller_only`. The filter doesn't read
+ * the admin flag (`$6`). The `access` column does, so an admin's rows read `'manage'`.
  */
 const build_shared_with_sql = (
 	order_by: CellListOrderBy,
@@ -901,107 +691,71 @@ const build_shared_with_sql = (
 ${LIST_FILTERS_SQL}
 	   AND ${cell_shared_with_caller_sql('c', '$7')}${list_tail(order_by, order_direction, has_after)}`;
 
-/** A `cell_list` sort field. */
+/**
+ * The sort field of a cell list. `updated_at` falls back to `created_at` while the cell has
+ * none. A field or member write doesn't set it.
+ */
 export type CellListOrderBy = 'created_at' | 'updated_at';
 
-/**
- * A row `query_cell_list` reads: the cell, the caller's level on it, and its
- * position under the page's order key (`page_micros`, `db/list_page.ts`).
- */
+/** A cell with the caller's level on it, and its position in the page's order in microseconds, for the cursor. */
 export interface CellListRow extends CellRow {
 	access: CellAccess;
 	page_micros: string;
 }
 
-/** Parameters for `query_cell_list`. All filter dimensions are optional. */
 export interface CellListParams {
-	/** Match `cell.kind = ?` (uses `idx_cell_kind`). */
 	kind?: string;
 	/**
-	 * Match `cell.visibility = ?` directly on the top-level column.
-	 * Additional narrowing on top of the SQL-side auth visibility
-	 * predicate — useful for the public discovery feed where authed
-	 * callers must NOT see their own private entries mixed in.
+	 * Narrows what the caller may view, never widens it. `'public'` leaves out an
+	 * actor's own private cells.
 	 */
 	visibility?: CellVisibility;
-	/** Match cells whose `refs[]` contains this hash (uses `idx_cell_refs`). */
+	/** Cells whose `refs` hold this hash. */
 	ref?: FactHash;
-	/** Filter to cells created by this actor (uses `idx_cell_created_by`). */
 	created_by?: Uuid;
-	/**
-	 * Filter to cells whose `path` starts with this prefix. Wildcard
-	 * metachars in the prefix are NOT special — `starts_with()` does
-	 * literal matching.
-	 */
+	/** Cells whose `path` starts with this, taken literally: `%` and `_` are no wildcards. */
 	path_prefix?: string;
-	/** Scope to a directory subtree by governing root (`cell.root_id = ?`, uses `idx_cell_root`). */
+	/** Every cell under this root, at any depth, without the root itself. */
 	root_id?: Uuid;
-	/** The children of one cell (`cell.parent_id = ?`). */
+	/** The direct children of this cell. */
 	parent_id?: Uuid;
 	/**
-	 * Batch-fetch by id. The visibility predicate still runs, so callers
-	 * passing ids they can't view simply get fewer rows back. Order of
-	 * the returned rows follows `order_by` / `order_direction`, not the
-	 * input list — callers that need positional output (e.g. preserving
-	 * a collection's `members[]` order) should re-index client-side. An
-	 * empty list matches nothing.
+	 * Cells with one of these ids. One the caller can't view is left out, and the
+	 * rows come in the list's order, not this one's. An empty list matches nothing.
 	 */
 	ids?: Array<Uuid>;
-	/**
-	 * The caller the visibility predicate binds — one value for the owner,
-	 * admin and grant arms, so visibility and grant admission can't
-	 * be read for two different callers. `cell_caller_from_auth` builds it
-	 * from a request context; `CELL_CALLER_ANONYMOUS` admits public rows
-	 * alone, `CELL_CALLER_UNRESTRICTED` every row.
-	 */
+	/** Who is reading. Build a request's with `cell_caller_from_auth`. */
 	caller: CellCaller;
 	/**
-	 * When `true`, narrow to cells admitting the caller via a
-	 * `cell_grant` row AND that the caller does not own. Authenticated
-	 * only (the caller must be an `actor`). Combine with `kind` /
-	 * `path_prefix` etc. to scope further.
+	 * Only cells the caller doesn't own that a `cell_grant` names them on. Being an admin
+	 * adds none. Any caller but an `actor`, the unrestricted one included, gets nothing.
 	 */
 	shared_with_caller_only?: boolean;
-	/** Sort field. Default `created_at`. */
+	/** @default 'created_at' */
 	order_by?: CellListOrderBy;
-	/** Sort direction. Default `desc`. */
+	/** @default 'desc' */
 	order_direction?: ListPageDirection;
-	/** The rows to read; `null` or absent reads every match. */
+	/** `null` or omitted reads every match. */
 	limit?: number | null;
-	/** The position to read after, in this order (a parsed cursor); absent for the first page. */
+	/** Reads only the rows after this position, which must come from the same order. */
 	after?: ListPagePosition | null;
-	/** Include soft-deleted rows. Default `false`. */
+	/** @default false */
 	include_deleted?: boolean;
 }
 
 /**
- * Derive the `refs` array column value from a cell's `data`: the string
- * values that are exactly a fact hash, deduped and sorted.
+ * The fact hashes in a cell's `data`, deduped and sorted, or `null` when there are none.
  *
- * A ref is a **whole** string value matching the wire fact-hash grammar —
- * `blake3:` followed by exactly sixty-four lowercase hex characters
- * (`is_fact_hash`, `FACT_HASH_EXACT`). A hash inside prose or markup, an
- * uppercase-hex digest, or a `blake3:` string of any other length is not a
- * ref. Refs are what fact serving admits a read through and what cell ref
- * admission gates on a write, so the grammar is exact: a string either is an
- * address or isn't one. Object keys are not walked — only values. (A fact's
- * own `fact_ref` edges are never derived from its bytes — they are the refs its
- * put declares.)
+ * Only a string that is a fact hash and nothing else counts (`is_fact_hash`), at any depth. A
+ * hash inside a longer string, or in an object key, doesn't.
  *
- * Returns `null` (rather than `[]`) when no refs are present — the column
- * is nullable and the `idx_cell_refs` partial index is `WHERE refs IS NOT
- * NULL`, so an empty array would force every cell into the index.
- *
- * Sorts the deduped refs so the stored `text[]` is deterministic and
- * byte-identical to the Rust twin (`fuz_cell`'s `extract_refs`); every ref is
- * ASCII, so the code-unit sort here and the byte sort there agree.
- *
- * @param data - the cell's `data`
- * @returns the sorted refs, or `null` when there are none
+ * Refs decide which facts a cell serves and which a write must hold, so this has to match the
+ * Rust twin exactly (`fuz_cell`'s `extract_refs`).
  */
 export const derive_cell_refs = (data: Json): Array<FactHash> | null => {
 	const found: Set<FactHash> = new Set();
 	collect_cell_refs(data, found);
+	// `null` and not `[]`, which would put every cell in the partial index `idx_cell_refs`
 	return found.size > 0 ? [...found].sort() : null;
 };
 

@@ -1,44 +1,19 @@
 /**
- * Cell PG schema.
+ * The schema of the cell layer: `cell`, a content row whose `data` is JSON, with its
+ * sharing (`cell_grant`), its named edges (`cell_field`), and its list members
+ * (`cell_member`). The tables and their indexes are documented on the migration below.
  *
- * The universal content primitive: a single `cell` table whose `data` JSONB
- * is interpreted by view shape. List membership and named
- * relationships live in two sibling tables — `cell_member` (a list's
- * members, fractional-indexing keyed) and `cell_field` (named edges).
- * `refs text[]` carries the fact hashes derived from `data` (string values
- * that are exactly a fact hash, `derive_cell_refs`) by application code on
- * every `data` write.
+ * `created_by` is the owner, which the edit and manage rules read
+ * (`db/cell_access_sql.ts`). It is NULL on a cell created without one, and on a cell
+ * whose owner was purged (`ON DELETE SET NULL`). With no owner only a global admin
+ * edits or manages the cell, though a grant still lets others view it.
  *
- * Soft delete via `deleted_at`. Most indexes are partial on
- * `deleted_at IS NULL` so active-cell queries skip tombstones.
+ * `updated_by` and `cell_grant.granted_by` record who acted and have no foreign key.
+ * They keep their id after that actor is purged, and a purge and a write to them never wait on
+ * each other.
  *
- * `path` is the global namespace axis — a partial unique index enforces
- * uniqueness across all active rows (PostgreSQL UNIQUE constraints don't
- * support WHERE clauses, so it's expressed as a partial unique index). It
- * additionally filters on `deleted_at IS NULL` so a soft-deleted cell
- * doesn't block reuse of its path. Path writes are admin-only at the
- * action layer; user-namespaced paths are a future extension.
- *
- * **Ownership columns**: `created_by` is a nullable FK to `actor`
- * (`ON DELETE SET NULL`): NULL = system origin (well-known cells,
- * daemon/agent cells), and the owner the edit and manage predicates read.
- * A NULL `created_by` has no owner, so only a global admin edits or manages
- * the cell, though a grant still admits view (`db/cell_access_sql.ts`). `updated_by` and
- * `cell_grant.granted_by` are provenance stamps with no FK, as `fuz_auth`'s
- * are (`drop_provenance_stamp_foreign_keys`): nothing authorizes on them, so
- * they keep the id they were written with after a purge, and neither a
- * purge's cascade nor a stamp write waits on the other.
- *
- * **Timestamp naming** (`created_at`, `updated_at`) aligns with fuz_app's
- * `_at`-everywhere convention used by `account`, `actor`, `audit_log`,
- * `role_grant`, etc.
- *
- * **Single-migration shape**: `full_cell_schema`
- * (`db/cell_migrations/full_cell_schema.sql`, imported through the generated
- * `db/cell_migration_sql.ts`) creates the canonical cell + cell_grant +
- * cell_field + cell_member layout in one shot, the text the Rust `fuz_cell`
- * migration of the same name runs byte for byte. The tables and their indexes
- * are documented on it below.
+ * The SQL is `db/cell_migrations/full_cell_schema.sql`. The Rust `fuz_cell` migration of the
+ * same name runs the same text, so change both copies (`docs/migrations.md` §The SQL files).
  *
  * @module
  */
@@ -53,40 +28,32 @@ import {
 /** Tables created by `CELL_MIGRATION_NS`, in drop order (children first). */
 export const CELL_DROP_TABLES = ['cell_field', 'cell_member', 'cell_grant', 'cell'] as const;
 
-/** Cell migrations. */
 const CELL_MIGRATIONS: Array<Migration> = [
-	// `cell` table — universal content primitive: identity + content only.
-	// List membership lives in `cell_member`; named relations live in
-	// `cell_field`. Includes the `created_by` owner and the `updated_by`
-	// stamp.
+	// `cell` table.
 	//
 	// `visibility` is the access-control axis — `private` (default) is
 	// restricted to admin / owner / `cell_grant`-admitted callers; `public`
-	// admits everyone, including unauthenticated visitors. Lives as a
-	// top-level column so the auth predicate reads off the row directly
-	// rather than reaching into `data`. It is `TEXT` with a column `CHECK`
+	// admits everyone, including unauthenticated visitors. It is `TEXT` with a column `CHECK`
 	// (`cell_visibility_check`) naming the two states, so another state is a
 	// constraint edit rather than an enum type to alter.
 	//
-	// `path` is the global namespace axis (no tenant/hub scoping) — globally
-	// unique on active rows via `idx_cell_path_unique`.
+	// `path` is one global namespace, with no tenant or hub scoping: unique
+	// across live rows via `idx_cell_path_unique`.
 	//
-	// `kind` is the capability / identity axis — a nullable top-level column
-	// (peer to `visibility` / `path`), **not** a field inside `data`. It is the
-	// discriminator a create authorizer gates on (see
-	// `auth/cell_create_authorize.ts` `CellCreateAuthorize`) and is
-	// **write-once**: set at INSERT and carried on no update path, so a cell's kind is fixed at birth. Content stays
-	// duck-typed in `data`; `kind` is a capability tag, not a content-type.
+	// `refs` is the fact hashes in `data`, written by application code with it
+	// (`derive_cell_refs`).
+	//
+	// `kind` is the capability / identity axis, which a create authorizer gates
+	// on (`CellCreateAuthorize`). It is **write-once**: set at INSERT and carried
+	// on no update path.
 	//
 	// `parent_id` / `root_id` are the **directory tree** (containment): `parent_id`
 	// is the immediate container (nullable self-FK; `NULL` = a root), `root_id` is
 	// the governing root denormalized for flat-subtree queries (`root_id =
-	// parent.root_id ?? parent.id`, so a root has `NULL`). Both are set once at
-	// create and immutable in v1 (carried on no update path).
+	// parent.root_id ?? parent.id`, so a root has `NULL`). Both are set at
+	// create and carried on no update path.
 	//
-	// `revision` is the content version: `0` at birth, `+ 1` on every applied
-	// content write (a `data` or `path` update, a field write on the cell, a
-	// member write under it) and on nothing else (`cell_revision_nonnegative`).
+	// `revision` is the content version (`CellRow.revision`).
 	//
 	// Cell indexes — all active-only, partial on `deleted_at IS NULL`.
 	//
@@ -95,18 +62,17 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	//   lookup. Partial on path + active so reused paths after soft delete are
 	//   allowed.
 	// - `idx_cell_kind`: the `cell_list` kind filter (`cell.kind = ?`) and
-	//   kind-scoped scans. Active-only.
+	//   kind-scoped scans.
 	// - `idx_cell_refs`: cells-by-fact discovery (cross-cell reference graph).
 	// - `idx_cell_created_by`: "cells this actor created" queries.
 	// - `idx_cell_root`: flat-subtree feed/scope queries by governing root
-	//   (`cell.root_id = ?`). Active-only.
+	//   (`cell.root_id = ?`).
 	// - `idx_cell_parent`: a container's children (`cell.parent_id = ?`), paged
-	//   in creation order. Active-only.
+	//   in creation order.
 	//
 	// `cell_grant` table — resource-side ACL for cells. Each row admits a
 	// principal (actor or `(role, scope_id)`) at a `level` (`viewer` or
-	// `editor`). Owner is implicit (`cell.created_by`); the table never carries
-	// owner rows.
+	// `editor`). The owner is `cell.created_by`, not a row here.
 	//
 	// The single-principal arm is actor-grain (`actor_id` FK); the other arm is
 	// role-shaped (`(role, scope_id)`). The CHECK enforces exactly one arm.
@@ -122,14 +88,11 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	//   `NULLS NOT DISTINCT` so two rows with the same `(cell_id, role)` and
 	//   `scope_id IS NULL` collide — without it, default NULL-distinct
 	//   semantics would let duplicate null-scope role grants slip past the
-	//   re-share UPSERT path. Requires PostgreSQL 15+ (pglite tracks PG 16).
+	//   re-share UPSERT path. Requires PostgreSQL 15+.
 	//
 	// `cell_field` table — named relation (`(source_id, name) → target_id`).
-	// One target per name per source — JSON-object keys are unique. Multiplicity
-	// is expressed by composition (`foo.tags = collection_cell` whose `members[]`
-	// are the tags), not by allowing duplicate `(source_id, name)` rows. `name`
-	// is `COLLATE "C"`, so the primary key serves the forward list's bytewise
-	// order.
+	// `name` is `COLLATE "C"`, so the primary key serves the forward list's
+	// bytewise order.
 	//
 	// `cell_field` indexes.
 	//
@@ -138,29 +101,22 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	// - `idx_cell_field_target` covers reverse lookup ("which cells link to
 	//   this target?").
 	//
-	// Soft-delete is filtered by JOIN at the read boundary; no partial indexes
-	// here on `deleted_at` (would force index churn on cell soft-delete
-	// toggles, and the join filter is sufficient).
+	// The list reads drop an edge whose far end is soft-deleted by joining `cell`,
+	// so the row itself carries no `deleted_at`.
 	//
 	// `cell_member` table — list membership keyed by an opaque
-	// fractional-indexing string. `(list_id, position)` PK enforces one cell
-	// per slot; the same `member_id` may appear at multiple positions (the
-	// primitive is JSON-array-shaped — ordered multiset, not set). Domain
-	// dedup rules ride on top in helpers. `position` is `COLLATE "C"`: a
-	// fractional index orders bytewise, where a database's locale
-	// (`en_US.UTF-8`) sorts `a` before `B`.
+	// fractional-indexing string. `position` is `COLLATE "C"`: a fractional
+	// index orders bytewise, where a database's locale (`en_US.UTF-8`) sorts
+	// `a` before `B`.
 	//
 	// `cell_member` indexes.
 	//
-	// - PK on `(list_id, position)` covers ordered scans for a list's
-	//   members (`SELECT ... ORDER BY position`, bytewise by the column's
-	//   collation).
+	// - PK on `(list_id, position)` covers ordered scans for a list's members.
 	// - `idx_cell_member_member` covers reverse lookup ("which lists hold
 	//   this cell?").
 	{ name: 'full_cell_schema', sql: CELL_MIGRATION_SQL.full_cell_schema }
 ];
 
-/** Namespace identifier for cell migrations. */
 const CELL_MIGRATION_NAMESPACE = 'fuz_cell';
 
 /**

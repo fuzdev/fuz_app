@@ -1,23 +1,8 @@
 /**
- * Raw queries against the `cell_grant` table.
+ * Queries on `cell_grant`: who a cell is shared with, and at which level. A grant names
+ * an actor, or a role that any actor may hold. The owner is `cell.created_by`, not a row here.
  *
- * Resource-side ACL for cells: each row admits a principal at a `level`
- * (`viewer` | `editor`). Principal is discriminated by which columns are
- * set — `actor_id` (single actor) xor `(role, scope_id?)` (any holder
- * of a matching role_grant). Owner is implicit on `cell.created_by` and never
- * appears in this table.
- *
- * Convention: `deps: QueryDeps` first, no audit side effects, mutations
- * return the affected row (or `null` for not-found).
- *
- * `query_cell_grant_create` upserts on the relevant partial unique index so
- * re-granting the same principal updates `level` rather than producing
- * duplicate rows. The two principal shapes use different indexes:
- *
- * - Actor-shaped: `idx_cell_grant_unique_actor` on `(cell_id, actor_id)`.
- * - Role-shaped: `idx_cell_grant_unique_role_scope` on `(cell_id, role, scope_id)`
- *   with `NULLS NOT DISTINCT` so two `(role, NULL)` grants on the same cell
- *   collide.
+ * No query checks the caller's access to the cell, or that the cell is live.
  *
  * @module
  */
@@ -40,7 +25,6 @@ import {
 	type CellCaller
 } from './cell_access_sql.ts';
 
-/** Row shape returned by `cell_grant` SELECTs. */
 export interface CellGrantRow {
 	id: Uuid;
 	cell_id: Uuid;
@@ -53,11 +37,10 @@ export interface CellGrantRow {
 }
 
 /**
- * The full `cell_grant` column set, named explicitly so a row read fails
- * loud on schema drift (see `CELL_COLUMNS` in `db/cell_queries.ts`). Column
- * order mirrors the Rust twin's `grant_columns(alias)` (`fuz_cell`). Keep in
- * sync with `CellGrantRow` and the `cell_grant` DDL in
- * `db/cell_migrations/full_cell_schema.sql`.
+ * The `cell_grant` columns, named so that a read fails when the database lacks one
+ * (`CELL_COLUMNS`). Keep in sync with `CellGrantRow`, the DDL in
+ * `db/cell_migrations/full_cell_schema.sql`, and the order of the Rust twin's
+ * `grant_columns` (`fuz_cell`).
  */
 export const CELL_GRANT_COLUMNS = [
 	'id',
@@ -70,19 +53,17 @@ export const CELL_GRANT_COLUMNS = [
 	'created_at'
 ] as const satisfies ReadonlyArray<keyof CellGrantRow>;
 
-/** The `cell_grant` timestamp override, by row qualifier (`''` bare, `g` for the cell-joined reads). */
+/** The timestamp override by row qualifier: `''` for a bare read, `g` for an aliased one. */
 const cell_grant_expr = iso8601_timestamp_expr(CELL_GRANT_COLUMNS, ['created_at']);
 
 /**
- * Discriminated principal input for `query_cell_grant_create`. Wire
- * and query shapes are aligned — actor-shaped principals carry a
- * pre-resolved `actor_id`; pickers run `actor_search` to convert a
- * typed name to an id upstream of the handler.
+ * Who a grant names: one actor, or every actor holding `role` at `scope_id`. A `null`
+ * `scope_id` matches the role held at any scope or globally. A scope id doesn't match a
+ * global holder.
  */
 export type CellGrantPrincipalQueryInput =
 	{ kind: 'actor'; actor_id: Uuid } | { kind: 'role'; role: string; scope_id: Uuid | null };
 
-/** Input for `query_cell_grant_create`. */
 export interface CellGrantCreateQueryInput {
 	cell_id: Uuid;
 	level: CellGrantLevel;
@@ -91,18 +72,10 @@ export interface CellGrantCreateQueryInput {
 }
 
 /**
- * Insert a grant, or update the existing row's `level` + `granted_by` when
- * one already exists for the same `(cell_id, principal)` pair.
+ * Grant a principal a level on a cell. A principal has one grant per cell: granting
+ * again changes that row's `level` and `granted_by`, and keeps its `id` and `created_at`.
  *
- * Idempotent re-share: caller doesn't need to check existence first. The
- * UPSERT path runs even when the existing row's level matches — handlers
- * reading the row's prior state for audit ("create vs. update") must do
- * so before this call.
- *
- * @param deps - query deps
- * @param input - cell, level, principal, grantor
- * @returns the inserted-or-updated row
- * @mutates `cell_grant` - inserts or updates one row
+ * @returns the row as written, which doesn't say whether it was new
  */
 export const query_cell_grant_create = async (
 	deps: QueryDeps,
@@ -131,13 +104,7 @@ export const query_cell_grant_create = async (
 	return assert_row(row, 'INSERT INTO cell_grant (role)');
 };
 
-/**
- * Fetch a grant by id.
- *
- * @param deps - query deps
- * @param grant_id - grant id
- * @returns the row or `null` when not found
- */
+/** A grant by id, or `null` when there is none. A soft-deleted cell's grants are still found. */
 export const query_cell_grant_get = async (
 	deps: QueryDeps,
 	grant_id: Uuid
@@ -150,21 +117,10 @@ export const query_cell_grant_get = async (
 };
 
 /**
- * Delete a grant by id, returning the deleted row.
+ * Delete a grant.
  *
- * With `expected_level`, only a grant still at that level is deleted — a
- * caller whose decision read the level fences the delete to the row it
- * decided on, so a level change landing in between deletes nothing.
- *
- * Returning the row lets the caller audit the principal and level it
- * deleted; `still_admitted` is the caller's level, read again after the
- * delete (`query_cell_access_for_caller`).
- *
- * @param deps - query deps
- * @param grant_id - grant id
- * @param expected_level - when given, the level the grant must still hold
- * @returns the deleted row or `null` when no row matched
- * @mutates `cell_grant` - deletes one row
+ * @param expected_level - deletes the grant only while it is at this level, for a caller whose decision rested on it
+ * @returns the deleted row, or `null` when no row matched
  */
 export const query_cell_grant_delete = async (
 	deps: QueryDeps,
@@ -178,22 +134,17 @@ export const query_cell_grant_delete = async (
 	return row ?? null;
 };
 
-/** A grant row with its `created_at` in micros, a keyset page's position (`db/list_page.ts`). */
+/** A grant row with its `created_at` in microseconds, for the page cursor. */
 export interface CellGrantPageRow extends CellGrantRow {
 	page_micros: string;
 }
 
 /**
- * List the grants on a cell, oldest first (`created_at`, then `id`) — a
- * re-grant updates its row in place and keeps its place.
+ * The grants on a cell, oldest first by `created_at`, then by id. A soft-deleted cell's
+ * grants are still listed.
  *
- * Used by `cell_grant_list` (RPC), a keyset page.
- *
- * @param deps - query deps
- * @param cell_id - cell id
- * @param options - `limit` caps the row count (omitted = every grant);
- *   `after` resumes after a grant's position
- * @returns matching rows, each with its `page_micros`
+ * @param options.limit - omitted, every grant
+ * @param options.after - reads only the grants after this one
  */
 export const query_cell_grant_list_for_cell = async (
 	deps: QueryDeps,
@@ -214,15 +165,9 @@ export const query_cell_grant_list_for_cell = async (
 };
 
 /**
- * Load grants that name the caller across multiple cells — the grants
- * `cell_grant_admits_caller_sql` admits, the predicate the view rule's grant
- * arms read — whatever their level. Used to enrich `cell_list` responses with context about what granted access.
- *
- * @param deps - query deps
- * @param cell_ids - cells to fetch grants for
- * @param caller - the caller, as `cell_list` bound its visibility predicate; its admin flag is not consulted
- * @returns the grants on `cell_ids` that name the caller, by cell then oldest
- * first; `cell_list` returns them as-is in `cell_grants`, filtering nothing
+ * The grants of any level on `cell_ids` that name the caller
+ * (`cell_grant_admits_caller_sql`), by cell, then oldest first. Being an admin adds none.
+ * An anonymous or unrestricted caller gets none.
  */
 export const query_cell_grants_for_caller_in_cells = async (
 	deps: QueryDeps,
