@@ -21,7 +21,6 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { KeyedAsyncSlot } from '#lib/ui/keyed_async_slot.svelte.ts';
 import { signal_rejection, request_error_code } from './async_test_helpers.ts';
@@ -54,7 +53,7 @@ describe('KeyedAsyncSlot — run() basic path', () => {
 
 	test('per-key loading flips during the run', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
-		const deferred = create_deferred<number>();
+		const deferred = Promise.withResolvers<number>();
 		const run_promise = keyed.run('a', () => deferred.promise);
 		assert.strictEqual(keyed.loading('a'), true);
 		assert.strictEqual(keyed.loading('b'), false, 'other keys unaffected');
@@ -90,7 +89,7 @@ describe('KeyedAsyncSlot — cross-key independence', () => {
 	test('run(b) does NOT abort an in-flight run(a)', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
 		let a_signal: AbortSignal | null = null;
-		const a_deferred = create_deferred<number>();
+		const a_deferred = Promise.withResolvers<number>();
 		const a_run = keyed.run('a', (signal) => {
 			a_signal = signal;
 			return a_deferred.promise;
@@ -108,8 +107,8 @@ describe('KeyedAsyncSlot — cross-key independence', () => {
 
 	test('two concurrent runs on different keys both commit their results', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
-		const a = create_deferred<number>();
-		const b = create_deferred<number>();
+		const a = Promise.withResolvers<number>();
+		const b = Promise.withResolvers<number>();
 		const a_run = keyed.run('a', () => a.promise);
 		const b_run = keyed.run('b', () => b.promise);
 		// Resolve out of order to make sure each key tracks its own commit.
@@ -140,8 +139,8 @@ describe('KeyedAsyncSlot — cross-key independence', () => {
 describe('KeyedAsyncSlot — per-key supersession', () => {
 	test('second run on same key aborts first; only second result commits', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
-		const first = create_deferred<number>();
-		const second = create_deferred<number>();
+		const first = Promise.withResolvers<number>();
+		const second = Promise.withResolvers<number>();
 		const first_run = keyed.run('a', () => first.promise);
 		const second_run = keyed.run('a', () => second.promise);
 		first.resolve(111); // dropped on bail-on-mismatch
@@ -155,7 +154,7 @@ describe('KeyedAsyncSlot — per-key supersession', () => {
 	test('superseded run on same key receives an aborted signal', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
 		let first_signal: AbortSignal | null = null;
-		const first = create_deferred<number>();
+		const first = Promise.withResolvers<number>();
 		const first_run = keyed.run('a', (signal) => {
 			first_signal = signal;
 			return first.promise;
@@ -196,8 +195,8 @@ describe('KeyedAsyncSlot — abort / abort_all', () => {
 
 	test('abort_all aborts every in-flight run but preserves entries', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
-		const a = create_deferred<number>();
-		const b = create_deferred<number>();
+		const a = Promise.withResolvers<number>();
+		const b = Promise.withResolvers<number>();
 		const a_run = keyed.run('a', () => a.promise);
 		const b_run = keyed.run('b', () => b.promise);
 		keyed.abort_all();
@@ -227,7 +226,7 @@ describe('KeyedAsyncSlot — delete / reset', () => {
 	test('delete(key) on an in-flight run aborts it', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
 		let aborted = false;
-		const deferred = create_deferred<number>();
+		const deferred = Promise.withResolvers<number>();
 		const run_promise = keyed.run('a', (signal) => {
 			signal.addEventListener('abort', () => {
 				aborted = true;
@@ -249,7 +248,7 @@ describe('KeyedAsyncSlot — delete / reset', () => {
 
 	test('reset() aborts every in-flight run and clears the map', async () => {
 		const keyed = new KeyedAsyncSlot<string, number>();
-		const a = create_deferred<number>();
+		const a = Promise.withResolvers<number>();
 		const a_run = keyed.run('a', () => a.promise);
 		await keyed.run('b', async () => 1);
 		keyed.reset();
@@ -306,7 +305,7 @@ describe('KeyedAsyncSlot — options propagation', () => {
 			throw rpc_error('first');
 		});
 		assert.strictEqual(request_error_code(keyed.error('a')), 'first');
-		const deferred = create_deferred<number>();
+		const deferred = Promise.withResolvers<number>();
 		const retry = keyed.run('a', () => deferred.promise);
 		assert.strictEqual(
 			request_error_code(keyed.error('a')),

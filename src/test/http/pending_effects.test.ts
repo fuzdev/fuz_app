@@ -29,7 +29,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger, type LogConsole } from '@fuzdev/fuz_util/log.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
@@ -405,7 +405,7 @@ describe('create_request_tracker', () => {
 		await wait();
 		assert.ok(!drained, 'drained with a handler still running');
 
-		const flush = create_deferred<void>();
+		const flush = Promise.withResolvers<void>();
 		accepted.finish(flush.promise);
 		assert.strictEqual(tracker.flush_count(), 1);
 		await wait();
@@ -454,7 +454,7 @@ describe('create_request_tracker', () => {
 		const tracker = create_request_tracker();
 		// the drain's own request, its handler running
 		const own = tracker.accept()!;
-		const flush = create_deferred<void>();
+		const flush = Promise.withResolvers<void>();
 		tracker.accept()!.finish(flush.promise);
 
 		let drained = false;
@@ -474,7 +474,7 @@ describe('create_request_tracker', () => {
 	test('a second finish does nothing', async () => {
 		const tracker = create_request_tracker();
 		const accepted = tracker.accept()!;
-		const flush = create_deferred<void>();
+		const flush = Promise.withResolvers<void>();
 		accepted.finish(flush.promise);
 		accepted.finish(null);
 		assert.strictEqual(tracker.inflight_count(), 1, 'still held on the first flush');

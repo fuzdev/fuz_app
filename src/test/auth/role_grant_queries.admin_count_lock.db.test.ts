@@ -14,7 +14,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import {
@@ -41,9 +40,9 @@ describe_pg(
 				);
 			}
 
-			const removed = create_deferred<void>();
-			const release_first = create_deferred<void>();
-			const first_pid = create_deferred<number>();
+			const removed = Promise.withResolvers<void>();
+			const release_first = Promise.withResolvers<void>();
+			const first_pid = Promise.withResolvers<number>();
 			const first = db.transaction(async (tx) => {
 				first_pid.resolve(await backend_pid(tx));
 				assert.strictEqual(

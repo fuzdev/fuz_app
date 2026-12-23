@@ -22,7 +22,6 @@
  */
 
 import { afterEach, assert, describe, test, vi } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { literal, loose_object } from '@fuzdev/fuz_schema/schema.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
@@ -235,8 +234,8 @@ describe('AppServer.close', () => {
 
 	test('resolves what it gave up on: a handler stalled past the bound is a request', async () => {
 		expect_logged_error('create_app_server: shutdown gave up after');
-		const entered = create_deferred<void>();
-		const release = create_deferred<void>();
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
 		const harness = create_harness();
 		harness.backend.deps.log = new Logger('test', { level: 'off' });
 		const server = await create_app_server({

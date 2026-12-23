@@ -8,7 +8,6 @@
  */
 
 import { describe, test, assert, vi } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import {
 	RoleGrantOffersState,
@@ -77,7 +76,7 @@ describe('RoleGrantOfferInbox', () => {
 	test("a row's accept failure shows on that row only, and never blocks another row", async () => {
 		const first = incoming_offer('00000000-0000-4000-8000-000000000001');
 		const second = incoming_offer('00000000-0000-4000-8000-000000000002');
-		const pending = create_deferred<RoleGrantOfferAcceptOutput>();
+		const pending = Promise.withResolvers<RoleGrantOfferAcceptOutput>();
 		const target = await mount_inbox({
 			list: async () => ({ offers: [first, second] }),
 			accept: ({ offer_id }) =>

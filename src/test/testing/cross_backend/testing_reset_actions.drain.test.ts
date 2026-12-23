@@ -9,7 +9,7 @@
  */
 
 import { test, assert, describe } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_testing_actions } from '#lib/testing/cross_backend/testing_reset_actions.ts';
@@ -18,7 +18,7 @@ import type { DaemonTokenState } from '#lib/auth/daemon_token.ts';
 
 describe('create_testing_actions — _testing_drain_effects', () => {
 	test('awaits deps.audit.drain_inflight', async () => {
-		const gate = create_deferred<void>();
+		const gate = Promise.withResolvers<void>();
 		let drain_calls = 0;
 		const deps = {
 			...create_stub_app_deps(),
@@ -51,8 +51,8 @@ describe('create_testing_actions — _testing_drain_effects', () => {
 
 	test("awaits deps.request_tracker's flushes, and an audit write a flush starts", async () => {
 		const deps = create_stub_app_deps();
-		const flush_gate = create_deferred<void>();
-		const write_gate = create_deferred<void>();
+		const flush_gate = Promise.withResolvers<void>();
+		const write_gate = Promise.withResolvers<void>();
 		let audit_writes = 0;
 		deps.audit = {
 			...deps.audit,

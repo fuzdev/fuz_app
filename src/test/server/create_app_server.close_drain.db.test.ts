@@ -12,7 +12,7 @@
  */
 
 import { assert, describe, test } from 'vitest';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger, type LogConsole } from '@fuzdev/fuz_util/log.ts';
 
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
@@ -169,7 +169,7 @@ describe('drain_effects_on_shutdown', () => {
 	test('gives up at its bound, logging what it gave up on', async () => {
 		expect_logged_error('create_app_server: shutdown gave up after');
 		const { log, errors } = capture_log();
-		const never = create_deferred<void>();
+		const never = Promise.withResolvers<void>();
 		const flushes = create_request_tracker();
 		flushes.accept()!.finish(never.promise);
 		const audit = { drain_inflight: () => never.promise, inflight_count: () => 2 };
@@ -269,7 +269,7 @@ describe('drain_effects_on_shutdown', () => {
 	test('one bound for the upkeep and the drain: a stop still pending is counted', async () => {
 		expect_logged_error('create_app_server: shutdown gave up after');
 		const { log, errors } = capture_log();
-		const never = create_deferred<void>();
+		const never = Promise.withResolvers<void>();
 		const flushes = create_request_tracker();
 		const audit = { drain_inflight: async () => {}, inflight_count: () => 0 };
 		const started_at = Date.now();

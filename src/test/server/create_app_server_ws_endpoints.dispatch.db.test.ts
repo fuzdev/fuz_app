@@ -56,7 +56,7 @@ import {
 	type AppServerOptions
 } from '#lib/server/app_server.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import type { Db } from '#lib/db/db.ts';
 import { create_gated_db, is_session_read, type GatedDb } from '../gated_db.ts';
 import { create_audit_emitter, type AuditEmitter } from '#lib/auth/audit_emitter.ts';
@@ -794,8 +794,8 @@ describe('create_app_server.ws_endpoints dispatch through the assembled app', ()
 		// Neither effect is an audit write, so only the server's own flush
 		// tracking can hold close for them: an eager promise the handler
 		// queued, and an async post-commit thunk.
-		const eager_gate = create_deferred<void>();
-		const deferred_gate = create_deferred<void>();
+		const eager_gate = Promise.withResolvers<void>();
+		const deferred_gate = Promise.withResolvers<void>();
 		const landed: Array<string> = [];
 		const slow_effects_action: RpcAction = {
 			spec: {
@@ -857,7 +857,7 @@ describe('create_app_server.ws_endpoints dispatch through the assembled app', ()
 
 	test("_testing_drain_effects waits for a WS message's post-commit effect still running after its reply", async () => {
 		// Not an audit write: only the request tracker can hold the drain for it.
-		const effect_gate = create_deferred<void>();
+		const effect_gate = Promise.withResolvers<void>();
 		const landed: Array<string> = [];
 		const t = await create_test_server({
 			ws_endpoints: [
@@ -892,8 +892,8 @@ describe('create_app_server.ws_endpoints dispatch through the assembled app', ()
 	});
 
 	test('close waits for a WS handler still running when it starts, then for its flush', async () => {
-		const handler_gate = create_deferred<void>();
-		const effect_gate = create_deferred<void>();
+		const handler_gate = Promise.withResolvers<void>();
+		const effect_gate = Promise.withResolvers<void>();
 		const landed: Array<string> = [];
 		const t = await create_test_server({
 			ws_endpoints: [
@@ -933,8 +933,8 @@ describe('create_app_server.ws_endpoints dispatch through the assembled app', ()
 	});
 
 	test('close waits for an HTTP handler still running when it starts, then for its flush', async () => {
-		const handler_gate = create_deferred<void>();
-		const effect_gate = create_deferred<void>();
+		const handler_gate = Promise.withResolvers<void>();
+		const effect_gate = Promise.withResolvers<void>();
 		const landed: Array<string> = [];
 		// production mode: the response does not wait for the flush
 		const t = await create_test_server({
@@ -981,8 +981,8 @@ describe('create_app_server.ws_endpoints dispatch through the assembled app', ()
 
 describe('the request tracker at the edges', () => {
 	test('a request arriving after close started is refused 503, not run against the closing database', async () => {
-		const handler_gate = create_deferred<void>();
-		const effect_gate = create_deferred<void>();
+		const handler_gate = Promise.withResolvers<void>();
+		const effect_gate = Promise.withResolvers<void>();
 		const landed: Array<string> = [];
 		const gated = create_gated_effects_action(handler_gate, effect_gate, landed);
 		const t = await create_test_server({

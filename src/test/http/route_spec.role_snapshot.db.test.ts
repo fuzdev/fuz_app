@@ -20,7 +20,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 import { boolean, object } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
@@ -127,8 +126,8 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 
 				// a revoke as both spines write one, left uncommitted: the revokee's
 				// account row, then the grant, stamped with its revoker (the keeper)
-				const held = create_deferred<void>();
-				const release = create_deferred<void>();
+				const held = Promise.withResolvers<void>();
+				const release = Promise.withResolvers<void>();
 				const revoke = db.transaction(async (tx) => {
 					await tx.query(`SELECT id FROM account WHERE id = $1 FOR NO KEY UPDATE`, [
 						admin.account.id
@@ -295,8 +294,8 @@ describe_pg('a REST mutation across a revoke of its role snapshot', (get_db) => 
 		const db = get_db();
 		await db.query(`CREATE TABLE IF NOT EXISTS role_snapshot_probe (id serial PRIMARY KEY)`);
 		try {
-			const first_committed = create_deferred<void>();
-			const revoked = create_deferred<void>();
+			const first_committed = Promise.withResolvers<void>();
+			const revoked = Promise.withResolvers<void>();
 			const test_app = await create_test_app({
 				session_cookie_name,
 				create_route_specs: (ctx) => [

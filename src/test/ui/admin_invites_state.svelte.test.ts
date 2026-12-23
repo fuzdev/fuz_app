@@ -8,7 +8,6 @@
  */
 
 import { describe, test, assert, vi } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { AdminInvitesState, type AdminInvitesRpc } from '#lib/ui/admin_invites_state.svelte.ts';
 import type { InviteWithUsernamesJson } from '#lib/auth/invite_schema.ts';
@@ -98,7 +97,10 @@ describe('AdminInvitesState.fetch_more', () => {
 	});
 
 	test('a refetch drops a page in flight, so it never appends to the new first page', async () => {
-		const more = create_deferred<{ items: Array<InviteWithUsernamesJson>; next_cursor: null }>();
+		const more = Promise.withResolvers<{
+			items: Array<InviteWithUsernamesJson>;
+			next_cursor: null;
+		}>();
 		const list = vi
 			.fn()
 			.mockResolvedValueOnce({ items: [make_invite(invite_a)], next_cursor: CURSOR_A })
@@ -225,7 +227,7 @@ describe('AdminInvitesState.submit_delete', () => {
 	});
 
 	test('concurrent deletes on different rows do not abort each other', async () => {
-		const pending_a = create_deferred<{ ok: true }>();
+		const pending_a = Promise.withResolvers<{ ok: true }>();
 		const rpc = make_rpc({
 			delete: vi.fn(({ invite_id }: { invite_id: Uuid }) =>
 				invite_id === invite_a ? pending_a.promise : Promise.resolve({ ok: true as const })

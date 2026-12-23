@@ -8,7 +8,6 @@
  */
 
 import { describe, test, assert, vi } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { ListPager } from '#lib/ui/list_pager.svelte.ts';
 import type { ListPage } from '#lib/db/list_page.ts';
@@ -47,7 +46,7 @@ describe('ListPager', () => {
 	});
 
 	test('a reload drops a page in flight and clears a failed one', async () => {
-		const more = create_deferred<ListPage<number>>();
+		const more = Promise.withResolvers<ListPage<number>>();
 		const fetch_page = vi
 			.fn()
 			.mockResolvedValueOnce(page([3], CURSOR))
@@ -71,7 +70,7 @@ describe('ListPager', () => {
 	});
 
 	test('fetch_more waits out a first page that is loading', async () => {
-		const first = create_deferred<ListPage<number>>();
+		const first = Promise.withResolvers<ListPage<number>>();
 		const fetch_page = vi.fn().mockReturnValueOnce(first.promise);
 		const pager = new ListPager<number>({ fetch_page });
 		pager.next_cursor = CURSOR;

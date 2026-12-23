@@ -8,7 +8,7 @@
  */
 
 import { describe, test, assert, vi, afterEach } from 'vitest';
-import { create_deferred, wait, type Deferred } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
@@ -1072,10 +1072,10 @@ describe('create_audit_emitter — drain_inflight', () => {
 	 * Mock `Db` whose audit INSERTs each wait on their own gate, opened by the
 	 * test — so a write stays in flight until the test says otherwise.
 	 */
-	const create_gated_db = (): { db: Db; gates: Array<Deferred<void>> } => {
-		const gates: Array<Deferred<void>> = [];
+	const create_gated_db = (): { db: Db; gates: Array<PromiseWithResolvers<void>> } => {
+		const gates: Array<PromiseWithResolvers<void>> = [];
 		const query = vi.fn(async () => {
-			const gate = create_deferred<void>();
+			const gate = Promise.withResolvers<void>();
 			gates.push(gate);
 			await gate.promise;
 			return [FAKE_EVENT];

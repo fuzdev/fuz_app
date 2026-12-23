@@ -27,7 +27,6 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred } from '@fuzdev/fuz_util/async.ts';
 
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -128,8 +127,8 @@ describe_pg('role_grant_revoke concurrent cross-revoke', (get_db) => {
 		const two_admin = await admin_grant_of(db, two.actor.id);
 
 		// hold both grants so each revoke parks inside the guard's locked count
-		const held = create_deferred<void>();
-		const release = create_deferred<void>();
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
 		const holder = db.transaction(async (tx) => {
 			await tx.query(`SELECT id FROM role_grant WHERE id = ANY($1::uuid[]) FOR UPDATE`, [
 				[one_admin, two_admin]
@@ -190,8 +189,8 @@ describe_pg('role_grant_revoke of a tombstoned admin', (get_db) => {
 
 		// the undelete and the caller's delete, uncommitted: their UPDATEs hold both
 		// account rows, and the caller's session still authenticates on what's committed
-		const held = create_deferred<void>();
-		const release = create_deferred<void>();
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
 		const holder = db.transaction(async (tx) => {
 			await tx.query(`UPDATE account SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`, [
 				target.account.id
@@ -252,8 +251,8 @@ describe_pg('role_grant_revoke of a tombstoned admin', (get_db) => {
 		// the caller's delete rides along (the Rust twin's caller holds admin in
 		// memory only), so the count run before the revokee's row is taken finds no
 		// admin, and only the count under it finds the other actor
-		const held = create_deferred<void>();
-		const release = create_deferred<void>();
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
 		const holder = db.transaction(async (tx) => {
 			await tx.query(`UPDATE account SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`, [
 				target.account.id
@@ -298,8 +297,8 @@ describe_pg('role_grant_revoke of a tombstoned admin', (get_db) => {
 		await tombstone(db, target.account.id);
 
 		// another admin's row held, as another removal's guard holds it
-		const held = create_deferred<number>();
-		const release = create_deferred<void>();
+		const held = Promise.withResolvers<number>();
+		const release = Promise.withResolvers<void>();
 		const holder = db.transaction(async (tx) => {
 			await tx.query(`SELECT id FROM account WHERE id = $1 FOR NO KEY UPDATE`, [live.account.id]);
 			held.resolve(await backend_pid(tx));
@@ -371,7 +370,7 @@ describe_pg(
 				target_admin,
 				caller.create_session_headers()
 			);
-			const release = create_deferred<void>();
+			const release = Promise.withResolvers<void>();
 			let holder: Promise<void> | null = null;
 			try {
 				await Promise.race([
@@ -383,7 +382,7 @@ describe_pg(
 					})
 				]);
 				await tombstone(db, caller.account.id);
-				const held = create_deferred<void>();
+				const held = Promise.withResolvers<void>();
 				holder = db.transaction(async (tx) => {
 					await tx.query(`UPDATE account SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`, [
 						target.account.id

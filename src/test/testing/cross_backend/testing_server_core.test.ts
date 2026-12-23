@@ -20,7 +20,7 @@
 
 import { test, assert, describe } from 'vitest';
 import { Hono } from 'hono';
-import { create_deferred, wait } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
@@ -91,7 +91,7 @@ const signal_shutdown = async (
 	const runtime = create_mock_runtime();
 	runtime.mock_env.set('HOME', '/home/test');
 	const exits: Array<number> = [];
-	const exited = create_deferred<void>();
+	const exited = Promise.withResolvers<void>();
 	let on_signal: (() => Promise<void>) | null = null;
 	const adapter: TestingServerAdapter = {
 		runtime_label: 'fake',
@@ -159,7 +159,7 @@ describe('start_testing_server shutdown', () => {
 	test('a request the close gave up on does not hold the exit behind the listener drain', async () => {
 		// the given-up request still holds its connection, so the listener's
 		// drain never settles — the exit must not wait on it
-		const never = create_deferred<void>();
+		const never = Promise.withResolvers<void>();
 		const { exits, exited } = await signal_shutdown(
 			async () => ({ ...CLEAN, requests: 1 }),
 			() => never.promise
@@ -173,8 +173,8 @@ describe('start_testing_server shutdown', () => {
 	});
 
 	test('a clean close still waits for the listener drain before exiting 0', async () => {
-		const drained = create_deferred<void>();
-		const closed = create_deferred<void>();
+		const drained = Promise.withResolvers<void>();
+		const closed = Promise.withResolvers<void>();
 		const { exits, handled } = await signal_shutdown(
 			async () => {
 				closed.resolve();

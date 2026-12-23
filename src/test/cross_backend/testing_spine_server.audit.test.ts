@@ -7,7 +7,7 @@
  */
 
 import { assert, test } from 'vitest';
-import { create_deferred, wait, type Deferred } from '@fuzdev/fuz_util/async.ts';
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -37,10 +37,10 @@ const WRITTEN_EVENT: AuditLogEvent = {
 
 test('cell_audit_factory counts in-flight writes, so the drain waits on them', async () => {
 	// every audit INSERT waits on its own gate, released by the test
-	const gates: Array<Deferred<void>> = [];
+	const gates: Array<PromiseWithResolvers<void>> = [];
 	const db = {
 		query: async () => {
-			const gate = create_deferred<void>();
+			const gate = Promise.withResolvers<void>();
 			gates.push(gate);
 			await gate.promise;
 			return [WRITTEN_EVENT];
