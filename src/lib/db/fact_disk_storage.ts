@@ -121,7 +121,8 @@ export const stream_fact_to_disk = async (
 
 	const hash_and_count = (chunk: Uint8Array): void => {
 		size += chunk.length;
-		if (size > max_bytes) throw new FactPayloadTooLargeError(size, max_bytes);
+		// negated so that a `NaN` cap, which compares false to every size, refuses the body
+		if (!(size <= max_bytes)) throw new FactPayloadTooLargeError(size, max_bytes);
 		blake3.update(chunk);
 	};
 

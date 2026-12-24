@@ -198,6 +198,19 @@ describe_db('pg_fact_store streaming', (get_db) => {
 		assert.equal(await store.has(fact_hash_bytes(bytes)), false);
 	});
 
+	test('put_stream refuses a body when max_bytes is NaN, no row', async () => {
+		const facts_dir = await make_facts_dir();
+		const store = make_store(facts_dir, 64);
+		const bytes = new Uint8Array(2048).fill(9);
+
+		const err = await assert_rejects(
+			() => store.put_stream(stream_of_chunks(bytes, 256), Number.NaN, { holder: null }),
+			/payload too large/
+		);
+		assert(err instanceof FactPayloadTooLargeError);
+		assert.equal(await store.has(fact_hash_bytes(bytes)), false);
+	});
+
 	test('oversize put routes to disk when disk_root is configured', async () => {
 		const facts_dir = await make_facts_dir();
 		const store = make_store(facts_dir, 16);
