@@ -53,7 +53,7 @@ const mount_inbox = async (
 ): Promise<HTMLElement> => {
 	const state = new RoleGrantOffersState({
 		rpc: create_stub_api<RoleGrantOffersRpc>({
-			list: async () => ({ offers: [] }),
+			find: async () => ({ offers: [] }),
 			history: async () => ({ offers: [] }),
 			...rpc
 		}),
@@ -78,7 +78,7 @@ describe('RoleGrantOfferInbox', () => {
 		const second = incoming_offer('00000000-0000-4000-8000-000000000002');
 		const pending = Promise.withResolvers<RoleGrantOfferAcceptOutput>();
 		const target = await mount_inbox({
-			list: async () => ({ offers: [first, second] }),
+			find: async () => ({ offers: [first, second] }),
 			accept: ({ offer_id }) =>
 				offer_id === first.id
 					? Promise.reject(
@@ -115,7 +115,7 @@ describe('RoleGrantOfferInbox', () => {
 		const answered = incoming_offer('00000000-0000-4000-8000-000000000001');
 		const gone = incoming_offer('00000000-0000-4000-8000-000000000002');
 		const target = await mount_inbox({
-			list: async () => ({ offers: [answered, gone] }),
+			find: async () => ({ offers: [answered, gone] }),
 			accept: ({ offer_id }) =>
 				Promise.reject(
 					offer_id === answered.id
@@ -141,7 +141,7 @@ describe('RoleGrantOfferInbox', () => {
 		};
 		const account_grain = incoming_offer('00000000-0000-4000-8000-000000000003');
 		const target = await mount_inbox(
-			{ list: async () => ({ offers: [mine, sibling, account_grain] }) },
+			{ find: async () => ({ offers: [mine, sibling, account_grain] }) },
 			ACTOR_ID
 		);
 		const rows = Array.from(target.querySelectorAll<HTMLElement>('li'));

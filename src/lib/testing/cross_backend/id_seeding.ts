@@ -163,8 +163,8 @@ export interface IdSeeder {
 	 *
 	 * An array is one params per arm, and each field is tested in the first arm
 	 * naming it. Use arms when the input takes exactly one of its masked fields
-	 * (`cell_item_list`'s list or item), or when its masked fields jointly
-	 * narrow a result (`cell_list`'s filters): beside the owner's other filters, a
+	 * (`cell_item_find`'s list or item), or when its masked fields jointly
+	 * narrow a result (`cell_find`'s filters): beside the owner's other filters, a
 	 * foreign id answers empty whatever the mask does.
 	 */
 	readonly params: (world: IdSeededWorld) => IdSeederParams | ReadonlyArray<IdSeederParams>;
@@ -790,12 +790,12 @@ const assert_owner_not_admin = async (
 	const res = await rpc_call({
 		app: fixture.fresh_transport(),
 		path: rpc_path,
-		method: 'admin_account_list',
+		method: 'admin_account_find',
 		// every account since this test's `_testing_reset`, a handful
 		params: { limit: 100 },
 		headers: fixture.create_session_headers()
 	});
-	assert.ok(res.ok, `id seeding: admin_account_list failed: ${JSON.stringify(res)}`);
+	assert.ok(res.ok, `id seeding: admin_account_find failed: ${JSON.stringify(res)}`);
 	const { accounts } = res.result as {
 		accounts: Array<{
 			account: { id: string };
@@ -803,7 +803,7 @@ const assert_owner_not_admin = async (
 		}>;
 	};
 	const entry = accounts.find((a) => a.account.id === world.owner.account.id);
-	assert.ok(entry, `id seeding: ${method}: the world's owner is not listed by admin_account_list`);
+	assert.ok(entry, `id seeding: ${method}: the world's owner is not listed by admin_account_find`);
 	const global_admin = entry.role_grants.find(
 		(g) => g.scope_id === null && (g.role === ROLE_ADMIN || g.role === ROLE_KEEPER)
 	);
@@ -1125,7 +1125,7 @@ const session_world: IdWorldSeeder = async (fixture, context) => {
 		fixture,
 		context,
 		owner,
-		'account_session_list',
+		'account_session_find',
 		undefined
 	);
 	const session = (sessions as Array<{ id: string; is_current: boolean }>).find(
@@ -1181,7 +1181,7 @@ const SEEDED_CHILD_KIND = 'seeded';
  * an item of the root and its `link` field, and a viewer grant on the root to
  * the keeper's actor. On a backend serving facts (`fact_serving`) the child's
  * `data` names a fact the owner holds, put through `_testing_put_fact`, so
- * `rows.fact_ref` is a ref `cell_list` filters by. The root has no kind, so
+ * `rows.fact_ref` is a ref `cell_find` filters by. The root has no kind, so
  * the test create authorizer (`cell_gated_create`) leaves the child open.
  */
 const cell_world: IdWorldSeeder = async (fixture, context) => {
@@ -1249,7 +1249,7 @@ const actor_search_world: IdWorldSeeder = async (fixture, context) => {
 	return { owner, rows: { scope_id, member_actor_id: member.actor.id } };
 };
 
-const CELL_LIST_REF_UNSEEDED =
+const CELL_FIND_REF_UNSEEDED =
 	'a fact ref needs a fact the owner holds, put through _testing_put_fact, so only a backend serving facts (fact_serving) seeds one';
 
 export interface CellGrantLevelOptions {
@@ -1292,7 +1292,7 @@ export const cell_grant_level =
 const ROOT = cell_grant_level('root_id');
 /** The cell world's child. */
 const CHILD = cell_grant_level('child_id');
-/** The root, its child viewable too: a relation list off the root drops an edge it can't see the far end of. */
+/** The root, its child viewable too: a relation find off the root drops an edge it can't see the far end of. */
 const ROOT_AND_LINK = cell_grant_level('root_id', { also_view: ['child_id'] });
 /** The child, the root viewable too: the far end of an edge into the child. */
 const CHILD_AND_LINK = cell_grant_level('child_id', { also_view: ['root_id'] });
@@ -1321,7 +1321,7 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 	},
 	account_token_revoke: { world: token_world, params: (w) => ({ token_id: w.rows.token_id }) },
 	account_delete: { world: account_world, params: (w) => ({ account_id: w.rows.account_id }) },
-	role_grant_offer_list: {
+	role_grant_offer_find: {
 		world: account_world,
 		params: (w) => ({ account_id: w.rows.account_id })
 	},
@@ -1354,7 +1354,7 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 	cell_delete: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
 	// one filter per arm (`IdSeeder.params`). A filter's level is a grant on the
 	// cell it finds (`root_id` and `parent_id` find the child, not the root)
-	cell_list: {
+	cell_find: {
 		world: cell_world,
 		params: (w) => [
 			{ ids: [w.rows.child_id] },
@@ -1363,10 +1363,10 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 			{ parent_id: w.rows.root_id },
 			...(w.rows.fact_ref === undefined ? [] : [{ ref: w.rows.fact_ref }])
 		],
-		unseeded: { ref: CELL_LIST_REF_UNSEEDED },
+		unseeded: { ref: CELL_FIND_REF_UNSEEDED },
 		levels: { 'ids[]': CHILD, created_by: ROOT, root_id: CHILD, parent_id: CHILD, ref: CHILD }
 	},
-	cell_clone: cell((r) => ({ source_id: r.root_id }), { source_id: ROOT }),
+	cell_clone: cell((r) => ({ original_id: r.root_id }), { original_id: ROOT }),
 	cell_grant_create: cell(
 		(r) => ({
 			cell_id: r.root_id,
@@ -1377,13 +1377,13 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 	),
 	// the grant is on the root
 	cell_grant_revoke: cell((r) => ({ grant_id: r.grant_id }), { grant_id: ROOT }),
-	cell_grant_list: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
+	cell_grant_find: cell((r) => ({ cell_id: r.root_id }), { cell_id: ROOT }),
 	cell_field_set: cell((r) => ({ source_id: r.root_id, name: 'other', target_id: r.child_id }), {
 		source_id: ROOT,
 		target_id: CHILD
 	}),
 	cell_field_remove: cell((r) => ({ source_id: r.root_id, name: 'link' }), { source_id: ROOT }),
-	cell_field_list: {
+	cell_field_find: {
 		world: cell_world,
 		params: (w) => [{ source_id: w.rows.root_id }, { target_id: w.rows.child_id }],
 		levels: { source_id: ROOT_AND_LINK, target_id: CHILD_AND_LINK }
@@ -1392,13 +1392,13 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		list_id: ROOT,
 		item_id: CHILD
 	}),
-	// the move reaches only the slots the forward list shows, so the caller at
+	// the move reaches only the slots the forward find shows, so the caller at
 	// the level views the child its slot holds too
 	cell_item_move: cell((r) => ({ list_id: r.root_id, position: 'a0', new_position: 'a2' }), {
 		list_id: ROOT_AND_LINK
 	}),
 	cell_item_remove: cell((r) => ({ list_id: r.root_id, position: 'a0' }), { list_id: ROOT }),
-	cell_item_list: {
+	cell_item_find: {
 		world: cell_world,
 		params: (w) => [{ list_id: w.rows.root_id }, { item_id: w.rows.child_id }],
 		levels: { list_id: ROOT_AND_LINK, item_id: CHILD_AND_LINK }

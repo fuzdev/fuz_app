@@ -105,7 +105,7 @@ describe_db(
 	'authorization phase: the carried account',
 	(get_db) => {
 		test('an account-grain RPC call reads no account after the credential leg', async () => {
-			// `account_session_list`: account-grain, and its answer is the account's
+			// `account_session_find`: account-grain, and its answer is the account's
 			// sessions, not the account
 			const { test_app, gated } = await setup(get_db());
 			const user = await test_app.create_account({ username: 'carried_rpc' });
@@ -118,7 +118,7 @@ describe_db(
 						rpc_call({
 							app: test_app.app,
 							path: RPC_PATH,
-							method: 'account_session_list',
+							method: 'account_session_find',
 							headers,
 							suppress_default_origin: 'authorization' in headers
 						})
@@ -140,7 +140,7 @@ describe_db(
 					rpc_call({
 						app: test_app.app,
 						path: RPC_PATH,
-						method: 'role_grant_offer_list',
+						method: 'role_grant_offer_find',
 						params: {},
 						headers: user.create_session_headers()
 					})
@@ -190,7 +190,7 @@ describe_db(
 				const answer = rpc_call({
 					app: test_app.app,
 					path: RPC_PATH,
-					method: 'role_grant_offer_list',
+					method: 'role_grant_offer_find',
 					params: {},
 					headers: user.create_session_headers()
 				});

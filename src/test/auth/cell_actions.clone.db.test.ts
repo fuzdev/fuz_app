@@ -9,7 +9,7 @@
  *   `kind`, and a `with_data_patch` carrying a `kind` key is rejected
  *   (`ERROR_CELL_KIND_IN_DATA` — kind is the immutable top-level column).
  * - 404 IDOR mask when the source is unviewable.
- * - audit `cell_clone` envelope (`source_id` / `new_id` / `deep` /
+ * - audit `cell_clone` envelope (`original_id` / `new_id` / `deep` /
  *   `item_count`) — no skipped-item count, so the source's hidden-item
  *   count can't leak to the cloner via the clone's audit trail.
  * - bounds: 400 `ERROR_CELL_CLONE_TOO_LARGE` past the edge limit (shallow and
@@ -42,7 +42,7 @@ import {
 	cell_field_set_action_spec,
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -138,7 +138,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source },
+				{ original_id: source },
 				cloner.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
@@ -169,7 +169,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source, with_data_patch: { label: 'patched' } },
+				{ original_id: source, with_data_patch: { label: 'patched' } },
 				owner.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
@@ -196,7 +196,7 @@ describe_db('cell_clone', (get_db) => {
 			const ok = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source },
+				{ original_id: source },
 				owner.create_session_headers()
 			);
 			assert.ok(ok.ok, JSON.stringify(ok));
@@ -207,7 +207,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source, with_data_patch: { kind: 'event' } },
+				{ original_id: source, with_data_patch: { kind: 'event' } },
 				owner.create_session_headers()
 			);
 			assert.ok(!res.ok);
@@ -227,7 +227,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source },
+				{ original_id: source },
 				stranger.create_session_headers()
 			);
 			assert.ok(!res.ok);
@@ -257,7 +257,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source, deep: true },
+				{ original_id: source, deep: true },
 				owner.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
@@ -301,7 +301,7 @@ describe_db('cell_clone', (get_db) => {
 				call(
 					app,
 					cell_clone_action_spec,
-					{ source_id: source, deep, with_data_patch },
+					{ original_id: source, deep, with_data_patch },
 					cloner.create_session_headers()
 				);
 			return { child, source, clone };
@@ -385,7 +385,7 @@ describe_db('cell_clone', (get_db) => {
 			const first = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: source, with_data_patch: { one: heavy.parts } },
+				{ original_id: source, with_data_patch: { one: heavy.parts } },
 				headers
 			);
 			assert.ok(first.ok, 'one patch is under the bound');
@@ -394,7 +394,7 @@ describe_db('cell_clone', (get_db) => {
 				await call(
 					app,
 					cell_clone_action_spec,
-					{ source_id: first.result.cell.id, with_data_patch: { two: heavy.parts } },
+					{ original_id: first.result.cell.id, with_data_patch: { two: heavy.parts } },
 					headers
 				)
 			);
@@ -457,7 +457,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: parent },
+				{ original_id: parent },
 				cloner.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
@@ -480,7 +480,7 @@ describe_db('cell_clone', (get_db) => {
 			// The dropped item is NOT reported anywhere — no skipped-child count
 			// in the audit envelope, so the source's hidden-child count can't
 			// leak to the cloner (who owns and can audit the clone).
-			const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_clone' });
+			const audit = await query_audit_log_find({ db: get_db() }, { event_type: 'cell_clone' });
 			const meta = audit[0]!.metadata as { new_id: Uuid; skipped_item_count?: number };
 			assert.strictEqual(meta.new_id, clone_id);
 			assert.strictEqual(meta.skipped_item_count, undefined);
@@ -513,7 +513,7 @@ describe_db('cell_clone', (get_db) => {
 			const res = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: parent, deep: true },
+				{ original_id: parent, deep: true },
 				cloner.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
@@ -521,7 +521,7 @@ describe_db('cell_clone', (get_db) => {
 			const items = await raw_item_children(get_db(), res.result.cell.id);
 			assert.strictEqual(items.length, 1, 'only the viewable child cloned');
 
-			const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_clone' });
+			const audit = await query_audit_log_find({ db: get_db() }, { event_type: 'cell_clone' });
 			const meta = audit[0]!.metadata as {
 				deep: boolean;
 				item_count: number;

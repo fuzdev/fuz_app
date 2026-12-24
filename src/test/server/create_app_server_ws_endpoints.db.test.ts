@@ -626,7 +626,7 @@ describe('create_app_server.ws_endpoints', () => {
 		assert.isDefined(ws_endpoint);
 		const method_names = new Set(ws_endpoint.methods.map((m) => m.name));
 		assert.isTrue(method_names.has('account_verify'));
-		assert.isTrue(method_names.has('account_session_list'));
+		assert.isTrue(method_names.has('account_session_find'));
 		assert.isTrue(method_names.has('account_token_create'));
 		// Standard actions plus heartbeat + cancel — derived from the spec
 		// list so adding a standard action doesn't have to update this test.

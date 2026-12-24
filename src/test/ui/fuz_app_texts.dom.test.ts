@@ -216,7 +216,7 @@ const CREATED_AT = '2026-01-01T00:00:00.000Z';
 const EXPIRES_AT = '2026-02-01T00:00:00.000Z';
 
 const admin_accounts_rpc = {
-	list_accounts: async () => ({
+	find_accounts: async () => ({
 		accounts: [
 			{
 				account: {
@@ -235,8 +235,8 @@ const admin_accounts_rpc = {
 		],
 		grantable_roles: []
 	}),
-	list_sessions: async () => ({
-		items: [
+	find_sessions: async () => ({
+		rows: [
 			{
 				id: 's1',
 				account_id: 'a1',
@@ -250,8 +250,8 @@ const admin_accounts_rpc = {
 } as unknown as AdminAccountsRpc;
 
 const admin_invites_rpc = {
-	list: async () => ({
-		items: [
+	find: async () => ({
+		rows: [
 			{
 				id: 'i1',
 				email: 'b@example.com',
@@ -269,7 +269,7 @@ const admin_invites_rpc = {
 } as unknown as AdminInvitesRpc;
 
 const audit_log_rpc: AuditLogRpc = {
-	list: async () => ({ events: [] }),
+	find: async () => ({ events: [] }),
 	role_grant_history: async () => ({ events: [] })
 };
 
@@ -392,14 +392,14 @@ describe('admin components with data', () => {
 			set_admin_rpcs();
 			admin_accounts_rpc_context.set(() => ({
 				...admin_accounts_rpc,
-				list_sessions: async () => ({
-					...(await admin_accounts_rpc.list_sessions({})),
+				find_sessions: async () => ({
+					...(await admin_accounts_rpc.find_sessions({})),
 					next_cursor: 'more'
 				})
 			}));
 			admin_invites_rpc_context.set(() => ({
 				...admin_invites_rpc,
-				list: async () => ({ ...(await admin_invites_rpc.list({})), next_cursor: 'more' })
+				find: async () => ({ ...(await admin_invites_rpc.find({})), next_cursor: 'more' })
 			}));
 		};
 		const sessions = await mount_with_texts(AdminSessions, FUZ_APP_TEXTS_EN, set_paged_rpcs);

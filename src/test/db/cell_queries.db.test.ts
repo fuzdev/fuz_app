@@ -20,7 +20,7 @@ import {
 	query_cell_create,
 	query_cell_delete,
 	query_cell_id_by_path,
-	query_cell_list_by_kind
+	query_cell_find_by_kind
 } from '#lib/db/cell_queries.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
@@ -55,14 +55,14 @@ describe_db('CellQueries', (get_db) => {
 		}
 		// every row on one timestamp, so only the tiebreak orders them
 		await db.query(`UPDATE cell SET created_at = '2026-01-01T00:00:00Z' WHERE kind = 'tied'`);
-		const all = await query_cell_list_by_kind(deps, 'tied');
+		const all = await query_cell_find_by_kind(deps, 'tied');
 		assert.strictEqual(all.length, 12);
 		const ids = all.map((c) => c.id);
 		// uuid order is the hex text's, the canonical form being lowercase
 		assert.deepEqual(ids, [...ids].sort().reverse(), 'tied rows order by `id DESC`');
 		const walked: Array<string> = [];
 		for (let offset = 0; offset < ids.length; offset++) {
-			const page = await query_cell_list_by_kind(deps, 'tied', { limit: 1, offset });
+			const page = await query_cell_find_by_kind(deps, 'tied', { limit: 1, offset });
 			walked.push(...page.map((c) => c.id));
 		}
 		assert.deepEqual(walked, ids, 'each row once, in the unbounded order');

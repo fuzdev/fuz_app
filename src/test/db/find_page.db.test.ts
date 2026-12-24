@@ -1,7 +1,7 @@
 /**
- * The list-page SQL on every driver: a walk over rows that share a
+ * The find-page SQL on every driver: a walk over rows that share a
  * `created_at` to the microsecond, and rows apart by one microsecond, visits
- * each row once, in order. Twin of the Rust `fuz_db` `list_page` suite.
+ * each row once, in order. Twin of the Rust `fuz_db` `find_page` suite.
  *
  * @module
  */
@@ -9,42 +9,42 @@
 import { assert, test } from 'vitest';
 
 import {
-	list_page_after_sql,
-	list_page_micros_sql,
-	list_page_order_sql,
-	parse_list_page_cursor,
-	to_list_page,
-	type ListPageCursorGrammar,
-	type ListPageRow
-} from '#lib/db/list_page.ts';
+	find_page_after_sql,
+	find_page_micros_sql,
+	find_page_order_sql,
+	parse_find_page_cursor,
+	to_find_page,
+	type FindPageCursorGrammar,
+	type FindPageRow
+} from '#lib/db/find_page.ts';
 import type { Db } from '#lib/db/db.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 import { describe_db } from '../db_fixture.ts';
 
-/** A test list's grammar, over accounts. */
-const ACCOUNT_PAGE: ListPageCursorGrammar = { tags: ['account_cd'], id_kind: 'uuid' };
+/** A test find's grammar, over accounts. */
+const ACCOUNT_PAGE: FindPageCursorGrammar = { tags: ['account_cd'], id_kind: 'uuid' };
 
 /** One page of accounts, newest first. */
 const account_page = async (
 	db: Db,
 	limit: number,
 	cursor: string | null
-): Promise<{ items: Array<string>; next_cursor: string | null }> => {
+): Promise<{ rows: Array<string>; next_cursor: string | null }> => {
 	const after =
-		cursor === null ? null : (parse_list_page_cursor(cursor, ACCOUNT_PAGE)?.position ?? null);
+		cursor === null ? null : (parse_find_page_cursor(cursor, ACCOUNT_PAGE)?.position ?? null);
 	assert.ok(cursor === null || after, 'a minted cursor parses');
-	const rows = await db.query<ListPageRow>(
-		`SELECT a.id, ${list_page_micros_sql('a')} AS page_micros
+	const rows = await db.query<FindPageRow>(
+		`SELECT a.id, ${find_page_micros_sql('a')} AS page_micros
 		 FROM account a
-		 ${after ? `WHERE ${list_page_after_sql('a', 2, 3, 'uuid')}` : ''}
-		 ORDER BY ${list_page_order_sql('a')}
+		 ${after ? `WHERE ${find_page_after_sql('a', 2, 3, 'uuid')}` : ''}
+		 ORDER BY ${find_page_order_sql('a')}
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
-	return to_list_page(rows, limit, (r) => r.id, ACCOUNT_PAGE.tags[0]!);
+	return to_find_page(rows, limit, (r) => r.id, ACCOUNT_PAGE.tags[0]!);
 };
 
-describe_db('list paging', (get_db) => {
+describe_db('find paging', (get_db) => {
 	test('a walk visits every row once, newest first, ties by id', async () => {
 		const db = get_db();
 		const ids: Array<string> = [];
@@ -69,8 +69,8 @@ describe_db('list paging', (get_db) => {
 			let cursor: string | null = null;
 			for (let pages = 0; pages < 10; pages++) {
 				const page = await account_page(db, limit, cursor);
-				assert.ok(page.items.length <= limit);
-				seen.push(...page.items);
+				assert.ok(page.rows.length <= limit);
+				seen.push(...page.rows);
 				cursor = page.next_cursor;
 				if (cursor === null) break;
 			}

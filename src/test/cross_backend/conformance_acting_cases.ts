@@ -48,20 +48,20 @@ const ACTING_NOT_ON_ACCOUNT_GROUP = 'acting_not_on_account';
 
 export const conformance_acting_cases: ReadonlyArray<ConformanceCase> = [
 	{
-		name: 'multi-actor keeper, no acting → admin_account_list → 400 actor_required',
-		request: { method: 'admin_account_list', as: 'keeper' },
+		name: 'multi-actor keeper, no acting → admin_account_find → 400 actor_required',
+		request: { method: 'admin_account_find', as: 'keeper' },
 		expect: { status: 400, error_reason: ERROR_ACTOR_REQUIRED },
 		note: '`ActingActor` — omitted + multiple actors → actor_required with the available list; the dispatcher never picks a persona'
 	},
 	{
-		name: 'multi-actor keeper, malformed acting → admin_account_list → 400 actor_required',
-		request: { method: 'admin_account_list', as: 'keeper', params: { acting: 'not-a-uuid' } },
+		name: 'multi-actor keeper, malformed acting → admin_account_find → 400 actor_required',
+		request: { method: 'admin_account_find', as: 'keeper', params: { acting: 'not-a-uuid' } },
 		expect: { status: 400, error_reason: ERROR_ACTOR_REQUIRED },
 		note: '`parse_acting` — a malformed selector reads as omitted, so the authority gates answer ahead of the input-shape complaint'
 	},
 	{
-		name: 'multi-actor keeper, nil acting → admin_account_list → 400 actor_not_on_account',
-		request: { method: 'admin_account_list', as: 'keeper', params: { acting: NIL_UUID } },
+		name: 'multi-actor keeper, nil acting → admin_account_find → 400 actor_not_on_account',
+		request: { method: 'admin_account_find', as: 'keeper', params: { acting: NIL_UUID } },
 		expect: {
 			status: 400,
 			error_reason: ERROR_ACTOR_NOT_ON_ACCOUNT,
@@ -70,8 +70,8 @@ export const conformance_acting_cases: ReadonlyArray<ConformanceCase> = [
 		note: '`ERROR_ACTOR_NOT_ON_ACCOUNT` — a supplied acting must name an actor on the authenticated account'
 	},
 	{
-		name: 'multi-actor keeper, unused acting → admin_account_list → 400 actor_not_on_account',
-		request: { method: 'admin_account_list', as: 'keeper', params: { acting: UNUSED_ACTOR_ID } },
+		name: 'multi-actor keeper, unused acting → admin_account_find → 400 actor_not_on_account',
+		request: { method: 'admin_account_find', as: 'keeper', params: { acting: UNUSED_ACTOR_ID } },
 		expect: {
 			status: 400,
 			error_reason: ERROR_ACTOR_NOT_ON_ACCOUNT,
@@ -80,8 +80,8 @@ export const conformance_acting_cases: ReadonlyArray<ConformanceCase> = [
 		note: '`ERROR_ACTOR_NOT_ON_ACCOUNT` — an id naming no actor answers like the nil id'
 	},
 	{
-		name: "fresh account acting as the keeper's actor → admin_account_list → 400 actor_not_on_account",
-		request: { method: 'admin_account_list', as: 'fresh_non_admin', acting: 'keeper_actor' },
+		name: "fresh account acting as the keeper's actor → admin_account_find → 400 actor_not_on_account",
+		request: { method: 'admin_account_find', as: 'fresh_non_admin', acting: 'keeper_actor' },
 		expect: {
 			status: 400,
 			error_reason: ERROR_ACTOR_NOT_ON_ACCOUNT,
@@ -90,8 +90,8 @@ export const conformance_acting_cases: ReadonlyArray<ConformanceCase> = [
 		note: "`ActingActor` — a real actor on another account is foreign: the selector picks among the caller's own actors, and the refusal is the one an unused id gets"
 	},
 	{
-		name: 'keeper session acting as the extra actor → admin_account_list → 403 insufficient_permissions',
-		request: { method: 'admin_account_list', as: 'keeper', acting: 'extra_actor' },
+		name: 'keeper session acting as the extra actor → admin_account_find → 403 insufficient_permissions',
+		request: { method: 'admin_account_find', as: 'keeper', acting: 'extra_actor' },
 		expect: {
 			status: 403,
 			error_reason: ERROR_INSUFFICIENT_PERMISSIONS,
@@ -100,8 +100,8 @@ export const conformance_acting_cases: ReadonlyArray<ConformanceCase> = [
 		note: "identity.md §Key Decisions — role grants target actors: the gate reads the resolved actor's grants, and the sibling holds none of the keeper's"
 	},
 	{
-		name: 'keeper bearer acting as the extra actor → admin_account_list → 403 insufficient_permissions',
-		request: { method: 'admin_account_list', as: 'token', acting: 'extra_actor' },
+		name: 'keeper bearer acting as the extra actor → admin_account_find → 403 insufficient_permissions',
+		request: { method: 'admin_account_find', as: 'token', acting: 'extra_actor' },
 		expect: {
 			status: 403,
 			error_reason: ERROR_INSUFFICIENT_PERMISSIONS,
@@ -110,8 +110,8 @@ export const conformance_acting_cases: ReadonlyArray<ConformanceCase> = [
 		note: 'identity.md §Key Decisions — an API token names the account, not an actor, so it resolves the selector like a session'
 	},
 	{
-		name: 'keeper session acting as its bootstrap actor → admin_account_list → 200',
-		request: { method: 'admin_account_list', as: 'keeper', acting: 'principal' },
+		name: 'keeper session acting as its bootstrap actor → admin_account_find → 200',
+		request: { method: 'admin_account_find', as: 'keeper', acting: 'principal' },
 		expect: { status: 200 },
 		note: 'the positive control: the actor holding admin passes the gate the sibling is refused'
 	},

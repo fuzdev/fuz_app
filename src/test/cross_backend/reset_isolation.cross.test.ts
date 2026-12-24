@@ -13,7 +13,7 @@
 
 import { describe, assert } from 'vitest';
 
-import { CellCreateOutput, CellListOutput } from '#lib/auth/cell_action_specs.ts';
+import { CellCreateOutput, CellFindOutput } from '#lib/auth/cell_action_specs.ts';
 import { requires, test_if } from '#lib/testing/cross_backend/capabilities.ts';
 import { cross_rpc_call, expect_output } from '#lib/testing/cross_backend/cross_rpc.ts';
 import { check_declared_skips } from '#lib/testing/cross_backend/declared_skips.ts';
@@ -66,14 +66,14 @@ describe('_testing_reset isolation', () => {
 		assert.strictEqual(res.status, 404, "the previous test's fact still serves");
 
 		const listed = expect_output(
-			await cross_rpc_call(t, rpc_path, 'cell_list', {}, headers),
-			CellListOutput
+			await cross_rpc_call(t, rpc_path, 'cell_find', {}, headers),
+			CellFindOutput
 		);
 		assert.ok(
-			!listed.items.some((c) => c.id === cell_id),
-			"cell_list returned the previous test's cell"
+			!listed.rows.some((c) => c.id === cell_id),
+			"cell_find returned the previous test's cell"
 		);
-		assert.strictEqual(listed.items.length, 0, 'cell_list should be empty after a reset');
+		assert.strictEqual(listed.rows.length, 0, 'cell_find should be empty after a reset');
 	});
 });
 

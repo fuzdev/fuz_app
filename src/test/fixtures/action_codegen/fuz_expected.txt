@@ -17,14 +17,14 @@ import type {ActionMethod} from './action_metatypes.ts';
  * All action method names. Request/response actions have two types per method.
  */
 export const ActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -36,16 +36,16 @@ export const ActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -54,24 +54,24 @@ export const ActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'fixture_changed',
 	'fixture_ping',
 	'fixture_toggle',
 	'fixture_load',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type ActionMethod = Infer<typeof ActionMethod>;
@@ -80,14 +80,14 @@ export type ActionMethod = Infer<typeof ActionMethod>;
  * Names of all request_response actions.
  */
 export const RequestResponseActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -99,16 +99,16 @@ export const RequestResponseActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -117,20 +117,20 @@ export const RequestResponseActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
-	'fixture/list',
+	'cell_item_find',
+	'cell_audit_find',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type RequestResponseActionMethod = Infer<typeof RequestResponseActionMethod>;
@@ -157,14 +157,14 @@ export type LocalCallActionMethod = Infer<typeof LocalCallActionMethod>;
  * Names of all actions in the typed FrontendActionsApi surface — every spec the frontend may encounter (call, receive, or execute locally).
  */
 export const FrontendActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -176,16 +176,16 @@ export const FrontendActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -194,24 +194,24 @@ export const FrontendActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'fixture_changed',
 	'fixture_ping',
 	'fixture_toggle',
 	'fixture_load',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type FrontendActionMethod = Infer<typeof FrontendActionMethod>;
@@ -220,14 +220,14 @@ export type FrontendActionMethod = Infer<typeof FrontendActionMethod>;
  * Names of all actions the backend may encounter — request_response and remote_notification (local_call is frontend-only).
  */
 export const BackendActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -239,16 +239,16 @@ export const BackendActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -257,22 +257,22 @@ export const BackendActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'fixture_changed',
 	'fixture_ping',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type BackendActionMethod = Infer<typeof BackendActionMethod>;
@@ -289,14 +289,14 @@ export type FrontendRequestResponseMethod = Infer<typeof FrontendRequestResponse
  * Names of request_response actions the backend handles (initiator excludes backend).
  */
 export const BackendRequestResponseMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -308,16 +308,16 @@ export const BackendRequestResponseMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -326,20 +326,20 @@ export const BackendRequestResponseMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
-	'fixture/list',
+	'cell_item_find',
+	'cell_audit_find',
+	'fixture/find',
 ]);
 export type BackendRequestResponseMethod = Infer<typeof BackendRequestResponseMethod>;
 
@@ -355,14 +355,14 @@ export type BroadcastActionMethod = Infer<typeof BroadcastActionMethod>;
  * All action method names. Request/response actions have two types per method.
  */
 export const ActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -374,16 +374,16 @@ export const ActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -392,19 +392,19 @@ export const ActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'heartbeat',
 	'cancel',
 	'peer/ping',
@@ -412,7 +412,7 @@ export const ActionMethod = literals([
 	'fixture_ping',
 	'fixture_toggle',
 	'fixture_load',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type ActionMethod = Infer<typeof ActionMethod>;
@@ -421,14 +421,14 @@ export type ActionMethod = Infer<typeof ActionMethod>;
  * Names of all request_response actions.
  */
 export const RequestResponseActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -440,16 +440,16 @@ export const RequestResponseActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -458,22 +458,22 @@ export const RequestResponseActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'heartbeat',
 	'peer/ping',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type RequestResponseActionMethod = Infer<typeof RequestResponseActionMethod>;
@@ -501,14 +501,14 @@ export type LocalCallActionMethod = Infer<typeof LocalCallActionMethod>;
  * Names of all actions in the typed FrontendActionsApi surface — every spec the frontend may encounter (call, receive, or execute locally).
  */
 export const FrontendActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -520,16 +520,16 @@ export const FrontendActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -538,19 +538,19 @@ export const FrontendActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'heartbeat',
 	'cancel',
 	'peer/ping',
@@ -558,7 +558,7 @@ export const FrontendActionMethod = literals([
 	'fixture_ping',
 	'fixture_toggle',
 	'fixture_load',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type FrontendActionMethod = Infer<typeof FrontendActionMethod>;
@@ -567,14 +567,14 @@ export type FrontendActionMethod = Infer<typeof FrontendActionMethod>;
  * Names of all actions the backend may encounter — request_response and remote_notification (local_call is frontend-only).
  */
 export const BackendActionMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -586,16 +586,16 @@ export const BackendActionMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -604,25 +604,25 @@ export const BackendActionMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'heartbeat',
 	'cancel',
 	'peer/ping',
 	'fixture_changed',
 	'fixture_ping',
-	'fixture/list',
+	'fixture/find',
 	'fixture_ask',
 ]);
 export type BackendActionMethod = Infer<typeof BackendActionMethod>;
@@ -640,14 +640,14 @@ export type FrontendRequestResponseMethod = Infer<typeof FrontendRequestResponse
  * Names of request_response actions the backend handles (initiator excludes backend).
  */
 export const BackendRequestResponseMethod = literals([
-	'admin_account_list',
-	'admin_session_list',
+	'admin_account_find',
+	'admin_session_find',
 	'admin_session_revoke_all',
 	'admin_token_revoke_all',
-	'audit_log_list',
+	'audit_log_find',
 	'audit_log_role_grant_history',
 	'invite_create',
-	'invite_list',
+	'invite_find',
 	'invite_delete',
 	'account_delete',
 	'account_purge',
@@ -659,16 +659,16 @@ export const BackendRequestResponseMethod = literals([
 	'role_grant_offer_accept',
 	'role_grant_offer_decline',
 	'role_grant_offer_retract',
-	'role_grant_offer_list',
+	'role_grant_offer_find',
 	'role_grant_offer_history',
 	'role_grant_revoke',
 	'role_grant_assign',
 	'account_verify',
-	'account_session_list',
+	'account_session_find',
 	'account_session_revoke',
 	'account_session_revoke_all',
 	'account_token_create',
-	'account_token_list',
+	'account_token_find',
 	'account_token_revoke',
 	'self_service_role_set',
 	'actor_lookup',
@@ -677,22 +677,22 @@ export const BackendRequestResponseMethod = literals([
 	'cell_get',
 	'cell_update',
 	'cell_delete',
-	'cell_list',
+	'cell_find',
 	'cell_clone',
 	'cell_grant_create',
 	'cell_grant_revoke',
-	'cell_grant_list',
+	'cell_grant_find',
 	'cell_field_set',
 	'cell_field_remove',
-	'cell_field_list',
+	'cell_field_find',
 	'cell_item_insert',
 	'cell_item_move',
 	'cell_item_remove',
-	'cell_item_list',
-	'cell_audit_list',
+	'cell_item_find',
+	'cell_audit_find',
 	'heartbeat',
 	'peer/ping',
-	'fixture/list',
+	'fixture/find',
 ]);
 export type BackendRequestResponseMethod = Infer<typeof BackendRequestResponseMethod>;
 
@@ -709,14 +709,14 @@ export type BroadcastActionMethod = Infer<typeof BroadcastActionMethod>;
  * These represent the complete action spec definitions.
  */
 export const ActionSpecs: ActionSpecs = {
-	admin_account_list: specs.admin_account_list_action_spec,
-	admin_session_list: specs.admin_session_list_action_spec,
+	admin_account_find: specs.admin_account_find_action_spec,
+	admin_session_find: specs.admin_session_find_action_spec,
 	admin_session_revoke_all: specs.admin_session_revoke_all_action_spec,
 	admin_token_revoke_all: specs.admin_token_revoke_all_action_spec,
-	audit_log_list: specs.audit_log_list_action_spec,
+	audit_log_find: specs.audit_log_find_action_spec,
 	audit_log_role_grant_history: specs.audit_log_role_grant_history_action_spec,
 	invite_create: specs.invite_create_action_spec,
-	invite_list: specs.invite_list_action_spec,
+	invite_find: specs.invite_find_action_spec,
 	invite_delete: specs.invite_delete_action_spec,
 	account_delete: specs.account_delete_action_spec,
 	account_purge: specs.account_purge_action_spec,
@@ -728,16 +728,16 @@ export const ActionSpecs: ActionSpecs = {
 	role_grant_offer_accept: specs.role_grant_offer_accept_action_spec,
 	role_grant_offer_decline: specs.role_grant_offer_decline_action_spec,
 	role_grant_offer_retract: specs.role_grant_offer_retract_action_spec,
-	role_grant_offer_list: specs.role_grant_offer_list_action_spec,
+	role_grant_offer_find: specs.role_grant_offer_find_action_spec,
 	role_grant_offer_history: specs.role_grant_offer_history_action_spec,
 	role_grant_revoke: specs.role_grant_revoke_action_spec,
 	role_grant_assign: specs.role_grant_assign_action_spec,
 	account_verify: specs.account_verify_action_spec,
-	account_session_list: specs.account_session_list_action_spec,
+	account_session_find: specs.account_session_find_action_spec,
 	account_session_revoke: specs.account_session_revoke_action_spec,
 	account_session_revoke_all: specs.account_session_revoke_all_action_spec,
 	account_token_create: specs.account_token_create_action_spec,
-	account_token_list: specs.account_token_list_action_spec,
+	account_token_find: specs.account_token_find_action_spec,
 	account_token_revoke: specs.account_token_revoke_action_spec,
 	self_service_role_set: specs.self_service_role_set_action_spec,
 	actor_lookup: specs.actor_lookup_action_spec,
@@ -746,35 +746,35 @@ export const ActionSpecs: ActionSpecs = {
 	cell_get: specs.cell_get_action_spec,
 	cell_update: specs.cell_update_action_spec,
 	cell_delete: specs.cell_delete_action_spec,
-	cell_list: specs.cell_list_action_spec,
+	cell_find: specs.cell_find_action_spec,
 	cell_clone: specs.cell_clone_action_spec,
 	cell_grant_create: specs.cell_grant_create_action_spec,
 	cell_grant_revoke: specs.cell_grant_revoke_action_spec,
-	cell_grant_list: specs.cell_grant_list_action_spec,
+	cell_grant_find: specs.cell_grant_find_action_spec,
 	cell_field_set: specs.cell_field_set_action_spec,
 	cell_field_remove: specs.cell_field_remove_action_spec,
-	cell_field_list: specs.cell_field_list_action_spec,
+	cell_field_find: specs.cell_field_find_action_spec,
 	cell_item_insert: specs.cell_item_insert_action_spec,
 	cell_item_move: specs.cell_item_move_action_spec,
 	cell_item_remove: specs.cell_item_remove_action_spec,
-	cell_item_list: specs.cell_item_list_action_spec,
-	cell_audit_list: specs.cell_audit_list_action_spec,
+	cell_item_find: specs.cell_item_find_action_spec,
+	cell_audit_find: specs.cell_audit_find_action_spec,
 	fixture_changed: specs.fixture_changed_action_spec,
 	fixture_ping: specs.fixture_ping_action_spec,
 	fixture_toggle: specs.fixture_toggle_action_spec,
 	fixture_load: specs.fixture_load_action_spec,
-	'fixture/list': specs.fixture_list_action_spec,
+	'fixture/find': specs.fixture_find_action_spec,
 	fixture_ask: specs.fixture_ask_action_spec,
 };
 export type ActionSpecs = {
-	readonly admin_account_list: typeof specs.admin_account_list_action_spec;
-	readonly admin_session_list: typeof specs.admin_session_list_action_spec;
+	readonly admin_account_find: typeof specs.admin_account_find_action_spec;
+	readonly admin_session_find: typeof specs.admin_session_find_action_spec;
 	readonly admin_session_revoke_all: typeof specs.admin_session_revoke_all_action_spec;
 	readonly admin_token_revoke_all: typeof specs.admin_token_revoke_all_action_spec;
-	readonly audit_log_list: typeof specs.audit_log_list_action_spec;
+	readonly audit_log_find: typeof specs.audit_log_find_action_spec;
 	readonly audit_log_role_grant_history: typeof specs.audit_log_role_grant_history_action_spec;
 	readonly invite_create: typeof specs.invite_create_action_spec;
-	readonly invite_list: typeof specs.invite_list_action_spec;
+	readonly invite_find: typeof specs.invite_find_action_spec;
 	readonly invite_delete: typeof specs.invite_delete_action_spec;
 	readonly account_delete: typeof specs.account_delete_action_spec;
 	readonly account_purge: typeof specs.account_purge_action_spec;
@@ -786,16 +786,16 @@ export type ActionSpecs = {
 	readonly role_grant_offer_accept: typeof specs.role_grant_offer_accept_action_spec;
 	readonly role_grant_offer_decline: typeof specs.role_grant_offer_decline_action_spec;
 	readonly role_grant_offer_retract: typeof specs.role_grant_offer_retract_action_spec;
-	readonly role_grant_offer_list: typeof specs.role_grant_offer_list_action_spec;
+	readonly role_grant_offer_find: typeof specs.role_grant_offer_find_action_spec;
 	readonly role_grant_offer_history: typeof specs.role_grant_offer_history_action_spec;
 	readonly role_grant_revoke: typeof specs.role_grant_revoke_action_spec;
 	readonly role_grant_assign: typeof specs.role_grant_assign_action_spec;
 	readonly account_verify: typeof specs.account_verify_action_spec;
-	readonly account_session_list: typeof specs.account_session_list_action_spec;
+	readonly account_session_find: typeof specs.account_session_find_action_spec;
 	readonly account_session_revoke: typeof specs.account_session_revoke_action_spec;
 	readonly account_session_revoke_all: typeof specs.account_session_revoke_all_action_spec;
 	readonly account_token_create: typeof specs.account_token_create_action_spec;
-	readonly account_token_list: typeof specs.account_token_list_action_spec;
+	readonly account_token_find: typeof specs.account_token_find_action_spec;
 	readonly account_token_revoke: typeof specs.account_token_revoke_action_spec;
 	readonly self_service_role_set: typeof specs.self_service_role_set_action_spec;
 	readonly actor_lookup: typeof specs.actor_lookup_action_spec;
@@ -804,24 +804,24 @@ export type ActionSpecs = {
 	readonly cell_get: typeof specs.cell_get_action_spec;
 	readonly cell_update: typeof specs.cell_update_action_spec;
 	readonly cell_delete: typeof specs.cell_delete_action_spec;
-	readonly cell_list: typeof specs.cell_list_action_spec;
+	readonly cell_find: typeof specs.cell_find_action_spec;
 	readonly cell_clone: typeof specs.cell_clone_action_spec;
 	readonly cell_grant_create: typeof specs.cell_grant_create_action_spec;
 	readonly cell_grant_revoke: typeof specs.cell_grant_revoke_action_spec;
-	readonly cell_grant_list: typeof specs.cell_grant_list_action_spec;
+	readonly cell_grant_find: typeof specs.cell_grant_find_action_spec;
 	readonly cell_field_set: typeof specs.cell_field_set_action_spec;
 	readonly cell_field_remove: typeof specs.cell_field_remove_action_spec;
-	readonly cell_field_list: typeof specs.cell_field_list_action_spec;
+	readonly cell_field_find: typeof specs.cell_field_find_action_spec;
 	readonly cell_item_insert: typeof specs.cell_item_insert_action_spec;
 	readonly cell_item_move: typeof specs.cell_item_move_action_spec;
 	readonly cell_item_remove: typeof specs.cell_item_remove_action_spec;
-	readonly cell_item_list: typeof specs.cell_item_list_action_spec;
-	readonly cell_audit_list: typeof specs.cell_audit_list_action_spec;
+	readonly cell_item_find: typeof specs.cell_item_find_action_spec;
+	readonly cell_audit_find: typeof specs.cell_audit_find_action_spec;
 	readonly fixture_changed: typeof specs.fixture_changed_action_spec;
 	readonly fixture_ping: typeof specs.fixture_ping_action_spec;
 	readonly fixture_toggle: typeof specs.fixture_toggle_action_spec;
 	readonly fixture_load: typeof specs.fixture_load_action_spec;
-	readonly 'fixture/list': typeof specs.fixture_list_action_spec;
+	readonly 'fixture/find': typeof specs.fixture_find_action_spec;
 	readonly fixture_ask: typeof specs.fixture_ask_action_spec;
 };
 
@@ -832,14 +832,14 @@ export const action_specs: Array<ActionSpecUnion> = Object.values(ActionSpecs);
  * type, e.g. JSON-RPC request/notification params and local call arguments.
  */
 export interface ActionInputs {
-	admin_account_list: Infer<typeof specs.admin_account_list_action_spec.input>;
-	admin_session_list: Infer<typeof specs.admin_session_list_action_spec.input>;
+	admin_account_find: Infer<typeof specs.admin_account_find_action_spec.input>;
+	admin_session_find: Infer<typeof specs.admin_session_find_action_spec.input>;
 	admin_session_revoke_all: Infer<typeof specs.admin_session_revoke_all_action_spec.input>;
 	admin_token_revoke_all: Infer<typeof specs.admin_token_revoke_all_action_spec.input>;
-	audit_log_list: Infer<typeof specs.audit_log_list_action_spec.input>;
+	audit_log_find: Infer<typeof specs.audit_log_find_action_spec.input>;
 	audit_log_role_grant_history: Infer<typeof specs.audit_log_role_grant_history_action_spec.input>;
 	invite_create: Infer<typeof specs.invite_create_action_spec.input>;
-	invite_list: Infer<typeof specs.invite_list_action_spec.input>;
+	invite_find: Infer<typeof specs.invite_find_action_spec.input>;
 	invite_delete: Infer<typeof specs.invite_delete_action_spec.input>;
 	account_delete: Infer<typeof specs.account_delete_action_spec.input>;
 	account_purge: Infer<typeof specs.account_purge_action_spec.input>;
@@ -851,16 +851,16 @@ export interface ActionInputs {
 	role_grant_offer_accept: Infer<typeof specs.role_grant_offer_accept_action_spec.input>;
 	role_grant_offer_decline: Infer<typeof specs.role_grant_offer_decline_action_spec.input>;
 	role_grant_offer_retract: Infer<typeof specs.role_grant_offer_retract_action_spec.input>;
-	role_grant_offer_list: Infer<typeof specs.role_grant_offer_list_action_spec.input>;
+	role_grant_offer_find: Infer<typeof specs.role_grant_offer_find_action_spec.input>;
 	role_grant_offer_history: Infer<typeof specs.role_grant_offer_history_action_spec.input>;
 	role_grant_revoke: Infer<typeof specs.role_grant_revoke_action_spec.input>;
 	role_grant_assign: Infer<typeof specs.role_grant_assign_action_spec.input>;
 	account_verify: Infer<typeof specs.account_verify_action_spec.input>;
-	account_session_list: Infer<typeof specs.account_session_list_action_spec.input>;
+	account_session_find: Infer<typeof specs.account_session_find_action_spec.input>;
 	account_session_revoke: Infer<typeof specs.account_session_revoke_action_spec.input>;
 	account_session_revoke_all: Infer<typeof specs.account_session_revoke_all_action_spec.input>;
 	account_token_create: Infer<typeof specs.account_token_create_action_spec.input>;
-	account_token_list: Infer<typeof specs.account_token_list_action_spec.input>;
+	account_token_find: Infer<typeof specs.account_token_find_action_spec.input>;
 	account_token_revoke: Infer<typeof specs.account_token_revoke_action_spec.input>;
 	self_service_role_set: Infer<typeof specs.self_service_role_set_action_spec.input>;
 	actor_lookup: Infer<typeof specs.actor_lookup_action_spec.input>;
@@ -869,24 +869,24 @@ export interface ActionInputs {
 	cell_get: Infer<typeof specs.cell_get_action_spec.input>;
 	cell_update: Infer<typeof specs.cell_update_action_spec.input>;
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.input>;
-	cell_list: Infer<typeof specs.cell_list_action_spec.input>;
+	cell_find: Infer<typeof specs.cell_find_action_spec.input>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.input>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.input>;
-	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.input>;
+	cell_grant_find: Infer<typeof specs.cell_grant_find_action_spec.input>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.input>;
 	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.input>;
-	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.input>;
+	cell_field_find: Infer<typeof specs.cell_field_find_action_spec.input>;
 	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.input>;
 	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.input>;
 	cell_item_remove: Infer<typeof specs.cell_item_remove_action_spec.input>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.input>;
-	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.input>;
+	cell_item_find: Infer<typeof specs.cell_item_find_action_spec.input>;
+	cell_audit_find: Infer<typeof specs.cell_audit_find_action_spec.input>;
 	fixture_changed: Infer<typeof specs.fixture_changed_action_spec.input>;
 	fixture_ping: Infer<typeof specs.fixture_ping_action_spec.input>;
 	fixture_toggle: Infer<typeof specs.fixture_toggle_action_spec.input>;
 	fixture_load: Infer<typeof specs.fixture_load_action_spec.input>;
-	'fixture/list': Infer<typeof specs.fixture_list_action_spec.input>;
+	'fixture/find': Infer<typeof specs.fixture_find_action_spec.input>;
 	fixture_ask: Infer<typeof specs.fixture_ask_action_spec.input>;
 }
 
@@ -895,14 +895,14 @@ export interface ActionInputs {
  * each input schema's input type, before the parse.
  */
 export interface ActionCallInputs {
-	admin_account_list: InferInput<typeof specs.admin_account_list_action_spec.input>;
-	admin_session_list: InferInput<typeof specs.admin_session_list_action_spec.input>;
+	admin_account_find: InferInput<typeof specs.admin_account_find_action_spec.input>;
+	admin_session_find: InferInput<typeof specs.admin_session_find_action_spec.input>;
 	admin_session_revoke_all: InferInput<typeof specs.admin_session_revoke_all_action_spec.input>;
 	admin_token_revoke_all: InferInput<typeof specs.admin_token_revoke_all_action_spec.input>;
-	audit_log_list: InferInput<typeof specs.audit_log_list_action_spec.input>;
+	audit_log_find: InferInput<typeof specs.audit_log_find_action_spec.input>;
 	audit_log_role_grant_history: InferInput<typeof specs.audit_log_role_grant_history_action_spec.input>;
 	invite_create: InferInput<typeof specs.invite_create_action_spec.input>;
-	invite_list: InferInput<typeof specs.invite_list_action_spec.input>;
+	invite_find: InferInput<typeof specs.invite_find_action_spec.input>;
 	invite_delete: InferInput<typeof specs.invite_delete_action_spec.input>;
 	account_delete: InferInput<typeof specs.account_delete_action_spec.input>;
 	account_purge: InferInput<typeof specs.account_purge_action_spec.input>;
@@ -914,16 +914,16 @@ export interface ActionCallInputs {
 	role_grant_offer_accept: InferInput<typeof specs.role_grant_offer_accept_action_spec.input>;
 	role_grant_offer_decline: InferInput<typeof specs.role_grant_offer_decline_action_spec.input>;
 	role_grant_offer_retract: InferInput<typeof specs.role_grant_offer_retract_action_spec.input>;
-	role_grant_offer_list: InferInput<typeof specs.role_grant_offer_list_action_spec.input>;
+	role_grant_offer_find: InferInput<typeof specs.role_grant_offer_find_action_spec.input>;
 	role_grant_offer_history: InferInput<typeof specs.role_grant_offer_history_action_spec.input>;
 	role_grant_revoke: InferInput<typeof specs.role_grant_revoke_action_spec.input>;
 	role_grant_assign: InferInput<typeof specs.role_grant_assign_action_spec.input>;
 	account_verify: InferInput<typeof specs.account_verify_action_spec.input>;
-	account_session_list: InferInput<typeof specs.account_session_list_action_spec.input>;
+	account_session_find: InferInput<typeof specs.account_session_find_action_spec.input>;
 	account_session_revoke: InferInput<typeof specs.account_session_revoke_action_spec.input>;
 	account_session_revoke_all: InferInput<typeof specs.account_session_revoke_all_action_spec.input>;
 	account_token_create: InferInput<typeof specs.account_token_create_action_spec.input>;
-	account_token_list: InferInput<typeof specs.account_token_list_action_spec.input>;
+	account_token_find: InferInput<typeof specs.account_token_find_action_spec.input>;
 	account_token_revoke: InferInput<typeof specs.account_token_revoke_action_spec.input>;
 	self_service_role_set: InferInput<typeof specs.self_service_role_set_action_spec.input>;
 	actor_lookup: InferInput<typeof specs.actor_lookup_action_spec.input>;
@@ -932,24 +932,24 @@ export interface ActionCallInputs {
 	cell_get: InferInput<typeof specs.cell_get_action_spec.input>;
 	cell_update: InferInput<typeof specs.cell_update_action_spec.input>;
 	cell_delete: InferInput<typeof specs.cell_delete_action_spec.input>;
-	cell_list: InferInput<typeof specs.cell_list_action_spec.input>;
+	cell_find: InferInput<typeof specs.cell_find_action_spec.input>;
 	cell_clone: InferInput<typeof specs.cell_clone_action_spec.input>;
 	cell_grant_create: InferInput<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: InferInput<typeof specs.cell_grant_revoke_action_spec.input>;
-	cell_grant_list: InferInput<typeof specs.cell_grant_list_action_spec.input>;
+	cell_grant_find: InferInput<typeof specs.cell_grant_find_action_spec.input>;
 	cell_field_set: InferInput<typeof specs.cell_field_set_action_spec.input>;
 	cell_field_remove: InferInput<typeof specs.cell_field_remove_action_spec.input>;
-	cell_field_list: InferInput<typeof specs.cell_field_list_action_spec.input>;
+	cell_field_find: InferInput<typeof specs.cell_field_find_action_spec.input>;
 	cell_item_insert: InferInput<typeof specs.cell_item_insert_action_spec.input>;
 	cell_item_move: InferInput<typeof specs.cell_item_move_action_spec.input>;
 	cell_item_remove: InferInput<typeof specs.cell_item_remove_action_spec.input>;
-	cell_item_list: InferInput<typeof specs.cell_item_list_action_spec.input>;
-	cell_audit_list: InferInput<typeof specs.cell_audit_list_action_spec.input>;
+	cell_item_find: InferInput<typeof specs.cell_item_find_action_spec.input>;
+	cell_audit_find: InferInput<typeof specs.cell_audit_find_action_spec.input>;
 	fixture_changed: InferInput<typeof specs.fixture_changed_action_spec.input>;
 	fixture_ping: InferInput<typeof specs.fixture_ping_action_spec.input>;
 	fixture_toggle: InferInput<typeof specs.fixture_toggle_action_spec.input>;
 	fixture_load: InferInput<typeof specs.fixture_load_action_spec.input>;
-	'fixture/list': InferInput<typeof specs.fixture_list_action_spec.input>;
+	'fixture/find': InferInput<typeof specs.fixture_find_action_spec.input>;
 	fixture_ask: InferInput<typeof specs.fixture_ask_action_spec.input>;
 }
 
@@ -958,14 +958,14 @@ export interface ActionCallInputs {
  * e.g. JSON-RPC response results and local call return values.
  */
 export interface ActionOutputs {
-	admin_account_list: Infer<typeof specs.admin_account_list_action_spec.output>;
-	admin_session_list: Infer<typeof specs.admin_session_list_action_spec.output>;
+	admin_account_find: Infer<typeof specs.admin_account_find_action_spec.output>;
+	admin_session_find: Infer<typeof specs.admin_session_find_action_spec.output>;
 	admin_session_revoke_all: Infer<typeof specs.admin_session_revoke_all_action_spec.output>;
 	admin_token_revoke_all: Infer<typeof specs.admin_token_revoke_all_action_spec.output>;
-	audit_log_list: Infer<typeof specs.audit_log_list_action_spec.output>;
+	audit_log_find: Infer<typeof specs.audit_log_find_action_spec.output>;
 	audit_log_role_grant_history: Infer<typeof specs.audit_log_role_grant_history_action_spec.output>;
 	invite_create: Infer<typeof specs.invite_create_action_spec.output>;
-	invite_list: Infer<typeof specs.invite_list_action_spec.output>;
+	invite_find: Infer<typeof specs.invite_find_action_spec.output>;
 	invite_delete: Infer<typeof specs.invite_delete_action_spec.output>;
 	account_delete: Infer<typeof specs.account_delete_action_spec.output>;
 	account_purge: Infer<typeof specs.account_purge_action_spec.output>;
@@ -977,16 +977,16 @@ export interface ActionOutputs {
 	role_grant_offer_accept: Infer<typeof specs.role_grant_offer_accept_action_spec.output>;
 	role_grant_offer_decline: Infer<typeof specs.role_grant_offer_decline_action_spec.output>;
 	role_grant_offer_retract: Infer<typeof specs.role_grant_offer_retract_action_spec.output>;
-	role_grant_offer_list: Infer<typeof specs.role_grant_offer_list_action_spec.output>;
+	role_grant_offer_find: Infer<typeof specs.role_grant_offer_find_action_spec.output>;
 	role_grant_offer_history: Infer<typeof specs.role_grant_offer_history_action_spec.output>;
 	role_grant_revoke: Infer<typeof specs.role_grant_revoke_action_spec.output>;
 	role_grant_assign: Infer<typeof specs.role_grant_assign_action_spec.output>;
 	account_verify: Infer<typeof specs.account_verify_action_spec.output>;
-	account_session_list: Infer<typeof specs.account_session_list_action_spec.output>;
+	account_session_find: Infer<typeof specs.account_session_find_action_spec.output>;
 	account_session_revoke: Infer<typeof specs.account_session_revoke_action_spec.output>;
 	account_session_revoke_all: Infer<typeof specs.account_session_revoke_all_action_spec.output>;
 	account_token_create: Infer<typeof specs.account_token_create_action_spec.output>;
-	account_token_list: Infer<typeof specs.account_token_list_action_spec.output>;
+	account_token_find: Infer<typeof specs.account_token_find_action_spec.output>;
 	account_token_revoke: Infer<typeof specs.account_token_revoke_action_spec.output>;
 	self_service_role_set: Infer<typeof specs.self_service_role_set_action_spec.output>;
 	actor_lookup: Infer<typeof specs.actor_lookup_action_spec.output>;
@@ -995,24 +995,24 @@ export interface ActionOutputs {
 	cell_get: Infer<typeof specs.cell_get_action_spec.output>;
 	cell_update: Infer<typeof specs.cell_update_action_spec.output>;
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.output>;
-	cell_list: Infer<typeof specs.cell_list_action_spec.output>;
+	cell_find: Infer<typeof specs.cell_find_action_spec.output>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.output>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.output>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.output>;
-	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.output>;
+	cell_grant_find: Infer<typeof specs.cell_grant_find_action_spec.output>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.output>;
 	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.output>;
-	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.output>;
+	cell_field_find: Infer<typeof specs.cell_field_find_action_spec.output>;
 	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.output>;
 	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.output>;
 	cell_item_remove: Infer<typeof specs.cell_item_remove_action_spec.output>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.output>;
-	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.output>;
+	cell_item_find: Infer<typeof specs.cell_item_find_action_spec.output>;
+	cell_audit_find: Infer<typeof specs.cell_audit_find_action_spec.output>;
 	fixture_changed: Infer<typeof specs.fixture_changed_action_spec.output>;
 	fixture_ping: Infer<typeof specs.fixture_ping_action_spec.output>;
 	fixture_toggle: Infer<typeof specs.fixture_toggle_action_spec.output>;
 	fixture_load: Infer<typeof specs.fixture_load_action_spec.output>;
-	'fixture/list': Infer<typeof specs.fixture_list_action_spec.output>;
+	'fixture/find': Infer<typeof specs.fixture_find_action_spec.output>;
 	fixture_ask: Infer<typeof specs.fixture_ask_action_spec.output>;
 }
 
@@ -1021,14 +1021,14 @@ export interface ActionOutputs {
  * type, e.g. JSON-RPC request/notification params and local call arguments.
  */
 export interface ActionInputs {
-	admin_account_list: Infer<typeof specs.admin_account_list_action_spec.input>;
-	admin_session_list: Infer<typeof specs.admin_session_list_action_spec.input>;
+	admin_account_find: Infer<typeof specs.admin_account_find_action_spec.input>;
+	admin_session_find: Infer<typeof specs.admin_session_find_action_spec.input>;
 	admin_session_revoke_all: Infer<typeof specs.admin_session_revoke_all_action_spec.input>;
 	admin_token_revoke_all: Infer<typeof specs.admin_token_revoke_all_action_spec.input>;
-	audit_log_list: Infer<typeof specs.audit_log_list_action_spec.input>;
+	audit_log_find: Infer<typeof specs.audit_log_find_action_spec.input>;
 	audit_log_role_grant_history: Infer<typeof specs.audit_log_role_grant_history_action_spec.input>;
 	invite_create: Infer<typeof specs.invite_create_action_spec.input>;
-	invite_list: Infer<typeof specs.invite_list_action_spec.input>;
+	invite_find: Infer<typeof specs.invite_find_action_spec.input>;
 	invite_delete: Infer<typeof specs.invite_delete_action_spec.input>;
 	account_delete: Infer<typeof specs.account_delete_action_spec.input>;
 	account_purge: Infer<typeof specs.account_purge_action_spec.input>;
@@ -1040,16 +1040,16 @@ export interface ActionInputs {
 	role_grant_offer_accept: Infer<typeof specs.role_grant_offer_accept_action_spec.input>;
 	role_grant_offer_decline: Infer<typeof specs.role_grant_offer_decline_action_spec.input>;
 	role_grant_offer_retract: Infer<typeof specs.role_grant_offer_retract_action_spec.input>;
-	role_grant_offer_list: Infer<typeof specs.role_grant_offer_list_action_spec.input>;
+	role_grant_offer_find: Infer<typeof specs.role_grant_offer_find_action_spec.input>;
 	role_grant_offer_history: Infer<typeof specs.role_grant_offer_history_action_spec.input>;
 	role_grant_revoke: Infer<typeof specs.role_grant_revoke_action_spec.input>;
 	role_grant_assign: Infer<typeof specs.role_grant_assign_action_spec.input>;
 	account_verify: Infer<typeof specs.account_verify_action_spec.input>;
-	account_session_list: Infer<typeof specs.account_session_list_action_spec.input>;
+	account_session_find: Infer<typeof specs.account_session_find_action_spec.input>;
 	account_session_revoke: Infer<typeof specs.account_session_revoke_action_spec.input>;
 	account_session_revoke_all: Infer<typeof specs.account_session_revoke_all_action_spec.input>;
 	account_token_create: Infer<typeof specs.account_token_create_action_spec.input>;
-	account_token_list: Infer<typeof specs.account_token_list_action_spec.input>;
+	account_token_find: Infer<typeof specs.account_token_find_action_spec.input>;
 	account_token_revoke: Infer<typeof specs.account_token_revoke_action_spec.input>;
 	self_service_role_set: Infer<typeof specs.self_service_role_set_action_spec.input>;
 	actor_lookup: Infer<typeof specs.actor_lookup_action_spec.input>;
@@ -1058,19 +1058,19 @@ export interface ActionInputs {
 	cell_get: Infer<typeof specs.cell_get_action_spec.input>;
 	cell_update: Infer<typeof specs.cell_update_action_spec.input>;
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.input>;
-	cell_list: Infer<typeof specs.cell_list_action_spec.input>;
+	cell_find: Infer<typeof specs.cell_find_action_spec.input>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.input>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.input>;
-	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.input>;
+	cell_grant_find: Infer<typeof specs.cell_grant_find_action_spec.input>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.input>;
 	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.input>;
-	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.input>;
+	cell_field_find: Infer<typeof specs.cell_field_find_action_spec.input>;
 	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.input>;
 	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.input>;
 	cell_item_remove: Infer<typeof specs.cell_item_remove_action_spec.input>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.input>;
-	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.input>;
+	cell_item_find: Infer<typeof specs.cell_item_find_action_spec.input>;
+	cell_audit_find: Infer<typeof specs.cell_audit_find_action_spec.input>;
 	heartbeat: Infer<typeof specs.heartbeat_action_spec.input>;
 	cancel: Infer<typeof specs.cancel_action_spec.input>;
 	'peer/ping': Infer<typeof specs.peer_ping_action_spec.input>;
@@ -1078,7 +1078,7 @@ export interface ActionInputs {
 	fixture_ping: Infer<typeof specs.fixture_ping_action_spec.input>;
 	fixture_toggle: Infer<typeof specs.fixture_toggle_action_spec.input>;
 	fixture_load: Infer<typeof specs.fixture_load_action_spec.input>;
-	'fixture/list': Infer<typeof specs.fixture_list_action_spec.input>;
+	'fixture/find': Infer<typeof specs.fixture_find_action_spec.input>;
 	fixture_ask: Infer<typeof specs.fixture_ask_action_spec.input>;
 }
 
@@ -1087,14 +1087,14 @@ export interface ActionInputs {
  * each input schema's input type, before the parse.
  */
 export interface ActionCallInputs {
-	admin_account_list: InferInput<typeof specs.admin_account_list_action_spec.input>;
-	admin_session_list: InferInput<typeof specs.admin_session_list_action_spec.input>;
+	admin_account_find: InferInput<typeof specs.admin_account_find_action_spec.input>;
+	admin_session_find: InferInput<typeof specs.admin_session_find_action_spec.input>;
 	admin_session_revoke_all: InferInput<typeof specs.admin_session_revoke_all_action_spec.input>;
 	admin_token_revoke_all: InferInput<typeof specs.admin_token_revoke_all_action_spec.input>;
-	audit_log_list: InferInput<typeof specs.audit_log_list_action_spec.input>;
+	audit_log_find: InferInput<typeof specs.audit_log_find_action_spec.input>;
 	audit_log_role_grant_history: InferInput<typeof specs.audit_log_role_grant_history_action_spec.input>;
 	invite_create: InferInput<typeof specs.invite_create_action_spec.input>;
-	invite_list: InferInput<typeof specs.invite_list_action_spec.input>;
+	invite_find: InferInput<typeof specs.invite_find_action_spec.input>;
 	invite_delete: InferInput<typeof specs.invite_delete_action_spec.input>;
 	account_delete: InferInput<typeof specs.account_delete_action_spec.input>;
 	account_purge: InferInput<typeof specs.account_purge_action_spec.input>;
@@ -1106,16 +1106,16 @@ export interface ActionCallInputs {
 	role_grant_offer_accept: InferInput<typeof specs.role_grant_offer_accept_action_spec.input>;
 	role_grant_offer_decline: InferInput<typeof specs.role_grant_offer_decline_action_spec.input>;
 	role_grant_offer_retract: InferInput<typeof specs.role_grant_offer_retract_action_spec.input>;
-	role_grant_offer_list: InferInput<typeof specs.role_grant_offer_list_action_spec.input>;
+	role_grant_offer_find: InferInput<typeof specs.role_grant_offer_find_action_spec.input>;
 	role_grant_offer_history: InferInput<typeof specs.role_grant_offer_history_action_spec.input>;
 	role_grant_revoke: InferInput<typeof specs.role_grant_revoke_action_spec.input>;
 	role_grant_assign: InferInput<typeof specs.role_grant_assign_action_spec.input>;
 	account_verify: InferInput<typeof specs.account_verify_action_spec.input>;
-	account_session_list: InferInput<typeof specs.account_session_list_action_spec.input>;
+	account_session_find: InferInput<typeof specs.account_session_find_action_spec.input>;
 	account_session_revoke: InferInput<typeof specs.account_session_revoke_action_spec.input>;
 	account_session_revoke_all: InferInput<typeof specs.account_session_revoke_all_action_spec.input>;
 	account_token_create: InferInput<typeof specs.account_token_create_action_spec.input>;
-	account_token_list: InferInput<typeof specs.account_token_list_action_spec.input>;
+	account_token_find: InferInput<typeof specs.account_token_find_action_spec.input>;
 	account_token_revoke: InferInput<typeof specs.account_token_revoke_action_spec.input>;
 	self_service_role_set: InferInput<typeof specs.self_service_role_set_action_spec.input>;
 	actor_lookup: InferInput<typeof specs.actor_lookup_action_spec.input>;
@@ -1124,19 +1124,19 @@ export interface ActionCallInputs {
 	cell_get: InferInput<typeof specs.cell_get_action_spec.input>;
 	cell_update: InferInput<typeof specs.cell_update_action_spec.input>;
 	cell_delete: InferInput<typeof specs.cell_delete_action_spec.input>;
-	cell_list: InferInput<typeof specs.cell_list_action_spec.input>;
+	cell_find: InferInput<typeof specs.cell_find_action_spec.input>;
 	cell_clone: InferInput<typeof specs.cell_clone_action_spec.input>;
 	cell_grant_create: InferInput<typeof specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: InferInput<typeof specs.cell_grant_revoke_action_spec.input>;
-	cell_grant_list: InferInput<typeof specs.cell_grant_list_action_spec.input>;
+	cell_grant_find: InferInput<typeof specs.cell_grant_find_action_spec.input>;
 	cell_field_set: InferInput<typeof specs.cell_field_set_action_spec.input>;
 	cell_field_remove: InferInput<typeof specs.cell_field_remove_action_spec.input>;
-	cell_field_list: InferInput<typeof specs.cell_field_list_action_spec.input>;
+	cell_field_find: InferInput<typeof specs.cell_field_find_action_spec.input>;
 	cell_item_insert: InferInput<typeof specs.cell_item_insert_action_spec.input>;
 	cell_item_move: InferInput<typeof specs.cell_item_move_action_spec.input>;
 	cell_item_remove: InferInput<typeof specs.cell_item_remove_action_spec.input>;
-	cell_item_list: InferInput<typeof specs.cell_item_list_action_spec.input>;
-	cell_audit_list: InferInput<typeof specs.cell_audit_list_action_spec.input>;
+	cell_item_find: InferInput<typeof specs.cell_item_find_action_spec.input>;
+	cell_audit_find: InferInput<typeof specs.cell_audit_find_action_spec.input>;
 	heartbeat: InferInput<typeof specs.heartbeat_action_spec.input>;
 	cancel: InferInput<typeof specs.cancel_action_spec.input>;
 	'peer/ping': InferInput<typeof specs.peer_ping_action_spec.input>;
@@ -1144,7 +1144,7 @@ export interface ActionCallInputs {
 	fixture_ping: InferInput<typeof specs.fixture_ping_action_spec.input>;
 	fixture_toggle: InferInput<typeof specs.fixture_toggle_action_spec.input>;
 	fixture_load: InferInput<typeof specs.fixture_load_action_spec.input>;
-	'fixture/list': InferInput<typeof specs.fixture_list_action_spec.input>;
+	'fixture/find': InferInput<typeof specs.fixture_find_action_spec.input>;
 	fixture_ask: InferInput<typeof specs.fixture_ask_action_spec.input>;
 }
 
@@ -1153,14 +1153,14 @@ export interface ActionCallInputs {
  * e.g. JSON-RPC response results and local call return values.
  */
 export interface ActionOutputs {
-	admin_account_list: Infer<typeof specs.admin_account_list_action_spec.output>;
-	admin_session_list: Infer<typeof specs.admin_session_list_action_spec.output>;
+	admin_account_find: Infer<typeof specs.admin_account_find_action_spec.output>;
+	admin_session_find: Infer<typeof specs.admin_session_find_action_spec.output>;
 	admin_session_revoke_all: Infer<typeof specs.admin_session_revoke_all_action_spec.output>;
 	admin_token_revoke_all: Infer<typeof specs.admin_token_revoke_all_action_spec.output>;
-	audit_log_list: Infer<typeof specs.audit_log_list_action_spec.output>;
+	audit_log_find: Infer<typeof specs.audit_log_find_action_spec.output>;
 	audit_log_role_grant_history: Infer<typeof specs.audit_log_role_grant_history_action_spec.output>;
 	invite_create: Infer<typeof specs.invite_create_action_spec.output>;
-	invite_list: Infer<typeof specs.invite_list_action_spec.output>;
+	invite_find: Infer<typeof specs.invite_find_action_spec.output>;
 	invite_delete: Infer<typeof specs.invite_delete_action_spec.output>;
 	account_delete: Infer<typeof specs.account_delete_action_spec.output>;
 	account_purge: Infer<typeof specs.account_purge_action_spec.output>;
@@ -1172,16 +1172,16 @@ export interface ActionOutputs {
 	role_grant_offer_accept: Infer<typeof specs.role_grant_offer_accept_action_spec.output>;
 	role_grant_offer_decline: Infer<typeof specs.role_grant_offer_decline_action_spec.output>;
 	role_grant_offer_retract: Infer<typeof specs.role_grant_offer_retract_action_spec.output>;
-	role_grant_offer_list: Infer<typeof specs.role_grant_offer_list_action_spec.output>;
+	role_grant_offer_find: Infer<typeof specs.role_grant_offer_find_action_spec.output>;
 	role_grant_offer_history: Infer<typeof specs.role_grant_offer_history_action_spec.output>;
 	role_grant_revoke: Infer<typeof specs.role_grant_revoke_action_spec.output>;
 	role_grant_assign: Infer<typeof specs.role_grant_assign_action_spec.output>;
 	account_verify: Infer<typeof specs.account_verify_action_spec.output>;
-	account_session_list: Infer<typeof specs.account_session_list_action_spec.output>;
+	account_session_find: Infer<typeof specs.account_session_find_action_spec.output>;
 	account_session_revoke: Infer<typeof specs.account_session_revoke_action_spec.output>;
 	account_session_revoke_all: Infer<typeof specs.account_session_revoke_all_action_spec.output>;
 	account_token_create: Infer<typeof specs.account_token_create_action_spec.output>;
-	account_token_list: Infer<typeof specs.account_token_list_action_spec.output>;
+	account_token_find: Infer<typeof specs.account_token_find_action_spec.output>;
 	account_token_revoke: Infer<typeof specs.account_token_revoke_action_spec.output>;
 	self_service_role_set: Infer<typeof specs.self_service_role_set_action_spec.output>;
 	actor_lookup: Infer<typeof specs.actor_lookup_action_spec.output>;
@@ -1190,19 +1190,19 @@ export interface ActionOutputs {
 	cell_get: Infer<typeof specs.cell_get_action_spec.output>;
 	cell_update: Infer<typeof specs.cell_update_action_spec.output>;
 	cell_delete: Infer<typeof specs.cell_delete_action_spec.output>;
-	cell_list: Infer<typeof specs.cell_list_action_spec.output>;
+	cell_find: Infer<typeof specs.cell_find_action_spec.output>;
 	cell_clone: Infer<typeof specs.cell_clone_action_spec.output>;
 	cell_grant_create: Infer<typeof specs.cell_grant_create_action_spec.output>;
 	cell_grant_revoke: Infer<typeof specs.cell_grant_revoke_action_spec.output>;
-	cell_grant_list: Infer<typeof specs.cell_grant_list_action_spec.output>;
+	cell_grant_find: Infer<typeof specs.cell_grant_find_action_spec.output>;
 	cell_field_set: Infer<typeof specs.cell_field_set_action_spec.output>;
 	cell_field_remove: Infer<typeof specs.cell_field_remove_action_spec.output>;
-	cell_field_list: Infer<typeof specs.cell_field_list_action_spec.output>;
+	cell_field_find: Infer<typeof specs.cell_field_find_action_spec.output>;
 	cell_item_insert: Infer<typeof specs.cell_item_insert_action_spec.output>;
 	cell_item_move: Infer<typeof specs.cell_item_move_action_spec.output>;
 	cell_item_remove: Infer<typeof specs.cell_item_remove_action_spec.output>;
-	cell_item_list: Infer<typeof specs.cell_item_list_action_spec.output>;
-	cell_audit_list: Infer<typeof specs.cell_audit_list_action_spec.output>;
+	cell_item_find: Infer<typeof specs.cell_item_find_action_spec.output>;
+	cell_audit_find: Infer<typeof specs.cell_audit_find_action_spec.output>;
 	heartbeat: Infer<typeof specs.heartbeat_action_spec.output>;
 	cancel: Infer<typeof specs.cancel_action_spec.output>;
 	'peer/ping': Infer<typeof specs.peer_ping_action_spec.output>;
@@ -1210,7 +1210,7 @@ export interface ActionOutputs {
 	fixture_ping: Infer<typeof specs.fixture_ping_action_spec.output>;
 	fixture_toggle: Infer<typeof specs.fixture_toggle_action_spec.output>;
 	fixture_load: Infer<typeof specs.fixture_load_action_spec.output>;
-	'fixture/list': Infer<typeof specs.fixture_list_action_spec.output>;
+	'fixture/find': Infer<typeof specs.fixture_find_action_spec.output>;
 	fixture_ask: Infer<typeof specs.fixture_ask_action_spec.output>;
 }
 
@@ -1220,14 +1220,14 @@ export interface ActionOutputs {
  * for each action's event data, properly typed with inputs and outputs.
  */
 export interface ActionEventDatas {
-	admin_account_list: ActionEventRequestResponseData<'admin_account_list', ActionInputs['admin_account_list'], ActionOutputs['admin_account_list']>;
-	admin_session_list: ActionEventRequestResponseData<'admin_session_list', ActionInputs['admin_session_list'], ActionOutputs['admin_session_list']>;
+	admin_account_find: ActionEventRequestResponseData<'admin_account_find', ActionInputs['admin_account_find'], ActionOutputs['admin_account_find']>;
+	admin_session_find: ActionEventRequestResponseData<'admin_session_find', ActionInputs['admin_session_find'], ActionOutputs['admin_session_find']>;
 	admin_session_revoke_all: ActionEventRequestResponseData<'admin_session_revoke_all', ActionInputs['admin_session_revoke_all'], ActionOutputs['admin_session_revoke_all']>;
 	admin_token_revoke_all: ActionEventRequestResponseData<'admin_token_revoke_all', ActionInputs['admin_token_revoke_all'], ActionOutputs['admin_token_revoke_all']>;
-	audit_log_list: ActionEventRequestResponseData<'audit_log_list', ActionInputs['audit_log_list'], ActionOutputs['audit_log_list']>;
+	audit_log_find: ActionEventRequestResponseData<'audit_log_find', ActionInputs['audit_log_find'], ActionOutputs['audit_log_find']>;
 	audit_log_role_grant_history: ActionEventRequestResponseData<'audit_log_role_grant_history', ActionInputs['audit_log_role_grant_history'], ActionOutputs['audit_log_role_grant_history']>;
 	invite_create: ActionEventRequestResponseData<'invite_create', ActionInputs['invite_create'], ActionOutputs['invite_create']>;
-	invite_list: ActionEventRequestResponseData<'invite_list', ActionInputs['invite_list'], ActionOutputs['invite_list']>;
+	invite_find: ActionEventRequestResponseData<'invite_find', ActionInputs['invite_find'], ActionOutputs['invite_find']>;
 	invite_delete: ActionEventRequestResponseData<'invite_delete', ActionInputs['invite_delete'], ActionOutputs['invite_delete']>;
 	account_delete: ActionEventRequestResponseData<'account_delete', ActionInputs['account_delete'], ActionOutputs['account_delete']>;
 	account_purge: ActionEventRequestResponseData<'account_purge', ActionInputs['account_purge'], ActionOutputs['account_purge']>;
@@ -1239,16 +1239,16 @@ export interface ActionEventDatas {
 	role_grant_offer_accept: ActionEventRequestResponseData<'role_grant_offer_accept', ActionInputs['role_grant_offer_accept'], ActionOutputs['role_grant_offer_accept']>;
 	role_grant_offer_decline: ActionEventRequestResponseData<'role_grant_offer_decline', ActionInputs['role_grant_offer_decline'], ActionOutputs['role_grant_offer_decline']>;
 	role_grant_offer_retract: ActionEventRequestResponseData<'role_grant_offer_retract', ActionInputs['role_grant_offer_retract'], ActionOutputs['role_grant_offer_retract']>;
-	role_grant_offer_list: ActionEventRequestResponseData<'role_grant_offer_list', ActionInputs['role_grant_offer_list'], ActionOutputs['role_grant_offer_list']>;
+	role_grant_offer_find: ActionEventRequestResponseData<'role_grant_offer_find', ActionInputs['role_grant_offer_find'], ActionOutputs['role_grant_offer_find']>;
 	role_grant_offer_history: ActionEventRequestResponseData<'role_grant_offer_history', ActionInputs['role_grant_offer_history'], ActionOutputs['role_grant_offer_history']>;
 	role_grant_revoke: ActionEventRequestResponseData<'role_grant_revoke', ActionInputs['role_grant_revoke'], ActionOutputs['role_grant_revoke']>;
 	role_grant_assign: ActionEventRequestResponseData<'role_grant_assign', ActionInputs['role_grant_assign'], ActionOutputs['role_grant_assign']>;
 	account_verify: ActionEventRequestResponseData<'account_verify', ActionInputs['account_verify'], ActionOutputs['account_verify']>;
-	account_session_list: ActionEventRequestResponseData<'account_session_list', ActionInputs['account_session_list'], ActionOutputs['account_session_list']>;
+	account_session_find: ActionEventRequestResponseData<'account_session_find', ActionInputs['account_session_find'], ActionOutputs['account_session_find']>;
 	account_session_revoke: ActionEventRequestResponseData<'account_session_revoke', ActionInputs['account_session_revoke'], ActionOutputs['account_session_revoke']>;
 	account_session_revoke_all: ActionEventRequestResponseData<'account_session_revoke_all', ActionInputs['account_session_revoke_all'], ActionOutputs['account_session_revoke_all']>;
 	account_token_create: ActionEventRequestResponseData<'account_token_create', ActionInputs['account_token_create'], ActionOutputs['account_token_create']>;
-	account_token_list: ActionEventRequestResponseData<'account_token_list', ActionInputs['account_token_list'], ActionOutputs['account_token_list']>;
+	account_token_find: ActionEventRequestResponseData<'account_token_find', ActionInputs['account_token_find'], ActionOutputs['account_token_find']>;
 	account_token_revoke: ActionEventRequestResponseData<'account_token_revoke', ActionInputs['account_token_revoke'], ActionOutputs['account_token_revoke']>;
 	self_service_role_set: ActionEventRequestResponseData<'self_service_role_set', ActionInputs['self_service_role_set'], ActionOutputs['self_service_role_set']>;
 	actor_lookup: ActionEventRequestResponseData<'actor_lookup', ActionInputs['actor_lookup'], ActionOutputs['actor_lookup']>;
@@ -1257,24 +1257,24 @@ export interface ActionEventDatas {
 	cell_get: ActionEventRequestResponseData<'cell_get', ActionInputs['cell_get'], ActionOutputs['cell_get']>;
 	cell_update: ActionEventRequestResponseData<'cell_update', ActionInputs['cell_update'], ActionOutputs['cell_update']>;
 	cell_delete: ActionEventRequestResponseData<'cell_delete', ActionInputs['cell_delete'], ActionOutputs['cell_delete']>;
-	cell_list: ActionEventRequestResponseData<'cell_list', ActionInputs['cell_list'], ActionOutputs['cell_list']>;
+	cell_find: ActionEventRequestResponseData<'cell_find', ActionInputs['cell_find'], ActionOutputs['cell_find']>;
 	cell_clone: ActionEventRequestResponseData<'cell_clone', ActionInputs['cell_clone'], ActionOutputs['cell_clone']>;
 	cell_grant_create: ActionEventRequestResponseData<'cell_grant_create', ActionInputs['cell_grant_create'], ActionOutputs['cell_grant_create']>;
 	cell_grant_revoke: ActionEventRequestResponseData<'cell_grant_revoke', ActionInputs['cell_grant_revoke'], ActionOutputs['cell_grant_revoke']>;
-	cell_grant_list: ActionEventRequestResponseData<'cell_grant_list', ActionInputs['cell_grant_list'], ActionOutputs['cell_grant_list']>;
+	cell_grant_find: ActionEventRequestResponseData<'cell_grant_find', ActionInputs['cell_grant_find'], ActionOutputs['cell_grant_find']>;
 	cell_field_set: ActionEventRequestResponseData<'cell_field_set', ActionInputs['cell_field_set'], ActionOutputs['cell_field_set']>;
 	cell_field_remove: ActionEventRequestResponseData<'cell_field_remove', ActionInputs['cell_field_remove'], ActionOutputs['cell_field_remove']>;
-	cell_field_list: ActionEventRequestResponseData<'cell_field_list', ActionInputs['cell_field_list'], ActionOutputs['cell_field_list']>;
+	cell_field_find: ActionEventRequestResponseData<'cell_field_find', ActionInputs['cell_field_find'], ActionOutputs['cell_field_find']>;
 	cell_item_insert: ActionEventRequestResponseData<'cell_item_insert', ActionInputs['cell_item_insert'], ActionOutputs['cell_item_insert']>;
 	cell_item_move: ActionEventRequestResponseData<'cell_item_move', ActionInputs['cell_item_move'], ActionOutputs['cell_item_move']>;
 	cell_item_remove: ActionEventRequestResponseData<'cell_item_remove', ActionInputs['cell_item_remove'], ActionOutputs['cell_item_remove']>;
-	cell_item_list: ActionEventRequestResponseData<'cell_item_list', ActionInputs['cell_item_list'], ActionOutputs['cell_item_list']>;
-	cell_audit_list: ActionEventRequestResponseData<'cell_audit_list', ActionInputs['cell_audit_list'], ActionOutputs['cell_audit_list']>;
+	cell_item_find: ActionEventRequestResponseData<'cell_item_find', ActionInputs['cell_item_find'], ActionOutputs['cell_item_find']>;
+	cell_audit_find: ActionEventRequestResponseData<'cell_audit_find', ActionInputs['cell_audit_find'], ActionOutputs['cell_audit_find']>;
 	fixture_changed: ActionEventRemoteNotificationData<'fixture_changed', ActionInputs['fixture_changed']>;
 	fixture_ping: ActionEventRemoteNotificationData<'fixture_ping', ActionInputs['fixture_ping']>;
 	fixture_toggle: ActionEventLocalCallData<'fixture_toggle', ActionInputs['fixture_toggle'], ActionOutputs['fixture_toggle']>;
 	fixture_load: ActionEventLocalCallData<'fixture_load', ActionInputs['fixture_load'], ActionOutputs['fixture_load']>;
-	'fixture/list': ActionEventRequestResponseData<'fixture/list', ActionInputs['fixture/list'], ActionOutputs['fixture/list']>;
+	'fixture/find': ActionEventRequestResponseData<'fixture/find', ActionInputs['fixture/find'], ActionOutputs['fixture/find']>;
 	fixture_ask: ActionEventRequestResponseData<'fixture_ask', ActionInputs['fixture_ask'], ActionOutputs['fixture_ask']>;
 }
 
@@ -1287,14 +1287,14 @@ export interface ActionEventDatas {
  * directly.
  */
 export interface FrontendActionsApi {
-	admin_account_list: (input?: ActionCallInputs['admin_account_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_account_list']}, {error: JsonrpcErrorObject}>>;
-	admin_session_list: (input?: ActionCallInputs['admin_session_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_session_list']}, {error: JsonrpcErrorObject}>>;
+	admin_account_find: (input?: ActionCallInputs['admin_account_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_account_find']}, {error: JsonrpcErrorObject}>>;
+	admin_session_find: (input?: ActionCallInputs['admin_session_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_session_find']}, {error: JsonrpcErrorObject}>>;
 	admin_session_revoke_all: (input: ActionCallInputs['admin_session_revoke_all'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_session_revoke_all']}, {error: JsonrpcErrorObject}>>;
 	admin_token_revoke_all: (input: ActionCallInputs['admin_token_revoke_all'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_token_revoke_all']}, {error: JsonrpcErrorObject}>>;
-	audit_log_list: (input?: ActionCallInputs['audit_log_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['audit_log_list']}, {error: JsonrpcErrorObject}>>;
+	audit_log_find: (input?: ActionCallInputs['audit_log_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['audit_log_find']}, {error: JsonrpcErrorObject}>>;
 	audit_log_role_grant_history: (input?: ActionCallInputs['audit_log_role_grant_history'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['audit_log_role_grant_history']}, {error: JsonrpcErrorObject}>>;
 	invite_create: (input: ActionCallInputs['invite_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_create']}, {error: JsonrpcErrorObject}>>;
-	invite_list: (input?: ActionCallInputs['invite_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_list']}, {error: JsonrpcErrorObject}>>;
+	invite_find: (input?: ActionCallInputs['invite_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_find']}, {error: JsonrpcErrorObject}>>;
 	invite_delete: (input: ActionCallInputs['invite_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_delete']}, {error: JsonrpcErrorObject}>>;
 	account_delete: (input?: ActionCallInputs['account_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_delete']}, {error: JsonrpcErrorObject}>>;
 	account_purge: (input: ActionCallInputs['account_purge'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_purge']}, {error: JsonrpcErrorObject}>>;
@@ -1306,16 +1306,16 @@ export interface FrontendActionsApi {
 	role_grant_offer_accept: (input: ActionCallInputs['role_grant_offer_accept'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_accept']}, {error: JsonrpcErrorObject}>>;
 	role_grant_offer_decline: (input: ActionCallInputs['role_grant_offer_decline'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_decline']}, {error: JsonrpcErrorObject}>>;
 	role_grant_offer_retract: (input: ActionCallInputs['role_grant_offer_retract'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_retract']}, {error: JsonrpcErrorObject}>>;
-	role_grant_offer_list: (input?: ActionCallInputs['role_grant_offer_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_list']}, {error: JsonrpcErrorObject}>>;
+	role_grant_offer_find: (input?: ActionCallInputs['role_grant_offer_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_find']}, {error: JsonrpcErrorObject}>>;
 	role_grant_offer_history: (input?: ActionCallInputs['role_grant_offer_history'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_history']}, {error: JsonrpcErrorObject}>>;
 	role_grant_revoke: (input: ActionCallInputs['role_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_revoke']}, {error: JsonrpcErrorObject}>>;
 	role_grant_assign: (input: ActionCallInputs['role_grant_assign'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_assign']}, {error: JsonrpcErrorObject}>>;
 	account_verify: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_verify']}, {error: JsonrpcErrorObject}>>;
-	account_session_list: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_list']}, {error: JsonrpcErrorObject}>>;
+	account_session_find: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_find']}, {error: JsonrpcErrorObject}>>;
 	account_session_revoke: (input: ActionCallInputs['account_session_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_revoke']}, {error: JsonrpcErrorObject}>>;
 	account_session_revoke_all: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_revoke_all']}, {error: JsonrpcErrorObject}>>;
 	account_token_create: (input: ActionCallInputs['account_token_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_create']}, {error: JsonrpcErrorObject}>>;
-	account_token_list: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_list']}, {error: JsonrpcErrorObject}>>;
+	account_token_find: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_find']}, {error: JsonrpcErrorObject}>>;
 	account_token_revoke: (input: ActionCallInputs['account_token_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_revoke']}, {error: JsonrpcErrorObject}>>;
 	self_service_role_set: (input: ActionCallInputs['self_service_role_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['self_service_role_set']}, {error: JsonrpcErrorObject}>>;
 	actor_lookup: (input: ActionCallInputs['actor_lookup'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['actor_lookup']}, {error: JsonrpcErrorObject}>>;
@@ -1324,23 +1324,23 @@ export interface FrontendActionsApi {
 	cell_get: (input: ActionCallInputs['cell_get'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_get']}, {error: JsonrpcErrorObject}>>;
 	cell_update: (input: ActionCallInputs['cell_update'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_update']}, {error: JsonrpcErrorObject}>>;
 	cell_delete: (input: ActionCallInputs['cell_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_delete']}, {error: JsonrpcErrorObject}>>;
-	cell_list: (input?: ActionCallInputs['cell_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_list']}, {error: JsonrpcErrorObject}>>;
+	cell_find: (input?: ActionCallInputs['cell_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_find']}, {error: JsonrpcErrorObject}>>;
 	cell_clone: (input: ActionCallInputs['cell_clone'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_clone']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_create: (input: ActionCallInputs['cell_grant_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_create']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_revoke: (input: ActionCallInputs['cell_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_revoke']}, {error: JsonrpcErrorObject}>>;
-	cell_grant_list: (input: ActionCallInputs['cell_grant_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_list']}, {error: JsonrpcErrorObject}>>;
+	cell_grant_find: (input: ActionCallInputs['cell_grant_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_find']}, {error: JsonrpcErrorObject}>>;
 	cell_field_set: (input: ActionCallInputs['cell_field_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_set']}, {error: JsonrpcErrorObject}>>;
 	cell_field_remove: (input: ActionCallInputs['cell_field_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_remove']}, {error: JsonrpcErrorObject}>>;
-	cell_field_list: (input: ActionCallInputs['cell_field_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_list']}, {error: JsonrpcErrorObject}>>;
+	cell_field_find: (input: ActionCallInputs['cell_field_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_find']}, {error: JsonrpcErrorObject}>>;
 	cell_item_insert: (input: ActionCallInputs['cell_item_insert'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_insert']}, {error: JsonrpcErrorObject}>>;
 	cell_item_move: (input: ActionCallInputs['cell_item_move'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_move']}, {error: JsonrpcErrorObject}>>;
 	cell_item_remove: (input: ActionCallInputs['cell_item_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_remove']}, {error: JsonrpcErrorObject}>>;
-	cell_item_list: (input: ActionCallInputs['cell_item_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_list']}, {error: JsonrpcErrorObject}>>;
-	cell_audit_list: (input: ActionCallInputs['cell_audit_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_list']}, {error: JsonrpcErrorObject}>>;
+	cell_item_find: (input: ActionCallInputs['cell_item_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_find']}, {error: JsonrpcErrorObject}>>;
+	cell_audit_find: (input: ActionCallInputs['cell_audit_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_find']}, {error: JsonrpcErrorObject}>>;
 	fixture_ping: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ping']}, {error: JsonrpcErrorObject}>>;
 	fixture_toggle: (input?: void) => ActionOutputs['fixture_toggle'];
 	fixture_load: (input?: ActionCallInputs['fixture_load'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_load']}, {error: JsonrpcErrorObject}>>;
-	'fixture/list': (input?: ActionCallInputs['fixture/list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture/list']}, {error: JsonrpcErrorObject}>>;
+	'fixture/find': (input?: ActionCallInputs['fixture/find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture/find']}, {error: JsonrpcErrorObject}>>;
 }
 
 /**
@@ -1352,14 +1352,14 @@ export interface FrontendActionsApi {
  * directly.
  */
 export interface FrontendActionsApi {
-	admin_account_list: (input?: ActionCallInputs['admin_account_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_account_list']}, {error: JsonrpcErrorObject}>>;
-	admin_session_list: (input?: ActionCallInputs['admin_session_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_session_list']}, {error: JsonrpcErrorObject}>>;
+	admin_account_find: (input?: ActionCallInputs['admin_account_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_account_find']}, {error: JsonrpcErrorObject}>>;
+	admin_session_find: (input?: ActionCallInputs['admin_session_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_session_find']}, {error: JsonrpcErrorObject}>>;
 	admin_session_revoke_all: (input: ActionCallInputs['admin_session_revoke_all'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_session_revoke_all']}, {error: JsonrpcErrorObject}>>;
 	admin_token_revoke_all: (input: ActionCallInputs['admin_token_revoke_all'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['admin_token_revoke_all']}, {error: JsonrpcErrorObject}>>;
-	audit_log_list: (input?: ActionCallInputs['audit_log_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['audit_log_list']}, {error: JsonrpcErrorObject}>>;
+	audit_log_find: (input?: ActionCallInputs['audit_log_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['audit_log_find']}, {error: JsonrpcErrorObject}>>;
 	audit_log_role_grant_history: (input?: ActionCallInputs['audit_log_role_grant_history'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['audit_log_role_grant_history']}, {error: JsonrpcErrorObject}>>;
 	invite_create: (input: ActionCallInputs['invite_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_create']}, {error: JsonrpcErrorObject}>>;
-	invite_list: (input?: ActionCallInputs['invite_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_list']}, {error: JsonrpcErrorObject}>>;
+	invite_find: (input?: ActionCallInputs['invite_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_find']}, {error: JsonrpcErrorObject}>>;
 	invite_delete: (input: ActionCallInputs['invite_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['invite_delete']}, {error: JsonrpcErrorObject}>>;
 	account_delete: (input?: ActionCallInputs['account_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_delete']}, {error: JsonrpcErrorObject}>>;
 	account_purge: (input: ActionCallInputs['account_purge'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_purge']}, {error: JsonrpcErrorObject}>>;
@@ -1371,16 +1371,16 @@ export interface FrontendActionsApi {
 	role_grant_offer_accept: (input: ActionCallInputs['role_grant_offer_accept'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_accept']}, {error: JsonrpcErrorObject}>>;
 	role_grant_offer_decline: (input: ActionCallInputs['role_grant_offer_decline'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_decline']}, {error: JsonrpcErrorObject}>>;
 	role_grant_offer_retract: (input: ActionCallInputs['role_grant_offer_retract'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_retract']}, {error: JsonrpcErrorObject}>>;
-	role_grant_offer_list: (input?: ActionCallInputs['role_grant_offer_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_list']}, {error: JsonrpcErrorObject}>>;
+	role_grant_offer_find: (input?: ActionCallInputs['role_grant_offer_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_find']}, {error: JsonrpcErrorObject}>>;
 	role_grant_offer_history: (input?: ActionCallInputs['role_grant_offer_history'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_offer_history']}, {error: JsonrpcErrorObject}>>;
 	role_grant_revoke: (input: ActionCallInputs['role_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_revoke']}, {error: JsonrpcErrorObject}>>;
 	role_grant_assign: (input: ActionCallInputs['role_grant_assign'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['role_grant_assign']}, {error: JsonrpcErrorObject}>>;
 	account_verify: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_verify']}, {error: JsonrpcErrorObject}>>;
-	account_session_list: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_list']}, {error: JsonrpcErrorObject}>>;
+	account_session_find: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_find']}, {error: JsonrpcErrorObject}>>;
 	account_session_revoke: (input: ActionCallInputs['account_session_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_revoke']}, {error: JsonrpcErrorObject}>>;
 	account_session_revoke_all: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_session_revoke_all']}, {error: JsonrpcErrorObject}>>;
 	account_token_create: (input: ActionCallInputs['account_token_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_create']}, {error: JsonrpcErrorObject}>>;
-	account_token_list: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_list']}, {error: JsonrpcErrorObject}>>;
+	account_token_find: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_find']}, {error: JsonrpcErrorObject}>>;
 	account_token_revoke: (input: ActionCallInputs['account_token_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['account_token_revoke']}, {error: JsonrpcErrorObject}>>;
 	self_service_role_set: (input: ActionCallInputs['self_service_role_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['self_service_role_set']}, {error: JsonrpcErrorObject}>>;
 	actor_lookup: (input: ActionCallInputs['actor_lookup'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['actor_lookup']}, {error: JsonrpcErrorObject}>>;
@@ -1389,26 +1389,26 @@ export interface FrontendActionsApi {
 	cell_get: (input: ActionCallInputs['cell_get'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_get']}, {error: JsonrpcErrorObject}>>;
 	cell_update: (input: ActionCallInputs['cell_update'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_update']}, {error: JsonrpcErrorObject}>>;
 	cell_delete: (input: ActionCallInputs['cell_delete'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_delete']}, {error: JsonrpcErrorObject}>>;
-	cell_list: (input?: ActionCallInputs['cell_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_list']}, {error: JsonrpcErrorObject}>>;
+	cell_find: (input?: ActionCallInputs['cell_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_find']}, {error: JsonrpcErrorObject}>>;
 	cell_clone: (input: ActionCallInputs['cell_clone'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_clone']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_create: (input: ActionCallInputs['cell_grant_create'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_create']}, {error: JsonrpcErrorObject}>>;
 	cell_grant_revoke: (input: ActionCallInputs['cell_grant_revoke'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_revoke']}, {error: JsonrpcErrorObject}>>;
-	cell_grant_list: (input: ActionCallInputs['cell_grant_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_list']}, {error: JsonrpcErrorObject}>>;
+	cell_grant_find: (input: ActionCallInputs['cell_grant_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_grant_find']}, {error: JsonrpcErrorObject}>>;
 	cell_field_set: (input: ActionCallInputs['cell_field_set'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_set']}, {error: JsonrpcErrorObject}>>;
 	cell_field_remove: (input: ActionCallInputs['cell_field_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_remove']}, {error: JsonrpcErrorObject}>>;
-	cell_field_list: (input: ActionCallInputs['cell_field_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_list']}, {error: JsonrpcErrorObject}>>;
+	cell_field_find: (input: ActionCallInputs['cell_field_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_field_find']}, {error: JsonrpcErrorObject}>>;
 	cell_item_insert: (input: ActionCallInputs['cell_item_insert'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_insert']}, {error: JsonrpcErrorObject}>>;
 	cell_item_move: (input: ActionCallInputs['cell_item_move'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_move']}, {error: JsonrpcErrorObject}>>;
 	cell_item_remove: (input: ActionCallInputs['cell_item_remove'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_remove']}, {error: JsonrpcErrorObject}>>;
-	cell_item_list: (input: ActionCallInputs['cell_item_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_list']}, {error: JsonrpcErrorObject}>>;
-	cell_audit_list: (input: ActionCallInputs['cell_audit_list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_list']}, {error: JsonrpcErrorObject}>>;
+	cell_item_find: (input: ActionCallInputs['cell_item_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_item_find']}, {error: JsonrpcErrorObject}>>;
+	cell_audit_find: (input: ActionCallInputs['cell_audit_find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cell_audit_find']}, {error: JsonrpcErrorObject}>>;
 	heartbeat: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['heartbeat']}, {error: JsonrpcErrorObject}>>;
 	cancel: (input: ActionCallInputs['cancel'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['cancel']}, {error: JsonrpcErrorObject}>>;
 	'peer/ping': (input?: ActionCallInputs['peer/ping'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['peer/ping']}, {error: JsonrpcErrorObject}>>;
 	fixture_ping: (input?: void, options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_ping']}, {error: JsonrpcErrorObject}>>;
 	fixture_toggle: (input?: void) => Result<{value: ActionOutputs['fixture_toggle']}, {error: JsonrpcErrorObject}>;
 	fixture_load: (input?: ActionCallInputs['fixture_load'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture_load']}, {error: JsonrpcErrorObject}>>;
-	'fixture/list': (input?: ActionCallInputs['fixture/list'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture/list']}, {error: JsonrpcErrorObject}>>;
+	'fixture/find': (input?: ActionCallInputs['fixture/find'], options?: RpcClientCallOptions) => Promise<Result<{value: ActionOutputs['fixture/find']}, {error: JsonrpcErrorObject}>>;
 }
 
 /**
@@ -1419,32 +1419,32 @@ export interface FrontendActionsApi {
  * - initiator: 'both' → all valid phases
  */
 export interface FrontendActionHandlers {
-	admin_account_list?: {
+	admin_account_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'admin_account_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'admin_account_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'admin_account_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'admin_account_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'admin_account_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'admin_account_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'admin_account_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'admin_account_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	admin_session_list?: {
+	admin_session_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'admin_session_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'admin_session_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'admin_session_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'admin_session_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'admin_session_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'admin_session_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'admin_session_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'admin_session_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	admin_session_revoke_all?: {
@@ -1475,18 +1475,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'admin_token_revoke_all', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	audit_log_list?: {
+	audit_log_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'audit_log_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'audit_log_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'audit_log_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'audit_log_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'audit_log_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'audit_log_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'audit_log_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'audit_log_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	audit_log_role_grant_history?: {
@@ -1517,18 +1517,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'invite_create', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	invite_list?: {
+	invite_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'invite_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'invite_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'invite_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'invite_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'invite_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'invite_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'invite_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'invite_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	invite_delete?: {
@@ -1685,18 +1685,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'role_grant_offer_retract', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	role_grant_offer_list?: {
+	role_grant_offer_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'role_grant_offer_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'role_grant_offer_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'role_grant_offer_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'role_grant_offer_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'role_grant_offer_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'role_grant_offer_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'role_grant_offer_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'role_grant_offer_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	role_grant_offer_history?: {
@@ -1755,18 +1755,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'account_verify', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	account_session_list?: {
+	account_session_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'account_session_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'account_session_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'account_session_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'account_session_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'account_session_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'account_session_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'account_session_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'account_session_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	account_session_revoke?: {
@@ -1811,18 +1811,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'account_token_create', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	account_token_list?: {
+	account_token_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'account_token_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'account_token_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'account_token_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'account_token_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'account_token_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'account_token_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'account_token_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'account_token_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	account_token_revoke?: {
@@ -1937,18 +1937,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_delete', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_list?: {
+	cell_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_clone?: {
@@ -1993,18 +1993,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_grant_revoke', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_grant_list?: {
+	cell_grant_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_grant_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_grant_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_grant_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_grant_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_grant_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_grant_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_grant_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_grant_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_field_set?: {
@@ -2035,18 +2035,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_field_remove', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_field_list?: {
+	cell_field_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_field_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_field_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_field_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_field_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_field_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_field_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_field_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_field_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	cell_item_insert?: {
@@ -2091,32 +2091,32 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'cell_item_remove', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_item_list?: {
+	cell_item_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_item_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_item_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_item_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_item_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_item_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_item_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_item_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_item_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
-	cell_audit_list?: {
+	cell_audit_find?: {
 		send_request?: (
-			action_event: TypedActionEvent<'cell_audit_list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'cell_audit_find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'cell_audit_list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'cell_audit_find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'cell_audit_list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'cell_audit_find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'cell_audit_list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'cell_audit_find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	fixture_changed?: {
@@ -2139,18 +2139,18 @@ export interface FrontendActionHandlers {
 			action_event: TypedActionEvent<'fixture_load', 'execute', 'handling'>
 		) => ActionOutputs['fixture_load'] | Promise<ActionOutputs['fixture_load']>;
 	};
-	'fixture/list'?: {
+	'fixture/find'?: {
 		send_request?: (
-			action_event: TypedActionEvent<'fixture/list', 'send_request', 'handling'>
+			action_event: TypedActionEvent<'fixture/find', 'send_request', 'handling'>
 		) => void | Promise<void>;
 		receive_response?: (
-			action_event: TypedActionEvent<'fixture/list', 'receive_response', 'handling'>
+			action_event: TypedActionEvent<'fixture/find', 'receive_response', 'handling'>
 		) => void | Promise<void>;
 		send_error?: (
-			action_event: TypedActionEvent<'fixture/list', 'send_error', 'handling'>
+			action_event: TypedActionEvent<'fixture/find', 'send_error', 'handling'>
 		) => void | Promise<void>;
 		receive_error?: (
-			action_event: TypedActionEvent<'fixture/list', 'receive_error', 'handling'>
+			action_event: TypedActionEvent<'fixture/find', 'receive_error', 'handling'>
 		) => void | Promise<void>;
 	};
 	fixture_ask?: {
@@ -2200,14 +2200,14 @@ import type {ActionCallInputs} from './action_collections.ts';
  * These represent the complete action spec definitions.
  */
 export const ActionSpecs: ActionSpecs = {
-	admin_account_list: fixture_specs.admin_account_list_action_spec,
-	admin_session_list: fixture_specs.admin_session_list_action_spec,
+	admin_account_find: fixture_specs.admin_account_find_action_spec,
+	admin_session_find: fixture_specs.admin_session_find_action_spec,
 	admin_session_revoke_all: fixture_specs.admin_session_revoke_all_action_spec,
 	admin_token_revoke_all: fixture_specs.admin_token_revoke_all_action_spec,
-	audit_log_list: fixture_specs.audit_log_list_action_spec,
+	audit_log_find: fixture_specs.audit_log_find_action_spec,
 	audit_log_role_grant_history: fixture_specs.audit_log_role_grant_history_action_spec,
 	invite_create: fixture_specs.invite_create_action_spec,
-	invite_list: fixture_specs.invite_list_action_spec,
+	invite_find: fixture_specs.invite_find_action_spec,
 	invite_delete: fixture_specs.invite_delete_action_spec,
 	account_delete: fixture_specs.account_delete_action_spec,
 	account_purge: fixture_specs.account_purge_action_spec,
@@ -2219,16 +2219,16 @@ export const ActionSpecs: ActionSpecs = {
 	role_grant_offer_accept: fixture_specs.role_grant_offer_accept_action_spec,
 	role_grant_offer_decline: fixture_specs.role_grant_offer_decline_action_spec,
 	role_grant_offer_retract: fixture_specs.role_grant_offer_retract_action_spec,
-	role_grant_offer_list: fixture_specs.role_grant_offer_list_action_spec,
+	role_grant_offer_find: fixture_specs.role_grant_offer_find_action_spec,
 	role_grant_offer_history: fixture_specs.role_grant_offer_history_action_spec,
 	role_grant_revoke: fixture_specs.role_grant_revoke_action_spec,
 	role_grant_assign: fixture_specs.role_grant_assign_action_spec,
 	account_verify: fixture_specs.account_verify_action_spec,
-	account_session_list: fixture_specs.account_session_list_action_spec,
+	account_session_find: fixture_specs.account_session_find_action_spec,
 	account_session_revoke: fixture_specs.account_session_revoke_action_spec,
 	account_session_revoke_all: fixture_specs.account_session_revoke_all_action_spec,
 	account_token_create: fixture_specs.account_token_create_action_spec,
-	account_token_list: fixture_specs.account_token_list_action_spec,
+	account_token_find: fixture_specs.account_token_find_action_spec,
 	account_token_revoke: fixture_specs.account_token_revoke_action_spec,
 	self_service_role_set: fixture_specs.self_service_role_set_action_spec,
 	actor_lookup: fixture_specs.actor_lookup_action_spec,
@@ -2237,35 +2237,35 @@ export const ActionSpecs: ActionSpecs = {
 	cell_get: fixture_specs.cell_get_action_spec,
 	cell_update: fixture_specs.cell_update_action_spec,
 	cell_delete: fixture_specs.cell_delete_action_spec,
-	cell_list: fixture_specs.cell_list_action_spec,
+	cell_find: fixture_specs.cell_find_action_spec,
 	cell_clone: fixture_specs.cell_clone_action_spec,
 	cell_grant_create: fixture_specs.cell_grant_create_action_spec,
 	cell_grant_revoke: fixture_specs.cell_grant_revoke_action_spec,
-	cell_grant_list: fixture_specs.cell_grant_list_action_spec,
+	cell_grant_find: fixture_specs.cell_grant_find_action_spec,
 	cell_field_set: fixture_specs.cell_field_set_action_spec,
 	cell_field_remove: fixture_specs.cell_field_remove_action_spec,
-	cell_field_list: fixture_specs.cell_field_list_action_spec,
+	cell_field_find: fixture_specs.cell_field_find_action_spec,
 	cell_item_insert: fixture_specs.cell_item_insert_action_spec,
 	cell_item_move: fixture_specs.cell_item_move_action_spec,
 	cell_item_remove: fixture_specs.cell_item_remove_action_spec,
-	cell_item_list: fixture_specs.cell_item_list_action_spec,
-	cell_audit_list: fixture_specs.cell_audit_list_action_spec,
+	cell_item_find: fixture_specs.cell_item_find_action_spec,
+	cell_audit_find: fixture_specs.cell_audit_find_action_spec,
 	fixture_changed: fixture_specs.fixture_changed_action_spec,
 	fixture_ping: fixture_specs.fixture_ping_action_spec,
 	fixture_toggle: fixture_specs.fixture_toggle_action_spec,
 	fixture_load: fixture_specs.fixture_load_action_spec,
-	'fixture/list': fixture_specs.fixture_list_action_spec,
+	'fixture/find': fixture_specs.fixture_find_action_spec,
 	fixture_ask: fixture_specs.fixture_ask_action_spec,
 };
 export type ActionSpecs = {
-	readonly admin_account_list: typeof fixture_specs.admin_account_list_action_spec;
-	readonly admin_session_list: typeof fixture_specs.admin_session_list_action_spec;
+	readonly admin_account_find: typeof fixture_specs.admin_account_find_action_spec;
+	readonly admin_session_find: typeof fixture_specs.admin_session_find_action_spec;
 	readonly admin_session_revoke_all: typeof fixture_specs.admin_session_revoke_all_action_spec;
 	readonly admin_token_revoke_all: typeof fixture_specs.admin_token_revoke_all_action_spec;
-	readonly audit_log_list: typeof fixture_specs.audit_log_list_action_spec;
+	readonly audit_log_find: typeof fixture_specs.audit_log_find_action_spec;
 	readonly audit_log_role_grant_history: typeof fixture_specs.audit_log_role_grant_history_action_spec;
 	readonly invite_create: typeof fixture_specs.invite_create_action_spec;
-	readonly invite_list: typeof fixture_specs.invite_list_action_spec;
+	readonly invite_find: typeof fixture_specs.invite_find_action_spec;
 	readonly invite_delete: typeof fixture_specs.invite_delete_action_spec;
 	readonly account_delete: typeof fixture_specs.account_delete_action_spec;
 	readonly account_purge: typeof fixture_specs.account_purge_action_spec;
@@ -2277,16 +2277,16 @@ export type ActionSpecs = {
 	readonly role_grant_offer_accept: typeof fixture_specs.role_grant_offer_accept_action_spec;
 	readonly role_grant_offer_decline: typeof fixture_specs.role_grant_offer_decline_action_spec;
 	readonly role_grant_offer_retract: typeof fixture_specs.role_grant_offer_retract_action_spec;
-	readonly role_grant_offer_list: typeof fixture_specs.role_grant_offer_list_action_spec;
+	readonly role_grant_offer_find: typeof fixture_specs.role_grant_offer_find_action_spec;
 	readonly role_grant_offer_history: typeof fixture_specs.role_grant_offer_history_action_spec;
 	readonly role_grant_revoke: typeof fixture_specs.role_grant_revoke_action_spec;
 	readonly role_grant_assign: typeof fixture_specs.role_grant_assign_action_spec;
 	readonly account_verify: typeof fixture_specs.account_verify_action_spec;
-	readonly account_session_list: typeof fixture_specs.account_session_list_action_spec;
+	readonly account_session_find: typeof fixture_specs.account_session_find_action_spec;
 	readonly account_session_revoke: typeof fixture_specs.account_session_revoke_action_spec;
 	readonly account_session_revoke_all: typeof fixture_specs.account_session_revoke_all_action_spec;
 	readonly account_token_create: typeof fixture_specs.account_token_create_action_spec;
-	readonly account_token_list: typeof fixture_specs.account_token_list_action_spec;
+	readonly account_token_find: typeof fixture_specs.account_token_find_action_spec;
 	readonly account_token_revoke: typeof fixture_specs.account_token_revoke_action_spec;
 	readonly self_service_role_set: typeof fixture_specs.self_service_role_set_action_spec;
 	readonly actor_lookup: typeof fixture_specs.actor_lookup_action_spec;
@@ -2295,24 +2295,24 @@ export type ActionSpecs = {
 	readonly cell_get: typeof fixture_specs.cell_get_action_spec;
 	readonly cell_update: typeof fixture_specs.cell_update_action_spec;
 	readonly cell_delete: typeof fixture_specs.cell_delete_action_spec;
-	readonly cell_list: typeof fixture_specs.cell_list_action_spec;
+	readonly cell_find: typeof fixture_specs.cell_find_action_spec;
 	readonly cell_clone: typeof fixture_specs.cell_clone_action_spec;
 	readonly cell_grant_create: typeof fixture_specs.cell_grant_create_action_spec;
 	readonly cell_grant_revoke: typeof fixture_specs.cell_grant_revoke_action_spec;
-	readonly cell_grant_list: typeof fixture_specs.cell_grant_list_action_spec;
+	readonly cell_grant_find: typeof fixture_specs.cell_grant_find_action_spec;
 	readonly cell_field_set: typeof fixture_specs.cell_field_set_action_spec;
 	readonly cell_field_remove: typeof fixture_specs.cell_field_remove_action_spec;
-	readonly cell_field_list: typeof fixture_specs.cell_field_list_action_spec;
+	readonly cell_field_find: typeof fixture_specs.cell_field_find_action_spec;
 	readonly cell_item_insert: typeof fixture_specs.cell_item_insert_action_spec;
 	readonly cell_item_move: typeof fixture_specs.cell_item_move_action_spec;
 	readonly cell_item_remove: typeof fixture_specs.cell_item_remove_action_spec;
-	readonly cell_item_list: typeof fixture_specs.cell_item_list_action_spec;
-	readonly cell_audit_list: typeof fixture_specs.cell_audit_list_action_spec;
+	readonly cell_item_find: typeof fixture_specs.cell_item_find_action_spec;
+	readonly cell_audit_find: typeof fixture_specs.cell_audit_find_action_spec;
 	readonly fixture_changed: typeof fixture_specs.fixture_changed_action_spec;
 	readonly fixture_ping: typeof fixture_specs.fixture_ping_action_spec;
 	readonly fixture_toggle: typeof fixture_specs.fixture_toggle_action_spec;
 	readonly fixture_load: typeof fixture_specs.fixture_load_action_spec;
-	readonly 'fixture/list': typeof fixture_specs.fixture_list_action_spec;
+	readonly 'fixture/find': typeof fixture_specs.fixture_find_action_spec;
 	readonly fixture_ask: typeof fixture_specs.fixture_ask_action_spec;
 };
 
@@ -2323,14 +2323,14 @@ export const action_specs: Array<ActionSpecUnion> = Object.values(ActionSpecs);
  * type, e.g. JSON-RPC request/notification params and local call arguments.
  */
 export interface ActionInputs {
-	admin_account_list: Infer<typeof fixture_specs.admin_account_list_action_spec.input>;
-	admin_session_list: Infer<typeof fixture_specs.admin_session_list_action_spec.input>;
+	admin_account_find: Infer<typeof fixture_specs.admin_account_find_action_spec.input>;
+	admin_session_find: Infer<typeof fixture_specs.admin_session_find_action_spec.input>;
 	admin_session_revoke_all: Infer<typeof fixture_specs.admin_session_revoke_all_action_spec.input>;
 	admin_token_revoke_all: Infer<typeof fixture_specs.admin_token_revoke_all_action_spec.input>;
-	audit_log_list: Infer<typeof fixture_specs.audit_log_list_action_spec.input>;
+	audit_log_find: Infer<typeof fixture_specs.audit_log_find_action_spec.input>;
 	audit_log_role_grant_history: Infer<typeof fixture_specs.audit_log_role_grant_history_action_spec.input>;
 	invite_create: Infer<typeof fixture_specs.invite_create_action_spec.input>;
-	invite_list: Infer<typeof fixture_specs.invite_list_action_spec.input>;
+	invite_find: Infer<typeof fixture_specs.invite_find_action_spec.input>;
 	invite_delete: Infer<typeof fixture_specs.invite_delete_action_spec.input>;
 	account_delete: Infer<typeof fixture_specs.account_delete_action_spec.input>;
 	account_purge: Infer<typeof fixture_specs.account_purge_action_spec.input>;
@@ -2342,16 +2342,16 @@ export interface ActionInputs {
 	role_grant_offer_accept: Infer<typeof fixture_specs.role_grant_offer_accept_action_spec.input>;
 	role_grant_offer_decline: Infer<typeof fixture_specs.role_grant_offer_decline_action_spec.input>;
 	role_grant_offer_retract: Infer<typeof fixture_specs.role_grant_offer_retract_action_spec.input>;
-	role_grant_offer_list: Infer<typeof fixture_specs.role_grant_offer_list_action_spec.input>;
+	role_grant_offer_find: Infer<typeof fixture_specs.role_grant_offer_find_action_spec.input>;
 	role_grant_offer_history: Infer<typeof fixture_specs.role_grant_offer_history_action_spec.input>;
 	role_grant_revoke: Infer<typeof fixture_specs.role_grant_revoke_action_spec.input>;
 	role_grant_assign: Infer<typeof fixture_specs.role_grant_assign_action_spec.input>;
 	account_verify: Infer<typeof fixture_specs.account_verify_action_spec.input>;
-	account_session_list: Infer<typeof fixture_specs.account_session_list_action_spec.input>;
+	account_session_find: Infer<typeof fixture_specs.account_session_find_action_spec.input>;
 	account_session_revoke: Infer<typeof fixture_specs.account_session_revoke_action_spec.input>;
 	account_session_revoke_all: Infer<typeof fixture_specs.account_session_revoke_all_action_spec.input>;
 	account_token_create: Infer<typeof fixture_specs.account_token_create_action_spec.input>;
-	account_token_list: Infer<typeof fixture_specs.account_token_list_action_spec.input>;
+	account_token_find: Infer<typeof fixture_specs.account_token_find_action_spec.input>;
 	account_token_revoke: Infer<typeof fixture_specs.account_token_revoke_action_spec.input>;
 	self_service_role_set: Infer<typeof fixture_specs.self_service_role_set_action_spec.input>;
 	actor_lookup: Infer<typeof fixture_specs.actor_lookup_action_spec.input>;
@@ -2360,24 +2360,24 @@ export interface ActionInputs {
 	cell_get: Infer<typeof fixture_specs.cell_get_action_spec.input>;
 	cell_update: Infer<typeof fixture_specs.cell_update_action_spec.input>;
 	cell_delete: Infer<typeof fixture_specs.cell_delete_action_spec.input>;
-	cell_list: Infer<typeof fixture_specs.cell_list_action_spec.input>;
+	cell_find: Infer<typeof fixture_specs.cell_find_action_spec.input>;
 	cell_clone: Infer<typeof fixture_specs.cell_clone_action_spec.input>;
 	cell_grant_create: Infer<typeof fixture_specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: Infer<typeof fixture_specs.cell_grant_revoke_action_spec.input>;
-	cell_grant_list: Infer<typeof fixture_specs.cell_grant_list_action_spec.input>;
+	cell_grant_find: Infer<typeof fixture_specs.cell_grant_find_action_spec.input>;
 	cell_field_set: Infer<typeof fixture_specs.cell_field_set_action_spec.input>;
 	cell_field_remove: Infer<typeof fixture_specs.cell_field_remove_action_spec.input>;
-	cell_field_list: Infer<typeof fixture_specs.cell_field_list_action_spec.input>;
+	cell_field_find: Infer<typeof fixture_specs.cell_field_find_action_spec.input>;
 	cell_item_insert: Infer<typeof fixture_specs.cell_item_insert_action_spec.input>;
 	cell_item_move: Infer<typeof fixture_specs.cell_item_move_action_spec.input>;
 	cell_item_remove: Infer<typeof fixture_specs.cell_item_remove_action_spec.input>;
-	cell_item_list: Infer<typeof fixture_specs.cell_item_list_action_spec.input>;
-	cell_audit_list: Infer<typeof fixture_specs.cell_audit_list_action_spec.input>;
+	cell_item_find: Infer<typeof fixture_specs.cell_item_find_action_spec.input>;
+	cell_audit_find: Infer<typeof fixture_specs.cell_audit_find_action_spec.input>;
 	fixture_changed: Infer<typeof fixture_specs.fixture_changed_action_spec.input>;
 	fixture_ping: Infer<typeof fixture_specs.fixture_ping_action_spec.input>;
 	fixture_toggle: Infer<typeof fixture_specs.fixture_toggle_action_spec.input>;
 	fixture_load: Infer<typeof fixture_specs.fixture_load_action_spec.input>;
-	'fixture/list': Infer<typeof fixture_specs.fixture_list_action_spec.input>;
+	'fixture/find': Infer<typeof fixture_specs.fixture_find_action_spec.input>;
 	fixture_ask: Infer<typeof fixture_specs.fixture_ask_action_spec.input>;
 }
 
@@ -2386,14 +2386,14 @@ export interface ActionInputs {
  * each input schema's input type, before the parse.
  */
 export interface ActionCallInputs {
-	admin_account_list: InferInput<typeof fixture_specs.admin_account_list_action_spec.input>;
-	admin_session_list: InferInput<typeof fixture_specs.admin_session_list_action_spec.input>;
+	admin_account_find: InferInput<typeof fixture_specs.admin_account_find_action_spec.input>;
+	admin_session_find: InferInput<typeof fixture_specs.admin_session_find_action_spec.input>;
 	admin_session_revoke_all: InferInput<typeof fixture_specs.admin_session_revoke_all_action_spec.input>;
 	admin_token_revoke_all: InferInput<typeof fixture_specs.admin_token_revoke_all_action_spec.input>;
-	audit_log_list: InferInput<typeof fixture_specs.audit_log_list_action_spec.input>;
+	audit_log_find: InferInput<typeof fixture_specs.audit_log_find_action_spec.input>;
 	audit_log_role_grant_history: InferInput<typeof fixture_specs.audit_log_role_grant_history_action_spec.input>;
 	invite_create: InferInput<typeof fixture_specs.invite_create_action_spec.input>;
-	invite_list: InferInput<typeof fixture_specs.invite_list_action_spec.input>;
+	invite_find: InferInput<typeof fixture_specs.invite_find_action_spec.input>;
 	invite_delete: InferInput<typeof fixture_specs.invite_delete_action_spec.input>;
 	account_delete: InferInput<typeof fixture_specs.account_delete_action_spec.input>;
 	account_purge: InferInput<typeof fixture_specs.account_purge_action_spec.input>;
@@ -2405,16 +2405,16 @@ export interface ActionCallInputs {
 	role_grant_offer_accept: InferInput<typeof fixture_specs.role_grant_offer_accept_action_spec.input>;
 	role_grant_offer_decline: InferInput<typeof fixture_specs.role_grant_offer_decline_action_spec.input>;
 	role_grant_offer_retract: InferInput<typeof fixture_specs.role_grant_offer_retract_action_spec.input>;
-	role_grant_offer_list: InferInput<typeof fixture_specs.role_grant_offer_list_action_spec.input>;
+	role_grant_offer_find: InferInput<typeof fixture_specs.role_grant_offer_find_action_spec.input>;
 	role_grant_offer_history: InferInput<typeof fixture_specs.role_grant_offer_history_action_spec.input>;
 	role_grant_revoke: InferInput<typeof fixture_specs.role_grant_revoke_action_spec.input>;
 	role_grant_assign: InferInput<typeof fixture_specs.role_grant_assign_action_spec.input>;
 	account_verify: InferInput<typeof fixture_specs.account_verify_action_spec.input>;
-	account_session_list: InferInput<typeof fixture_specs.account_session_list_action_spec.input>;
+	account_session_find: InferInput<typeof fixture_specs.account_session_find_action_spec.input>;
 	account_session_revoke: InferInput<typeof fixture_specs.account_session_revoke_action_spec.input>;
 	account_session_revoke_all: InferInput<typeof fixture_specs.account_session_revoke_all_action_spec.input>;
 	account_token_create: InferInput<typeof fixture_specs.account_token_create_action_spec.input>;
-	account_token_list: InferInput<typeof fixture_specs.account_token_list_action_spec.input>;
+	account_token_find: InferInput<typeof fixture_specs.account_token_find_action_spec.input>;
 	account_token_revoke: InferInput<typeof fixture_specs.account_token_revoke_action_spec.input>;
 	self_service_role_set: InferInput<typeof fixture_specs.self_service_role_set_action_spec.input>;
 	actor_lookup: InferInput<typeof fixture_specs.actor_lookup_action_spec.input>;
@@ -2423,24 +2423,24 @@ export interface ActionCallInputs {
 	cell_get: InferInput<typeof fixture_specs.cell_get_action_spec.input>;
 	cell_update: InferInput<typeof fixture_specs.cell_update_action_spec.input>;
 	cell_delete: InferInput<typeof fixture_specs.cell_delete_action_spec.input>;
-	cell_list: InferInput<typeof fixture_specs.cell_list_action_spec.input>;
+	cell_find: InferInput<typeof fixture_specs.cell_find_action_spec.input>;
 	cell_clone: InferInput<typeof fixture_specs.cell_clone_action_spec.input>;
 	cell_grant_create: InferInput<typeof fixture_specs.cell_grant_create_action_spec.input>;
 	cell_grant_revoke: InferInput<typeof fixture_specs.cell_grant_revoke_action_spec.input>;
-	cell_grant_list: InferInput<typeof fixture_specs.cell_grant_list_action_spec.input>;
+	cell_grant_find: InferInput<typeof fixture_specs.cell_grant_find_action_spec.input>;
 	cell_field_set: InferInput<typeof fixture_specs.cell_field_set_action_spec.input>;
 	cell_field_remove: InferInput<typeof fixture_specs.cell_field_remove_action_spec.input>;
-	cell_field_list: InferInput<typeof fixture_specs.cell_field_list_action_spec.input>;
+	cell_field_find: InferInput<typeof fixture_specs.cell_field_find_action_spec.input>;
 	cell_item_insert: InferInput<typeof fixture_specs.cell_item_insert_action_spec.input>;
 	cell_item_move: InferInput<typeof fixture_specs.cell_item_move_action_spec.input>;
 	cell_item_remove: InferInput<typeof fixture_specs.cell_item_remove_action_spec.input>;
-	cell_item_list: InferInput<typeof fixture_specs.cell_item_list_action_spec.input>;
-	cell_audit_list: InferInput<typeof fixture_specs.cell_audit_list_action_spec.input>;
+	cell_item_find: InferInput<typeof fixture_specs.cell_item_find_action_spec.input>;
+	cell_audit_find: InferInput<typeof fixture_specs.cell_audit_find_action_spec.input>;
 	fixture_changed: InferInput<typeof fixture_specs.fixture_changed_action_spec.input>;
 	fixture_ping: InferInput<typeof fixture_specs.fixture_ping_action_spec.input>;
 	fixture_toggle: InferInput<typeof fixture_specs.fixture_toggle_action_spec.input>;
 	fixture_load: InferInput<typeof fixture_specs.fixture_load_action_spec.input>;
-	'fixture/list': InferInput<typeof fixture_specs.fixture_list_action_spec.input>;
+	'fixture/find': InferInput<typeof fixture_specs.fixture_find_action_spec.input>;
 	fixture_ask: InferInput<typeof fixture_specs.fixture_ask_action_spec.input>;
 }
 
@@ -2449,14 +2449,14 @@ export interface ActionCallInputs {
  * e.g. JSON-RPC response results and local call return values.
  */
 export interface ActionOutputs {
-	admin_account_list: Infer<typeof fixture_specs.admin_account_list_action_spec.output>;
-	admin_session_list: Infer<typeof fixture_specs.admin_session_list_action_spec.output>;
+	admin_account_find: Infer<typeof fixture_specs.admin_account_find_action_spec.output>;
+	admin_session_find: Infer<typeof fixture_specs.admin_session_find_action_spec.output>;
 	admin_session_revoke_all: Infer<typeof fixture_specs.admin_session_revoke_all_action_spec.output>;
 	admin_token_revoke_all: Infer<typeof fixture_specs.admin_token_revoke_all_action_spec.output>;
-	audit_log_list: Infer<typeof fixture_specs.audit_log_list_action_spec.output>;
+	audit_log_find: Infer<typeof fixture_specs.audit_log_find_action_spec.output>;
 	audit_log_role_grant_history: Infer<typeof fixture_specs.audit_log_role_grant_history_action_spec.output>;
 	invite_create: Infer<typeof fixture_specs.invite_create_action_spec.output>;
-	invite_list: Infer<typeof fixture_specs.invite_list_action_spec.output>;
+	invite_find: Infer<typeof fixture_specs.invite_find_action_spec.output>;
 	invite_delete: Infer<typeof fixture_specs.invite_delete_action_spec.output>;
 	account_delete: Infer<typeof fixture_specs.account_delete_action_spec.output>;
 	account_purge: Infer<typeof fixture_specs.account_purge_action_spec.output>;
@@ -2468,16 +2468,16 @@ export interface ActionOutputs {
 	role_grant_offer_accept: Infer<typeof fixture_specs.role_grant_offer_accept_action_spec.output>;
 	role_grant_offer_decline: Infer<typeof fixture_specs.role_grant_offer_decline_action_spec.output>;
 	role_grant_offer_retract: Infer<typeof fixture_specs.role_grant_offer_retract_action_spec.output>;
-	role_grant_offer_list: Infer<typeof fixture_specs.role_grant_offer_list_action_spec.output>;
+	role_grant_offer_find: Infer<typeof fixture_specs.role_grant_offer_find_action_spec.output>;
 	role_grant_offer_history: Infer<typeof fixture_specs.role_grant_offer_history_action_spec.output>;
 	role_grant_revoke: Infer<typeof fixture_specs.role_grant_revoke_action_spec.output>;
 	role_grant_assign: Infer<typeof fixture_specs.role_grant_assign_action_spec.output>;
 	account_verify: Infer<typeof fixture_specs.account_verify_action_spec.output>;
-	account_session_list: Infer<typeof fixture_specs.account_session_list_action_spec.output>;
+	account_session_find: Infer<typeof fixture_specs.account_session_find_action_spec.output>;
 	account_session_revoke: Infer<typeof fixture_specs.account_session_revoke_action_spec.output>;
 	account_session_revoke_all: Infer<typeof fixture_specs.account_session_revoke_all_action_spec.output>;
 	account_token_create: Infer<typeof fixture_specs.account_token_create_action_spec.output>;
-	account_token_list: Infer<typeof fixture_specs.account_token_list_action_spec.output>;
+	account_token_find: Infer<typeof fixture_specs.account_token_find_action_spec.output>;
 	account_token_revoke: Infer<typeof fixture_specs.account_token_revoke_action_spec.output>;
 	self_service_role_set: Infer<typeof fixture_specs.self_service_role_set_action_spec.output>;
 	actor_lookup: Infer<typeof fixture_specs.actor_lookup_action_spec.output>;
@@ -2486,24 +2486,24 @@ export interface ActionOutputs {
 	cell_get: Infer<typeof fixture_specs.cell_get_action_spec.output>;
 	cell_update: Infer<typeof fixture_specs.cell_update_action_spec.output>;
 	cell_delete: Infer<typeof fixture_specs.cell_delete_action_spec.output>;
-	cell_list: Infer<typeof fixture_specs.cell_list_action_spec.output>;
+	cell_find: Infer<typeof fixture_specs.cell_find_action_spec.output>;
 	cell_clone: Infer<typeof fixture_specs.cell_clone_action_spec.output>;
 	cell_grant_create: Infer<typeof fixture_specs.cell_grant_create_action_spec.output>;
 	cell_grant_revoke: Infer<typeof fixture_specs.cell_grant_revoke_action_spec.output>;
-	cell_grant_list: Infer<typeof fixture_specs.cell_grant_list_action_spec.output>;
+	cell_grant_find: Infer<typeof fixture_specs.cell_grant_find_action_spec.output>;
 	cell_field_set: Infer<typeof fixture_specs.cell_field_set_action_spec.output>;
 	cell_field_remove: Infer<typeof fixture_specs.cell_field_remove_action_spec.output>;
-	cell_field_list: Infer<typeof fixture_specs.cell_field_list_action_spec.output>;
+	cell_field_find: Infer<typeof fixture_specs.cell_field_find_action_spec.output>;
 	cell_item_insert: Infer<typeof fixture_specs.cell_item_insert_action_spec.output>;
 	cell_item_move: Infer<typeof fixture_specs.cell_item_move_action_spec.output>;
 	cell_item_remove: Infer<typeof fixture_specs.cell_item_remove_action_spec.output>;
-	cell_item_list: Infer<typeof fixture_specs.cell_item_list_action_spec.output>;
-	cell_audit_list: Infer<typeof fixture_specs.cell_audit_list_action_spec.output>;
+	cell_item_find: Infer<typeof fixture_specs.cell_item_find_action_spec.output>;
+	cell_audit_find: Infer<typeof fixture_specs.cell_audit_find_action_spec.output>;
 	fixture_changed: Infer<typeof fixture_specs.fixture_changed_action_spec.output>;
 	fixture_ping: Infer<typeof fixture_specs.fixture_ping_action_spec.output>;
 	fixture_toggle: Infer<typeof fixture_specs.fixture_toggle_action_spec.output>;
 	fixture_load: Infer<typeof fixture_specs.fixture_load_action_spec.output>;
-	'fixture/list': Infer<typeof fixture_specs.fixture_list_action_spec.output>;
+	'fixture/find': Infer<typeof fixture_specs.fixture_find_action_spec.output>;
 	fixture_ask: Infer<typeof fixture_specs.fixture_ask_action_spec.output>;
 }
 

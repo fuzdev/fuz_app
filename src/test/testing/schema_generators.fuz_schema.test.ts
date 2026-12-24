@@ -331,8 +331,8 @@ describe('generate_input_test_cases over fuz_schema', () => {
 		assert.deepEqual(generate_input_test_cases(literal(null)), []);
 		assert.throws(() => generate_input_test_cases(optional(fuz_void)), /void under wrappers/);
 		assert.throws(
-			() => generate_input_test_cases(array(string), { label: 'thing_list' }),
-			/the input for 'thing_list' is no object, void or null schema/
+			() => generate_input_test_cases(array(string), { label: 'thing_find' }),
+			/the input for 'thing_find' is no object, void or null schema/
 		);
 		assert.throws(
 			() => generate_input_test_cases({} as unknown as AnySchema),

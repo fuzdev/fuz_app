@@ -119,21 +119,21 @@ const ADMIN_GLOBAL = 'has_scoped_role(auth, ROLE_ADMIN, null)';
 const VIEW_CTE =
 	'SELECT role, scope_id FROM unnest(${roles}::text[], ${scope_ids}::uuid[]) AS p(role, scope_id)';
 /**
- * The head of a `query_cell_list` SQL shape, down to its tombstone clause: the
+ * The head of a `query_cell_find` SQL shape, down to its tombstone clause: the
  * two shapes open alike, so the builder's name is what tells them apart.
  */
-const list_head = (builder: string): string =>
+const find_head = (builder: string): string =>
 	`const ${builder} = (\n` +
-	'\torder_by: CellListOrderBy,\n' +
-	'\torder_direction: ListPageDirection,\n' +
+	'\torder_by: CellFindOrderBy,\n' +
+	'\torder_direction: FindPageDirection,\n' +
 	'\thas_after: boolean\n' +
 	'): string =>\n' +
 	'\t`${CALLER_ROLE_GRANTS_CTE}\n' +
-	'\t SELECT ${list_projection(order_by)} FROM cell c\n' +
+	'\t SELECT ${find_projection(order_by)} FROM cell c\n' +
 	'\t WHERE ($1::bool OR c.deleted_at IS NULL)';
-/** `list_head` with the tombstone clause dropped, its parameter still typed. */
-const list_head_live_dropped = (builder: string): string =>
-	list_head(builder).replace(
+/** `find_head` with the tombstone clause dropped, its parameter still typed. */
+const find_head_live_dropped = (builder: string): string =>
+	find_head(builder).replace(
 		'WHERE ($1::bool OR c.deleted_at IS NULL)',
 		'WHERE ($1::bool IS NOT NULL)'
 	);
@@ -509,7 +509,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: `return [true, null, [], []];`,
 		replace: `return [false, null, [], []];`
 	}),
-	// --- sql: query_cell_list
+	// --- sql: query_cell_find
 	single({
 		name: 'sql_field_targets_tombstone_dropped',
 		form: 'sql',
@@ -547,12 +547,12 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
-		name: 'sql_list_tombstone_dropped',
+		name: 'sql_find_tombstone_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
-		find: list_head('build_general_sql'),
-		replace: list_head_live_dropped('build_general_sql'),
+		find: find_head('build_general_sql'),
+		replace: find_head_live_dropped('build_general_sql'),
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
@@ -609,11 +609,11 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		form: 'sql',
 		direction: 'too_much',
 		file: CQ,
-		find: list_head('build_shared_with_sql'),
-		replace: list_head_live_dropped('build_shared_with_sql'),
+		find: find_head('build_shared_with_sql'),
+		replace: find_head_live_dropped('build_shared_with_sql'),
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
-	// --- sql: the deep-clone load and the relation lists, each embedding the view predicate
+	// --- sql: the deep-clone load and the relation finds, each embedding the view predicate
 	single({
 		name: 'sql_load_within_view_dropped',
 		form: 'sql',

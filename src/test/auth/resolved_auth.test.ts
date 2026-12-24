@@ -32,7 +32,7 @@ const session: ResolvedAuth = {
 	session_hash: SESSION_HASH,
 	credential_deadline: 1234
 };
-const narrowed_scope = token_scope_methods(['thing_list']);
+const narrowed_scope = token_scope_methods(['thing_find']);
 const api_token: ResolvedAuth = {
 	credential_type: 'api_token',
 	account: create_test_account({ id: 'acc_1' }),

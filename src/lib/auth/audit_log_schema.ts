@@ -773,10 +773,10 @@ export const create_audit_log_config = (options?: CreateAuditLogConfigOptions): 
 };
 
 /** Default page size for audit log listings. */
-export const AUDIT_LOG_LIST_LIMIT_DEFAULT = 50;
+export const AUDIT_LOG_FIND_LIMIT_DEFAULT = 50;
 
-export interface AuditLogListOptions {
-	/** @default AUDIT_LOG_LIST_LIMIT_DEFAULT */
+export interface AuditLogFindOptions {
+	/** @default AUDIT_LOG_FIND_LIMIT_DEFAULT */
 	limit?: number;
 	offset?: number;
 	/**

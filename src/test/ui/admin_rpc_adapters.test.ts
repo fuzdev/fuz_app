@@ -68,7 +68,7 @@ const make_admin_api = (
 /**
  * Assert exactly one method was dispatched, with the expected name and input.
  * Omitting `input` asserts the call had no input (`undefined`) — matches the
- * adapter pattern for nullary methods (`list_accounts`, `get`, etc.).
+ * adapter pattern for nullary methods (`find_accounts`, `get`, etc.).
  */
 const assert_called_with = (
 	calls: Array<{ method: string; input: unknown }>,
@@ -84,13 +84,13 @@ const assert_called_with = (
 };
 
 describe('create_admin_rpc_adapters — admin_accounts mappings', () => {
-	test('list_accounts maps to admin_account_list, forwarding params', async () => {
+	test('find_accounts maps to admin_account_find, forwarding params', async () => {
 		const { api, calls } = make_admin_api({
-			admin_account_list: { accounts: [], grantable_roles: [] }
+			admin_account_find: { accounts: [], grantable_roles: [] }
 		});
 		const { admin_accounts } = create_admin_rpc_adapters(api);
-		const result = await admin_accounts.list_accounts({ include_deleted: true });
-		assert_called_with(calls, { method: 'admin_account_list', input: { include_deleted: true } });
+		const result = await admin_accounts.find_accounts({ include_deleted: true });
+		assert_called_with(calls, { method: 'admin_account_find', input: { include_deleted: true } });
 		assert.deepEqual(result, { accounts: [], grantable_roles: [] });
 	});
 
@@ -108,23 +108,23 @@ describe('create_admin_rpc_adapters — admin_accounts mappings', () => {
 		assert_called_with(calls, { method: 'account_undelete', input: { account_id: acct_id } });
 	});
 
-	test('list_sessions maps to admin_session_list with no params', async () => {
+	test('find_sessions maps to admin_session_find with no params', async () => {
 		const { api, calls } = make_admin_api();
 		const { admin_accounts } = create_admin_rpc_adapters(api);
-		await admin_accounts.list_sessions();
-		assert_called_with(calls, { method: 'admin_session_list' });
+		await admin_accounts.find_sessions();
+		assert_called_with(calls, { method: 'admin_session_find' });
 	});
 
 	test('the defaulted-input reads forward their params', async () => {
 		const acting = 'actor-1' as Uuid;
 		const { api, calls } = make_admin_api();
 		const { admin_accounts, admin_invites, app_settings } = create_admin_rpc_adapters(api);
-		await admin_accounts.list_sessions({ acting });
-		await admin_invites.list({ acting });
+		await admin_accounts.find_sessions({ acting });
+		await admin_invites.find({ acting });
 		await app_settings.get({ acting });
 		assert.deepEqual(calls, [
-			{ method: 'admin_session_list', input: { acting } },
-			{ method: 'invite_list', input: { acting } },
+			{ method: 'admin_session_find', input: { acting } },
+			{ method: 'invite_find', input: { acting } },
 			{ method: 'app_settings_get', input: { acting } }
 		]);
 	});
@@ -178,11 +178,11 @@ describe('create_admin_rpc_adapters — admin_accounts mappings', () => {
 });
 
 describe('create_admin_rpc_adapters — admin_invites mappings', () => {
-	test('list maps to invite_list', async () => {
+	test('find maps to invite_find', async () => {
 		const { api, calls } = make_admin_api();
 		const { admin_invites } = create_admin_rpc_adapters(api);
-		await admin_invites.list();
-		assert_called_with(calls, { method: 'invite_list' });
+		await admin_invites.find();
+		assert_called_with(calls, { method: 'invite_find' });
 	});
 
 	test('create maps to invite_create', async () => {
@@ -204,19 +204,19 @@ describe('create_admin_rpc_adapters — admin_invites mappings', () => {
 });
 
 describe('create_admin_rpc_adapters — audit_log mappings', () => {
-	test('list maps to audit_log_list, passing omitted params through', async () => {
+	test('find maps to audit_log_find, passing omitted params through', async () => {
 		const { api, calls } = make_admin_api();
 		const { audit_log } = create_admin_rpc_adapters(api);
-		await audit_log.list();
-		assert_called_with(calls, { method: 'audit_log_list' });
+		await audit_log.find();
+		assert_called_with(calls, { method: 'audit_log_find' });
 	});
 
-	test('list forwards filter options', async () => {
+	test('find forwards filter options', async () => {
 		const { api, calls } = make_admin_api();
 		const { audit_log } = create_admin_rpc_adapters(api);
-		await audit_log.list({ event_type: 'login', limit: 10 });
+		await audit_log.find({ event_type: 'login', limit: 10 });
 		assert_called_with(calls, {
-			method: 'audit_log_list',
+			method: 'audit_log_find',
 			input: { event_type: 'login', limit: 10 }
 		});
 	});

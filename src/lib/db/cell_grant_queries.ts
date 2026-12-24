@@ -13,11 +13,11 @@ import type { CellGrantLevel } from '../auth/cell_grant_action_specs.ts';
 import { assert_row } from './assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
 import {
-	list_page_key_after_sql,
-	list_page_key_order_sql,
-	list_page_micros_sql,
-	type ListPagePosition
-} from './list_page.ts';
+	find_page_key_after_sql,
+	find_page_key_order_sql,
+	find_page_micros_sql,
+	type FindPagePosition
+} from './find_page.ts';
 import {
 	caller_role_grants_cte,
 	cell_grant_admits_caller_sql,
@@ -146,19 +146,19 @@ export interface CellGrantPageRow extends CellGrantRow {
  * @param options.limit - omitted, every grant
  * @param options.after - reads only the grants after this one
  */
-export const query_cell_grant_list_for_cell = async (
+export const query_cell_grant_find_for_cell = async (
 	deps: QueryDeps,
 	cell_id: Uuid,
-	options?: { limit?: number; after?: ListPagePosition | null }
+	options?: { limit?: number; after?: FindPagePosition | null }
 ): Promise<Array<CellGrantPageRow>> => {
 	const after = options?.after ?? null;
 	return deps.db.query<CellGrantPageRow>(
 		`SELECT ${columns_sql(CELL_GRANT_COLUMNS, cell_grant_expr(''))},
-		   ${list_page_micros_sql('cell_grant')} AS page_micros
+		   ${find_page_micros_sql('cell_grant')} AS page_micros
 		 FROM cell_grant
 		 WHERE cell_id = $1
-		   ${after ? `AND ${list_page_key_after_sql('cell_grant.created_at', 'cell_grant.id', 3, 4, 'uuid', 'asc')}` : ''}
-		 ORDER BY ${list_page_key_order_sql('cell_grant.created_at', 'cell_grant.id', 'asc')}
+		   ${after ? `AND ${find_page_key_after_sql('cell_grant.created_at', 'cell_grant.id', 3, 4, 'uuid', 'asc')}` : ''}
+		 ORDER BY ${find_page_key_order_sql('cell_grant.created_at', 'cell_grant.id', 'asc')}
 		 LIMIT $2`,
 		[cell_id, options?.limit ?? null, ...(after ? [after.micros, after.id] : [])]
 	);

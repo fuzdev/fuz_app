@@ -30,7 +30,7 @@ import {
 	account_session_revoke_action_spec,
 	account_session_revoke_all_action_spec,
 	account_token_create_action_spec,
-	account_token_list_action_spec,
+	account_token_find_action_spec,
 	account_token_revoke_action_spec
 } from '#lib/auth/account_action_specs.ts';
 import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
@@ -397,17 +397,17 @@ describe_db('credential_channel_gate', (get_db) => {
 			assert.match(res.result.token, /^secret_fuz_token_/);
 		});
 
-		test('ungated account_token_list accepts bearer (gate is per-method, not blanket)', async () => {
+		test('ungated account_token_find accepts bearer (gate is per-method, not blanket)', async () => {
 			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: account_token_list_action_spec,
+				spec: account_token_find_action_spec,
 				params: undefined,
 				headers: test_app.create_bearer_headers(),
 				suppress_default_origin: true
 			});
-			assert.ok(res.ok, `account_token_list should accept bearer: ${JSON.stringify(res)}`);
+			assert.ok(res.ok, `account_token_find should accept bearer: ${JSON.stringify(res)}`);
 			assert.strictEqual(res.status, 200);
 		});
 	});

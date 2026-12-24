@@ -14,7 +14,7 @@ import {
 	query_create_api_token,
 	query_validate_api_token,
 	query_revoke_api_token_for_account,
-	query_api_token_list_for_account,
+	query_api_token_find_for_account,
 	query_api_token_enforce_limit
 } from '#lib/auth/api_token_queries.ts';
 import { generate_api_token, hash_api_token, API_TOKEN_PREFIX } from '#lib/auth/api_token.ts';
@@ -181,7 +181,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		);
 	});
 
-	test('list_for_account returns tokens without hashes', async () => {
+	test('find_for_account returns tokens without hashes', async () => {
 		const { account_id } = await create_test_account(get_db(), 'frank');
 		const deps = { db: get_db() };
 		const t1 = generate_api_token();
@@ -203,7 +203,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			token_scope_full()
 		);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 2);
 		for (const item of list) {
 			assert.strictEqual('token_hash' in item, false);
@@ -250,7 +250,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 
 		await query_purge_account(deps, account_id);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 0);
 	});
 
@@ -279,7 +279,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		const evicted = await query_api_token_enforce_limit(deps, account_id, t2.id, 5);
 		assert.strictEqual(evicted.length, 0);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 2);
 	});
 
@@ -325,7 +325,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 				.sort()
 		);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 2);
 		// newest tokens should be kept (list is newest-first)
 		assert.strictEqual(list[0]!.name, 'newest');
@@ -366,7 +366,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		const evicted = await query_api_token_enforce_limit(deps, account_id, t3.id, 3);
 		assert.strictEqual(evicted.length, 0);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 3);
 	});
 
@@ -403,7 +403,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		const evicted = await query_api_token_enforce_limit(deps, account_id, ids.third!, 1);
 		assert.strictEqual(evicted.length, 2);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 1);
 		assert.strictEqual(list[0]!.name, 'third');
 	});
@@ -433,7 +433,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		const evicted = await query_api_token_enforce_limit(deps, account_id, t2.id, 0);
 		assert.deepStrictEqual(evicted, [t1.id]);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.deepStrictEqual(
 			list.map((t) => t.id),
 			[t2.id]
@@ -474,7 +474,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 		const evicted = await query_api_token_enforce_limit(deps, account_id, ids.minted!, 3);
 		assert.deepStrictEqual(evicted, [ids.older]);
 
-		const list = await query_api_token_list_for_account(deps, account_id);
+		const list = await query_api_token_find_for_account(deps, account_id);
 		assert.deepStrictEqual(
 			list.map((t) => t.name),
 			['newest', 'newer', 'minted']
@@ -517,9 +517,9 @@ describe_db('ApiTokenQueries', (get_db) => {
 
 		await query_api_token_enforce_limit(deps, alice_id, a3.id, 1);
 
-		const alice_list = await query_api_token_list_for_account(deps, alice_id);
+		const alice_list = await query_api_token_find_for_account(deps, alice_id);
 		assert.strictEqual(alice_list.length, 1);
-		const bob_list = await query_api_token_list_for_account(deps, bob_id);
+		const bob_list = await query_api_token_find_for_account(deps, bob_id);
 		assert.strictEqual(bob_list.length, 1);
 	});
 

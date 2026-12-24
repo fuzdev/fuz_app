@@ -12,7 +12,7 @@ import { AsyncSlot } from './async_slot.svelte.ts';
 import { KeyedAsyncSlot } from './keyed_async_slot.svelte.ts';
 import type { AuthSessionJson, SessionId } from '../auth/account_schema.ts';
 import type {
-	SessionListOutput,
+	SessionFindOutput,
 	SessionRevokeAllOutput,
 	SessionRevokeInput,
 	SessionRevokeOutput
@@ -20,7 +20,7 @@ import type {
 
 /** The RPC methods `AccountSessionsState` calls. `create_account_sessions_rpc_adapter` builds one. */
 export interface AccountSessionsRpc {
-	list: () => Promise<SessionListOutput>;
+	find: () => Promise<SessionFindOutput>;
 	revoke: (params: SessionRevokeInput) => Promise<SessionRevokeOutput>;
 	revoke_all: () => Promise<SessionRevokeAllOutput>;
 }
@@ -36,7 +36,7 @@ export const account_sessions_rpc_context = create_context<() => AccountSessions
  * `create_frontend_rpc_client` has them when its specs include the account actions.
  */
 export interface AccountSessionsRpcApi {
-	account_session_list: () => Promise<SessionListOutput>;
+	account_session_find: () => Promise<SessionFindOutput>;
 	account_session_revoke: (input: SessionRevokeInput) => Promise<SessionRevokeOutput>;
 	account_session_revoke_all: () => Promise<SessionRevokeAllOutput>;
 }
@@ -52,7 +52,7 @@ export interface AccountSessionsRpcApi {
 export const create_account_sessions_rpc_adapter = (
 	api: AccountSessionsRpcApi
 ): AccountSessionsRpc => ({
-	list: () => api.account_session_list(),
+	find: () => api.account_session_find(),
 	revoke: (params) => api.account_session_revoke(params),
 	revoke_all: () => api.account_session_revoke_all()
 });
@@ -81,7 +81,7 @@ export class AccountSessionsState {
 
 	async fetch(): Promise<void> {
 		await this.list.run(async (signal) => {
-			const { sessions } = await this.#get_rpc().list();
+			const { sessions } = await this.#get_rpc().find();
 			// a superseded fetch must not overwrite a newer one's list
 			if (signal.aborted) return;
 			this.sessions = sessions;

@@ -435,7 +435,7 @@ describe('normalize_transcript: a token touch read by its own request', () => {
 	});
 });
 
-describe('normalize_transcript: list-page cursors', () => {
+describe('normalize_transcript: find-page cursors', () => {
 	const ID = '0193b1a2-0000-7000-8000-000000000001';
 	const page = (next_cursor: string, created_at: string): TranscriptEntry => ({
 		request: { method: 'POST', path: '/api/rpc', header_names: [], body: { cursor: next_cursor } },
@@ -443,7 +443,7 @@ describe('normalize_transcript: list-page cursors', () => {
 			status: 200,
 			headers: {},
 			set_cookies: [],
-			body: { result: { items: [{ id: ID, created_at }], next_cursor } }
+			body: { result: { rows: [{ id: ID, created_at }], next_cursor } }
 		}
 	});
 	const normalized = (entry: TranscriptEntry) =>

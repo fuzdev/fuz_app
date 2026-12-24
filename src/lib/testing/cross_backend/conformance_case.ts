@@ -113,7 +113,7 @@ export type ConformanceActingBinding = 'principal' | 'extra_actor' | 'keeper_act
 
 export interface ConformanceCaseRequest {
 	/**
-	 * RPC method name (e.g. `admin_account_list`) or a REST auth-route suffix
+	 * RPC method name (e.g. `admin_account_find`) or a REST auth-route suffix
 	 * (e.g. `/login`), told apart by the leading `/`.
 	 */
 	method: string;

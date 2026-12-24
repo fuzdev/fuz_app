@@ -44,8 +44,8 @@ import {
 	RoleGrantOfferDeclineOutput,
 	RoleGrantOfferHistoryInput,
 	RoleGrantOfferHistoryOutput,
-	RoleGrantOfferListInput,
-	RoleGrantOfferListOutput,
+	RoleGrantOfferFindInput,
+	RoleGrantOfferFindOutput,
 	RoleGrantOfferRetractInput,
 	RoleGrantOfferRetractOutput,
 	RoleGrantRevokeInput,
@@ -111,8 +111,8 @@ const OFFER_HOLDERS: ReadonlyArray<
 		['offer']
 	],
 	[
-		'RoleGrantOfferListOutput',
-		RoleGrantOfferListOutput,
+		'RoleGrantOfferFindOutput',
+		RoleGrantOfferFindOutput,
 		(o) => ({ offers: [OFFER, o] }),
 		['offers', 1]
 	],
@@ -172,7 +172,7 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 			{ actor_id: ID, role_grant_id: ID2, reason: 'a'.repeat(ROLE_GRANT_REVOKED_REASON_LENGTH_MAX) }
 		]
 	],
-	['RoleGrantOfferListInput', RoleGrantOfferListInput, [undefined, {}, { account_id: ID }]],
+	['RoleGrantOfferFindInput', RoleGrantOfferFindInput, [undefined, {}, { account_id: ID }]],
 	[
 		'RoleGrantOfferHistoryInput',
 		RoleGrantOfferHistoryInput,
@@ -207,7 +207,7 @@ describe('the role_grant_offer schemas', () => {
 	);
 
 	test('an omitted list or history input reads as a fresh {}', () => {
-		for (const schema of [RoleGrantOfferListInput, RoleGrantOfferHistoryInput]) {
+		for (const schema of [RoleGrantOfferFindInput, RoleGrantOfferHistoryInput]) {
 			const a = parse(schema, undefined);
 			const b = parse(schema, undefined);
 			assert.ok(a.ok && b.ok);

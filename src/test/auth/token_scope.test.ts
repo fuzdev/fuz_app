@@ -74,12 +74,12 @@ describe('token_scope_from_input', () => {
 	test('duplicate method names collapse into one, first occurrence kept', () => {
 		const scope = token_scope_from_input({
 			kind: 'methods',
-			methods: ['cell_list', 'cell_get', 'cell_list', 'cell_get']
+			methods: ['cell_find', 'cell_get', 'cell_find', 'cell_get']
 		});
 		assert.deepStrictEqual(scope, {
 			version: TOKEN_SCOPE_VERSION,
 			kind: 'methods',
-			methods: ['cell_list', 'cell_get']
+			methods: ['cell_find', 'cell_get']
 		});
 		// the label counts what the scope admits, as the Rust spine's set does
 		assert.strictEqual(token_scope_label(scope), '2 methods');

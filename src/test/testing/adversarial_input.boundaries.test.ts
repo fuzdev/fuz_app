@@ -16,7 +16,7 @@ import {
 	generate_input_test_cases,
 	type InputTestCase
 } from '#lib/testing/adversarial_input_cases.ts';
-import { AdminAccountListInput } from '#lib/auth/admin_action_specs.ts';
+import { AdminAccountFindInput } from '#lib/auth/admin_action_specs.ts';
 import { ERROR_LIMIT_INVALID } from '#lib/http/error_schemas.ts';
 import { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -97,10 +97,10 @@ describe('generate_input_test_cases — non-integer', () => {
 	});
 
 	test("a non-integer limit owes the field's declared reason", () => {
-		const case_ = generate_input_test_cases(AdminAccountListInput).find(
+		const case_ = generate_input_test_cases(AdminAccountFindInput).find(
 			(c) => c.label === 'non-integer: limit (1.5)'
 		);
 		assert.ok(case_);
-		assert.strictEqual(expected_invalid_reason(AdminAccountListInput, case_), ERROR_LIMIT_INVALID);
+		assert.strictEqual(expected_invalid_reason(AdminAccountFindInput, case_), ERROR_LIMIT_INVALID);
 	});
 });

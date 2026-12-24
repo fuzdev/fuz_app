@@ -64,7 +64,7 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	// - `idx_cell_path_unique`: global `path` uniqueness + read-side path
 	//   lookup. Partial on path + active so reused paths after soft delete are
 	//   allowed.
-	// - `idx_cell_kind`: the `cell_list` kind filter (`cell.kind = ?`) and
+	// - `idx_cell_kind`: the `cell_find` kind filter (`cell.kind = ?`) and
 	//   kind-scoped scans.
 	// - `idx_cell_refs`: cells-by-fact discovery (cross-cell reference graph).
 	// - `idx_cell_created_by`: "cells this actor created" queries.
@@ -94,7 +94,7 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	//   re-share UPSERT path. Requires PostgreSQL 15+.
 	//
 	// `cell_field` table — named relation (`(source_id, name) → target_id`).
-	// `name` is `COLLATE "C"`, so the primary key serves the forward list's
+	// `name` is `COLLATE "C"`, so the primary key serves the forward find's
 	// bytewise order.
 	//
 	// `cell_field` indexes.
@@ -104,7 +104,7 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	// - `idx_cell_field_target` covers reverse lookup ("which cells link to
 	//   this target?").
 	//
-	// The list reads drop an edge whose far end is soft-deleted by joining `cell`,
+	// The find reads drop an edge whose far end is soft-deleted by joining `cell`,
 	// so the row itself carries no `deleted_at`.
 	//
 	// `cell_item` table — a list's items, keyed by an opaque

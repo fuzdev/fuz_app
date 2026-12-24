@@ -87,7 +87,7 @@ const synthetic_specs: Array<ActionSpecUnion> = [
 		description: 'an async local call with an optional input'
 	},
 	{
-		method: 'fixture/list',
+		method: 'fixture/find',
 		kind: 'request_response',
 		initiator: 'frontend',
 		auth: { account: 'required', actor: 'none' },

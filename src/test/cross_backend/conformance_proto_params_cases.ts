@@ -33,32 +33,32 @@ export const conformance_proto_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; a void input is walked like any other`
 	},
 	{
-		name: 'keeper → account_session_list via GET with an own __proto__ params key → 400 params_proto_key',
-		request: { method: 'account_session_list', as: 'keeper', params: own_proto(), verb: 'GET' },
+		name: 'keeper → account_session_find via GET with an own __proto__ params key → 400 params_proto_key',
+		request: { method: 'account_session_find', as: 'keeper', params: own_proto(), verb: 'GET' },
 		expect: { status: 400, error_reason: ERROR_PARAMS_PROTO_KEY },
 		note: `${note}; the GET query path refuses it as the POST body does`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with an own __proto__ params key → 400 params_proto_key',
-		request: { method: 'role_grant_offer_list', as: 'keeper', params: own_proto() },
+		name: 'keeper → role_grant_offer_find with an own __proto__ params key → 400 params_proto_key',
+		request: { method: 'role_grant_offer_find', as: 'keeper', params: own_proto() },
 		expect: { status: 400, error_reason: ERROR_PARAMS_PROTO_KEY },
 		note: `${note}; ahead of the strict input's unknown-key refusal`
 	},
 	{
-		name: 'keeper → role_grant_offer_list via GET with an own __proto__ params key → 400 params_proto_key',
-		request: { method: 'role_grant_offer_list', as: 'keeper', params: own_proto(), verb: 'GET' },
+		name: 'keeper → role_grant_offer_find via GET with an own __proto__ params key → 400 params_proto_key',
+		request: { method: 'role_grant_offer_find', as: 'keeper', params: own_proto(), verb: 'GET' },
 		expect: { status: 400, error_reason: ERROR_PARAMS_PROTO_KEY },
 		note: `${note}; the GET query path refuses it as the POST body does`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with __proto__ nested under an unknown key → 400 params_proto_key',
-		request: { method: 'role_grant_offer_list', as: 'keeper', params: nested_proto() },
+		name: 'keeper → role_grant_offer_find with __proto__ nested under an unknown key → 400 params_proto_key',
+		request: { method: 'role_grant_offer_find', as: 'keeper', params: nested_proto() },
 		expect: { status: 400, error_reason: ERROR_PARAMS_PROTO_KEY },
 		note: `${note}; at any depth, and ahead of the unknown-key refusal`
 	},
 	{
-		name: 'keeper → role_grant_offer_list via GET with __proto__ nested under an unknown key → 400 params_proto_key',
-		request: { method: 'role_grant_offer_list', as: 'keeper', params: nested_proto(), verb: 'GET' },
+		name: 'keeper → role_grant_offer_find via GET with __proto__ nested under an unknown key → 400 params_proto_key',
+		request: { method: 'role_grant_offer_find', as: 'keeper', params: nested_proto(), verb: 'GET' },
 		expect: { status: 400, error_reason: ERROR_PARAMS_PROTO_KEY },
 		note: `${note}; at any depth, on the GET query path too`
 	}

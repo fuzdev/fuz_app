@@ -37,9 +37,9 @@ import {
 	PROTOCOL_ACTION_METHODS,
 	is_protocol_action_method
 } from '#lib/actions/action_codegen.ts';
-import { cell_get_action_spec, cell_list_action_spec } from '#lib/auth/cell_action_specs.ts';
-import { cell_field_list_action_spec } from '#lib/auth/cell_field_action_specs.ts';
-import { cell_item_list_action_spec } from '#lib/auth/cell_item_action_specs.ts';
+import { cell_get_action_spec, cell_find_action_spec } from '#lib/auth/cell_action_specs.ts';
+import { cell_field_find_action_spec } from '#lib/auth/cell_field_action_specs.ts';
+import { cell_item_find_action_spec } from '#lib/auth/cell_item_action_specs.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { protocol_action_specs } from '#lib/actions/protocol.ts';
 import * as room_specs_module from '#lib/actions/room_action_specs.ts';
@@ -309,16 +309,16 @@ describe('FrontendActionsApi method signature', () => {
 	test('a handler-guarded method keeps its input required though its schema accepts {}', () => {
 		for (const spec of [
 			cell_get_action_spec,
-			cell_field_list_action_spec,
-			cell_item_list_action_spec
+			cell_field_find_action_spec,
+			cell_item_find_action_spec
 		]) {
 			assert.ok(is(spec.input, {}), `${spec.method}: precondition`);
 			const sig = api_signature(spec, new ImportBuilder());
 			assert.ok(sig.includes(`input: ActionCallInputs['${spec.method}']`), sig);
 		}
 		// an all-optional input outside the list stays optional
-		const sig = api_signature(cell_list_action_spec, new ImportBuilder());
-		assert.ok(sig.includes("input?: ActionCallInputs['cell_list']"), sig);
+		const sig = api_signature(cell_find_action_spec, new ImportBuilder());
+		assert.ok(sig.includes("input?: ActionCallInputs['cell_find']"), sig);
 	});
 
 	test('remote_notification — Promise<Result<{value: void}>> with options arg', () => {
@@ -416,7 +416,7 @@ describe('FrontendActionsApi method signature', () => {
 		// tx's `AdminRpcApi`.
 		const imports = new ImportBuilder();
 		const spec: ActionSpecUnion = {
-			method: 'admin_account_list',
+			method: 'admin_account_find',
 			kind: 'request_response',
 			initiator: 'frontend',
 			auth: { account: 'required', actor: 'none' },
@@ -428,7 +428,7 @@ describe('FrontendActionsApi method signature', () => {
 		};
 		const sig = api_signature(spec, imports);
 		assert.ok(
-			sig.includes("input?: ActionCallInputs['admin_account_list']"),
+			sig.includes("input?: ActionCallInputs['admin_account_find']"),
 			`expected optional input, got: ${sig}`
 		);
 	});
@@ -440,7 +440,7 @@ describe('FrontendActionsApi method signature', () => {
 		// acting-only case above.
 		const imports = new ImportBuilder();
 		const spec: ActionSpecUnion = {
-			method: 'audit_log_list',
+			method: 'audit_log_find',
 			kind: 'request_response',
 			initiator: 'frontend',
 			auth: { account: 'required', actor: 'none' },
@@ -455,7 +455,7 @@ describe('FrontendActionsApi method signature', () => {
 		};
 		const sig = api_signature(spec, imports);
 		assert.ok(
-			sig.includes("input?: ActionCallInputs['audit_log_list']"),
+			sig.includes("input?: ActionCallInputs['audit_log_find']"),
 			`expected optional input, got: ${sig}`
 		);
 	});
@@ -1700,7 +1700,7 @@ describe('create_namespace_qualifier', () => {
 			{ ...create_rr('frontend'), method: 'tx_thing' }
 		] as ReadonlyArray<ActionSpecUnion>;
 		const upstream_specs = [
-			{ ...create_rr('frontend'), method: 'admin_account_list' }
+			{ ...create_rr('frontend'), method: 'admin_account_find' }
 		] as ReadonlyArray<ActionSpecUnion>;
 
 		const imports = new ImportBuilder();
@@ -1727,13 +1727,13 @@ describe('create_namespace_qualifier', () => {
 		assert.strictEqual(qualify_spec(local_specs[0]!), 'tx_specs.tx_thing_action_spec');
 		assert.strictEqual(
 			qualify_spec(upstream_specs[0]!),
-			'admin_specs.admin_account_list_action_spec'
+			'admin_specs.admin_account_find_action_spec'
 		);
 
 		// all_specs concatenates every source in declared order.
 		assert.deepStrictEqual(
 			all_specs.map((s) => s.method),
-			['tx_thing', 'admin_account_list']
+			['tx_thing', 'admin_account_find']
 		);
 	});
 

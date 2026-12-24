@@ -14,7 +14,7 @@ import {
 	query_validate_api_token,
 	query_revoke_all_api_tokens_for_account,
 	query_revoke_api_token_for_account,
-	query_api_token_list_for_account,
+	query_api_token_find_for_account,
 	query_api_token_enforce_limit
 } from '#lib/auth/api_token_queries.ts';
 import { generate_api_token } from '#lib/auth/api_token.ts';
@@ -317,12 +317,12 @@ describe_db('ApiTokenQueries', (get_db) => {
 			assert.strictEqual(result, false);
 
 			// Token should still be valid
-			const listed = await query_api_token_list_for_account(deps, account_id);
+			const listed = await query_api_token_find_for_account(deps, account_id);
 			assert.strictEqual(listed.length, 1);
 		});
 	});
 
-	describe('list_for_account', () => {
+	describe('find_for_account', () => {
 		test('lists tokens without token_hash', async () => {
 			const { account_id } = await setup_account(get_db);
 			const db = get_db();
@@ -330,7 +330,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			const { id, token_hash } = generate_api_token();
 			await query_create_api_token(deps, id, account_id, 'listed', token_hash, token_scope_full());
 
-			const tokens = await query_api_token_list_for_account(deps, account_id);
+			const tokens = await query_api_token_find_for_account(deps, account_id);
 
 			assert.strictEqual(tokens.length, 1);
 			assert.strictEqual(tokens[0]!.id, id);
@@ -343,7 +343,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			const db = get_db();
 			const deps = { db };
 
-			const tokens = await query_api_token_list_for_account(deps, account_id);
+			const tokens = await query_api_token_find_for_account(deps, account_id);
 
 			assert.strictEqual(tokens.length, 0);
 		});
@@ -364,7 +364,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 				);
 			}
 
-			const tokens = await query_api_token_list_for_account(deps, account_id);
+			const tokens = await query_api_token_find_for_account(deps, account_id);
 
 			assert.strictEqual(tokens.length, 3);
 			const names = tokens.map((t) => t.name).sort();
@@ -450,7 +450,7 @@ describe_db('ApiTokenQueries', (get_db) => {
 			const evicted = await query_api_token_enforce_limit(deps, account_id, minted_id, limit);
 			assert.strictEqual(evicted.length, expected_evictions);
 
-			const remaining = await query_api_token_list_for_account(deps, account_id);
+			const remaining = await query_api_token_find_for_account(deps, account_id);
 			assert.strictEqual(remaining.length, token_count - expected_evictions);
 		});
 	}

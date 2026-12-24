@@ -158,7 +158,7 @@ To add an action, write the spec and add it to its registry's `all_*` list,
 then bind the handler with `rpc_action`. What the checks then ask for:
 
 - **A decision on the credential gate.** `src/test/auth/all_action_spec_registries.credential_gate.test.ts` lists every mutation of the registries in that module as gated, with its reason, or not. A verb that mints a credential or moves the caller's own authority is session-only, and is listed in ../../../docs/security.md §Credential-channel gating too.
-- **An `id_access` on each id in the input** (`id_access.ts`), and a `rate_limit` on a mutation and on anything callable without an account: `'mutation'` for a write to an existing cell, `'account'` for any other mutation, `'ip'` for a read open to anonymous callers. The admin lists and `cell_audit_list` take `'account'` too, since one caller can page through a whole table or history with them.
+- **An `id_access` on each id in the input** (`id_access.ts`), and a `rate_limit` on a mutation and on anything callable without an account: `'mutation'` for a write to an existing cell, `'account'` for any other mutation, `'ip'` for a read open to anonymous callers. The admin finds and `cell_audit_find` take `'account'` too, since one caller can page through a whole table or history with them.
 - **The committed surface**, for every registry but the cell one: `gro gen`, and a row by hand in `src/test/surface_access.test.ts` (`src/test/CLAUDE.md` §Surface snapshots).
 - **Cross-backend coverage**: a row in `src/test/cross_backend/spine_method_coverage.ts`, and the same method on the Rust spine, which the parity project compares.
 
@@ -193,12 +193,12 @@ The cell verbs. Tables, queries and the access rule are in `db/`
 ../../../docs/usage.md §Cell data layer. Who may call each verb, and the rules
 the verbs share, are the module comments of the handler modules.
 
-- `auth/cell_actions.ts` — create, get, update, delete, list, clone. Specs in `auth/cell_action_specs.ts`, whose `all_cell_action_specs` holds the other modules' specs too.
+- `auth/cell_actions.ts` — create, get, update, delete, find, clone. Specs in `auth/cell_action_specs.ts`, whose `all_cell_action_specs` holds the other modules' specs too.
 - `auth/cell_grant_actions.ts`, `auth/cell_field_actions.ts`, `auth/cell_item_actions.ts`, `auth/cell_audit_actions.ts` — sharing, named edges, ordered edges, the audit timeline. Each has its `_action_specs.ts`.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions`. Mount this, not the factories, so that HTTP and WebSocket serve the same verbs.
 - `auth/cell_action_helpers.ts` — the gates and locks every handler goes through. Start here for a new verb.
 - `auth/cell_create_authorize.ts`, `auth/cell_ref_admission.ts` — who may create what, and which fact refs a write may introduce.
-- `auth/cell_data_schema.ts`, `auth/cell_json_schema.ts`, `auth/cell_relation_list_limit.ts` — the base of a kind's `data`, the wire row, the relation lists' page inputs.
+- `auth/cell_data_schema.ts`, `auth/cell_json_schema.ts`, `auth/cell_relation_find_limit.ts` — the base of a kind's `data`, the wire row, the relation finds' page inputs.
 - `auth/cell_audit_events.ts` — `cell_audit_events`, the metadata schemas of the `auth/cell_*audit_metadata.ts` modules. The cell events are not builtin: a consumer spreads this into `create_audit_log_config`'s `extra_events`, and a new one is added here.
 
 Rules for a cell handler:

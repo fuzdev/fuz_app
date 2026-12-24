@@ -1,6 +1,6 @@
 /**
- * Reverse relation-list 2-layer authz — `cell_item_list({item_id})` and
- * `cell_field_list({target_id})`.
+ * Reverse relation-find 2-layer authz — `cell_item_find({item_id})` and
+ * `cell_field_find({target_id})`.
  *
  * The reverse direction enumerates the parents/sources that point at a
  * cell. Two authz layers must hold:
@@ -14,15 +14,15 @@
 
 import { describe, test, assert } from 'vitest';
 
-import { cell_item_list_action_spec } from '#lib/auth/cell_item_action_specs.ts';
+import { cell_item_find_action_spec } from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_field_set_action_spec,
-	cell_field_list_action_spec,
+	cell_field_find_action_spec,
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { ERROR_CELL_NOT_FOUND } from '#lib/auth/cell_action_specs.ts';
-import { CELL_RELATION_LIST_LIMIT_DEFAULT } from '#lib/auth/cell_relation_list_limit.ts';
+import { CELL_RELATION_FIND_LIMIT_DEFAULT } from '#lib/auth/cell_relation_find_limit.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { TestApp, TestAccount } from '#lib/testing/test_app.ts';
 import { create_cell_test_app, create_cell, call } from './cell_test_helpers.ts';
@@ -38,7 +38,7 @@ const grant_viewer = (app: TestApp, granter: TestAccount, cell_id: Uuid, actor_i
 	);
 
 describe_db('cell relation reverse authz', (get_db) => {
-	describe('reverse cell_item_list({item_id})', () => {
+	describe('reverse cell_item_find({item_id})', () => {
 		test('anonymous sees only public parents of a public child', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_owner' });
@@ -59,15 +59,15 @@ describe_db('cell relation reverse authz', (get_db) => {
 			// A private parent of the same child — must NOT surface to anon.
 			await create_cell(app, { kind: 'collection', data: {}, items: [child], headers: h });
 
-			const res = await call(app, cell_item_list_action_spec, { item_id: child });
+			const res = await call(app, cell_item_find_action_spec, { item_id: child });
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
-				res.result.items.map((i) => i.list_id),
+				res.result.rows.map((i) => i.list_id),
 				[pub_parent]
 			);
 		});
 
-		test('a viewer-grant on a private parent reveals it in the reverse list', async () => {
+		test('a viewer-grant on a private parent reveals it in the reverse find', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_owner2' });
 			const viewer = await app.create_account({ username: 'rv_viewer' });
@@ -88,32 +88,32 @@ describe_db('cell relation reverse authz', (get_db) => {
 
 			const res = await call(
 				app,
-				cell_item_list_action_spec,
+				cell_item_find_action_spec,
 				{ item_id: child },
 				viewer.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
-				res.result.items.map((i) => i.list_id),
+				res.result.rows.map((i) => i.list_id),
 				[priv_parent]
 			);
 		});
 
-		test('an unviewable child 404s the reverse list (count-leak guard)', async () => {
+		test('an unviewable child 404s the reverse find (count-leak guard)', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_priv_owner' });
 			const h = owner.create_session_headers();
 			const { id: priv_child } = await create_cell(app, { kind: 'note', data: {}, headers: h });
 			await create_cell(app, { kind: 'collection', data: {}, items: [priv_child], headers: h });
 
-			const res = await call(app, cell_item_list_action_spec, { item_id: priv_child });
+			const res = await call(app, cell_item_find_action_spec, { item_id: priv_child });
 			assert.ok(!res.ok);
 			assert.strictEqual(res.status, 404);
 			assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
 		});
 	});
 
-	describe('reverse cell_field_list({target_id})', () => {
+	describe('reverse cell_field_find({target_id})', () => {
 		test('anonymous sees only public sources of a public target', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rvf_owner' });
@@ -141,15 +141,15 @@ describe_db('cell relation reverse authz', (get_db) => {
 				assert.ok(r.ok, JSON.stringify(r));
 			}
 
-			const res = await call(app, cell_field_list_action_spec, { target_id: target });
+			const res = await call(app, cell_field_find_action_spec, { target_id: target });
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
-				res.result.items.map((f) => f.source_id),
+				res.result.rows.map((f) => f.source_id),
 				[pub_source]
 			);
 		});
 
-		test('an unviewable target 404s the reverse list', async () => {
+		test('an unviewable target 404s the reverse find', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rvf_priv_owner' });
 			const h = owner.create_session_headers();
@@ -166,17 +166,17 @@ describe_db('cell relation reverse authz', (get_db) => {
 				).ok
 			);
 
-			const res = await call(app, cell_field_list_action_spec, { target_id: target });
+			const res = await call(app, cell_field_find_action_spec, { target_id: target });
 			assert.ok(!res.ok);
 			assert.strictEqual(res.status, 404);
 		});
 	});
 
-	describe('reverse lists are capped', () => {
+	describe('reverse finds are capped', () => {
 		// one past the default page, so an omitted limit shows the cap
-		const inbound = CELL_RELATION_LIST_LIMIT_DEFAULT + 1;
+		const inbound = CELL_RELATION_FIND_LIMIT_DEFAULT + 1;
 
-		test('cell_item_list({item_id}) defaults to the page cap and honors limit', async () => {
+		test('cell_item_find({item_id}) defaults to the page cap and honors limit', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_cap_items' });
 			const h = owner.create_session_headers();
@@ -188,11 +188,11 @@ describe_db('cell relation reverse authz', (get_db) => {
 				headers: h
 			});
 			const list = async (params: { limit?: number }) => {
-				const res = await call(app, cell_item_list_action_spec, { item_id: child, ...params }, h);
+				const res = await call(app, cell_item_find_action_spec, { item_id: child, ...params }, h);
 				assert.ok(res.ok, JSON.stringify(res));
-				return res.result.items;
+				return res.result.rows;
 			};
-			assert.strictEqual((await list({})).length, CELL_RELATION_LIST_LIMIT_DEFAULT);
+			assert.strictEqual((await list({})).length, CELL_RELATION_FIND_LIMIT_DEFAULT);
 			assert.strictEqual((await list({ limit: inbound })).length, inbound);
 			const page = await list({ limit: 3 });
 			assert.strictEqual(page.length, 3);
@@ -203,7 +203,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 			);
 		});
 
-		test('cell_field_list({target_id}) defaults to the page cap and honors limit', async () => {
+		test('cell_field_find({target_id}) defaults to the page cap and honors limit', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_cap_fields' });
 			const h = owner.create_session_headers();
@@ -221,19 +221,19 @@ describe_db('cell relation reverse authz', (get_db) => {
 			const list = async (params: { limit?: number }) => {
 				const res = await call(
 					app,
-					cell_field_list_action_spec,
+					cell_field_find_action_spec,
 					{ target_id: target, ...params },
 					h
 				);
 				assert.ok(res.ok, JSON.stringify(res));
-				return res.result.items;
+				return res.result.rows;
 			};
-			assert.strictEqual((await list({})).length, CELL_RELATION_LIST_LIMIT_DEFAULT);
+			assert.strictEqual((await list({})).length, CELL_RELATION_FIND_LIMIT_DEFAULT);
 			assert.strictEqual((await list({ limit: inbound })).length, inbound);
 			assert.strictEqual((await list({ limit: 3 })).length, 3);
 		});
 
-		test('the forward lists default to the page cap too', async () => {
+		test('the forward finds default to the page cap too', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'fw_cap' });
 			const h = owner.create_session_headers();
@@ -244,9 +244,9 @@ describe_db('cell relation reverse authz', (get_db) => {
 				items: Array.from({ length: inbound }, () => child),
 				headers: h
 			});
-			const res = await call(app, cell_item_list_action_spec, { list_id: parent }, h);
+			const res = await call(app, cell_item_find_action_spec, { list_id: parent }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, CELL_RELATION_LIST_LIMIT_DEFAULT);
+			assert.strictEqual(res.result.rows.length, CELL_RELATION_FIND_LIMIT_DEFAULT);
 		});
 	});
 });

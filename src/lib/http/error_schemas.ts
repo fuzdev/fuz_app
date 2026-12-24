@@ -266,17 +266,17 @@ export const ERROR_LIMIT_INVALID = 'limit_invalid' as const;
 /** `offset` refused on a read paged by one — negative, or not a safe integer. */
 export const ERROR_OFFSET_INVALID = 'offset_invalid' as const;
 
-/** `audit_log_list`'s `since_seq` cursor refused — negative, or not a safe integer. */
+/** `audit_log_find`'s `since_seq` cursor refused — negative, or not a safe integer. */
 export const ERROR_SINCE_SEQ_INVALID = 'since_seq_invalid' as const;
 
 /**
- * `cursor` on a keyset-paged read refused — not one of the list's cursors
- * (`db/list_page.ts`), one minted for another order or direction than the
+ * `cursor` on a keyset-paged read refused — not one of the find's cursors
+ * (`db/find_page.ts`), one minted for another order or direction than the
  * request's, or not a string.
  */
 export const ERROR_CURSOR_INVALID = 'cursor_invalid' as const;
 
-/** `audit_log_list`'s `outcome` filter refused — not `'success'` or `'failure'`. */
+/** `audit_log_find`'s `outcome` filter refused — not `'success'` or `'failure'`. */
 export const ERROR_OUTCOME_INVALID = 'outcome_invalid' as const;
 
 // --- DB table browser ---

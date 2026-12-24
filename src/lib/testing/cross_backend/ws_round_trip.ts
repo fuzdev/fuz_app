@@ -60,7 +60,7 @@ import {
 } from '../transports/ws_raw_client.ts';
 import { create_rpc_post_init } from '../rpc_helpers.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
-import { list_audit_events } from './audit_cross_helpers.ts';
+import { find_audit_events } from './audit_cross_helpers.ts';
 import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import { create_account_revocations } from './revocation_drivers.ts';
@@ -723,7 +723,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 
 				// `_testing_reset` wiped audit_log at setup, so the mint is the only
 				// token_create event
-				const events = await list_audit_events(fixture, { event_type: 'token_create' }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type: 'token_create' }, rpc_path);
 				assert.strictEqual(events.length, 1, JSON.stringify(events));
 				assert.strictEqual(events[0]!.outcome, 'success');
 				assert.strictEqual(events[0]!.account_id, fixture.account.id);

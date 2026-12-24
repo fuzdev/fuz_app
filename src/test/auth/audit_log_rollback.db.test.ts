@@ -17,7 +17,7 @@ import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { check_db_invariants_after_suite } from '#lib/testing/db_invariants.ts';
 import { create_test_request_headers } from '#lib/testing/test_origin.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { get_audit_write_failures } from '#lib/auth/audit_emitter.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -42,7 +42,7 @@ describe('audit rows and the request transaction', () => {
 		});
 
 	const rows_marked = async (marker: string): Promise<Array<AuditLogEvent>> =>
-		(await query_audit_log_list({ db: test_app.backend.deps.db })).filter(
+		(await query_audit_log_find({ db: test_app.backend.deps.db })).filter(
 			(e) => (e.metadata as { test?: unknown } | null)?.test === marker
 		);
 

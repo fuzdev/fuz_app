@@ -7,8 +7,8 @@
  * - `cell_get` bundle: a public parent with one public + one private child
  *   (both as `cell_item` and `cell_field`) returns only the public targets
  *   to an unauthenticated viewer.
- * - forward `cell_item_list({list_id})` / `cell_field_list({source_id})`:
- *   same filtering on the paginating list verbs.
+ * - forward `cell_item_find({list_id})` / `cell_field_find({source_id})`:
+ *   same filtering on the paginating find verbs.
  * - authed-viewer variant: a viewer-grant holder on a private parent sees
  *   only the children they can independently view.
  * - the bundle's limit counts viewable edges: hidden edges ahead of visible
@@ -25,12 +25,12 @@ import { describe, test, assert } from 'vitest';
 import { cell_get_action_spec, CELL_RELATIONS_BUNDLE_LIMIT } from '#lib/auth/cell_action_specs.ts';
 import {
 	cell_item_insert_action_spec,
-	cell_item_list_action_spec,
+	cell_item_find_action_spec,
 	type CellItemPosition
 } from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_field_set_action_spec,
-	cell_field_list_action_spec,
+	cell_field_find_action_spec,
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
@@ -148,9 +148,9 @@ describe_db('cell relation visibility', (get_db) => {
 		assert.strictEqual(got.result.fields_truncated, false);
 	});
 
-	test('forward item/field list filters the private cell for an anonymous viewer', async () => {
+	test('forward item/field find filters the private cell for an anonymous viewer', async () => {
 		const app = await create_cell_test_app(get_db);
-		const owner = await app.create_account({ username: 'rel_owner_list' });
+		const owner = await app.create_account({ username: 'rel_owner_find' });
 		const { id: parent } = await create_cell(app, {
 			kind: 'collection',
 			data: {},
@@ -170,17 +170,17 @@ describe_db('cell relation visibility', (get_db) => {
 		});
 		await wire_children(app, owner, parent, pub_child, priv_child);
 
-		const items = await call(app, cell_item_list_action_spec, { list_id: parent });
+		const items = await call(app, cell_item_find_action_spec, { list_id: parent });
 		assert.ok(items.ok, JSON.stringify(items));
 		assert.deepStrictEqual(
-			items.result.items.map((i) => i.item_id),
+			items.result.rows.map((i) => i.item_id),
 			[pub_child]
 		);
 
-		const fields = await call(app, cell_field_list_action_spec, { source_id: parent });
+		const fields = await call(app, cell_field_find_action_spec, { source_id: parent });
 		assert.ok(fields.ok, JSON.stringify(fields));
 		assert.deepStrictEqual(
-			fields.result.items.map((f) => f.target_id),
+			fields.result.rows.map((f) => f.target_id),
 			[pub_child]
 		);
 	});

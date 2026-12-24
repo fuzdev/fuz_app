@@ -31,19 +31,19 @@ import type {} from '../id_access.ts';
 import type {} from '../schema_meta.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
-import { list_page_cursor_schema, type ListPageCursorGrammar } from '../db/list_page.ts';
+import { find_page_cursor_schema, type FindPageCursorGrammar } from '../db/find_page.ts';
 import {
 	all_cell_grant_action_specs,
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
-	cell_grant_list_action_spec,
+	cell_grant_find_action_spec,
 	CellGrantJson
 } from './cell_grant_action_specs.ts';
 import {
 	all_cell_field_action_specs,
 	cell_field_set_action_spec,
 	cell_field_remove_action_spec,
-	cell_field_list_action_spec,
+	cell_field_find_action_spec,
 	CellFieldJson
 } from './cell_field_action_specs.ts';
 import {
@@ -51,12 +51,12 @@ import {
 	cell_item_insert_action_spec,
 	cell_item_move_action_spec,
 	cell_item_remove_action_spec,
-	cell_item_list_action_spec,
+	cell_item_find_action_spec,
 	CellItemJson
 } from './cell_item_action_specs.ts';
 import {
 	all_cell_audit_action_specs,
-	cell_audit_list_action_spec
+	cell_audit_find_action_spec
 } from './cell_audit_action_specs.ts';
 import { CellData } from './cell_data_schema.ts';
 import { CELL_KIND_LENGTH_MAX, CellJson, CellPath, CellVisibility } from './cell_json_schema.ts';
@@ -69,16 +69,16 @@ import { CELL_KIND_LENGTH_MAX, CellJson, CellPath, CellVisibility } from './cell
 export {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
-	cell_grant_list_action_spec
+	cell_grant_find_action_spec
 };
-export { cell_field_set_action_spec, cell_field_remove_action_spec, cell_field_list_action_spec };
+export { cell_field_set_action_spec, cell_field_remove_action_spec, cell_field_find_action_spec };
 export {
 	cell_item_insert_action_spec,
 	cell_item_move_action_spec,
 	cell_item_remove_action_spec,
-	cell_item_list_action_spec
+	cell_item_find_action_spec
 };
-export { cell_audit_list_action_spec };
+export { cell_audit_find_action_spec };
 
 // -- Error reasons ----------------------------------------------------------
 
@@ -154,53 +154,53 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
 /**
- * Error reason — a `cell_list` caller with no acting actor passed a
+ * Error reason — a `cell_find` caller with no acting actor passed a
  * `created_by` filter: an unauthenticated caller, or an account-grain one (an
  * account with several actors naming none in `acting`). The filter would let one
  * probe actor ids ("does actor X have any public cells?").
  */
-export const ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH =
-	'cell_list_created_by_requires_auth' as const;
+export const ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH =
+	'cell_find_created_by_requires_auth' as const;
 
 /**
- * Error reason — a `cell_list` caller with no acting actor passed
+ * Error reason — a `cell_find` caller with no acting actor passed
  * `shared_with: 'me'`: an unauthenticated caller, or an account-grain one.
  * The filter resolves to the acting actor and its role grants, which only a
  * caller acting as an actor has.
  */
-export const ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH =
-	'cell_list_shared_with_requires_auth' as const;
+export const ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH =
+	'cell_find_shared_with_requires_auth' as const;
 
 /**
- * Error reason — `cell_list` was given `ids` beside `limit`, `cursor`,
+ * Error reason — `cell_find` was given `ids` beside `limit`, `cursor`,
  * `order_by` or `order_direction`. An `ids` batch is never paged, so a page field
  * beside it is refused. A `null` `cursor` passes.
  */
-export const ERROR_CELL_LIST_IDS_UNPAGED = 'cell_list_ids_unpaged' as const;
+export const ERROR_CELL_FIND_IDS_UNPAGED = 'cell_find_ids_unpaged' as const;
 
 // -- Shared schemas ---------------------------------------------------------
 
-/** The most cells a `cell_list` page asks for, and the most ids in an `ids` batch. More is refused. */
-export const CELL_LIST_LIMIT_MAX = 200;
-export const CELL_LIST_LIMIT_DEFAULT = 50;
+/** The most cells a `cell_find` page asks for, and the most ids in an `ids` batch. More is refused. */
+export const CELL_FIND_LIMIT_MAX = 200;
+export const CELL_FIND_LIMIT_DEFAULT = 50;
 
 /**
- * The `cell_list` cursor grammar (`db/list_page.ts`): one tag per order
- * (`cell_list_order_tag`), over the cell's UUID. Twin of the Rust
- * `CELL_LIST_CURSOR_GRAMMAR`.
+ * The `cell_find` cursor grammar (`db/find_page.ts`): one tag per order
+ * (`cell_find_order_tag`), over the cell's UUID. Twin of the Rust
+ * `CELL_FIND_CURSOR_GRAMMAR`.
  */
-export const CELL_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const CELL_FIND_CURSOR_GRAMMAR: FindPageCursorGrammar = {
 	tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'],
 	id_kind: 'uuid'
 };
 
 /**
- * A `cell_list` cursor on the wire, refused at params validation when
- * malformed — another list's, or past its range. The handler refuses one
- * naming another of the list's orders than the request's.
+ * A `cell_find` cursor on the wire, refused at params validation when
+ * malformed — another find's, or past its range. The handler refuses one
+ * naming another of the find's orders than the request's.
  */
-export const CellListCursor = list_page_cursor_schema(CELL_LIST_CURSOR_GRAMMAR);
-export type CellListCursor = Infer<typeof CellListCursor>;
+export const CellFindCursor = find_page_cursor_schema(CELL_FIND_CURSOR_GRAMMAR);
+export type CellFindCursor = Infer<typeof CellFindCursor>;
 
 /**
  * The most `fields`, and the most `items`, that `cell_get` bundles, counting
@@ -281,7 +281,7 @@ export type CellGetInput = Infer<typeof CellGetInput>;
  * `CELL_RELATIONS_BUNDLE_LIMIT` of each, so a hidden edge neither takes a slot nor
  * counts: `*_truncated` means more edges the caller may view. The bundle has no
  * cursor, so a client reads a truncated relation from its first page, with
- * `cell_field_list` or `cell_item_list`.
+ * `cell_field_find` or `cell_item_find`.
  *
  * `can_grant` is whether the caller manages the cell (admin / owner), which an
  * editor-grant holder with `can_edit` doesn't.
@@ -335,14 +335,14 @@ export const CellDeleteOutput = object({
 });
 export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
 
-// -- cell_list --------------------------------------------------------------
+// -- cell_find --------------------------------------------------------------
 
 /**
- * Input for `cell_list`. Filters are optional and combine with AND. The
+ * Input for `cell_find`. Filters are optional and combine with AND. The
  * view rule is applied in the query, so no later filter cuts a page short.
  *
- * A keyset page (`db/list_page.ts`): `limit` rows (default
- * `CELL_LIST_LIMIT_DEFAULT`) from `cursor` (the previous page's `next_cursor`,
+ * A keyset page (`db/find_page.ts`): `limit` rows (default
+ * `CELL_FIND_LIMIT_DEFAULT`) from `cursor` (the previous page's `next_cursor`,
  * absent or `null` for the first page) in the order `order_by` /
  * `order_direction` name — `created_at`, or `updated_at`, which reads
  * `COALESCE(updated_at, created_at)` so a cell with no `updated_at` sorts by its
@@ -350,15 +350,15 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * order that minted it, so one sent under another order is refused
  * (`cursor_invalid`). Under `updated_at`, a `cell_update` moves its row: newest
  * first, a row not yet read that is updated between two fetches jumps ahead of
- * the cursor and is missed until the list is read again from the start;
+ * the cursor and is missed until the find is read again from the start;
  * oldest first, a row already read comes again at the end, so a client keys
  * by id.
  *
- * `ids` fetches a batch in one round-trip, at most `CELL_LIST_LIMIT_MAX` ids. It
+ * `ids` fetches a batch in one round-trip, at most `CELL_FIND_LIMIT_MAX` ids. It
  * answers every live cell named that the caller may view, each once and newest
  * first, not in the order of `ids`. An empty list matches nothing. A batch is never
  * paged: `next_cursor` is `null`, and `limit`, `cursor`, `order_by` and
- * `order_direction` beside it are refused (`ERROR_CELL_LIST_IDS_UNPAGED`). The other
+ * `order_direction` beside it are refused (`ERROR_CELL_FIND_IDS_UNPAGED`). The other
  * filters combine with it.
  *
  * `shared_with: 'me'` leaves out the caller's own cells for an admin too, so with
@@ -366,9 +366,9 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  *
  * Every id filter declares `view`: it narrows a view-filtered set.
  */
-export const CellListInput = with_default_fn(
+export const CellFindInput = with_default_fn(
 	object({
-		ids: meta(optional(pipe(array(Uuid), max_length(CELL_LIST_LIMIT_MAX))), {
+		ids: meta(optional(pipe(array(Uuid), max_length(CELL_FIND_LIMIT_MAX))), {
 			id_access: { kind: 'view' },
 			description:
 				'Batch-fetch by id, never paged: every live cell named that the caller may view. Visibility predicate still applies.'
@@ -407,12 +407,12 @@ export const CellListInput = with_default_fn(
 		}),
 		order_by: optional(literals(['created_at', 'updated_at'])),
 		order_direction: optional(literals(['asc', 'desc'])),
-		limit: optional(pipe(number, integer, min_value(1), max_value(CELL_LIST_LIMIT_MAX))),
+		limit: optional(pipe(number, integer, min_value(1), max_value(CELL_FIND_LIMIT_MAX))),
 		// `acting` ahead of `cursor`: the first issue names the reason, and the
 		// Rust twin decodes `acting` before it reads the cursor, so a request
 		// faulting both answers no reason on either spine
 		acting: ActingActor,
-		cursor: meta(optional(nullable(CellListCursor)), {
+		cursor: meta(optional(nullable(CellFindCursor)), {
 			description:
 				"The previous page's `next_cursor`, under the same order; absent or null for the first page.",
 			invalid_reason: ERROR_CURSOR_INVALID
@@ -420,35 +420,35 @@ export const CellListInput = with_default_fn(
 	}),
 	() => ({})
 );
-export type CellListInput = Infer<typeof CellListInput>;
+export type CellFindInput = Infer<typeof CellFindInput>;
 
 /**
- * Output for `cell_list`: a keyset page of cells (`db/list_page.ts`'s
- * `{items, next_cursor}`). `cell_grants` is set only for `shared_with: 'me'` with
+ * Output for `cell_find`: a keyset page of cells (`db/find_page.ts`'s
+ * `{rows, next_cursor}`). `cell_grants` is set only for `shared_with: 'me'` with
  * a non-empty page: the grants that admit the caller, keyed by cell id.
  */
-export const CellListOutput = object({
-	items: array(CellJson),
-	next_cursor: nullable(CellListCursor),
+export const CellFindOutput = object({
+	rows: array(CellJson),
+	next_cursor: nullable(CellFindCursor),
 	cell_grants: optional(record(array(CellGrantJson)))
 });
-export type CellListOutput = Infer<typeof CellListOutput>;
+export type CellFindOutput = Infer<typeof CellFindOutput>;
 
 // -- cell_clone -------------------------------------------------------------
 
 /**
- * Input for `cell_clone`. A source the caller can't view is a 404. The clone is
- * owned by the caller and keeps the source's `kind` and `visibility`, so a clone of
- * a public cell is public at once. It has no parent and no `path`.
+ * Input for `cell_clone`. An original the caller can't view is a 404. The clone is
+ * owned by the caller and keeps the original's `kind` and `visibility`, so a clone
+ * of a public cell is public at once. It has no parent and no `path`.
  *
- * The clone gets the source's fields, pointing at the same targets, and its
- * items: the same cells, or copies of them when `deep`. A copy keeps its
- * original's `kind` and `visibility`, but none of the original's fields or items.
- * Edges to cells the caller can't view are left out, with nothing saying so. The
- * source is recorded only in the `cell_clone` audit row's `source_id`.
+ * The clone gets the original's fields, pointing at the same targets, and its
+ * items: the same cells, or copies of them when `deep`. A copied item cell keeps
+ * its own `kind` and `visibility`, but none of its fields or items. Edges to cells
+ * the caller can't view are left out, with nothing saying so. The original is
+ * recorded only in the `cell_clone` audit row's `original_id`.
  */
 export const CellCloneInput = object({
-	source_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to clone.' }),
+	original_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to clone.' }),
 	deep: meta(optional(boolean), {
 		description: 'Recurse into `items[]` (depth=1 — clones direct items only). Default false.'
 	}),
@@ -491,7 +491,7 @@ export const cell_get_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'Fetch a cell by id or path. Per-row view check; unauthed callers get only `cell.visibility === "public"` cells. 404 on miss or unauthorized — no existence leak. Bundled relations are filtered to viewable targets. Per-IP rate-limited as the defense-in-depth complement to `cell_list`: an id-walker that learns ids from a side channel can pivot from the enumeration entry point to per-row reads.'
+		'Fetch a cell by id or path. Per-row view check; unauthed callers get only `cell.visibility === "public"` cells. 404 on miss or unauthorized — no existence leak. Bundled relations are filtered to viewable targets. Per-IP rate-limited as the defense-in-depth complement to `cell_find`: an id-walker that learns ids from a side channel can pivot from the enumeration entry point to per-row reads.'
 } satisfies RequestResponseActionSpec;
 
 export const cell_update_action_spec = {
@@ -522,14 +522,14 @@ export const cell_delete_action_spec = {
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
-export const cell_list_action_spec = {
-	method: 'cell_list',
+export const cell_find_action_spec = {
+	method: 'cell_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'optional', actor: 'optional' },
 	side_effects: false,
-	input: CellListInput,
-	output: CellListOutput,
+	input: CellFindInput,
+	output: CellFindOutput,
 	async: true,
 	rate_limit: 'ip',
 	description:
@@ -553,7 +553,7 @@ export const cell_clone_action_spec = {
 /**
  * All cell-layer action specs — composed by app registries. Bundles the
  * generic verbs (this module) with the `cell_grant_*`, `cell_field_*`,
- * `cell_item_*`, and `cell_audit_list` specs so codegen + UI clients see a
+ * `cell_item_*`, and `cell_audit_find` specs so codegen + UI clients see a
  * single cell namespace.
  */
 export const all_cell_action_specs = [
@@ -561,7 +561,7 @@ export const all_cell_action_specs = [
 	cell_get_action_spec,
 	cell_update_action_spec,
 	cell_delete_action_spec,
-	cell_list_action_spec,
+	cell_find_action_spec,
 	cell_clone_action_spec,
 	...all_cell_grant_action_specs,
 	...all_cell_field_action_specs,

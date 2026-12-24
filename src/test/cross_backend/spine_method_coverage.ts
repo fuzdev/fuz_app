@@ -30,8 +30,8 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	// edit beyond a new `declared` row.
 
 	// admin + audit + invites + app-settings + account-lifecycle
-	{ method: 'admin_account_list', tier: 'declared' },
-	{ method: 'admin_session_list', tier: 'declared' },
+	{ method: 'admin_account_find', tier: 'declared' },
+	{ method: 'admin_session_find', tier: 'declared' },
 	{ method: 'admin_session_revoke_all', tier: 'declared' },
 	{ method: 'admin_token_revoke_all', tier: 'declared' },
 	{ method: 'account_delete', tier: 'declared' },
@@ -40,10 +40,10 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	{ method: 'account_purge', tier: 'declared' },
 	{ method: 'invite_create', tier: 'declared' },
 	{ method: 'invite_delete', tier: 'declared' },
-	{ method: 'invite_list', tier: 'declared' },
+	{ method: 'invite_find', tier: 'declared' },
 	{ method: 'app_settings_get', tier: 'declared' },
 	{ method: 'app_settings_update', tier: 'declared' },
-	{ method: 'audit_log_list', tier: 'declared' },
+	{ method: 'audit_log_find', tier: 'declared' },
 	{ method: 'audit_log_role_grant_history', tier: 'declared' },
 
 	// role-grant-offer (consentful grants)
@@ -51,18 +51,18 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	{ method: 'role_grant_offer_accept', tier: 'declared' },
 	{ method: 'role_grant_offer_decline', tier: 'declared' },
 	{ method: 'role_grant_offer_retract', tier: 'declared' },
-	{ method: 'role_grant_offer_list', tier: 'declared' },
+	{ method: 'role_grant_offer_find', tier: 'declared' },
 	{ method: 'role_grant_offer_history', tier: 'declared' },
 	{ method: 'role_grant_revoke', tier: 'declared' },
 	{ method: 'role_grant_assign', tier: 'declared' },
 
 	// account self-service
 	{ method: 'account_verify', tier: 'declared' },
-	{ method: 'account_session_list', tier: 'declared' },
+	{ method: 'account_session_find', tier: 'declared' },
 	{ method: 'account_session_revoke', tier: 'declared' },
 	{ method: 'account_session_revoke_all', tier: 'declared' },
 	{ method: 'account_token_create', tier: 'declared' },
-	{ method: 'account_token_list', tier: 'declared' },
+	{ method: 'account_token_find', tier: 'declared' },
 	{ method: 'account_token_revoke', tier: 'declared' },
 
 	// --- Off-surface: cell CRUD (capability `cell_crud`) ---
@@ -93,7 +93,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		suite: 'describe_cell_crud_cross_tests'
 	},
 	{
-		method: 'cell_list',
+		method: 'cell_find',
 		tier: 'off_surface',
 		capability: 'cell_crud',
 		suite: 'describe_cell_crud_cross_tests'
@@ -109,7 +109,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_grant_list',
+		method: 'cell_grant_find',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
@@ -127,7 +127,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_field_list',
+		method: 'cell_field_find',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
@@ -145,7 +145,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_item_list',
+		method: 'cell_item_find',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'
@@ -169,7 +169,7 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 		suite: 'describe_cell_relations_cross_tests'
 	},
 	{
-		method: 'cell_audit_list',
+		method: 'cell_audit_find',
 		tier: 'off_surface',
 		capability: 'cell_relations',
 		suite: 'describe_cell_relations_cross_tests'

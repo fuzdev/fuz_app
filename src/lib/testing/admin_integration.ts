@@ -35,22 +35,22 @@ import {
 	role_grant_revoke_action_spec
 } from '../auth/role_grant_offer_action_specs.ts';
 import {
-	admin_account_list_action_spec,
-	ADMIN_ACCOUNT_LIST_LIMIT_MAX,
+	admin_account_find_action_spec,
+	ADMIN_ACCOUNT_FIND_LIMIT_MAX,
 	app_settings_get_action_spec,
 	app_settings_update_action_spec,
-	AUDIT_LOG_LIST_LIMIT_MAX,
+	AUDIT_LOG_FIND_LIMIT_MAX,
 	invite_create_action_spec,
 	invite_delete_action_spec,
-	admin_session_list_action_spec,
+	admin_session_find_action_spec,
 	admin_session_revoke_all_action_spec,
 	admin_token_revoke_all_action_spec,
-	audit_log_list_action_spec,
-	type AuditLogListInput,
+	audit_log_find_action_spec,
+	type AuditLogFindInput,
 	audit_log_role_grant_history_action_spec
 } from '../auth/admin_action_specs.ts';
 import {
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
 	account_token_create_action_spec,
 	account_token_revoke_action_spec,
@@ -160,7 +160,7 @@ export const describe_standard_admin_integration_tests = (
 			role_grant_offer_and_accept({ ...args, rpc_path });
 
 		/**
-		 * Read `audit_log_list` for `event_type` until a failure-outcome row
+		 * Read `audit_log_find` for `event_type` until a failure-outcome row
 		 * appears, and answer it, or `undefined` when the deadline passes.
 		 *
 		 * A failure row is written on the pool, outside the request's transaction,
@@ -169,18 +169,18 @@ export const describe_standard_admin_integration_tests = (
 		 */
 		const read_failure_audit_event = async (
 			fixture: TestFixture,
-			event_type: NonNullable<AuditLogListInput['event_type']>
+			event_type: NonNullable<AuditLogFindInput['event_type']>
 		) => {
 			const deadline = Date.now() + AUDIT_FAILURE_ROW_TIMEOUT;
 			for (;;) {
 				const audit_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
+					spec: audit_log_find_action_spec,
 					params: { event_type },
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(audit_res.ok, 'audit_log_list should succeed');
+				assert.ok(audit_res.ok, 'audit_log_find should succeed');
 				for (const event of audit_res.result.events) {
 					assert_audit_event_metadata(event, {
 						reject_unknown_keys: fixture.reject_unknown_audit_metadata_keys ?? false
@@ -204,12 +204,12 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: admin_account_list_action_spec,
-					params: { limit: ADMIN_ACCOUNT_LIST_LIMIT_MAX },
+					spec: admin_account_find_action_spec,
+					params: { limit: ADMIN_ACCOUNT_FIND_LIMIT_MAX },
 					headers: fixture.create_session_headers()
 				});
 
-				assert.ok(res.ok, `admin_account_list failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
+				assert.ok(res.ok, `admin_account_find failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
 				assert.ok(Array.isArray(res.result.accounts), 'Expected accounts array');
 				assert.ok(res.result.accounts.length >= 2, 'Expected at least 2 accounts');
 				assert.ok(Array.isArray(res.result.grantable_roles), 'Expected grantable_roles array');
@@ -227,12 +227,12 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: admin_account_list_action_spec,
+					spec: admin_account_find_action_spec,
 					params: {},
 					headers: non_admin.create_session_headers()
 				});
 
-				assert.ok(!res.ok, 'Expected admin_account_list to fail for non-admin');
+				assert.ok(!res.ok, 'Expected admin_account_find to fail for non-admin');
 				assert.strictEqual(res.status, 403);
 			});
 
@@ -258,12 +258,12 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: admin_account_list_action_spec,
+					spec: admin_account_find_action_spec,
 					params: {},
 					headers: non_admin_keeper.create_session_headers()
 				});
 
-				assert.ok(!res.ok, 'Expected admin_account_list to fail for keeper-only account');
+				assert.ok(!res.ok, 'Expected admin_account_find to fail for keeper-only account');
 				assert.strictEqual(res.status, 403);
 			});
 		});
@@ -278,14 +278,14 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: admin_session_list_action_spec,
+					spec: admin_session_find_action_spec,
 					params: {},
 					headers: fixture.create_session_headers()
 				});
 
-				assert.ok(res.ok, `admin_session_list failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
-				assert.ok(Array.isArray(res.result.items), 'Expected an items array');
-				assert.ok(res.result.items.length >= 2, 'Expected sessions from multiple accounts');
+				assert.ok(res.ok, `admin_session_find failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
+				assert.ok(Array.isArray(res.result.rows), 'Expected a rows array');
+				assert.ok(res.result.rows.length >= 2, 'Expected sessions from multiple accounts');
 			});
 
 			test('admin can revoke all sessions for another account', async () => {
@@ -419,11 +419,11 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
+					spec: audit_log_find_action_spec,
 					params: {},
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(res.ok, `audit_log_list failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
+				assert.ok(res.ok, `audit_log_find failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
 				assert.ok(Array.isArray(res.result.events), 'Expected events array');
 			});
 
@@ -445,11 +445,11 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
+					spec: audit_log_find_action_spec,
 					params: { event_type: 'role_grant_offer_create' },
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(res.ok, `audit_log_list failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
+				assert.ok(res.ok, `audit_log_find failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
 				assert.ok(
 					res.result.events.length >= 1,
 					'Expected at least 1 role_grant_offer_create event'
@@ -463,7 +463,7 @@ export const describe_standard_admin_integration_tests = (
 				const fixture = await options.setup_test();
 
 				// Drive the full consent flow so `role_grant_create` lands in the audit log
-				// — `query_audit_log_list_role_grant_history` filters to (role_grant_create, role_grant_revoke).
+				// — `query_audit_log_find_role_grant_history` filters to (role_grant_create, role_grant_revoke).
 				const user_two = await fixture.create_account({ username: 'user_two' });
 				await offer_and_accept({
 					app: { request: fixture.transport },
@@ -519,13 +519,13 @@ export const describe_standard_admin_integration_tests = (
 				const audit_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
+					spec: audit_log_find_action_spec,
 					params: { event_type: 'role_grant_revoke' },
 					headers: fixture.create_session_headers()
 				});
 				assert.ok(
 					audit_res.ok,
-					`audit_log_list failed: ${audit_res.ok ? '' : JSON.stringify(audit_res.error)}`
+					`audit_log_find failed: ${audit_res.ok ? '' : JSON.stringify(audit_res.error)}`
 				);
 				assert.ok(audit_res.result.events.length >= 1, 'Expected role_grant_revoke audit event');
 				assert.strictEqual(audit_res.result.events[0]!.event_type, 'role_grant_revoke');
@@ -555,11 +555,11 @@ export const describe_standard_admin_integration_tests = (
 				const audit_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
+					spec: audit_log_find_action_spec,
 					params: { event_type: 'session_revoke_all' },
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(audit_res.ok, 'audit_log_list should succeed');
+				assert.ok(audit_res.ok, 'audit_log_find should succeed');
 				assert.ok(audit_res.result.events.length >= 1, 'Expected session_revoke_all audit event');
 				assert.strictEqual(audit_res.result.events[0]!.event_type, 'session_revoke_all');
 			});
@@ -586,11 +586,11 @@ export const describe_standard_admin_integration_tests = (
 				const audit_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
+					spec: audit_log_find_action_spec,
 					params: { event_type: 'token_revoke_all' },
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(audit_res.ok, 'audit_log_list should succeed');
+				assert.ok(audit_res.ok, 'audit_log_find should succeed');
 				assert.ok(audit_res.result.events.length >= 1, 'Expected token_revoke_all audit event');
 				assert.strictEqual(audit_res.result.events[0]!.event_type, 'token_revoke_all');
 			});
@@ -783,10 +783,10 @@ export const describe_standard_admin_integration_tests = (
 				}
 
 				// 5b. user_two revokes its own session — the last use of that session
-				if (mounted(account_session_list_action_spec, account_session_revoke_action_spec)) {
+				if (mounted(account_session_find_action_spec, account_session_revoke_action_spec)) {
 					const user_two_headers = user_two.create_session_headers();
 					const { sessions } = await call_ok(
-						account_session_list_action_spec,
+						account_session_find_action_spec,
 						undefined,
 						user_two_headers
 					);
@@ -856,13 +856,13 @@ export const describe_standard_admin_integration_tests = (
 				const audit_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: audit_log_list_action_spec,
-					params: { limit: AUDIT_LOG_LIST_LIMIT_MAX },
+					spec: audit_log_find_action_spec,
+					params: { limit: AUDIT_LOG_FIND_LIMIT_MAX },
 					headers: relogin_headers
 				});
 				assert.ok(
 					audit_res.ok,
-					`audit_log_list failed: ${audit_res.ok ? '' : JSON.stringify(audit_res.error)}`
+					`audit_log_find failed: ${audit_res.ok ? '' : JSON.stringify(audit_res.error)}`
 				);
 				const events = audit_res.result.events;
 				// every row's metadata holds to its event type's schema — the
@@ -1012,11 +1012,11 @@ export const describe_standard_admin_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: admin_account_list_action_spec,
+					spec: admin_account_find_action_spec,
 					params: {},
 					headers: create_headers(regular_user.session_cookie)
 				});
-				assert.ok(!res.ok, 'Expected admin_account_list to fail for non-admin');
+				assert.ok(!res.ok, 'Expected admin_account_find to fail for non-admin');
 				assert.strictEqual(res.status, 403);
 			});
 		});

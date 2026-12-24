@@ -20,7 +20,7 @@ import '../assert_dev_env.ts';
 import { assert } from 'vitest';
 
 import {
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_token_create_action_spec
 } from '../../auth/account_action_specs.ts';
 import { invite_create_action_spec } from '../../auth/admin_action_specs.ts';
@@ -111,7 +111,7 @@ export const create_spine_rpc_success_fixtures = (
 				const headers = owner.create_session_headers();
 				const { sessions } = await call(
 					fixture,
-					account_session_list_action_spec,
+					account_session_find_action_spec,
 					undefined,
 					headers
 				);

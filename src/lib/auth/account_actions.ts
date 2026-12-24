@@ -20,13 +20,13 @@ import type { SessionAccountJson } from './account_schema.ts';
 import { query_account_lock_live, query_account_summary } from './account_queries.ts';
 import {
 	query_session_is_live,
-	query_session_list_for_account,
+	query_session_find_for_account,
 	query_session_revoke_for_account,
 	query_session_revoke_all_for_account
 } from './session_queries.ts';
 import {
 	query_api_token_enforce_limit,
-	query_api_token_list_for_account,
+	query_api_token_find_for_account,
 	query_create_api_token,
 	query_revoke_api_token_for_account
 } from './api_token_queries.ts';
@@ -43,24 +43,24 @@ import type { RevokingActionFactoryDeps } from './deps.ts';
 import { to_iso8601_seconds } from '../timestamp.ts';
 import {
 	account_verify_action_spec,
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
 	account_session_revoke_all_action_spec,
 	account_token_create_action_spec,
-	account_token_list_action_spec,
+	account_token_find_action_spec,
 	account_token_revoke_action_spec,
 	ERROR_TOKEN_SCOPE_INVALID,
 	type VerifyInput,
-	type SessionListInput,
-	type SessionListOutput,
+	type SessionFindInput,
+	type SessionFindOutput,
 	type SessionRevokeInput,
 	type SessionRevokeOutput,
 	type SessionRevokeAllInput,
 	type SessionRevokeAllOutput,
 	type TokenCreateInput,
 	type TokenCreateOutput,
-	type TokenListInput,
-	type TokenListOutput,
+	type TokenFindInput,
+	type TokenFindOutput,
 	type TokenRevokeInput,
 	type TokenRevokeOutput
 } from './account_action_specs.ts';
@@ -110,11 +110,11 @@ export const create_account_actions = (
 		return account;
 	};
 
-	const session_list_handler = async (
-		_input: SessionListInput,
+	const session_find_handler = async (
+		_input: SessionFindInput,
 		ctx: ActionAuthContext
-	): Promise<SessionListOutput> => {
-		const sessions = await query_session_list_for_account(ctx, ctx.auth.account.id);
+	): Promise<SessionFindOutput> => {
+		const sessions = await query_session_find_for_account(ctx, ctx.auth.account.id);
 		// no column holds it: the caller's own session is the one its credential hashes to
 		return {
 			sessions: sessions.map((session) => ({
@@ -235,17 +235,17 @@ export const create_account_actions = (
 			token,
 			id,
 			name: input.name,
-			// the canonical wire shape, matching what `token_list` reads back
+			// the canonical wire shape, matching what `token_find` reads back
 			// through `api_token`'s ISO-8601 projection
 			expires_at: expires_at === null ? null : to_iso8601_seconds(expires_at)
 		};
 	};
 
-	const token_list_handler = async (
-		_input: TokenListInput,
+	const token_find_handler = async (
+		_input: TokenFindInput,
 		ctx: ActionAuthContext
-	): Promise<TokenListOutput> => {
-		const rows = await query_api_token_list_for_account(ctx, ctx.auth.account.id);
+	): Promise<TokenFindOutput> => {
+		const rows = await query_api_token_find_for_account(ctx, ctx.auth.account.id);
 		// Project the stored document down to its display label. Display-only, so
 		// an unreadable document degrades to a marker rather than failing the
 		// list — the opposite of the resolve path, and deliberately so: this is
@@ -285,11 +285,11 @@ export const create_account_actions = (
 
 	return [
 		rpc_action(account_verify_action_spec, verify_handler),
-		rpc_action(account_session_list_action_spec, session_list_handler),
+		rpc_action(account_session_find_action_spec, session_find_handler),
 		rpc_action(account_session_revoke_action_spec, session_revoke_handler),
 		rpc_action(account_session_revoke_all_action_spec, session_revoke_all_handler),
 		rpc_action(account_token_create_action_spec, token_create_handler),
-		rpc_action(account_token_list_action_spec, token_list_handler),
+		rpc_action(account_token_find_action_spec, token_find_handler),
 		rpc_action(account_token_revoke_action_spec, token_revoke_handler)
 	];
 };

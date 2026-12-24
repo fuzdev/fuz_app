@@ -18,13 +18,13 @@ import { create_account_actions } from '#lib/auth/account_actions.ts';
 import {
 	ERROR_TOKEN_SCOPE_INVALID,
 	account_token_create_action_spec,
-	account_token_list_action_spec
+	account_token_find_action_spec
 } from '#lib/auth/account_action_specs.ts';
 import { MAX_TOKEN_SCOPE_BYTES, token_scope_methods } from '#lib/auth/token_scope.ts';
 import { generate_api_token } from '#lib/auth/api_token.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import {
-	query_api_token_list_for_account,
+	query_api_token_find_for_account,
 	query_validate_api_token
 } from '#lib/auth/api_token_queries.ts';
 import { token_scope_methods_at_bytes } from '#lib/testing/token_scope_fixtures.ts';
@@ -61,7 +61,7 @@ describe_db('account_token_create over-cap scope', (get_db) => {
 		const before = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
-			spec: account_token_list_action_spec,
+			spec: account_token_find_action_spec,
 			params: undefined,
 			headers
 		});
@@ -87,7 +87,7 @@ describe_db('account_token_create over-cap scope', (get_db) => {
 		const after = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
-			spec: account_token_list_action_spec,
+			spec: account_token_find_action_spec,
 			params: undefined,
 			headers
 		});
@@ -172,7 +172,7 @@ describe_db('a stored scope at the byte cap', (get_db) => {
 			undefined,
 			'a scope past the cap fails closed'
 		);
-		const rows = await query_api_token_list_for_account({ db }, account.id);
+		const rows = await query_api_token_find_for_account({ db }, account.id);
 		assert.strictEqual(rows.length, 3);
 	});
 });

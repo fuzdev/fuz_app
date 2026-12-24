@@ -24,7 +24,7 @@ const case_on = (name: string, method: string): ConformanceCase => ({
 const CASES: ReadonlyArray<ConformanceCase> = [
 	case_on('scope refusal one', 'account_token_create'),
 	case_on('scope refusal two', 'account_token_create'),
-	case_on('a list read', 'admin_account_list')
+	case_on('a find read', 'admin_account_find')
 ];
 
 const entry = (match: Pick<KnownDivergence, 'case_name' | 'method'>): KnownDivergence =>
@@ -40,7 +40,7 @@ describe('check_known_divergence_ledger', () => {
 		assert.deepEqual(
 			check_known_divergence_ledger(CASES, [
 				entry({ case_name: ['scope refusal one', 'scope refusal two'] }),
-				entry({ method: 'admin_account_list' })
+				entry({ method: 'admin_account_find' })
 			]),
 			[]
 		);
@@ -58,9 +58,9 @@ describe('check_known_divergence_ledger', () => {
 	test('a dead method behind a live one is reported', () => {
 		assert.deepEqual(
 			check_known_divergence_ledger(CASES, [
-				entry({ method: ['admin_account_list', 'admin_acount_list'] })
+				entry({ method: ['admin_account_find', 'admin_acount_find'] })
 			]),
-			["'probe' names a method no case sends: 'admin_acount_list'"]
+			["'probe' names a method no case sends: 'admin_acount_find'"]
 		);
 	});
 

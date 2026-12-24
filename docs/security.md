@@ -83,7 +83,7 @@ list).
 
 - `account_token_create` — Bearer-spawn-bearer persistence — leaked API token mints siblings with innocuous names to outlive revocation.
 - `account_token_revoke` — Sibling disruption — leaked bearer revokes the legitimate sibling token to disrupt the user.
-- `account_session_revoke` — Lockout-by-composition — leaked bearer enumerates via `account_session_list` then revokes each session.
+- `account_session_revoke` — Lockout-by-composition — leaked bearer enumerates via `account_session_find` then revokes each session.
 - `account_session_revoke_all` — Lockout — leaked bearer revokes every session in one call.
 - `POST /password` (REST) — Lockout + credential reset — leaked bearer rotates the password to lock the legitimate user out.
 - `role_grant_offer_create` — Privilege pivot onto another account — leaked bearer offers a role to an account its holder controls, which accepts over its own session, and the resulting role grant outlives revoking the token. Under a consumer `authorize` that delegates offering to scoped holders, every holder's token would be a role-minting credential. Scripted conferral is `role_grant_assign`'s (admin-gated, narrowable by a token scope).
@@ -1795,9 +1795,9 @@ not tested; WS-only verbs are not on the RPC surface it runs over. A name
 alone doesn't make a field an id (`path`, `slug`, forge's `ref`), and ids
 inside free-form `data` are covered by neither.
 
-**Slot verbs answer by slot, not by item.** An editor of a list owns its
+**Slot verbs answer by slot, not by cell.** An editor of a list owns its
 item and field lists, not the cells they name. `cell_item_move` reaches
-only the slots the forward `cell_item_list` shows the caller, so a slot
+only the slots the forward `cell_item_find` shows the caller, so a slot
 holding a cell the caller can't view, or a tombstoned one, answers as an
 empty slot (404 `cell_item`), even when moved onto a taken position.
 Occupancy alone stays visible to an editor: removing a hidden edge answers
@@ -1838,16 +1838,16 @@ caller can do.
   admits no other state (`RequestContext`, and `CellCaller` in SQL), so no
   handler or query can be handed an actor-less caller holding roles.
 - **A request with no acting actor** reaches what an anonymous one does, and
-  is refused what an anonymous one is: `cell_list`'s `created_by` and
-  `shared_with` filters (`cell_list_created_by_requires_auth`,
-  `cell_list_shared_with_requires_auth`), on both spines.
+  is refused what an anonymous one is: `cell_find`'s `created_by` and
+  `shared_with` filters (`cell_find_created_by_requires_auth`,
+  `cell_find_shared_with_requires_auth`), on both spines.
 - **A cell names its last editor only to an editor.** Every verb answering a
   cell answers `updated_by` as `null` to a caller below edit on it, and
   `grant_count` as `null` to one below manage: who edits a cell is usually a
   grant's holder, and who holds grants is the manager's to list.
   `created_by` stays, as the byline.
 - **`shared_with: 'me'` lists what a grant lets the caller view and it
-  doesn't own.** `cell_list` leaves out every cell the caller owns, even one
+  doesn't own.** `cell_find` leaves out every cell the caller owns, even one
   carrying a grant of a role it holds. Each listed cell comes with the grants
   on it that name the caller (`cell_grants`): one naming its actor, or one of
   a role it holds, naming a scope it holds the role at or naming none,
@@ -1873,29 +1873,29 @@ to its masked declaration, a listed deviation aside (above).
 | `cell_get`          | `id`                 | `view`        |                                                                                                                                                                                     |
 | `cell_update`       | `cell_id`            | `edit`        | manage to change its `visibility`                                                                                                                                                   |
 | `cell_delete`       | `cell_id`            | `manage`      |                                                                                                                                                                                     |
-| `cell_list`         | `created_by`         | `view`        | a filter: a cell the caller can't read is left out, not refused                                                                                                                     |
-| `cell_list`         | `ids[]`              | `view`        | a filter, as above                                                                                                                                                                  |
-| `cell_list`         | `ref`                | `view`        | a filter, as above                                                                                                                                                                  |
-| `cell_list`         | `root_id`            | `view`        | a filter, as above                                                                                                                                                                  |
-| `cell_list`         | `parent_id`          | `view`        | a filter, as above                                                                                                                                                                  |
-| `cell_clone`        | `source_id`          | `view`        | then the create authorizer, as on a root `cell_create`, for each cell it writes                                                                                                     |
+| `cell_find`         | `created_by`         | `view`        | a filter: a cell the caller can't read is left out, not refused                                                                                                                     |
+| `cell_find`         | `ids[]`              | `view`        | a filter, as above                                                                                                                                                                  |
+| `cell_find`         | `ref`                | `view`        | a filter, as above                                                                                                                                                                  |
+| `cell_find`         | `root_id`            | `view`        | a filter, as above                                                                                                                                                                  |
+| `cell_find`         | `parent_id`          | `view`        | a filter, as above                                                                                                                                                                  |
+| `cell_clone`        | `original_id`        | `view`        | then the create authorizer, as on a root `cell_create`, for each cell it writes                                                                                                     |
 | `cell_grant_create` | `cell_id`            | `manage`      | then `authorize_grant_create`, where the app mounts it (403 `cell_grant_not_authorized`)                                                                                            |
 | `cell_grant_create` | `principal.actor_id` | `target`      | the grantee                                                                                                                                                                         |
 | `cell_grant_create` | `principal.scope_id` | `target`      | the scope of a role-shaped grant                                                                                                                                                    |
 | `cell_grant_revoke` | `grant_id`           | `manage`      | of the grant's cell, or the grantee of an actor-shaped grant, or, where the app mounts `authorize_grant_revoke`, the steward of a role grant's scope; anyone else gets the 404 mask |
-| `cell_grant_list`   | `cell_id`            | `manage`      |                                                                                                                                                                                     |
+| `cell_grant_find`   | `cell_id`            | `manage`      |                                                                                                                                                                                     |
 | `cell_field_set`    | `source_id`          | `edit`        |                                                                                                                                                                                     |
 | `cell_field_set`    | `target_id`          | `view`        |                                                                                                                                                                                     |
 | `cell_field_remove` | `source_id`          | `edit`        |                                                                                                                                                                                     |
-| `cell_field_list`   | `source_id`          | `view`        |                                                                                                                                                                                     |
-| `cell_field_list`   | `target_id`          | `view`        |                                                                                                                                                                                     |
+| `cell_field_find`   | `source_id`          | `view`        |                                                                                                                                                                                     |
+| `cell_field_find`   | `target_id`          | `view`        |                                                                                                                                                                                     |
 | `cell_item_insert`  | `list_id`            | `edit`        |                                                                                                                                                                                     |
 | `cell_item_insert`  | `item_id`            | `view`        |                                                                                                                                                                                     |
 | `cell_item_move`    | `list_id`            | `edit`        | a slot holding a cell the caller can't view answers as empty                                                                                                                       |
 | `cell_item_remove`  | `list_id`            | `edit`        |                                                                                                                                                                                     |
-| `cell_item_list`    | `list_id`            | `view`        |                                                                                                                                                                                     |
-| `cell_item_list`    | `item_id`            | `view`        |                                                                                                                                                                                     |
-| `cell_audit_list`   | `cell_id`            | `admin:field` | the owner, an editor and a viewer get the 404 a missing id gets; an admin gets it for a missing or deleted cell                                                                     |
+| `cell_item_find`    | `list_id`            | `view`        |                                                                                                                                                                                     |
+| `cell_item_find`    | `item_id`            | `view`        |                                                                                                                                                                                     |
+| `cell_audit_find`   | `cell_id`            | `admin:field` | the owner, an editor and a viewer get the 404 a missing id gets; an admin gets it for a missing or deleted cell                                                                     |
 
 What no id field carries:
 
@@ -2862,9 +2862,9 @@ Instrumented event types:
 `invite_create`, `invite_delete`, `app_settings_update`, `db_admin_row_delete`,
 `account_lockout_clear`, `role_snapshot_refused` (plus the `role_grant_offer_*` consent-flow events)
 
-Admin read surface: `audit_log_list` RPC action (filterable by event type,
+Admin read surface: `audit_log_find` RPC action (filterable by event type,
 outcome, account, or gap-fill cursor), `audit_log_role_grant_history` RPC
-action, `admin_session_list` RPC action (all active sessions with
+action, `admin_session_find` RPC action (all active sessions with
 usernames, paged by keyset cursor), and the optional `GET /audit/stream` SSE endpoint for
 realtime feeds.
 

@@ -16,7 +16,7 @@ import '../assert_dev_env.ts';
  * - **the evicted session is the oldest, and only it** — the first login's
  *   cookie no longer authenticates once the cap is exceeded.
  * - **the session list marks the caller's own session `is_current`** — each
- *   login's `account_session_list` marks exactly one row, its own, over HTTP
+ *   login's `account_session_find` marks exactly one row, its own, over HTTP
  *   and (when `ws` mounts the account actions) over a socket the login
  *   opened, and a bearer or daemon-token caller's list marks none (no session
  *   authenticated it), even when a session cookie rides beside the daemon
@@ -56,7 +56,7 @@ import {
 	WS_CLOSE_SESSION_REVOKED_REASON
 } from '../../actions/transports.ts';
 import { DEFAULT_MAX_SESSIONS } from '../../auth/account_route_schema.ts';
-import { SessionListOutput } from '../../auth/account_action_specs.ts';
+import { SessionFindOutput } from '../../auth/account_action_specs.ts';
 import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
@@ -141,15 +141,15 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 			label: `${label} (the cap evicts, it never refuses)`
 		});
 
-	/** `account_session_list` on a transport: the listed ids, and those marked current. */
-	const list_on = async (
+	/** `account_session_find` on a transport: the listed ids, and those marked current. */
+	const find_on = async (
 		transport: FetchTransport,
 		headers: Record<string, string>,
 		label: string
 	): Promise<{ ids: Array<string>; current: Array<string> }> => {
 		const { sessions } = expect_output(
-			await cross_rpc_call(transport, rpc_path, 'account_session_list', undefined, headers),
-			SessionListOutput
+			await cross_rpc_call(transport, rpc_path, 'account_session_find', undefined, headers),
+			SessionFindOutput
 		);
 		assert.ok(sessions.length > 0, `${label}: the account lists its sessions`);
 		return {
@@ -200,11 +200,11 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 				await cross_rpc_call(
 					newest[newest.length - 1]!,
 					rpc_path,
-					'account_session_list',
+					'account_session_find',
 					undefined,
 					{}
 				),
-				SessionListOutput
+				SessionFindOutput
 			);
 			assert.strictEqual(
 				listed.length,
@@ -230,13 +230,13 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 				const result = await cross_rpc_call(
 					transport,
 					rpc_path,
-					'account_session_list',
+					'account_session_find',
 					undefined,
 					{}
 				);
 				// an evicted login's transport is the anonymous caller
 				if (!result.ok) continue;
-				listed = expect_output(result, SessionListOutput).sessions.length;
+				listed = expect_output(result, SessionFindOutput).sessions.length;
 				break;
 			}
 			assert.strictEqual(
@@ -257,8 +257,8 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 			const first = await login(fixture, 'the first login');
 			const second = await login(fixture, 'the second login');
 
-			const on_first = await list_on(first, {}, 'the first login');
-			const on_second = await list_on(second, {}, 'the second login');
+			const on_first = await find_on(first, {}, 'the first login');
+			const on_second = await find_on(second, {}, 'the second login');
 			assert.strictEqual(
 				on_first.current.length,
 				1,
@@ -276,7 +276,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 			);
 			assert.deepStrictEqual(on_second.ids, on_first.ids);
 
-			const on_bearer = await list_on(
+			const on_bearer = await find_on(
 				fixture.fresh_transport({ origin: null }),
 				account.create_bearer_headers(),
 				'a bearer caller'
@@ -284,7 +284,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 			assert.deepStrictEqual(on_bearer.current, [], 'no session authenticated a bearer caller');
 			assert.deepStrictEqual(on_bearer.ids, on_first.ids);
 
-			const on_daemon = await list_on(
+			const on_daemon = await find_on(
 				fixture.fresh_transport({ origin: null }),
 				fixture.create_daemon_token_headers(),
 				'a daemon-token caller'
@@ -293,13 +293,13 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 
 			// the daemon token wins over a session cookie sent beside it, so the
 			// cookie's session — the keeper's own, listed here — isn't current
-			const on_keeper = await list_on(
+			const on_keeper = await find_on(
 				fixture.fresh_transport({ origin: null }),
 				fixture.create_session_headers(),
 				"the keeper's session"
 			);
 			assert.strictEqual(on_keeper.current.length, 1, "the keeper's cookie lists its session");
-			const on_daemon_with_cookie = await list_on(
+			const on_daemon_with_cookie = await find_on(
 				fixture.fresh_transport({ origin: null }),
 				fixture.create_daemon_token_headers(fixture.create_session_headers()),
 				'a daemon-token caller sending a session cookie'
@@ -325,7 +325,7 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 				});
 				const first = await login(fixture, 'the first login');
 				await login(fixture, 'the second login');
-				const on_first = await list_on(first, {}, 'the first login');
+				const on_first = await find_on(first, {}, 'the first login');
 				assert.strictEqual(
 					on_first.current.length,
 					1,
@@ -339,8 +339,8 @@ export const describe_session_cap_cross_tests = (options: SessionCapCrossTestOpt
 					default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 				});
 				try {
-					const result = await client.request('account_session_list', undefined, { id: 1 });
-					const parsed = parse(SessionListOutput, result);
+					const result = await client.request('account_session_find', undefined, { id: 1 });
+					const parsed = parse(SessionFindOutput, result);
 					assert.ok(parsed.ok, `the socket's session list parses (got ${JSON.stringify(result)})`);
 					const current = parsed.value.sessions.filter((s) => s.is_current).map((s) => s.id);
 					assert.deepStrictEqual(

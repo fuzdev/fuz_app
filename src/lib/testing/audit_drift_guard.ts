@@ -205,7 +205,7 @@ export interface AssertAuditEventMetadataOptions {
  * schemas. An event type a consumer registered has no entry here and passes
  * unchecked.
  *
- * @param event - an audit row from `audit_log_list` or an audit read like it
+ * @param event - an audit row from `audit_log_find` or an audit read like it
  * @throws AssertionError naming the event type and the schema issues
  */
 export const assert_audit_event_metadata = (

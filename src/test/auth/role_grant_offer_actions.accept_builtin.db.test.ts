@@ -43,7 +43,7 @@ import {
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
@@ -107,7 +107,7 @@ const is_pending = async (db: Db, offer_id: Uuid): Promise<boolean> => {
 
 /** The failed `role_grant_offer_accept` audit row for `offer_id`, if one was written. */
 const find_accept_failure = async (db: Db, offer_id: Uuid) => {
-	const rows = await query_audit_log_list(
+	const rows = await query_audit_log_find(
 		{ db },
 		{ event_type: 'role_grant_offer_accept', outcome: 'failure' }
 	);

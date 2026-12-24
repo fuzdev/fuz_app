@@ -35,7 +35,7 @@ Writing a query:
 
 - `db/query_deps.ts`, `db/assert_row.ts` — a query's first argument, and the row an `INSERT … RETURNING` must give.
 - `db/sql_columns.ts` — projections from a table's `*_COLUMNS` (`columns_sql`, `qualify_columns`), and `iso8601_timestamp_expr` for its timestamps.
-- `db/list_page.ts` — keyset paging: the cursor, its wire schema, and the SQL of a page.
+- `db/find_page.ts` — keyset paging: the cursor, its wire schema, and the SQL of a page.
 - `db/sql_identifier.ts` — `assert_valid_sql_identifier`, for a name that goes into SQL.
 
 Cells and facts have their own sections below.
@@ -44,7 +44,7 @@ Cells and facts have their own sections below.
 
 - **Only the cell modules import from `auth/`.** So `db/migrate.ts` names the reserved namespaces itself.
 - **A driver package is an optional peer.** Import `pg`, PGlite and pglet as types, and load one with a dynamic `import` where it is needed.
-- **SQL runs on all three engines.** `Db.query` takes one statement, since PGlite and pglet refuse more. pglet lacks some syntax, such as comparing row values, which `list_page_key_after_sql` spells out.
+- **SQL runs on all three engines.** `Db.query` takes one statement, since PGlite and pglet refuse more. pglet lacks some syntax, such as comparing row values, which `find_page_key_after_sql` spells out.
 - **A `query_*` function opens no transaction.** Its caller does, and passes it the `Db` that the `Db.transaction` callback gets, never the outer one. A query that needs a transaction says so in its comment.
 - **After a lock that may have waited, read what you decide on in a second statement.** At READ COMMITTED a subquery of the locking statement still sees the time before the wait (`query_cell_for_caller`).
 - **Tell a database failure apart with the predicates of `db/pg_error.ts`, `is_db_checkout_error` or `is_transaction_commit_error`**, not by `instanceof` or a raw `code`: the driver's error can be wrapped, and an app can load two copies of fuz_app.
@@ -69,15 +69,15 @@ To add an entry, or edit `fuz_cell`'s, follow
 - **A new table** takes a `*_COLUMNS` const, or an exemption with its reason, in `src/test/db/column_projections.ts`. It goes in `CELL_DROP_TABLES` or `FACT_DROP_TABLES` too, ahead of the tables it references, and a fact table in `FACT_STORE_TABLES`.
 - **The committed column maps** change with either: `src/test/CLAUDE.md` §Checks a change to `src/lib` can trip.
 
-## Adding a paged list
+## Adding a paged find
 
-1. Declare a `ListPageCursorGrammar` with a tag for each order, none used by another list, and build the input's cursor with `list_page_cursor_schema`. The spine's grammars are beside each list's schemas in `auth/`. The schema admits every tag it is given, so a list with more than one order or direction refuses the others' cursors in its handler.
-2. In the query, select `page_micros` (not needed for a natural key alone), order and filter with the `list_page_*_sql` helpers, and read one row past the limit.
-3. Build the answer with `to_list_page`, or `to_list_page_natural` when the grammar has a `natural_kind`.
-4. Add the method to `SPINE_LIST_PAGING` (`testing/cross_backend/list_paging_census.ts`) and to the Rust table. The census fails on a `*_list` method that isn't there, and on a tag two lists share.
-5. Add its grammar and cursors to `src/test/db/list_page_cursor_vectors.json`, which the Rust crate has a copy of, and its grammar to `SPINE_GRAMMARS` in `src/test/db/list_page.test.ts`. No check notices a list missing from both.
+1. Declare a `FindPageCursorGrammar` with a tag for each order, none used by another find, and build the input's cursor with `find_page_cursor_schema`. The spine's grammars are beside each find's schemas in `auth/`. The schema admits every tag it is given, so a find with more than one order or direction refuses the others' cursors in its handler.
+2. In the query, select `page_micros` (not needed for a natural key alone), order and filter with the `find_page_*_sql` helpers, and read one row past the limit.
+3. Build the answer with `to_find_page`, or `to_find_page_natural` when the grammar has a `natural_kind`.
+4. Add the method to `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) and to the Rust table. The census fails on a `*_find` method that isn't there, and on a tag two finds share.
+5. Add its grammar and cursors to `src/test/db/find_page_cursor_vectors.json`, which the Rust crate has a copy of, and its grammar to `SPINE_GRAMMARS` in `src/test/db/find_page.test.ts`. No check notices a find missing from both.
 
-A list that filters by access does so in SQL, before the `LIMIT`, or a page comes
+A find that filters by access does so in SQL, before the `LIMIT`, or a page comes
 back short and tells the caller that hidden rows exist.
 
 ## Cell layer
@@ -89,14 +89,14 @@ cells. The verbs, the wire schemas and the gates are in `auth/`
 
 - `db/cell_migrations.ts` — the tables, and what each column and index is for.
 - `db/cell_access_sql.ts` — who may view, edit and manage a cell, as SQL (`can_view_cell_sql`, `cell_access_sql`), and `CellCaller`, the caller the rules bind.
-- `db/cell_queries.ts` — the `cell` table: the gates' read (`query_cell_for_caller`), the list (`query_cell_list`), the row locks, the writes, and `derive_cell_refs`.
+- `db/cell_queries.ts` — the `cell` table: the gates' read (`query_cell_for_caller`), the find (`query_cell_find`), the row locks, the writes, and `derive_cell_refs`.
 - `db/cell_grant_queries.ts` — who a cell is shared with.
 - `db/cell_field_queries.ts`, `db/cell_item_queries.ts` — named edges, and the ordered items of a list.
 - `db/cell_audit_queries.ts` — a cell's audit timeline, found by the metadata keys that name a cell (`CELL_AUDIT_METADATA_KEYS`).
 
 Traps:
 
-- **Only a read that takes a caller checks access, and a relation list checks the far ends alone**, so gate the cell it lists from with `require_viewable_cell` first. To read a cell a request names, use `query_cell_for_caller`, not `query_cell_get`, and treat its level `'none'` as a miss.
+- **Only a read that takes a caller checks access, and a relation find checks the far ends alone**, so gate the cell it lists from with `require_viewable_cell` first. To read a cell a request names, use `query_cell_for_caller`, not `query_cell_get`, and treat its level `'none'` as a miss.
 - **A write query doesn't lock or gate the cell for you.** A handler starts from the gates of `auth/cell_action_helpers.ts`. Before you delete a cell that can be a role-grant scope, read `query_cell_delete`.
 - **The access rule is written once, in `db/cell_access_sql.ts`.** Embed its fragments rather than testing `created_by` or `visibility` in a query. To change it, start from `src/test/CLAUDE.md` §Cell rules, then run `gro gen` and copy `src/test/db/cell_access_fragments.sql` to the Rust crate.
 - **A write of `data` that came from a caller passes `auth/cell_ref_admission.ts` first**, since a cell serves the facts its `data` names.

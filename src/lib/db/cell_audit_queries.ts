@@ -6,23 +6,24 @@ import type { Uuid } from '../primitive_schemas.ts';
 
 /**
  * The metadata keys cell events name a cell by: `cell_id` (cell and grant events),
- * `source_id` and `new_id` (clones), `source_id` and `target_id` (fields),
+ * `original_id` and `new_id` (clones), `source_id` and `target_id` (fields),
  * `list_id` and `item_id` (items). An event that names a cell by a new key needs it
  * added here.
  *
- * `query_audit_log_list_by_cell` interpolates these into its SQL, so nothing a
+ * `query_audit_log_find_by_cell` interpolates these into its SQL, so nothing a
  * caller controls may reach this list.
  */
 const CELL_AUDIT_METADATA_KEYS: ReadonlyArray<string> = [
 	'cell_id',
 	'source_id',
+	'original_id',
 	'new_id',
 	'list_id',
 	'item_id',
 	'target_id'
 ];
 
-export interface CellAuditListOptions {
+export interface CellAuditFindOptions {
 	limit: number;
 	/** Reads only rows with a `seq` below this one. */
 	seq_before?: number;
@@ -35,10 +36,10 @@ export interface CellAuditListOptions {
  *
  * It checks no access.
  */
-export const query_audit_log_list_by_cell = async (
+export const query_audit_log_find_by_cell = async (
 	deps: QueryDeps,
 	cell_id: Uuid,
-	options: CellAuditListOptions
+	options: CellAuditFindOptions
 ): Promise<Array<AuditLogEvent>> => {
 	const params: Array<unknown> = [];
 	let i = 1;

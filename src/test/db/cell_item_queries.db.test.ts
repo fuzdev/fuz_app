@@ -16,8 +16,8 @@ import { assert, test } from 'vitest';
 import {
 	CELL_ITEM_COLUMNS,
 	query_cell_item_insert,
-	query_cell_item_list_for_item,
-	query_cell_item_list_for_list,
+	query_cell_item_find_for_item,
+	query_cell_item_find_for_list,
 	query_cell_item_move
 } from '#lib/db/cell_item_queries.ts';
 import { query_cell_create, query_cell_delete } from '#lib/db/cell_queries.ts';
@@ -26,7 +26,7 @@ import { CELL_CALLER_ANONYMOUS, CELL_CALLER_UNRESTRICTED } from '#lib/db/cell_ac
 import { describe_db } from '../cell_db_fixture.ts';
 
 describe_db('CellItemQueries', (get_db) => {
-	test('the i-aliased forward list read hydrates exactly CELL_ITEM_COLUMNS', async () => {
+	test('the i-aliased forward find read hydrates exactly CELL_ITEM_COLUMNS', async () => {
 		const deps = { db: get_db() };
 		const parent = await query_cell_create(deps, { data: {} });
 		const child = await query_cell_create(deps, { data: {} });
@@ -37,7 +37,7 @@ describe_db('CellItemQueries', (get_db) => {
 		});
 		// The aliased JOIN read: an unqualified `SELECT *` here would pull the
 		// joined `cell` columns onto the row too, which this key set rejects.
-		const listed = await query_cell_item_list_for_list(deps, CELL_CALLER_UNRESTRICTED, parent.id);
+		const listed = await query_cell_item_find_for_list(deps, CELL_CALLER_UNRESTRICTED, parent.id);
 		assert.strictEqual(listed.length, 1);
 		assert.deepEqual(Object.keys(listed[0]!).sort(), [...CELL_ITEM_COLUMNS].sort());
 		assert.strictEqual(listed[0]!.item_id, child.id);
@@ -59,7 +59,7 @@ describe_db('CellItemQueries', (get_db) => {
 			}
 		}
 		await deps.db.query(`UPDATE cell_item SET created_at = '2026-01-01T00:00:00Z'`);
-		const listed = await query_cell_item_list_for_item(deps, CELL_CALLER_UNRESTRICTED, child.id);
+		const listed = await query_cell_item_find_for_item(deps, CELL_CALLER_UNRESTRICTED, child.id);
 		assert.deepEqual(
 			listed.map((i) => [i.list_id, i.position]),
 			[

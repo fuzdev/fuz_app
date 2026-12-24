@@ -25,7 +25,7 @@ import {
 	query_create_actor,
 	query_actor_by_id,
 	query_create_account_with_actor,
-	query_admin_account_list
+	query_admin_account_find
 } from '#lib/auth/account_queries.ts';
 
 import type { Db } from '#lib/db/db.ts';
@@ -375,13 +375,13 @@ describe_db(
 				]);
 				const by_username = await query_account_by_username(deps, 'hashless');
 				const by_email = await query_account_by_email(deps, 'hashless@example.com');
-				const listed = await query_admin_account_list(deps);
+				const listed = await query_admin_account_find(deps);
 				const rows: Array<[string, object | undefined]> = [
 					['query_create_account_with_actor', account],
 					['query_create_account', created],
 					['query_account_by_username', by_username],
 					['query_account_by_email', by_email],
-					...listed.map((entry): [string, object] => ['query_admin_account_list', entry.account])
+					...listed.map((entry): [string, object] => ['query_admin_account_find', entry.account])
 				];
 				for (const [name, row] of rows) {
 					assert.ok(row, name);
@@ -524,9 +524,9 @@ describe_db(
 		// order is the reverse of its id and insertion order, so a tiebreak on
 		// either shows. The keys are plain lowercase, so a bytewise and a locale
 		// collation order them alike. The Rust spine's
-		// `fuz_auth` `admin_lists` suite seeds the same rows and asserts the same
+		// `fuz_auth` `admin_finds` suite seeds the same rows and asserts the same
 		// order.
-		describe('query_admin_account_list ordering', () => {
+		describe('query_admin_account_find ordering', () => {
 			const ACCOUNT_1 = '00000000-0000-4000-8000-000000000001';
 			const ACCOUNT_2 = '00000000-0000-4000-8000-000000000002';
 			const ACTOR_1 = '00000000-0000-4000-8000-000000000011';
@@ -574,7 +574,7 @@ describe_db(
 						]
 					);
 				});
-				const entries = await query_admin_account_list({ db });
+				const entries = await query_admin_account_find({ db });
 				assert.deepStrictEqual(
 					entries.map((e) => e.account.username),
 					['tie_a', 'tie_b']

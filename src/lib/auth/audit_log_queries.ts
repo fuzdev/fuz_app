@@ -1,5 +1,5 @@
 /**
- * Audit log database queries: the insert, the list and history reads, the
+ * Audit log database queries: the insert, the find and history reads, the
  * retention delete, and the drift counters. A request handler writes through
  * `AppDeps.audit.emit` (`auth/audit_emitter.ts`), not `query_audit_log`.
  *
@@ -13,12 +13,12 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { assert_row } from '../db/assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
 import {
-	AUDIT_LOG_LIST_LIMIT_DEFAULT,
+	AUDIT_LOG_FIND_LIMIT_DEFAULT,
 	builtin_audit_log_config,
 	type AuditLogConfig,
 	type AuditLogEvent,
 	type AuditLogInput,
-	type AuditLogListOptions,
+	type AuditLogFindOptions,
 	type AuditLogEventWithUsernamesJson,
 	type AuditOutcome,
 	type RoleGrantHistoryEventJson
@@ -158,9 +158,9 @@ export const query_audit_log = async <T extends string>(
 };
 
 /** List audit log entries, newest first. */
-export const query_audit_log_list = async (
+export const query_audit_log_find = async (
 	deps: QueryDeps,
-	options?: AuditLogListOptions
+	options?: AuditLogFindOptions
 ): Promise<Array<AuditLogEvent>> => {
 	const conditions: Array<string> = [];
 	const params: Array<unknown> = [];
@@ -194,7 +194,7 @@ export const query_audit_log_list = async (
 	}
 
 	const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-	const limit = options?.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT;
+	const limit = options?.limit ?? AUDIT_LOG_FIND_LIMIT_DEFAULT;
 	const offset = options?.offset ?? 0;
 
 	return deps.db.query<AuditLogEvent>(
@@ -205,10 +205,10 @@ export const query_audit_log_list = async (
 	);
 };
 
-/** `query_audit_log_list` with each row's `username` and `target_username` resolved. */
-export const query_audit_log_list_with_usernames = async (
+/** `query_audit_log_find` with each row's `username` and `target_username` resolved. */
+export const query_audit_log_find_with_usernames = async (
 	deps: QueryDeps,
-	options?: AuditLogListOptions
+	options?: AuditLogFindOptions
 ): Promise<Array<AuditLogEventWithUsernamesJson>> => {
 	const conditions: Array<string> = [];
 	const params: Array<unknown> = [];
@@ -246,7 +246,7 @@ export const query_audit_log_list_with_usernames = async (
 	}
 
 	const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-	const limit = options?.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT;
+	const limit = options?.limit ?? AUDIT_LOG_FIND_LIMIT_DEFAULT;
 	const offset = options?.offset ?? 0;
 
 	// An actor id resolves through its actor's account. The direct `account_id`
@@ -272,12 +272,12 @@ export const query_audit_log_list_with_usernames = async (
  * List `role_grant_create` and `role_grant_revoke` events with resolved
  * usernames, newest first, failure rows included.
  */
-export const query_audit_log_list_role_grant_history = async (
+export const query_audit_log_find_role_grant_history = async (
 	deps: QueryDeps,
-	limit = AUDIT_LOG_LIST_LIMIT_DEFAULT,
+	limit = AUDIT_LOG_FIND_LIMIT_DEFAULT,
 	offset = 0
 ): Promise<Array<RoleGrantHistoryEventJson>> => {
-	// the actor-chained JOIN of `query_audit_log_list_with_usernames`
+	// the actor-chained JOIN of `query_audit_log_find_with_usernames`
 	return deps.db.query<RoleGrantHistoryEventJson>(
 		`SELECT ${qualify_columns(AUDIT_LOG_COLUMNS, 'al', audit_log_expr('al'))},
 			COALESCE(origin_act_acc.username, origin_acc.username) AS username,

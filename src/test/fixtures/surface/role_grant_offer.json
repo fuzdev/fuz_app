@@ -1008,7 +1008,7 @@
 			"rate_limit_key": "account"
 		},
 		{
-			"name": "role_grant_offer_list",
+			"name": "role_grant_offer_find",
 			"auth": {
 				"account": "required",
 				"actor": "required"

@@ -2,8 +2,8 @@ import '../assert_dev_env.ts';
 
 /**
  * Cross-backend parity suite for the cell verbs beyond CRUD: `cell_grant_*`,
- * `cell_field_*`, `cell_item_*`, `cell_clone` and `cell_audit_list`, with
- * `cell_list`'s `shared_with` filter and `cell_get`'s relation bundle. The
+ * `cell_field_*`, `cell_item_*`, `cell_clone` and `cell_audit_find`, with
+ * `cell_find`'s `shared_with` filter and `cell_get`'s relation bundle. The
  * sibling of `describe_cell_crud_cross_tests`.
  *
  * Its grants are actor-shaped. Role-shaped grants are
@@ -12,7 +12,7 @@ import '../assert_dev_env.ts';
  * Every case is gated on `capabilities.cell_relations`, and the one that deletes
  * accounts on `account_lifecycle` too. The backend must let a non-admin create a
  * root cell. Whatever its other flags say, it must also mount the plain cell verbs,
- * `audit_log_list` and `_testing_drain_effects`.
+ * `audit_log_find` and `_testing_drain_effects`.
  *
  * @module
  */
@@ -32,37 +32,37 @@ import {
 	CellUpdateOutput,
 	CellCloneOutput,
 	CellGetOutput,
-	CellListOutput
+	CellFindOutput
 } from '../../auth/cell_action_specs.ts';
 import {
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
 	CellGrantCreateOutput,
-	CellGrantListOutput,
+	CellGrantFindOutput,
 	CellGrantRevokeOutput
 } from '../../auth/cell_grant_action_specs.ts';
 import {
 	CellFieldRemoveOutput,
-	CellFieldListOutput,
+	CellFieldFindOutput,
 	CellFieldSetOutput
 } from '../../auth/cell_field_action_specs.ts';
 import {
 	CellItemRemoveOutput,
 	CellItemInsertOutput,
-	CellItemListOutput,
+	CellItemFindOutput,
 	CellItemMoveOutput
 } from '../../auth/cell_item_action_specs.ts';
 import {
-	CELL_AUDIT_LIST_LIMIT_MAX,
-	CellAuditListOutput
+	CELL_AUDIT_FIND_LIMIT_MAX,
+	CellAuditFindOutput
 } from '../../auth/cell_audit_action_specs.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { JSONRPC_INVALID_PARAMS } from '../../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import {
-	CELL_RELATION_LIST_LIMIT_DEFAULT,
-	CELL_RELATION_LIST_LIMIT_MAX
-} from '../../auth/cell_relation_list_limit.ts';
-import { list_audit_events } from './audit_cross_helpers.ts';
+	CELL_RELATION_FIND_LIMIT_DEFAULT,
+	CELL_RELATION_FIND_LIMIT_MAX
+} from '../../auth/cell_relation_find_limit.ts';
+import { find_audit_events } from './audit_cross_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
@@ -143,7 +143,7 @@ export const describe_cell_relations_cross_tests = (
 	describe('cell relations parity', () => {
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'grant lifecycle: editor grant enables edit; grant_list is manage-tier; revoke drops it',
+			'grant lifecycle: editor grant enables edit; grant_find is manage-tier; revoke drops it',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_grant_owner' });
@@ -200,21 +200,21 @@ export const describe_cell_relations_cross_tests = (
 				);
 				assert.strictEqual(edited.cell.updated_by, editor.actor.id);
 
-				// grant_list is manage-tier: owner sees the grant.
+				// grant_find is manage-tier: owner sees the grant.
 				const owner_grants = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_grant_list', { cell_id: cell.id }, owner_h),
-					CellGrantListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_grant_find', { cell_id: cell.id }, owner_h),
+					CellGrantFindOutput
 				);
 				assert.ok(
-					owner_grants.items.some((g) => g.id === grant.id),
-					'owner grant_list omitted the grant'
+					owner_grants.rows.some((g) => g.id === grant.id),
+					'owner grant_find omitted the grant'
 				);
 
-				// The editor (non-manage) gets the IDOR 404 on grant_list.
+				// The editor (non-manage) gets the IDOR 404 on grant_find.
 				const editor_grants = await cross_rpc_call(
 					t,
 					rpc_path,
-					'cell_grant_list',
+					'cell_grant_find',
 					{ cell_id: cell.id },
 					editor_h
 				);
@@ -333,7 +333,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			"cell_list shared_with: 'me' lists grant-admitted cells, excludes owned, enriches cell_grants",
+			"cell_find shared_with: 'me' lists grant-admitted cells, excludes owned, enriches cell_grants",
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_shared_owner' });
@@ -365,11 +365,11 @@ export const describe_cell_relations_cross_tests = (
 				).grant;
 
 				const listed = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { shared_with: 'me' }, viewer_h),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { shared_with: 'me' }, viewer_h),
+					CellFindOutput
 				);
 				assert.deepStrictEqual(
-					listed.items.map((c) => c.id),
+					listed.rows.map((c) => c.id),
 					[shared],
 					'shared_with list is not exactly the grant-admitted cell'
 				);
@@ -384,19 +384,19 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'null-auth cell_list shared_with → cell_list_shared_with_requires_auth',
+			'null-auth cell_find shared_with → cell_find_shared_with_requires_auth',
 			async () => {
 				const fixture = await setup_test();
 				const anon = fixture.fresh_transport({ origin: null });
-				const bad = await cross_rpc_call(anon, rpc_path, 'cell_list', { shared_with: 'me' }, {});
+				const bad = await cross_rpc_call(anon, rpc_path, 'cell_find', { shared_with: 'me' }, {});
 				assert.ok(!bad.ok, 'anon shared_with filter accepted');
-				assert.strictEqual(error_reason(bad), 'cell_list_shared_with_requires_auth');
+				assert.strictEqual(error_reason(bad), 'cell_find_shared_with_requires_auth');
 			}
 		);
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			"cell_list shared_with other than 'me' → invalid_params",
+			"cell_find shared_with other than 'me' → invalid_params",
 			async () => {
 				const fixture = await setup_test();
 				// TS rejects at the schema (`literal('me')`), Rust in the handler
@@ -405,11 +405,11 @@ export const describe_cell_relations_cross_tests = (
 				const bad = await cross_rpc_call(
 					fixture.fresh_transport(),
 					rpc_path,
-					'cell_list',
+					'cell_find',
 					{ shared_with: 'not-me' },
 					fixture.create_session_headers()
 				);
-				assert.ok(!bad.ok, "cell_list accepted a shared_with other than 'me'");
+				assert.ok(!bad.ok, "cell_find accepted a shared_with other than 'me'");
 				assert.strictEqual(bad.error?.code, -32602);
 			}
 		);
@@ -475,7 +475,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'field set → forward + reverse list → idempotent delete',
+			'field set → forward + reverse find → idempotent delete',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_field_owner' });
@@ -506,21 +506,21 @@ export const describe_cell_relations_cross_tests = (
 				assert.strictEqual(set.field.target_id, target.id);
 
 				const forward = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_field_list', { source_id: source.id }, h),
-					CellFieldListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_field_find', { source_id: source.id }, h),
+					CellFieldFindOutput
 				);
 				assert.ok(
-					forward.items.some((f) => f.name === 'cover' && f.target_id === target.id),
-					'forward field_list missing the field'
+					forward.rows.some((f) => f.name === 'cover' && f.target_id === target.id),
+					'forward field_find missing the field'
 				);
 
 				const reverse = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_field_list', { target_id: target.id }, h),
-					CellFieldListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_field_find', { target_id: target.id }, h),
+					CellFieldFindOutput
 				);
 				assert.ok(
-					reverse.items.some((f) => f.source_id === source.id),
-					'reverse field_list missing the upfield'
+					reverse.rows.some((f) => f.source_id === source.id),
+					'reverse field_find missing the upfield'
 				);
 
 				const del = expect_output(
@@ -550,14 +550,14 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'relation lists default to a capped page and honor limit, forward and reverse',
+			'relation finds default to a capped page and honor limit, forward and reverse',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_list_cap_owner' });
+				const owner = await fixture.create_account({ username: 'cell_find_cap_owner' });
 				const t = fixture.fresh_transport();
 				const h = owner.create_session_headers();
 				// one past the default page, so an omitted limit shows the cap
-				const inbound = CELL_RELATION_LIST_LIMIT_DEFAULT + 1;
+				const inbound = CELL_RELATION_FIND_LIMIT_DEFAULT + 1;
 				const make = async (): Promise<string> =>
 					expect_output(
 						await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {} }, h),
@@ -591,21 +591,21 @@ export const describe_cell_relations_cross_tests = (
 				}
 				const items = async (params: Record<string, unknown>): Promise<number> =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_item_list', params, h),
-						CellItemListOutput
-					).items.length;
+						await cross_rpc_call(t, rpc_path, 'cell_item_find', params, h),
+						CellItemFindOutput
+					).rows.length;
 				const fields = async (params: Record<string, unknown>): Promise<number> =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_field_list', params, h),
-						CellFieldListOutput
-					).items.length;
+						await cross_rpc_call(t, rpc_path, 'cell_field_find', params, h),
+						CellFieldFindOutput
+					).rows.length;
 				for (const [label, count] of [
 					['reverse items, no limit', await items({ item_id: hub })],
 					['reverse fields, no limit', await fields({ target_id: hub })],
 					['forward items, no limit', await items({ list_id: parent })],
 					['forward fields, no limit', await fields({ source_id: source })]
 				] as const) {
-					assert.strictEqual(count, CELL_RELATION_LIST_LIMIT_DEFAULT, label);
+					assert.strictEqual(count, CELL_RELATION_FIND_LIMIT_DEFAULT, label);
 				}
 				assert.strictEqual(await items({ item_id: hub, limit: 3 }), 3, 'reverse items, limit 3');
 				assert.strictEqual(
@@ -631,7 +631,7 @@ export const describe_cell_relations_cross_tests = (
 			'a relation page is visible edges: hidden ends never crowd out a visible one',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_list_pad_owner' });
+				const owner = await fixture.create_account({ username: 'cell_find_pad_owner' });
 				const t = fixture.fresh_transport();
 				const h = owner.create_session_headers();
 				const anon = fixture.fresh_transport({ origin: null });
@@ -649,12 +649,12 @@ export const describe_cell_relations_cross_tests = (
 				const call = async (method: string, params: Record<string, unknown>) =>
 					cross_rpc_call(t, rpc_path, method, params, h);
 				// A full default page of private edges, older (and, forward, named
-				// earlier) than one public edge, in all four lists.
+				// earlier) than one public edge, in all four finds.
 				const target = await make('public');
 				const child = await make('public');
 				const source = await make('public');
 				const parent = await make('public');
-				const padding = CELL_RELATION_LIST_LIMIT_DEFAULT + 1;
+				const padding = CELL_RELATION_FIND_LIMIT_DEFAULT + 1;
 				const positions = fractional_indices_between(null, null, padding + 1, { jitter: false });
 				for (let i = 0; i <= padding; i++) {
 					const end = await make(i < padding ? 'private' : 'public');
@@ -682,14 +682,14 @@ export const describe_cell_relations_cross_tests = (
 				}
 				const anon_fields = async (params: Record<string, unknown>) =>
 					expect_output(
-						await cross_rpc_call(anon, rpc_path, 'cell_field_list', params, {}),
-						CellFieldListOutput
-					).items;
+						await cross_rpc_call(anon, rpc_path, 'cell_field_find', params, {}),
+						CellFieldFindOutput
+					).rows;
 				const anon_items = async (params: Record<string, unknown>) =>
 					expect_output(
-						await cross_rpc_call(anon, rpc_path, 'cell_item_list', params, {}),
-						CellItemListOutput
-					).items;
+						await cross_rpc_call(anon, rpc_path, 'cell_item_find', params, {}),
+						CellItemFindOutput
+					).rows;
 				assert.strictEqual(
 					(await anon_fields({ target_id: target })).length,
 					1,
@@ -712,10 +712,10 @@ export const describe_cell_relations_cross_tests = (
 				);
 				// the owner views every end: a full default page
 				const owned = expect_output(
-					await call('cell_field_list', { target_id: target }),
-					CellFieldListOutput
-				).items;
-				assert.strictEqual(owned.length, CELL_RELATION_LIST_LIMIT_DEFAULT, "the owner's page");
+					await call('cell_field_find', { target_id: target }),
+					CellFieldFindOutput
+				).rows;
+				assert.strictEqual(owned.length, CELL_RELATION_FIND_LIMIT_DEFAULT, "the owner's page");
 			}
 		);
 
@@ -789,7 +789,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'relation lists and grants page by cursor: bytewise keys, edges oldest first, each far end once',
+			'relation finds and grants page by cursor: bytewise keys, edges oldest first, each far end once',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_page_owner' });
@@ -822,17 +822,17 @@ export const describe_cell_relations_cross_tests = (
 				const cursors: Array<string> = [];
 				let cursor: string | null = null;
 				do {
-					const page: CellItemListOutput = expect_output(
+					const page: CellItemFindOutput = expect_output(
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_item_list',
+							'cell_item_find',
 							{ list_id: parent, limit: 2, cursor, with_cells: true },
 							rh
 						),
-						CellItemListOutput
+						CellItemFindOutput
 					);
-					positions.push(...page.items.map((i) => i.position));
+					positions.push(...page.rows.map((i) => i.position));
 					// the hidden child is no item and no cell; the shown one once
 					assert.deepStrictEqual(
 						page.cells?.map((c) => c.id),
@@ -851,24 +851,24 @@ export const describe_cell_relations_cross_tests = (
 					CellItemInsertOutput
 				);
 				const first = expect_output(
-					await call('cell_item_list', { item_id: child, limit: 5 }),
-					CellItemListOutput
+					await call('cell_item_find', { item_id: child, limit: 5 }),
+					CellItemFindOutput
 				);
 				assert.ok(first.next_cursor?.startsWith('v1.item_ca.'), String(first.next_cursor));
 				assert.deepStrictEqual(
-					first.items.map((i) => i.list_id),
+					first.rows.map((i) => i.list_id),
 					Array(5).fill(parent)
 				);
 				const rest = expect_output(
-					await call('cell_item_list', { item_id: child, limit: 5, cursor: first.next_cursor }),
-					CellItemListOutput
+					await call('cell_item_find', { item_id: child, limit: 5, cursor: first.next_cursor }),
+					CellItemFindOutput
 				);
 				assert.deepStrictEqual(
-					rest.items.map((i) => [i.list_id, i.position]),
+					rest.rows.map((i) => [i.list_id, i.position]),
 					[[other, 'm']]
 				);
 				assert.strictEqual(rest.next_cursor, null);
-				const crossed = await call('cell_item_list', {
+				const crossed = await call('cell_item_find', {
 					list_id: parent,
 					cursor: first.next_cursor
 				});
@@ -883,11 +883,11 @@ export const describe_cell_relations_cross_tests = (
 				const names: Array<string> = [];
 				cursor = null;
 				do {
-					const page: CellFieldListOutput = expect_output(
-						await call('cell_field_list', { source_id: parent, limit: 3, cursor }),
-						CellFieldListOutput
+					const page: CellFieldFindOutput = expect_output(
+						await call('cell_field_find', { source_id: parent, limit: 3, cursor }),
+						CellFieldFindOutput
 					);
-					names.push(...page.items.map((f) => f.name));
+					names.push(...page.rows.map((f) => f.name));
 					cursor = page.next_cursor;
 				} while (cursor !== null);
 				assert.deepStrictEqual(names, ['a', 'a_b', 'aa', 'b']);
@@ -914,23 +914,23 @@ export const describe_cell_relations_cross_tests = (
 					);
 				}
 				const grants_first = expect_output(
-					await call('cell_grant_list', { cell_id: hidden, limit: 2 }),
-					CellGrantListOutput
+					await call('cell_grant_find', { cell_id: hidden, limit: 2 }),
+					CellGrantFindOutput
 				);
-				assert.strictEqual(grants_first.items.length, 2);
+				assert.strictEqual(grants_first.rows.length, 2);
 				assert.ok(grants_first.next_cursor?.startsWith('v1.grant_ca.'));
 				const grants_rest = expect_output(
-					await call('cell_grant_list', {
+					await call('cell_grant_find', {
 						cell_id: hidden,
 						limit: 2,
 						cursor: grants_first.next_cursor
 					}),
-					CellGrantListOutput
+					CellGrantFindOutput
 				);
-				assert.strictEqual(grants_rest.items.length, 1);
+				assert.strictEqual(grants_rest.rows.length, 1);
 				assert.strictEqual(grants_rest.next_cursor, null);
 				assert.strictEqual(
-					new Set([...grants_first.items, ...grants_rest.items].map((g) => g.id)).size,
+					new Set([...grants_first.rows, ...grants_rest.rows].map((g) => g.id)).size,
 					3
 				);
 			}
@@ -938,10 +938,10 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'relation-list limit: out-of-range and mistyped values refused alike, forward and reverse',
+			'relation-find limit: out-of-range and mistyped values refused alike, forward and reverse',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_list_limit_owner' });
+				const owner = await fixture.create_account({ username: 'cell_find_limit_owner' });
 				const t = fixture.fresh_transport();
 				const h = owner.create_session_headers();
 				const cell = expect_output(
@@ -949,20 +949,20 @@ export const describe_cell_relations_cross_tests = (
 					CellCreateOutput
 				).cell.id;
 				const directions: Array<readonly [string, Record<string, unknown>]> = [
-					['cell_field_list', { source_id: cell }],
-					['cell_field_list', { target_id: cell }],
-					['cell_item_list', { list_id: cell }],
-					['cell_item_list', { item_id: cell }]
+					['cell_field_find', { source_id: cell }],
+					['cell_field_find', { target_id: cell }],
+					['cell_item_find', { list_id: cell }],
+					['cell_item_find', { item_id: cell }]
 				];
 				for (const [method, base] of directions) {
-					for (const limit of [0, -1, 1.5, CELL_RELATION_LIST_LIMIT_MAX + 1, null, '5']) {
+					for (const limit of [0, -1, 1.5, CELL_RELATION_FIND_LIMIT_MAX + 1, null, '5']) {
 						const res = await cross_rpc_call(t, rpc_path, method, { ...base, limit }, h);
 						const label = `${method} ${JSON.stringify(base)} limit ${JSON.stringify(limit)}`;
 						assert.ok(!res.ok, `${label} must be refused`);
 						assert.strictEqual(res.error?.code, JSONRPC_INVALID_PARAMS, label);
 						assert.strictEqual(error_reason(res), undefined, label);
 					}
-					for (const limit of [1, CELL_RELATION_LIST_LIMIT_MAX]) {
+					for (const limit of [1, CELL_RELATION_FIND_LIMIT_MAX]) {
 						const res = await cross_rpc_call(t, rpc_path, method, { ...base, limit }, h);
 						assert.ok(res.ok, `${method} ${JSON.stringify(base)} limit ${limit}`);
 					}
@@ -972,10 +972,10 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'reverse relation lists read oldest edge first, so a page of one is the oldest',
+			'reverse relation finds read oldest edge first, so a page of one is the oldest',
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'cell_list_order_owner' });
+				const owner = await fixture.create_account({ username: 'cell_find_order_owner' });
 				const t = fixture.fresh_transport();
 				const h = owner.create_session_headers();
 				const make = async (): Promise<string> =>
@@ -1010,14 +1010,14 @@ export const describe_cell_relations_cross_tests = (
 				}
 				const parents = async (limit?: number) =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_item_list', { item_id: hub, limit }, h),
-						CellItemListOutput
-					).items.map((i) => i.list_id);
+						await cross_rpc_call(t, rpc_path, 'cell_item_find', { item_id: hub, limit }, h),
+						CellItemFindOutput
+					).rows.map((i) => i.list_id);
 				const sources = async (limit?: number) =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_field_list', { target_id: hub, limit }, h),
-						CellFieldListOutput
-					).items.map((f) => f.source_id);
+						await cross_rpc_call(t, rpc_path, 'cell_field_find', { target_id: hub, limit }, h),
+						CellFieldFindOutput
+					).rows.map((f) => f.source_id);
 				assert.deepStrictEqual(await parents(), ends, 'reverse items, oldest first');
 				assert.deepStrictEqual(await parents(1), [ends[0]], 'reverse items, a page of one');
 				assert.deepStrictEqual(await sources(), ends, 'reverse fields, oldest first');
@@ -1027,7 +1027,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'item insert → ordered forward + reverse list → move → idempotent remove',
+			'item insert → ordered forward + reverse find → move → idempotent remove',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_item_owner' });
@@ -1068,23 +1068,23 @@ export const describe_cell_relations_cross_tests = (
 					CellItemInsertOutput
 				);
 
-				// Forward list is lex-ordered by position; child_a (pos_a < pos_b) first.
+				// Forward find is lex-ordered by position; child_a (pos_a < pos_b) first.
 				const forward = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: parent }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: parent }, h),
+					CellItemFindOutput
 				);
-				assert.strictEqual(forward.items.length, 2);
-				assert.strictEqual(forward.items[0]!.item_id, child_a);
-				assert.strictEqual(forward.items[1]!.item_id, child_b);
+				assert.strictEqual(forward.rows.length, 2);
+				assert.strictEqual(forward.rows[0]!.item_id, child_a);
+				assert.strictEqual(forward.rows[1]!.item_id, child_b);
 
-				// Reverse list — which parents contain child_a.
+				// Reverse find — which parents contain child_a.
 				const reverse = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { item_id: child_a }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { item_id: child_a }, h),
+					CellItemFindOutput
 				);
 				assert.ok(
-					reverse.items.some((i) => i.list_id === parent),
-					'reverse item list missing the list'
+					reverse.rows.some((i) => i.list_id === parent),
+					'reverse item find missing the list'
 				);
 
 				// Move child_b ahead of child_a.
@@ -1185,9 +1185,9 @@ export const describe_cell_relations_cross_tests = (
 				}
 				// neither refusal added or moved a row
 				const items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: parent }, h),
-					CellItemListOutput
-				).items;
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: parent }, h),
+					CellItemFindOutput
+				).rows;
 				assert.deepStrictEqual(
 					items.map((item) => [item.position, item.item_id]),
 					[
@@ -1247,7 +1247,7 @@ export const describe_cell_relations_cross_tests = (
 				// Shallow clone: a new cell the caller owns, whose item edge shares the
 				// same item_id and field edge the same target_id.
 				const shallow = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_clone', { source_id: source }, h),
+					await cross_rpc_call(t, rpc_path, 'cell_clone', { original_id: source }, h),
 					CellCloneOutput
 				).cell;
 				assert.notStrictEqual(shallow.id, source);
@@ -1255,45 +1255,45 @@ export const describe_cell_relations_cross_tests = (
 				assert.strictEqual(shallow.path, null);
 
 				const shallow_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: shallow.id }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: shallow.id }, h),
+					CellItemFindOutput
 				);
-				assert.strictEqual(shallow_items.items.length, 1);
+				assert.strictEqual(shallow_items.rows.length, 1);
 				assert.strictEqual(
-					shallow_items.items[0]!.item_id,
+					shallow_items.rows[0]!.item_id,
 					child,
 					'shallow clone re-pointed the child'
 				);
 
 				const shallow_fields = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_field_list', { source_id: shallow.id }, h),
-					CellFieldListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_field_find', { source_id: shallow.id }, h),
+					CellFieldFindOutput
 				);
-				assert.strictEqual(shallow_fields.items.length, 1);
-				assert.strictEqual(shallow_fields.items[0]!.target_id, field_target);
+				assert.strictEqual(shallow_fields.rows.length, 1);
+				assert.strictEqual(shallow_fields.rows[0]!.target_id, field_target);
 
 				// Deep clone: the child edge points at a NEW cloned cell, not the
 				// original child; the field edge still shares the target.
 				const deep = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_clone', { source_id: source, deep: true }, h),
+					await cross_rpc_call(t, rpc_path, 'cell_clone', { original_id: source, deep: true }, h),
 					CellCloneOutput
 				).cell;
 				const deep_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: deep.id }, h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: deep.id }, h),
+					CellItemFindOutput
 				);
-				assert.strictEqual(deep_items.items.length, 1);
+				assert.strictEqual(deep_items.rows.length, 1);
 				assert.notStrictEqual(
-					deep_items.items[0]!.item_id,
+					deep_items.rows[0]!.item_id,
 					child,
 					'deep clone reused the original child'
 				);
 				const deep_fields = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_field_list', { source_id: deep.id }, h),
-					CellFieldListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_field_find', { source_id: deep.id }, h),
+					CellFieldFindOutput
 				);
-				assert.strictEqual(deep_fields.items.length, 1);
-				assert.strictEqual(deep_fields.items[0]!.target_id, field_target);
+				assert.strictEqual(deep_fields.rows.length, 1);
+				assert.strictEqual(deep_fields.rows[0]!.target_id, field_target);
 			}
 		);
 
@@ -1341,7 +1341,7 @@ export const describe_cell_relations_cross_tests = (
 						t,
 						rpc_path,
 						'cell_clone',
-						{ source_id: source, deep, ...(with_data_patch && { with_data_patch }) },
+						{ original_id: source, deep, ...(with_data_patch && { with_data_patch }) },
 						h
 					);
 				const assert_refused = (r: Awaited<ReturnType<typeof clone>>): void => {
@@ -1362,12 +1362,12 @@ export const describe_cell_relations_cross_tests = (
 				expect_output(await clone(owner_h, false), CellCloneOutput);
 				expect_output(await clone(cloner_h, true), CellCloneOutput);
 
-				const patched = (source_id: string, key: string) =>
+				const patched = (original_id: string, key: string) =>
 					cross_rpc_call(
 						t,
 						rpc_path,
 						'cell_clone',
-						{ source_id, with_data_patch: { [key]: parts } },
+						{ original_id, with_data_patch: { [key]: parts } },
 						owner_h
 					);
 				const grown = expect_output(await patched(source, 'one'), CellCloneOutput).cell;
@@ -1377,7 +1377,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'audit_list is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets',
+			'audit_find is admin-only: an admin reads the timeline; owner, editor, viewer and stranger get the 404 a missing id gets',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_audit_owner' });
@@ -1423,8 +1423,8 @@ export const describe_cell_relations_cross_tests = (
 
 				// The admin reads the timeline.
 				const timeline = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id }, admin_h),
-					CellAuditListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_audit_find', { cell_id }, admin_h),
+					CellAuditFindOutput
 				);
 				assert.ok(
 					timeline.events.some((e) => e.event_type === 'cell_create'),
@@ -1440,7 +1440,7 @@ export const describe_cell_relations_cross_tests = (
 				const miss = await cross_rpc_call(
 					t,
 					rpc_path,
-					'cell_audit_list',
+					'cell_audit_find',
 					{ cell_id: NIL },
 					admin_h
 				);
@@ -1460,7 +1460,7 @@ export const describe_cell_relations_cross_tests = (
 						(await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell_id }, h)).ok,
 						`${who} could not read the cell`
 					);
-					const denied = await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id }, h);
+					const denied = await cross_rpc_call(t, rpc_path, 'cell_audit_find', { cell_id }, h);
 					assert.ok(!denied.ok, `${who} read the audit timeline`);
 					assert.deepStrictEqual(as_miss(denied), as_miss(miss), who);
 				}
@@ -1470,7 +1470,7 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id }, owner_h),
 					CellDeleteOutput
 				);
-				const deleted = await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id }, admin_h);
+				const deleted = await cross_rpc_call(t, rpc_path, 'cell_audit_find', { cell_id }, admin_h);
 				assert.ok(!deleted.ok, 'an admin read a deleted cell');
 				assert.deepStrictEqual(as_miss(deleted), as_miss(miss), 'a deleted cell');
 			}
@@ -1478,7 +1478,7 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			'audit_list pages by seq_before; out-of-range paging is invalid_params before the gate',
+			'audit_find pages by seq_before; out-of-range paging is invalid_params before the gate',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_audit_page_owner' });
@@ -1506,11 +1506,11 @@ export const describe_cell_relations_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_audit_list',
-						{ cell_id, limit: CELL_AUDIT_LIST_LIMIT_MAX },
+						'cell_audit_find',
+						{ cell_id, limit: CELL_AUDIT_FIND_LIMIT_MAX },
 						admin_h
 					),
-					CellAuditListOutput
+					CellAuditFindOutput
 				).events.map((e) => e.seq);
 				assert.strictEqual(all.length, 5, 'the create and four updates');
 
@@ -1521,11 +1521,11 @@ export const describe_cell_relations_cross_tests = (
 						await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_audit_list',
+							'cell_audit_find',
 							seq_before === undefined ? { cell_id, limit: 2 } : { cell_id, seq_before, limit: 2 },
 							admin_h
 						),
-						CellAuditListOutput
+						CellAuditFindOutput
 					).events.map((e) => e.seq);
 					assert.ok(page.length <= 2, 'page past its limit');
 					if (page.length === 0) break;
@@ -1535,14 +1535,14 @@ export const describe_cell_relations_cross_tests = (
 				assert.deepStrictEqual(walked, all, 'the walk skipped or repeated a row');
 
 				const empty = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_audit_list', { cell_id, seq_before: 1 }, admin_h),
-					CellAuditListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_audit_find', { cell_id, seq_before: 1 }, admin_h),
+					CellAuditFindOutput
 				);
 				assert.deepStrictEqual(empty.events, []);
 
 				const refused: Array<Record<string, unknown>> = [
 					{ limit: 0 },
-					{ limit: CELL_AUDIT_LIST_LIMIT_MAX + 1 },
+					{ limit: CELL_AUDIT_FIND_LIMIT_MAX + 1 },
 					{ limit: 1.5 },
 					{ limit: null },
 					{ seq_before: 0 },
@@ -1557,11 +1557,11 @@ export const describe_cell_relations_cross_tests = (
 						const res = await cross_rpc_call(
 							t,
 							rpc_path,
-							'cell_audit_list',
+							'cell_audit_find',
 							{ cell_id, ...extra },
 							h
 						);
-						assert.ok(!res.ok, `cell_audit_list accepted ${JSON.stringify(extra)}`);
+						assert.ok(!res.ok, `cell_audit_find accepted ${JSON.stringify(extra)}`);
 						assert.strictEqual(res.error?.code, JSONRPC_INVALID_PARAMS, JSON.stringify(extra));
 						assert.strictEqual(error_reason(res), undefined, 'a paging refusal carries no reason');
 					}
@@ -1572,7 +1572,7 @@ export const describe_cell_relations_cross_tests = (
 					const masked = await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_audit_list',
+						'cell_audit_find',
 						{ cell_id, limit: 1 },
 						h
 					);
@@ -1624,24 +1624,24 @@ export const describe_cell_relations_cross_tests = (
 					'anon bundle leaked the private child field'
 				);
 
-				// … and in the forward paginating list verbs.
+				// … and in the forward paginating find verbs.
 				const items = expect_output(
-					await cross_rpc_call(anon, rpc_path, 'cell_item_list', { list_id: parent }, {}),
-					CellItemListOutput
+					await cross_rpc_call(anon, rpc_path, 'cell_item_find', { list_id: parent }, {}),
+					CellItemFindOutput
 				);
 				assert.deepStrictEqual(
-					items.items.map((i) => i.item_id),
+					items.rows.map((i) => i.item_id),
 					[pub_child],
 					'anon item list leaked the private item'
 				);
 				const fields = expect_output(
-					await cross_rpc_call(anon, rpc_path, 'cell_field_list', { source_id: parent }, {}),
-					CellFieldListOutput
+					await cross_rpc_call(anon, rpc_path, 'cell_field_find', { source_id: parent }, {}),
+					CellFieldFindOutput
 				);
 				assert.deepStrictEqual(
-					fields.items.map((f) => f.target_id),
+					fields.rows.map((f) => f.target_id),
 					[pub_child],
-					'anon field_list leaked the private child'
+					'anon field_find leaked the private child'
 				);
 			}
 		);
@@ -1773,9 +1773,9 @@ export const describe_cell_relations_cross_tests = (
 					);
 				const slots = async (): Promise<Array<[string, string]>> =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: parent }, insider_h),
-						CellItemListOutput
-					).items.map((i) => [i.position, i.item_id]);
+						await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: parent }, insider_h),
+						CellItemFindOutput
+					).rows.map((i) => [i.position, i.item_id]);
 
 				// the hidden slot answers as the empty one, onto a free or a taken position
 				const empty_free = await move(pos_empty, pos_free, editor_h);
@@ -1881,7 +1881,7 @@ export const describe_cell_relations_cross_tests = (
 
 				// The cloner can read the public parent but not the private child.
 				const clone = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_clone', { source_id: parent }, cloner_h),
+					await cross_rpc_call(t, rpc_path, 'cell_clone', { original_id: parent }, cloner_h),
 					CellCloneOutput
 				).cell;
 				assert.strictEqual(clone.created_by, cloner.actor.id);
@@ -1889,27 +1889,27 @@ export const describe_cell_relations_cross_tests = (
 				// The ADMIN can view the private child, so an admin read of the clone
 				// would surface the private edge if it had been copied — it must not.
 				const admin_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: clone.id }, admin_h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: clone.id }, admin_h),
+					CellItemFindOutput
 				);
 				assert.deepStrictEqual(
-					admin_items.items.map((i) => i.item_id),
+					admin_items.rows.map((i) => i.item_id),
 					[pub_child],
 					'shallow clone copied the non-viewable item edge'
 				);
 				const admin_fields = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_field_list', { source_id: clone.id }, admin_h),
-					CellFieldListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_field_find', { source_id: clone.id }, admin_h),
+					CellFieldFindOutput
 				);
 				assert.deepStrictEqual(
-					admin_fields.items.map((f) => f.target_id),
+					admin_fields.rows.map((f) => f.target_id),
 					[pub_child],
 					'shallow clone copied the non-viewable field edge'
 				);
 
 				// No skipped-child count surfaced in the clone's audit row — the
 				// hidden child's existence must not leak to the cloner.
-				const events = await list_audit_events(fixture, { event_type: 'cell_clone' }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type: 'cell_clone' }, rpc_path);
 				const ev = events.find(
 					(e) => (e.metadata as { new_id?: unknown } | null)?.new_id === clone.id
 				);
@@ -1952,7 +1952,7 @@ export const describe_cell_relations_cross_tests = (
 						t,
 						rpc_path,
 						'cell_clone',
-						{ source_id: parent, deep: true },
+						{ original_id: parent, deep: true },
 						cloner_h
 					),
 					CellCloneOutput
@@ -1963,17 +1963,17 @@ export const describe_cell_relations_cross_tests = (
 				// reading the clone still sees exactly one item — proving the private
 				// child was never cloned, not merely filtered from the cloner's view.
 				const admin_items = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_item_list', { list_id: clone.id }, admin_h),
-					CellItemListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: clone.id }, admin_h),
+					CellItemFindOutput
 				);
-				assert.strictEqual(admin_items.items.length, 1, 'deep clone cloned the non-viewable child');
+				assert.strictEqual(admin_items.rows.length, 1, 'deep clone cloned the non-viewable child');
 				assert.notStrictEqual(
-					admin_items.items[0]!.item_id,
+					admin_items.rows[0]!.item_id,
 					pub_child,
 					'deep clone reused the original child instead of cloning it'
 				);
 
-				const events = await list_audit_events(fixture, { event_type: 'cell_clone' }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type: 'cell_clone' }, rpc_path);
 				const ev = events.find(
 					(e) => (e.metadata as { new_id?: unknown } | null)?.new_id === clone.id
 				);
@@ -2016,7 +2016,7 @@ export const describe_cell_relations_cross_tests = (
 				);
 
 				const metadata_of = async (event_type: string, cell_id: string) => {
-					const events = await list_audit_events(fixture, { event_type }, rpc_path);
+					const events = await find_audit_events(fixture, { event_type }, rpc_path);
 					const ev = events.find(
 						(e) => (e.metadata as { cell_id?: unknown } | null)?.cell_id === cell_id
 					);

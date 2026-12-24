@@ -30,7 +30,7 @@ import {
 import { RoleName } from './role_schema.ts';
 import { ScopeKindName } from './scope_kind_schema.ts';
 import { ApiTokenId } from './api_token.ts';
-import type { ListPageCursorGrammar } from '../db/list_page.ts';
+import type { FindPageCursorGrammar } from '../db/find_page.ts';
 
 import { is_iso8601_seconds_live } from '../timestamp.ts';
 
@@ -297,7 +297,7 @@ export type PendingOfferSummaryJson = Infer<typeof PendingOfferSummaryJson>;
 /**
  * An entry of the admin account listing: an account, its oldest actor alone (`null` when it
  * has none), that actor's active role grants, and the pending offers made to the account
- * (`query_admin_account_list`).
+ * (`query_admin_account_find`).
  */
 export const AdminAccountEntryJson = object({
 	account: AdminAccountJson,
@@ -347,11 +347,11 @@ export const to_admin_account = (account: Account): AdminAccountJson => ({
 });
 
 /**
- * The `admin_session_list` cursor grammar: `session_cd`, newest first by
+ * The `admin_session_find` cursor grammar: `session_cd`, newest first by
  * `created_at`, over the session's digest. Twin of the Rust
- * `ADMIN_SESSION_LIST_CURSOR_GRAMMAR`.
+ * `ADMIN_SESSION_FIND_CURSOR_GRAMMAR`.
  */
-export const ADMIN_SESSION_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const ADMIN_SESSION_FIND_CURSOR_GRAMMAR: FindPageCursorGrammar = {
 	tags: ['session_cd'],
 	id_kind: 'hash'
 };

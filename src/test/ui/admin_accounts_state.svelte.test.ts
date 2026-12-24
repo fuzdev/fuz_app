@@ -13,7 +13,7 @@ import { describe, test, assert, vi, afterEach } from 'vitest';
 
 import { AdminAccountsState, can_offer_global_role } from '#lib/ui/admin_accounts_state.svelte.ts';
 import type { AdminAccountEntryJson } from '#lib/auth/account_schema.ts';
-import type { AdminAccountListOutput } from '#lib/auth/admin_action_specs.ts';
+import type { AdminAccountFindOutput } from '#lib/auth/admin_action_specs.ts';
 import type { RoleGrantOfferJson } from '#lib/auth/role_grant_offer_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -60,7 +60,7 @@ describe('AdminAccountsState.fetch', () => {
 		];
 		const grantable_roles = ['admin', 'moderator'];
 		const rpc = make_admin_accounts_rpc({
-			list_accounts: vi.fn().mockResolvedValueOnce({ accounts, grantable_roles })
+			find_accounts: vi.fn().mockResolvedValueOnce({ accounts, grantable_roles })
 		});
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
@@ -75,9 +75,9 @@ describe('AdminAccountsState.fetch', () => {
 	test('a superseded fetch does not overwrite the newer listing', async () => {
 		const live = { account: { id: 'a' } } as AdminAccountEntryJson;
 		const deleted = { account: { id: 'b' } } as AdminAccountEntryJson;
-		const answers: Array<(output: AdminAccountListOutput) => void> = [];
+		const answers: Array<(output: AdminAccountFindOutput) => void> = [];
 		const rpc = make_admin_accounts_rpc({
-			list_accounts: () => new Promise((resolve) => answers.push(resolve))
+			find_accounts: () => new Promise((resolve) => answers.push(resolve))
 		});
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
@@ -108,7 +108,7 @@ describe('AdminAccountsState.fetch', () => {
 			}
 		] as unknown as Array<AdminAccountEntryJson>;
 		const rpc = make_admin_accounts_rpc({
-			list_accounts: vi.fn().mockResolvedValueOnce({ accounts, grantable_roles: [] })
+			find_accounts: vi.fn().mockResolvedValueOnce({ accounts, grantable_roles: [] })
 		});
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
@@ -126,18 +126,18 @@ describe('AdminAccountsState.fetch', () => {
 
 	test('sets error on list slot when rpc rejects', async () => {
 		const rpc = make_admin_accounts_rpc({
-			list_accounts: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
+			find_accounts: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
 		});
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 		await state.fetch();
 		assert.strictEqual(request_error_code(state.list.error), 'forbidden');
 	});
 
-	test('calls rpc.list_accounts', async () => {
+	test('calls rpc.find_accounts', async () => {
 		const rpc = make_admin_accounts_rpc();
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 		await state.fetch();
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 	});
 });
 
@@ -154,7 +154,7 @@ describe('AdminAccountsState.submit_grant', () => {
 			to_account_id: acct_1,
 			role: 'admin'
 		});
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 	});
 
 	test('sets error on grant slot when rpc rejects, does not refetch', async () => {
@@ -170,7 +170,7 @@ describe('AdminAccountsState.submit_grant', () => {
 			request_error_code(state.grant.error('acct-1:keeper')),
 			'role_not_web_grantable'
 		);
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 
 	test('tracks granting state via grant.loading(key)', async () => {
@@ -241,7 +241,7 @@ describe('AdminAccountsState.submit_revoke', () => {
 			role_grant_id: role_grant_xyz,
 			reason: 'misuse'
 		});
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 	});
 
 	test('reason defaults to null when omitted', async () => {
@@ -265,7 +265,7 @@ describe('AdminAccountsState.submit_revoke', () => {
 			request_error_code(state.revoke.error(role_grant_xyz)),
 			'role_grant_not_found'
 		);
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 
 	test('tracks revoking state via revoke.loading(role_grant_id)', async () => {
@@ -296,7 +296,7 @@ describe('AdminAccountsState.submit_retract', () => {
 		assert.deepStrictEqual((rpc.retract_offer as ReturnType<typeof vi.fn>).mock.calls[0]![0], {
 			offer_id: offer_abc
 		});
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 		assert.strictEqual(state.retract.error(offer_abc), null);
 	});
 
@@ -311,7 +311,7 @@ describe('AdminAccountsState.submit_retract', () => {
 			request_error_code(state.retract.error(offer_1)),
 			'role_grant_offer_not_found'
 		);
-		assert.strictEqual((rpc.list_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
+		assert.strictEqual((rpc.find_accounts as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 
 	test('tracks retracting state via retract.loading(offer_id)', async () => {
@@ -334,9 +334,9 @@ describe('AdminAccountsState.submit_retract', () => {
 
 describe('AdminAccountsState account lifecycle', () => {
 	test('submit_delete calls account_delete and refetches', async () => {
-		const list = vi.fn().mockResolvedValue(empty_listing);
+		const find = vi.fn().mockResolvedValue(empty_listing);
 		const delete_account = vi.fn().mockResolvedValue({ ok: true, deleted: true });
-		const rpc = make_admin_accounts_rpc({ list_accounts: list, delete_account });
+		const rpc = make_admin_accounts_rpc({ find_accounts: find, delete_account });
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
 		await state.submit_delete(acct_1);
@@ -344,7 +344,7 @@ describe('AdminAccountsState account lifecycle', () => {
 		assert.deepStrictEqual(delete_account.mock.calls[0], [{ account_id: acct_1 }]);
 		assert.ok(state.soft_delete.succeeded(acct_1));
 		// Refetched after success.
-		assert.strictEqual(list.mock.calls.length, 1);
+		assert.strictEqual(find.mock.calls.length, 1);
 	});
 
 	test('delete_account requires a Uuid account_id, since the empty input deletes the caller', () => {
@@ -363,43 +363,43 @@ describe('AdminAccountsState account lifecycle', () => {
 	});
 
 	test('submit_undelete calls account_undelete and refetches', async () => {
-		const list = vi.fn().mockResolvedValue(empty_listing);
+		const find = vi.fn().mockResolvedValue(empty_listing);
 		const undelete_account = vi.fn().mockResolvedValue({ ok: true, undeleted: true });
-		const rpc = make_admin_accounts_rpc({ list_accounts: list, undelete_account });
+		const rpc = make_admin_accounts_rpc({ find_accounts: find, undelete_account });
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
 		await state.submit_undelete(acct_1);
 
 		assert.deepStrictEqual(undelete_account.mock.calls[0], [{ account_id: acct_1 }]);
 		assert.ok(state.undelete.succeeded(acct_1));
-		assert.strictEqual(list.mock.calls.length, 1);
+		assert.strictEqual(find.mock.calls.length, 1);
 	});
 
 	test('submit_lockout_clear calls account_lockout_clear without refetching', async () => {
-		const list = vi.fn().mockResolvedValue(empty_listing);
+		const find = vi.fn().mockResolvedValue(empty_listing);
 		const clear_lockout = vi.fn().mockResolvedValue({ ok: true });
-		const rpc = make_admin_accounts_rpc({ list_accounts: list, clear_lockout });
+		const rpc = make_admin_accounts_rpc({ find_accounts: find, clear_lockout });
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
 		await state.submit_lockout_clear(acct_1);
 
 		assert.deepStrictEqual(clear_lockout.mock.calls[0], [{ account_id: acct_1 }]);
 		assert.ok(state.lockout_clear.succeeded(acct_1));
-		assert.strictEqual(list.mock.calls.length, 0);
+		assert.strictEqual(find.mock.calls.length, 0);
 	});
 
 	test('set_show_deleted threads include_deleted into the listing and refetches', async () => {
-		const list = vi.fn().mockResolvedValue(empty_listing);
-		const rpc = make_admin_accounts_rpc({ list_accounts: list });
+		const find = vi.fn().mockResolvedValue(empty_listing);
+		const rpc = make_admin_accounts_rpc({ find_accounts: find });
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 
 		await state.set_show_deleted(true);
 
 		assert.ok(state.show_deleted);
-		assert.deepStrictEqual(list.mock.calls[0], [{ include_deleted: true }]);
+		assert.deepStrictEqual(find.mock.calls[0], [{ include_deleted: true }]);
 		// Idempotent: same value doesn't refetch.
 		await state.set_show_deleted(true);
-		assert.strictEqual(list.mock.calls.length, 1);
+		assert.strictEqual(find.mock.calls.length, 1);
 	});
 });
 

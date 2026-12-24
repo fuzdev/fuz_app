@@ -1,17 +1,17 @@
 import '../assert_dev_env.ts';
 
 /**
- * The list-paging census: every list method a backend mounts (a name ending in
- * `_list`, `_testing_*` aside) is named in a paging table with its shape
- * (`ListPagingShape`), so an unbounded list can't land silently.
+ * The find-paging census: every find method a backend mounts (a name ending in
+ * `_find`, `_testing_*` aside) is named in a paging table with its shape
+ * (`FindPagingShape`), so an unbounded find can't land silently.
  *
  * A consumer passes only its own table and inherits the spine's
- * (`SPINE_LIST_PAGING`), so each entry has one owner. No two lists share a
- * cursor tag (`ListPageCursorGrammar.tags`), inherited ones included, so no
- * list's cursor is well-formed on another.
+ * (`SPINE_FIND_PAGING`), so each entry has one owner. No two finds share a
+ * cursor tag (`FindPageCursorGrammar.tags`), inherited ones included, so no
+ * find's cursor is well-formed on another.
  *
  * Runs over method names, so a manifest, a spec list, or a registry serves.
- * The Rust spine (`fuz_testing::list_paging_census`) runs the same rule with
+ * The Rust spine (`fuz_testing::find_paging_census`) runs the same rule with
  * an identical spine table; the lines are byte-identical, in the same order.
  *
  * @module
@@ -20,87 +20,87 @@ import '../assert_dev_env.ts';
 import { has_reason } from './rate_limit_census.ts';
 
 /**
- * How a list method pages:
+ * How a find method pages:
  *
- * - `cursor` — the keyset page shape (`db/list_page.ts`): `{limit?, cursor?}`
- *   to `{items, next_cursor}` under a tagged cursor, over a row's sort key and
+ * - `cursor` — the keyset page shape (`db/find_page.ts`): `{limit?, cursor?}`
+ *   to `{rows, next_cursor}` under a tagged cursor, over a row's sort key and
  *   id or a natural key (an item `position`, a field `name`). The one shape a
- *   growing list converts to.
+ *   growing find converts to.
  * - `offset` — `limit` / `offset`, to convert: a row inserted or deleted
  *   between fetches shifts the next page, and an offset costs its depth.
- * - `natural_key` — a keyset on the list's own monotonic key carried as a
+ * - `natural_key` — a keyset on the find's own monotonic key carried as a
  *   plain input (an audit `seq`), with no tagged cursor.
  * - `capped` — the newest N rows, the older ones unreachable; to convert.
  * - `unbounded` — every row at once, uncapped; to convert.
  * - `bounded` — bounded by construction (a per-account cap enforced at every
  *   write), so it needs no page.
  */
-export type ListPagingShape =
+export type FindPagingShape =
 	'cursor' | 'offset' | 'natural_key' | 'capped' | 'unbounded' | 'bounded';
 
 /**
- * A list method's paging entry: its shape, and why, for every shape but
+ * A find method's paging entry: its shape, and why, for every shape but
  * `cursor`, and for `cursor` the tags its cursors carry.
  */
-export interface ListPagingEntry {
-	readonly shape: ListPagingShape;
+export interface FindPagingEntry {
+	readonly shape: FindPagingShape;
 	readonly reason?: string;
 	readonly tags?: ReadonlyArray<string>;
 }
 
-/** The name suffix that makes a method a list method. */
-export const LIST_PAGING_CENSUS_SUFFIX = '_list';
+/** The name suffix that makes a method a find method. */
+export const FIND_PAGING_CENSUS_SUFFIX = '_find';
 
 /** The method-name prefix of the testing backdoors, which the census skips. */
-export const LIST_PAGING_CENSUS_SKIPPED_PREFIX = '_testing_';
+export const FIND_PAGING_CENSUS_SKIPPED_PREFIX = '_testing_';
 
 /**
- * The spine's own list methods and how each pages. The Rust spine keeps an
+ * The spine's own find methods and how each pages. The Rust spine keeps an
  * identical table.
  */
-export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
-	account_session_list: {
+export const SPINE_FIND_PAGING: Readonly<Record<string, FindPagingEntry>> = {
+	account_session_find: {
 		shape: 'bounded',
 		reason: "an account's live sessions, capped at DEFAULT_MAX_SESSIONS at every session creation"
 	},
-	account_token_list: {
+	account_token_find: {
 		shape: 'bounded',
 		reason: "an account's API tokens, capped at DEFAULT_MAX_TOKENS at every mint"
 	},
-	admin_account_list: { shape: 'offset', reason: 'limit and offset over every account' },
-	admin_session_list: { shape: 'cursor', tags: ['session_cd'] },
-	audit_log_list: {
+	admin_account_find: { shape: 'offset', reason: 'limit and offset over every account' },
+	admin_session_find: { shape: 'cursor', tags: ['session_cd'] },
+	audit_log_find: {
 		shape: 'offset',
 		reason: 'limit and offset, with since_seq gap-fill for the audit stream'
 	},
-	cell_audit_list: { shape: 'natural_key', reason: 'a keyset on the event seq (seq_before)' },
-	cell_field_list: { shape: 'cursor', tags: ['field_na', 'field_ca'] },
-	cell_grant_list: { shape: 'cursor', tags: ['grant_ca'] },
-	cell_item_list: { shape: 'cursor', tags: ['item_pa', 'item_ca'] },
-	cell_list: { shape: 'cursor', tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'] },
-	invite_list: { shape: 'cursor', tags: ['invite_cd'] },
-	role_grant_offer_list: {
+	cell_audit_find: { shape: 'natural_key', reason: 'a keyset on the event seq (seq_before)' },
+	cell_field_find: { shape: 'cursor', tags: ['field_na', 'field_ca'] },
+	cell_find: { shape: 'cursor', tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'] },
+	cell_grant_find: { shape: 'cursor', tags: ['grant_ca'] },
+	cell_item_find: { shape: 'cursor', tags: ['item_pa', 'item_ca'] },
+	invite_find: { shape: 'cursor', tags: ['invite_cd'] },
+	role_grant_offer_find: {
 		shape: 'unbounded',
 		reason: "an account's pending offers, each expiring, none capped"
 	}
 };
 
-export interface ListPagingCensusOptions {
+export interface FindPagingCensusOptions {
 	/** The backend's own entries; `{}` declares none. */
-	readonly table: Readonly<Record<string, ListPagingEntry>>;
+	readonly table: Readonly<Record<string, FindPagingEntry>>;
 	/**
 	 * Entries the backend inherits, held loosely: an entry whose method isn't
 	 * mounted is not stale.
 	 *
-	 * @default SPINE_LIST_PAGING
+	 * @default SPINE_FIND_PAGING
 	 */
-	readonly inherited?: Readonly<Record<string, ListPagingEntry>>;
+	readonly inherited?: Readonly<Record<string, FindPagingEntry>>;
 }
 
-/** Whether a method is a list method the census covers. */
-export const list_paging_census_covers = (method: string): boolean =>
-	method.endsWith(LIST_PAGING_CENSUS_SUFFIX) &&
-	!method.startsWith(LIST_PAGING_CENSUS_SKIPPED_PREFIX);
+/** Whether a method is a find method the census covers. */
+export const find_paging_census_covers = (method: string): boolean =>
+	method.endsWith(FIND_PAGING_CENSUS_SUFFIX) &&
+	!method.startsWith(FIND_PAGING_CENSUS_SKIPPED_PREFIX);
 
 /**
  * The census's pure half: one line per problem, every problem listed, `[]` when
@@ -110,24 +110,24 @@ export const list_paging_census_covers = (method: string): boolean =>
  *   `inherited `) then `options.table`'s: a shape other than `cursor` without a
  *   reason or with tags, a `cursor` entry without tags, an own entry repeating
  *   an inherited one
- * - each tag two lists share, by tag
- * - each mounted list method with no entry
- * - each stale own entry: no such method mounted, or not a list method
+ * - each tag two finds share, by tag
+ * - each mounted find method with no entry
+ * - each stale own entry: no such method mounted, or not a find method
  *
  * Within each group, lines sort by method name except where stated.
  *
  * @param methods - the backend's mounted method names
  */
-export const check_list_paging_census = (
+export const check_find_paging_census = (
 	methods: ReadonlyArray<string>,
-	options: ListPagingCensusOptions
+	options: FindPagingCensusOptions
 ): Array<string> => {
-	const { table, inherited = SPINE_LIST_PAGING } = options;
+	const { table, inherited = SPINE_FIND_PAGING } = options;
 	const mounted = new Set(methods);
 	const problems: Array<string> = [];
-	const sorted = (record: Readonly<Record<string, ListPagingEntry>>): Array<string> =>
+	const sorted = (record: Readonly<Record<string, FindPagingEntry>>): Array<string> =>
 		Object.keys(record).sort();
-	const entry_problems = (method: string, entry: ListPagingEntry, prefix: string): void => {
+	const entry_problems = (method: string, entry: FindPagingEntry, prefix: string): void => {
 		if (entry.shape !== 'cursor' && !has_reason(entry.reason)) {
 			problems.push(`${prefix}paging entry without a reason: ${method} (${entry.shape})`);
 		}
@@ -163,38 +163,38 @@ export const check_list_paging_census = (
 		const methods = [...owners.get(tag)!].sort();
 		if (methods.length > 1) {
 			problems.push(
-				`cursor tag shared: ${tag} — ${methods.join(', ')} (a list's cursor must be refused by every other)`
+				`cursor tag shared: ${tag} — ${methods.join(', ')} (a find's cursor must be refused by every other)`
 			);
 		}
 	}
-	for (const method of [...mounted].filter(list_paging_census_covers).sort()) {
+	for (const method of [...mounted].filter(find_paging_census_covers).sort()) {
 		if (Object.hasOwn(table, method) || Object.hasOwn(inherited, method)) continue;
 		problems.push(
-			`list without a paging entry: ${method} — page it with the cursor shape, or name its shape and reason`
+			`find without a paging entry: ${method} — page it with the cursor shape, or name its shape and reason`
 		);
 	}
 	for (const method of sorted(table)) {
 		if (!mounted.has(method)) {
 			problems.push(`stale paging entry: ${method} — no such method is mounted`);
-		} else if (!list_paging_census_covers(method)) {
-			problems.push(`stale paging entry: ${method} — not a list method`);
+		} else if (!find_paging_census_covers(method)) {
+			problems.push(`stale paging entry: ${method} — not a find method`);
 		}
 	}
 	return problems;
 };
 
 /**
- * `check_list_paging_census`, throwing.
+ * `check_find_paging_census`, throwing.
  *
  * @param methods - the backend's mounted method names
  * @throws Error listing every problem, one per line
  */
-export const assert_list_paging_census = (
+export const assert_find_paging_census = (
 	methods: ReadonlyArray<string>,
-	options: ListPagingCensusOptions
+	options: FindPagingCensusOptions
 ): void => {
-	const problems = check_list_paging_census(methods, options);
+	const problems = check_find_paging_census(methods, options);
 	if (problems.length > 0) {
-		throw new Error(`list paging census failed:\n  ${problems.join('\n  ')}`);
+		throw new Error(`find paging census failed:\n  ${problems.join('\n  ')}`);
 	}
 };

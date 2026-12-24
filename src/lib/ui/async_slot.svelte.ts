@@ -9,11 +9,11 @@
  * @example
  * ```ts
  * class CellsState {
- *   readonly list = new AsyncSlot<{items: ReadonlyArray<CellJson>; next_cursor: string | null}>();
+ *   readonly list = new AsyncSlot<{rows: ReadonlyArray<CellJson>; next_cursor: string | null}>();
  *   readonly create = new AsyncSlot<{cell: CellJson}>();
  *
  *   async fetch() {
- *     await this.list.run((signal) => this.#api.cell_list({}, {signal}));
+ *     await this.list.run((signal) => this.#api.cell_find({}, {signal}));
  *   }
  *
  *   async submit_new(input: CellCreateInput) {

@@ -133,7 +133,7 @@ not an input field or an output that no case reaches.
 - `testing/cross_backend/differential.ts` — `describe_differential_conformance_tests`, the answers: each conformance case sent to both, and the two responses compared whole. An accepted difference goes in the `KnownDivergence` ledger: ../../../docs/testing.md §Cross-backend differential.
 - `testing/cross_backend/differential_normalize.ts` — what the differential ignores in a response, such as fresh ids and header values.
 - `testing/cross_backend/db_state_diff.ts` — `create_db_state_probe`, which adds the rows each case leaves to the differential. A new table is read without an edit here, but one whose rows sort by a reference to another goes in `DB_STATE_SORT_KEYS`, and in `DB_STATE_TABLES` after the table it references.
-- `testing/cross_backend/list_paging_census.ts` — a table of how each `*_list` method pages, which each spine keeps a copy of. Add a new spine list to `SPINE_LIST_PAGING`, or `src/test/testing/cross_backend/list_paging_census.test.ts` fails, and to the Rust copy, which that test doesn't read. `describe_spine_cross_suites` doesn't run the census, so a consumer calls `assert_list_paging_census` over its own methods.
+- `testing/cross_backend/find_paging_census.ts` — a table of how each `*_find` method pages, which each spine keeps a copy of. Add a new spine find to `SPINE_FIND_PAGING`, or `src/test/testing/cross_backend/find_paging_census.test.ts` fails, and to the Rust copy, which that test doesn't read. `describe_spine_cross_suites` doesn't run the census, so a consumer calls `assert_find_paging_census` over its own methods.
 
 ### Backend swap
 
@@ -309,11 +309,11 @@ consumer passes only its own. A new spine RPC method owes:
 - a `rate_limit`, or an exemption with its reason, when it has side effects or is callable without an account (`testing/cross_backend/rate_limit_census.ts`)
 - an `id_access` on each id field of its input (`testing/cross_backend/id_access_census.ts`). A `delegated` one also needs an override from each mounting, the spine's own fields included (`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer predicate).
 - a seeder in `SPINE_ID_SEEDERS` when one of those fields is masked (`testing/cross_backend/id_seeding.ts`)
-- outside this call, a row in `src/test/cross_backend/spine_method_coverage.ts`, and one in `SPINE_LIST_PAGING` (`testing/cross_backend/list_paging_census.ts`) when its name ends in `_list`
+- outside this call, a row in `src/test/cross_backend/spine_method_coverage.ts`, and one in `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) when its name ends in `_find`
 
 The tests of the same names hold the spine to each with no backend. The Rust
 spine runs the same censuses (`fuz_testing`) and keeps identical rate exemption
-and list paging tables, so an entry in either goes on both sides. The id checks
+and find paging tables, so an entry in either goes on both sides. The id checks
 don't see a WebSocket-only verb: pass it to
 `assert_rpc_surface_id_access_census` in a unit test.
 
@@ -421,7 +421,7 @@ backdoor, or a mounted method. One in parentheses gates only some of its cases.
 What the suites share, to reach for before writing it again:
 
 - `testing/cross_backend/cross_rpc.ts` — `cross_rpc_call` and `expect_output`, one RPC call and its parsed success.
-- `testing/cross_backend/audit_cross_helpers.ts` — `list_audit_events`, the only way a suite reads audit rows: it waits for pending writes first.
+- `testing/cross_backend/audit_cross_helpers.ts` — `find_audit_events`, the only way a suite reads audit rows: it waits for pending writes first.
 - `testing/cross_backend/wire_shapes.ts` — `assert_iso8601_seconds`, for a timestamp's exact form, which parsing it as `Timestamp` doesn't check.
 - `testing/cross_backend/session_login.ts`, `testing/cross_backend/role_grant_cross_helpers.ts` and `testing/cross_backend/narrowed_api_token.ts` — a session of its own, an offer or grant, and a method-scoped token, each made through the production actions. `cross_put_fact` (`testing/cross_backend/fact_serving.ts`) seeds a fact.
 - `testing/cross_backend/ws_endpoint.ts` — `open_session_ws`, a socket as an account's session, and `assert_ws_upgrade_refused`. `create_holding_peer_ping_responder` (`testing/cross_backend/ws_inbound_dispatch.ts`) keeps a request in flight until the test releases it.

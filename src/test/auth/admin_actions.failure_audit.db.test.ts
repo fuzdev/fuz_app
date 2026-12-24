@@ -16,7 +16,7 @@ import { describe, test, assert } from 'vitest';
 import {
 	admin_session_revoke_all_action_spec,
 	admin_token_revoke_all_action_spec,
-	audit_log_list_action_spec
+	audit_log_find_action_spec
 } from '#lib/auth/admin_action_specs.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
@@ -47,11 +47,11 @@ describe_db('admin_actions_failure_audit', (get_db) => {
 			const audit_res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: audit_log_list_action_spec,
+				spec: audit_log_find_action_spec,
 				params: { event_type: 'session_revoke_all' },
 				headers: test_app.create_session_headers()
 			});
-			assert.ok(audit_res.ok, 'audit_log_list should succeed');
+			assert.ok(audit_res.ok, 'audit_log_find should succeed');
 			const failure = audit_res.result.events.find((e) => e.outcome === 'failure');
 			assert.ok(failure, 'Expected a failure-outcome session_revoke_all audit event');
 			assert.strictEqual(failure.event_type, 'session_revoke_all');
@@ -84,11 +84,11 @@ describe_db('admin_actions_failure_audit', (get_db) => {
 			const audit_res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: audit_log_list_action_spec,
+				spec: audit_log_find_action_spec,
 				params: { event_type: 'token_revoke_all' },
 				headers: test_app.create_session_headers()
 			});
-			assert.ok(audit_res.ok, 'audit_log_list should succeed');
+			assert.ok(audit_res.ok, 'audit_log_find should succeed');
 			const failure = audit_res.result.events.find((e) => e.outcome === 'failure');
 			assert.ok(failure, 'Expected a failure-outcome token_revoke_all audit event');
 			assert.strictEqual(failure.event_type, 'token_revoke_all');

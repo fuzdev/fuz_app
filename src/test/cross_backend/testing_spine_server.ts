@@ -247,7 +247,7 @@ export const parse_timing_ms_env = (
 /**
  * Audit factory registering the cell event types so the live-mounted cell
  * handlers' `deps.audit.emit(...)` calls validate against the extended config
- * (and `cell_audit_list` reads them back) instead of tripping the
+ * (and `cell_audit_find` reads them back) instead of tripping the
  * unknown-event drift counter. Models a real consumer that spreads
  * `cell_audit_events` into its `create_audit_log_config`.
  */

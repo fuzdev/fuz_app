@@ -104,7 +104,7 @@ export interface InsertSupersededOfferOptions {
  * Test helper — raw INSERT a superseded `role_grant_offer` row.
  *
  * No public API sets `superseded_at` directly (callers go through accept or
- * role_grant revoke). Tests for the list/find_pending/sweep predicates need
+ * role_grant revoke). Tests for the find/find_pending/sweep predicates need
  * already-superseded rows in isolation, so this helper is the documented
  * raw-SQL escape hatch.
  *

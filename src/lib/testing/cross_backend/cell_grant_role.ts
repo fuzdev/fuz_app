@@ -20,7 +20,7 @@ import {
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellGetOutput,
-	CellListOutput,
+	CellFindOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
 import {
@@ -128,18 +128,18 @@ export const describe_cell_grant_role_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
-			"cell_list shared_with:'me' admits through the role branch of the grant predicate",
+			"cell_find shared_with:'me' admits through the role branch of the grant predicate",
 			async () => {
 				// The ungranted control cell catches a list answering with no
 				// grant check, and the non-holder proves the branch keys on the
 				// role, not on authentication.
 				const fixture = await setup_test();
 				const t = fixture.transport;
-				const owner = await fixture.create_account({ username: 'cell_role_list_owner' });
+				const owner = await fixture.create_account({ username: 'cell_role_find_owner' });
 				const owner_h = owner.create_session_headers();
 				const holder = fixture.extra_accounts[CELL_ROLE_HOLDER_USERNAME];
 				assert.ok(holder, `fixture must seed the ${CELL_ROLE_HOLDER_USERNAME} extra account`);
-				const stranger = await fixture.create_account({ username: 'cell_role_list_stranger' });
+				const stranger = await fixture.create_account({ username: 'cell_role_find_stranger' });
 
 				const granted = expect_output(
 					await cross_rpc_call(
@@ -177,17 +177,17 @@ export const describe_cell_grant_role_cross_tests = (
 					CellGrantCreateOutput
 				);
 
-				const holder_list = expect_output(
+				const holder_find = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
+						'cell_find',
 						{ shared_with: 'me' },
 						holder.create_session_headers()
 					),
-					CellListOutput
+					CellFindOutput
 				);
-				const holder_ids = holder_list.items.map((c) => c.id);
+				const holder_ids = holder_find.rows.map((c) => c.id);
 				assert.ok(
 					holder_ids.includes(granted.cell.id),
 					'the role-granted cell must reach a holder of the role via shared_with:me'
@@ -197,18 +197,18 @@ export const describe_cell_grant_role_cross_tests = (
 					'the ungranted control cell must not — the semi-join is load-bearing'
 				);
 
-				const stranger_list = expect_output(
+				const stranger_find = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
+						'cell_find',
 						{ shared_with: 'me' },
 						stranger.create_session_headers()
 					),
-					CellListOutput
+					CellFindOutput
 				);
 				assert.ok(
-					!stranger_list.items.some((c) => c.id === granted.cell.id),
+					!stranger_find.rows.some((c) => c.id === granted.cell.id),
 					'a non-holder must not be admitted through the role branch'
 				);
 			}

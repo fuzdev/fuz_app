@@ -14,30 +14,30 @@
  */
 
 import type {
-	AdminAccountListInput,
-	AdminAccountListOutput,
+	AdminAccountFindInput,
+	AdminAccountFindOutput,
 	AccountDeleteInput,
 	AccountDeleteOutput,
 	AccountUndeleteInput,
 	AccountUndeleteOutput,
 	AccountLockoutClearInput,
 	AccountLockoutClearOutput,
-	AdminSessionListInput,
-	AdminSessionListOutput,
+	AdminSessionFindInput,
+	AdminSessionFindOutput,
 	AdminSessionRevokeAllInput,
 	AdminSessionRevokeAllOutput,
 	AdminTokenRevokeAllInput,
 	AdminTokenRevokeAllOutput,
-	AuditLogListInput,
-	AuditLogListOutput,
+	AuditLogFindInput,
+	AuditLogFindOutput,
 	AuditLogRoleGrantHistoryInput,
 	AuditLogRoleGrantHistoryOutput,
 	InviteCreateInput,
 	InviteCreateOutput,
 	InviteDeleteInput,
 	InviteDeleteOutput,
-	InviteListInput,
-	InviteListOutput,
+	InviteFindInput,
+	InviteFindOutput,
 	AppSettingsGetInput,
 	AppSettingsGetOutput,
 	AppSettingsUpdateInput,
@@ -69,20 +69,20 @@ import { format_scope_context, type FormatScope } from './format_scope.ts';
  * with the JSON-RPC error's `code` and `data`, which the state classes read (`to_request_error`).
  */
 export interface AdminRpcApi {
-	admin_account_list: (input?: AdminAccountListInput) => Promise<AdminAccountListOutput>;
+	admin_account_find: (input?: AdminAccountFindInput) => Promise<AdminAccountFindOutput>;
 	account_delete: (input: AccountDeleteInput) => Promise<AccountDeleteOutput>;
 	account_undelete: (input: AccountUndeleteInput) => Promise<AccountUndeleteOutput>;
 	account_lockout_clear: (input: AccountLockoutClearInput) => Promise<AccountLockoutClearOutput>;
-	admin_session_list: (input?: AdminSessionListInput) => Promise<AdminSessionListOutput>;
+	admin_session_find: (input?: AdminSessionFindInput) => Promise<AdminSessionFindOutput>;
 	admin_session_revoke_all: (
 		input: AdminSessionRevokeAllInput
 	) => Promise<AdminSessionRevokeAllOutput>;
 	admin_token_revoke_all: (input: AdminTokenRevokeAllInput) => Promise<AdminTokenRevokeAllOutput>;
-	audit_log_list: (input?: AuditLogListInput) => Promise<AuditLogListOutput>;
+	audit_log_find: (input?: AuditLogFindInput) => Promise<AuditLogFindOutput>;
 	audit_log_role_grant_history: (
 		input?: AuditLogRoleGrantHistoryInput
 	) => Promise<AuditLogRoleGrantHistoryOutput>;
-	invite_list: (input?: InviteListInput) => Promise<InviteListOutput>;
+	invite_find: (input?: InviteFindInput) => Promise<InviteFindOutput>;
 	invite_create: (input: InviteCreateInput) => Promise<InviteCreateOutput>;
 	invite_delete: (input: InviteDeleteInput) => Promise<InviteDeleteOutput>;
 	app_settings_get: (input?: AppSettingsGetInput) => Promise<AppSettingsGetOutput>;
@@ -110,11 +110,11 @@ export interface AdminRpcAdapters {
  */
 export const create_admin_rpc_adapters = (api: AdminRpcApi): AdminRpcAdapters => ({
 	admin_accounts: {
-		list_accounts: (params) => api.admin_account_list(params),
+		find_accounts: (params) => api.admin_account_find(params),
 		delete_account: (params) => api.account_delete(params),
 		undelete_account: (params) => api.account_undelete(params),
 		clear_lockout: (params) => api.account_lockout_clear(params),
-		list_sessions: (params) => api.admin_session_list(params),
+		find_sessions: (params) => api.admin_session_find(params),
 		create_role_grant: (params) => api.role_grant_offer_create(params),
 		revoke_role_grant: (params) => api.role_grant_revoke(params),
 		retract_offer: (params) => api.role_grant_offer_retract(params),
@@ -122,12 +122,12 @@ export const create_admin_rpc_adapters = (api: AdminRpcApi): AdminRpcAdapters =>
 		token_revoke_all: (params) => api.admin_token_revoke_all(params)
 	},
 	admin_invites: {
-		list: (params) => api.invite_list(params),
+		find: (params) => api.invite_find(params),
 		create: (params) => api.invite_create(params),
 		delete: (params) => api.invite_delete(params)
 	},
 	audit_log: {
-		list: (params) => api.audit_log_list(params),
+		find: (params) => api.audit_log_find(params),
 		role_grant_history: (params) => api.audit_log_role_grant_history(params)
 	},
 	app_settings: {

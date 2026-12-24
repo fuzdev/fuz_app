@@ -31,7 +31,7 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import {
 	AUDIT_RETENTION_BATCH_SIZE,
 	AUDIT_RETENTION_MAX_BATCHES_PER_PASS,
@@ -191,7 +191,7 @@ describe_db('auth_cleanup', (get_db) => {
 		assert.strictEqual(count, 2);
 
 		// Two audit rows, both `role_grant_offer_expire`, callback fired twice.
-		const rows = await query_audit_log_list({ db }, { event_type: 'role_grant_offer_expire' });
+		const rows = await query_audit_log_find({ db }, { event_type: 'role_grant_offer_expire' });
 		assert.strictEqual(rows.length, 2);
 		for (const row of rows) {
 			assert.strictEqual(row.event_type, 'role_grant_offer_expire');
@@ -238,7 +238,7 @@ describe_db('auth_cleanup', (get_db) => {
 		assert.strictEqual(await cleanup_expired_role_grant_offers(deps), 2);
 		assert.strictEqual(await cleanup_expired_role_grant_offers(deps), 0);
 
-		const rows = await query_audit_log_list({ db }, { event_type: 'role_grant_offer_expire' });
+		const rows = await query_audit_log_find({ db }, { event_type: 'role_grant_offer_expire' });
 		assert.strictEqual(rows.length, 2);
 		assert.strictEqual(callback_events.length, 2);
 	});
@@ -291,7 +291,7 @@ describe_db('auth_cleanup', (get_db) => {
 			'SELECT id FROM role_grant_offer WHERE expire_audited_at IS NOT NULL'
 		);
 		assert.strictEqual(stamped.length, 0);
-		const rows = await query_audit_log_list({ db }, { event_type: 'role_grant_offer_expire' });
+		const rows = await query_audit_log_find({ db }, { event_type: 'role_grant_offer_expire' });
 		assert.strictEqual(rows.length, 0);
 	});
 
@@ -331,7 +331,7 @@ describe_db('auth_cleanup', (get_db) => {
 		);
 		assert.strictEqual(await cleanup_expired_role_grant_offers(deps), 1);
 
-		const rows = await query_audit_log_list({ db }, { event_type: 'role_grant_offer_expire' });
+		const rows = await query_audit_log_find({ db }, { event_type: 'role_grant_offer_expire' });
 		assert.strictEqual(rows.length, 2);
 		for (const row of rows) {
 			assert.strictEqual(row.metadata?.offer_id, first.id);
@@ -412,7 +412,7 @@ describe_db('auth_cleanup', (get_db) => {
 		assert.strictEqual(count, 0);
 		assert.strictEqual(callback_events.length, 0);
 
-		const rows = await query_audit_log_list({ db }, { event_type: 'role_grant_offer_expire' });
+		const rows = await query_audit_log_find({ db }, { event_type: 'role_grant_offer_expire' });
 		assert.strictEqual(rows.length, 0);
 	});
 
@@ -453,7 +453,7 @@ describe_db('auth_cleanup', (get_db) => {
 		assert.strictEqual(count, 2);
 		assert.strictEqual(call_count, 2);
 
-		const rows = await query_audit_log_list({ db }, { event_type: 'role_grant_offer_expire' });
+		const rows = await query_audit_log_find({ db }, { event_type: 'role_grant_offer_expire' });
 		assert.strictEqual(rows.length, 2);
 	});
 

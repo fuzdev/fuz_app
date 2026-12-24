@@ -1,5 +1,5 @@
 /**
- * `account_session_list` marks the caller's own session `is_current` — the
+ * `account_session_find` marks the caller's own session `is_current` — the
  * session its credential hashes to — and none for a bearer caller, which no
  * session authenticated.
  *
@@ -9,7 +9,7 @@
 import { describe, test, assert } from 'vitest';
 
 import { create_account_actions } from '#lib/auth/account_actions.ts';
-import { account_session_list_action_spec } from '#lib/auth/account_action_specs.ts';
+import { account_session_find_action_spec } from '#lib/auth/account_action_specs.ts';
 import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 
@@ -24,16 +24,16 @@ const test_app_options: CreateTestAppOptions = {
 	rpc_endpoints: (ctx) => [{ path: RPC_PATH, actions: create_account_actions(ctx.deps) }]
 };
 
-describe_db('account_actions.session_list', (get_db) => {
-	describe('account_session_list is_current', () => {
+describe_db('account_actions.session_find', (get_db) => {
+	describe('account_session_find is_current', () => {
 		test("a session caller's list marks its own session, and only it", async () => {
 			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
-			const account = await test_app.create_account({ username: 'session_list_current' });
+			const account = await test_app.create_account({ username: 'session_find_current' });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: account_session_list_action_spec,
+				spec: account_session_find_action_spec,
 				params: undefined,
 				headers: account.create_session_headers()
 			});
@@ -45,12 +45,12 @@ describe_db('account_actions.session_list', (get_db) => {
 
 		test("a bearer caller's list marks no session current", async () => {
 			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
-			const account = await test_app.create_account({ username: 'session_list_bearer' });
+			const account = await test_app.create_account({ username: 'session_find_bearer' });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: account_session_list_action_spec,
+				spec: account_session_find_action_spec,
 				params: undefined,
 				headers: account.create_bearer_headers(),
 				suppress_default_origin: true

@@ -56,7 +56,7 @@ import '../assert_dev_env.ts';
  *   `role_grant_offer_decline` attributed to the recipient and targeting the
  *   grantor, a retract `role_grant_offer_retract` attributed to the grantor
  *   and targeting the recipient, each with its event's metadata. Read
- *   through `list_audit_events`, which drains first and parses each
+ *   through `find_audit_events`, which drains first and parses each
  *   row's metadata against its event's schema.
  *
  * No case is gated on a capability, so the backend must mount the admin and
@@ -80,15 +80,15 @@ import {
 	RoleGrantOfferCreateOutput,
 	RoleGrantOfferDeclineOutput,
 	RoleGrantOfferHistoryOutput,
-	RoleGrantOfferListOutput,
+	RoleGrantOfferFindOutput,
 	RoleGrantOfferRetractOutput
 } from '../../auth/role_grant_offer_action_specs.ts';
-import { AdminAccountListOutput } from '../../auth/admin_action_specs.ts';
+import { AdminAccountFindOutput } from '../../auth/admin_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { expect_output } from './cross_rpc.ts';
 import { JSONRPC_INVALID_REQUEST } from '../../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
-import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
+import { assert_audit_metadata_fields, find_audit_events } from './audit_cross_helpers.ts';
 import {
 	create_active_role_grant,
 	create_pending_role_grant_offer
@@ -182,11 +182,11 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 	): Promise<boolean> => {
 		const listed = await rpc(
 			fixture,
-			'role_grant_offer_list',
+			'role_grant_offer_find',
 			{},
 			recipient.create_session_headers()
 		);
-		if (!listed.ok) assert.fail(`role_grant_offer_list failed: ${JSON.stringify(listed)}`);
+		if (!listed.ok) assert.fail(`role_grant_offer_find failed: ${JSON.stringify(listed)}`);
 		const { offers } = listed.result as { offers: Array<{ id: string }> };
 		return offers.some((offer) => offer.id === offer_id);
 	};
@@ -224,8 +224,8 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 
 			// the inbox holds the one offer, as the last re-offer left it
 			const { offers } = expect_output(
-				await rpc(fixture, 'role_grant_offer_list', {}, recipient_headers),
-				RoleGrantOfferListOutput
+				await rpc(fixture, 'role_grant_offer_find', {}, recipient_headers),
+				RoleGrantOfferFindOutput
 			);
 			assert.deepStrictEqual(
 				offers.map(({ id, to_actor_id, message }) => ({ id, to_actor_id, message })),
@@ -394,8 +394,8 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 			/** The recipient's active grants of `role`, by id. */
 			const held_grant_ids = async (): Promise<Array<string>> => {
 				const listed = expect_output(
-					await rpc(fixture, 'admin_account_list', {}, grantor_headers),
-					AdminAccountListOutput
+					await rpc(fixture, 'admin_account_find', {}, grantor_headers),
+					AdminAccountFindOutput
 				);
 				const entry = listed.accounts.find((a) => a.account.id === recipient.account.id);
 				assert.ok(entry, 'the recipient is listed');
@@ -461,12 +461,12 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 			assert_ok(await retract(fixture, retracted.id, grantor_headers), 'retract');
 
 			const read = async () => ({
-				declines: await list_audit_events(
+				declines: await find_audit_events(
 					fixture,
 					{ event_type: 'role_grant_offer_decline' },
 					rpc_path
 				),
-				retracts: await list_audit_events(
+				retracts: await find_audit_events(
 					fixture,
 					{ event_type: 'role_grant_offer_retract' },
 					rpc_path
@@ -573,7 +573,7 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 				'an accept of the superseded offer'
 			);
 			const rows = (
-				await list_audit_events(fixture, { event_type: 'role_grant_offer_supersede' }, rpc_path)
+				await find_audit_events(fixture, { event_type: 'role_grant_offer_supersede' }, rpc_path)
 			).filter((e) => (e.metadata as { offer_id?: unknown } | null)?.offer_id === offer_id);
 			assert.strictEqual(rows.length, 1, 'one role_grant_offer_supersede row');
 			assert_audit_metadata_fields(fixture, rows[0]!.metadata, {
@@ -632,8 +632,8 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 		test("the keeper's admin grant refuses a revoke → 403 cannot_revoke_keeper_admin", async () => {
 			const fixture = await setup_test();
 			const listed = expect_output(
-				await rpc(fixture, 'admin_account_list', {}, fixture.create_session_headers()),
-				AdminAccountListOutput
+				await rpc(fixture, 'admin_account_find', {}, fixture.create_session_headers()),
+				AdminAccountFindOutput
 			);
 			const keeper = listed.accounts.find((a) => a.account.id === fixture.account.id);
 			const keeper_admin = keeper?.role_grants.find(
@@ -692,7 +692,7 @@ export const describe_role_grant_offer_lifecycle_cross_tests = (
 
 			await delete_account(fixture, recipient);
 
-			const supersedes = await list_audit_events(
+			const supersedes = await find_audit_events(
 				fixture,
 				{ event_type: 'role_grant_offer_supersede' },
 				rpc_path

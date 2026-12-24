@@ -1,5 +1,5 @@
 /**
- * Role grant offer queries: create, decline, retract, list and expire an offer,
+ * Role grant offer queries: create, decline, retract, find and expire an offer,
  * accept one into a role grant, revoke a grant and supersede the offers that end
  * with it, and the offer locks and supersedes an account removal runs.
  *
@@ -496,7 +496,7 @@ const resolve_terminal_or_missing = async (
  * List the pending offers to an account, whichever of its actors they target,
  * soonest expiry first. Expired offers are left out.
  */
-export const query_role_grant_offer_list = async (
+export const query_role_grant_offer_find = async (
 	deps: QueryDeps,
 	to_account_id: string
 ): Promise<Array<RoleGrantOffer>> => {

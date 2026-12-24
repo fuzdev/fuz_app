@@ -1,7 +1,7 @@
 /**
  * Integration tests for invite admin RPC actions and signup flow.
  *
- * Admin-side invite operations (`invite_create` / `invite_list` /
+ * Admin-side invite operations (`invite_create` / `invite_find` /
  * `invite_delete`) fire via `rpc_call_for_spec` against the shared
  * `/api/rpc` endpoint. Signup stays REST — invite claim is a public
  * form POST.
@@ -20,7 +20,7 @@ import {
 	app_settings_update_action_spec,
 	invite_create_action_spec,
 	invite_delete_action_spec,
-	invite_list_action_spec
+	invite_find_action_spec
 } from '#lib/auth/admin_action_specs.ts';
 import { account_verify_action_spec } from '#lib/auth/account_action_specs.ts';
 import { create_test_app, type CreateTestAppOptions } from '#lib/testing/test_app.ts';
@@ -211,12 +211,12 @@ describe_db('invite + signup integration', (get_db) => {
 			const r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: invite_list_action_spec,
+				spec: invite_find_action_spec,
 				params: {},
 				headers: test_app.create_session_headers()
 			});
 			assert.ok(r.ok);
-			assert.strictEqual(r.result.items.length, 2);
+			assert.strictEqual(r.result.rows.length, 2);
 		});
 
 		test('admin can delete an unclaimed invite', async () => {
@@ -240,15 +240,15 @@ describe_db('invite + signup integration', (get_db) => {
 			assert.ok(del_r.ok);
 
 			// Verify it's gone
-			const list_r = await rpc_call_for_spec({
+			const find_r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: invite_list_action_spec,
+				spec: invite_find_action_spec,
 				params: {},
 				headers: test_app.create_session_headers()
 			});
-			assert.ok(list_r.ok);
-			assert.strictEqual(list_r.result.items.length, 0);
+			assert.ok(find_r.ok);
+			assert.strictEqual(find_r.result.rows.length, 0);
 		});
 
 		test('creating invite for existing username returns conflict', async () => {
@@ -575,17 +575,17 @@ describe_db('invite + signup integration', (get_db) => {
 				create_test_request_headers()
 			);
 			// Check invite list
-			const list_r = await rpc_call_for_spec({
+			const find_r = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: invite_list_action_spec,
+				spec: invite_find_action_spec,
 				params: {},
 				headers: test_app.create_session_headers()
 			});
-			assert.ok(list_r.ok);
-			assert.strictEqual(list_r.result.items.length, 1);
-			assert.ok(list_r.result.items[0]!.claimed_at);
-			assert.ok(list_r.result.items[0]!.claimed_by);
+			assert.ok(find_r.ok);
+			assert.strictEqual(find_r.result.rows.length, 1);
+			assert.ok(find_r.result.rows[0]!.claimed_at);
+			assert.ok(find_r.result.rows[0]!.claimed_by);
 		});
 
 		test('after signup the new account can verify its session', async () => {

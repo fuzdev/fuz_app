@@ -104,7 +104,7 @@ describe_db('cell hooks see the kinds', (get_db) => {
 		const cloned = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: source.id, deep: true, with_data_patch: { summary: 'x' } },
+			{ original_id: source.id, deep: true, with_data_patch: { summary: 'x' } },
 			headers
 		);
 		assert.ok(cloned.ok, JSON.stringify(cloned));
@@ -177,7 +177,7 @@ describe_db('cell hooks see the kinds', (get_db) => {
 		const cloned = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: created.result.cell.id, with_data_patch: { label: 'z' } },
+			{ original_id: created.result.cell.id, with_data_patch: { label: 'z' } },
 			headers
 		);
 		assert.ok(cloned.ok, JSON.stringify(cloned));

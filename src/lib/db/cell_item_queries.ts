@@ -21,11 +21,11 @@ import {
 	type CellCaller
 } from './cell_access_sql.ts';
 import {
-	list_page_natural_order_sql,
-	list_page_key_micros_sql,
-	list_page_natural_after_sql,
-	type ListPagePosition
-} from './list_page.ts';
+	find_page_natural_order_sql,
+	find_page_key_micros_sql,
+	find_page_natural_after_sql,
+	type FindPagePosition
+} from './find_page.ts';
 
 export interface CellItemRow {
 	list_id: Uuid;
@@ -60,7 +60,7 @@ export interface CellItemInsertQueryInput {
  * Insert an item at `position`.
  *
  * Throws the driver's unique violation (`is_pg_unique_violation`) when the position is
- * taken. The item there can be one the list reads leave out.
+ * taken. The item there can be one the find reads leave out.
  */
 export const query_cell_item_insert = async (
 	deps: QueryDeps,
@@ -135,7 +135,7 @@ export const query_cell_item_remove = async (
  * @param options.limit - omitted, every item
  * @param options.position_after - reads only the positions after this one
  */
-export const query_cell_item_list_for_list = async (
+export const query_cell_item_find_for_list = async (
 	deps: QueryDeps,
 	caller: CellCaller,
 	list_id: Uuid,
@@ -170,15 +170,15 @@ export interface CellItemEdgeRow extends CellItemRow {
  * @param options.limit - omitted, every row
  * @param options.after - reads only the rows after this one: its `page_micros` and list id, and its position
  */
-export const query_cell_item_list_for_item = async (
+export const query_cell_item_find_for_item = async (
 	deps: QueryDeps,
 	caller: CellCaller,
 	item_id: Uuid,
-	options?: { limit?: number; after?: { edge: ListPagePosition; position: string } }
+	options?: { limit?: number; after?: { edge: FindPagePosition; position: string } }
 ): Promise<Array<CellItemEdgeRow>> => {
 	const after = options?.after;
 	const after_sql = after
-		? `AND ${list_page_natural_after_sql(
+		? `AND ${find_page_natural_after_sql(
 				{ created_at: 'i.created_at', id: 'i.list_id', key: 'i.position' },
 				{ micros: 7, id: 8, key: 9 },
 				'asc'
@@ -187,14 +187,14 @@ export const query_cell_item_list_for_item = async (
 	return deps.db.query<CellItemEdgeRow>(
 		`WITH ${caller_role_grants_cte('$5', '$6')}
 		 SELECT ${qualify_columns(CELL_ITEM_COLUMNS, 'i', cell_item_expr('i'))},
-		   ${list_page_key_micros_sql('i.created_at')} AS page_micros
+		   ${find_page_key_micros_sql('i.created_at')} AS page_micros
 		 FROM cell_item i
 		 JOIN cell p ON p.id = i.list_id
 		 WHERE i.item_id = $1
 		   AND p.deleted_at IS NULL
 		   AND ${can_view_cell_sql('p', { is_admin: '$3', actor_id: '$4' })}
 		   ${after_sql}
-		 ORDER BY ${list_page_natural_order_sql('i.created_at', 'i.list_id', 'i.position', 'asc')}
+		 ORDER BY ${find_page_natural_order_sql('i.created_at', 'i.list_id', 'i.position', 'asc')}
 		 LIMIT $2`,
 		[
 			item_id,

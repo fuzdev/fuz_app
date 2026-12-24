@@ -10,7 +10,7 @@ import { test, assert } from 'vitest';
 
 import {
 	account_lockout_clear_action_spec,
-	audit_log_list_action_spec
+	audit_log_find_action_spec
 } from '#lib/auth/admin_action_specs.ts';
 import {
 	login_account_rate_key,
@@ -80,7 +80,7 @@ describe_db('admin_actions_lockout_clear', (get_db) => {
 		const audit_res = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
-			spec: audit_log_list_action_spec,
+			spec: audit_log_find_action_spec,
 			params: { event_type: 'account_lockout_clear' },
 			headers: test_app.create_session_headers()
 		});
@@ -117,7 +117,7 @@ describe_db('admin_actions_lockout_clear', (get_db) => {
 		const audit_res = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
-			spec: audit_log_list_action_spec,
+			spec: audit_log_find_action_spec,
 			params: { event_type: 'account_lockout_clear' },
 			headers: test_app.create_session_headers()
 		});

@@ -10,7 +10,7 @@
 import type { Uuid } from '../primitive_schemas.ts';
 
 import { KeyedAsyncSlot } from './keyed_async_slot.svelte.ts';
-import { ListPager } from './list_pager.svelte.ts';
+import { FindPager } from './find_pager.svelte.ts';
 import type { AdminAccountsRpc } from './admin_accounts_state.svelte.ts';
 import type { AdminSessionJson } from '../auth/audit_log_schema.ts';
 
@@ -23,9 +23,9 @@ export class AdminSessionsState {
 	readonly #get_rpc: () => AdminAccountsRpc;
 
 	/** The live sessions, newest first, a page at a time. */
-	readonly pages: ListPager<AdminSessionJson> = new ListPager({
+	readonly pages: FindPager<AdminSessionJson> = new FindPager({
 		fetch_page: (cursor) =>
-			cursor === null ? this.#get_rpc().list_sessions() : this.#get_rpc().list_sessions({ cursor })
+			cursor === null ? this.#get_rpc().find_sessions() : this.#get_rpc().find_sessions({ cursor })
 	});
 	/** Keyed by account id. */
 	readonly revoke_sessions = new KeyedAsyncSlot<Uuid, void>();
@@ -33,7 +33,7 @@ export class AdminSessionsState {
 	readonly revoke_tokens = new KeyedAsyncSlot<Uuid, void>();
 
 	/** How many sessions are loaded, which may not be all of them. */
-	readonly active_count: number = $derived(this.pages.items.length);
+	readonly active_count: number = $derived(this.pages.rows.length);
 
 	constructor(options: AdminSessionsStateOptions) {
 		this.#get_rpc = options.get_rpc;

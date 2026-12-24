@@ -146,8 +146,8 @@ describe('FrontendActionsApi signature over fuz_schema specs', () => {
 			object({ name: optional(string) })
 		]) {
 			assert.include(
-				signature(create_spec('fuz_list', input)),
-				"fuz_list: (input?: ActionCallInputs['fuz_list'], options?: RpcClientCallOptions)"
+				signature(create_spec('fuz_find', input)),
+				"fuz_find: (input?: ActionCallInputs['fuz_find'], options?: RpcClientCallOptions)"
 			);
 		}
 	});

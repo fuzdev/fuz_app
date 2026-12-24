@@ -40,7 +40,7 @@ import { Logger, type LogConsole } from '@fuzdev/fuz_util/log.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
 import type { AuditLogEvent } from '#lib/auth/audit_log_schema.ts';
 import { cleanup_expired_sessions, type AuthCleanupDeps } from '#lib/auth/cleanup.ts';
@@ -98,7 +98,7 @@ describe_db('cleanup_expired_sessions', (get_db) => {
 		);
 		assert.deepEqual(await remaining_sessions(db), [live, other_live].sort());
 		// expiry is not an event anyone performed
-		assert.deepEqual(await query_audit_log_list({ db }), []);
+		assert.deepEqual(await query_audit_log_find({ db }), []);
 		assert.deepEqual(audit_events, []);
 	});
 

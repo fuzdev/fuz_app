@@ -8,7 +8,7 @@
  * claimed invite to `invite_delete`. The `deleted`, `purged`, and `undeleted` of an output
  * are always `true`.
  *
- * The lists are rate limited too, since walking their pages reads every account's rows.
+ * The finds are rate limited too, since walking their pages reads every account's rows.
  *
  * An input that accepts `{}` can be omitted, and reads as `{}`.
  *
@@ -42,21 +42,21 @@ import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ROLE_ADMIN, ROLE_KEEPER, RoleName } from './role_schema.ts';
 import { CREDENTIAL_TYPE_DAEMON_TOKEN } from './credential_type_schema.ts';
 import { NAME_LENGTH_MAX } from './name_schema.ts';
-import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR, AdminAccountEntryJson } from './account_schema.ts';
+import { ADMIN_SESSION_FIND_CURSOR_GRAMMAR, AdminAccountEntryJson } from './account_schema.ts';
 import {
 	AdminSessionJson,
-	AUDIT_LOG_LIST_LIMIT_DEFAULT,
+	AUDIT_LOG_FIND_LIMIT_DEFAULT,
 	AuditEventTypeName,
 	AuditLogEventWithUsernamesJson,
 	AuditOutcome,
 	RoleGrantHistoryEventJson
 } from './audit_log_schema.ts';
 import {
-	INVITE_LIST_CURSOR_GRAMMAR,
+	INVITE_FIND_CURSOR_GRAMMAR,
 	InviteJson,
 	InviteWithUsernamesJson
 } from './invite_schema.ts';
-import { list_page_cursor_schema, list_page_output } from '../db/list_page.ts';
+import { find_page_cursor_schema, find_page_output } from '../db/find_page.ts';
 import { AppSettingsWithUsernameJson } from './app_settings_schema.ts';
 import {
 	ERROR_CURSOR_INVALID,
@@ -66,16 +66,16 @@ import {
 	ERROR_SINCE_SEQ_INVALID
 } from '../http/error_schemas.ts';
 
-export const AUDIT_LOG_LIST_LIMIT_MAX = 200;
+export const AUDIT_LOG_FIND_LIMIT_MAX = 200;
 
-export const ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT = 50;
-export const ADMIN_ACCOUNT_LIST_LIMIT_MAX = 200;
+export const ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT = 50;
+export const ADMIN_ACCOUNT_FIND_LIMIT_MAX = 200;
 
-export const INVITE_LIST_LIMIT_DEFAULT = 50;
-export const INVITE_LIST_LIMIT_MAX = 200;
+export const INVITE_FIND_LIMIT_DEFAULT = 50;
+export const INVITE_FIND_LIMIT_MAX = 200;
 
-export const ADMIN_SESSION_LIST_LIMIT_DEFAULT = 50;
-export const ADMIN_SESSION_LIST_LIMIT_MAX = 200;
+export const ADMIN_SESSION_FIND_LIMIT_DEFAULT = 50;
+export const ADMIN_SESSION_FIND_LIMIT_MAX = 200;
 
 /** The message `invite_create` fails with when it is given neither `email` nor `username`. */
 export const INVITE_TARGET_REQUIRED_MESSAGE = 'at least one of email or username is required';
@@ -93,20 +93,20 @@ const page_limit = (max: number, description: string) =>
 	});
 
 /**
- * A page's `offset`, or the audit list's `since_seq`: an integer from zero to
+ * A page's `offset`, or the audit find's `since_seq`: an integer from zero to
  * `Number.MAX_SAFE_INTEGER`, absent, or `null`.
  */
 const SafeCount = optional(
 	nullable(pipe(number, integer, min_value(0), max_value(Number.MAX_SAFE_INTEGER)))
 );
 
-export const InviteListCursorSchema = list_page_cursor_schema(INVITE_LIST_CURSOR_GRAMMAR);
+export const InviteFindCursorSchema = find_page_cursor_schema(INVITE_FIND_CURSOR_GRAMMAR);
 
-export const AdminSessionListCursorSchema = list_page_cursor_schema(
-	ADMIN_SESSION_LIST_CURSOR_GRAMMAR
+export const AdminSessionFindCursorSchema = find_page_cursor_schema(
+	ADMIN_SESSION_FIND_CURSOR_GRAMMAR
 );
 
-const InviteListCursor = meta(optional(nullable(InviteListCursorSchema)), {
+const InviteFindCursor = meta(optional(nullable(InviteFindCursorSchema)), {
 	description: "The previous page's `next_cursor`; absent or null for the first page.",
 	invalid_reason: ERROR_CURSOR_INVALID
 });
@@ -114,9 +114,9 @@ const InviteListCursor = meta(optional(nullable(InviteListCursorSchema)), {
 /**
  * The cursor names a session by its hash, which the id-access census detects as an id
  * field, so it declares its `id_access`. The census doesn't detect the uuid in
- * `InviteListCursor`, since that schema is a `regex`.
+ * `InviteFindCursor`, since that schema is a `regex`.
  */
-const AdminSessionListCursor = meta(optional(nullable(AdminSessionListCursorSchema)), {
+const AdminSessionFindCursor = meta(optional(nullable(AdminSessionFindCursorSchema)), {
 	description: "The previous page's `next_cursor`; absent or null for the first page.",
 	invalid_reason: ERROR_CURSOR_INVALID,
 	id_access: { kind: 'admin', gate: 'role' }
@@ -127,13 +127,13 @@ const PageOffset = meta(SafeCount, {
 	invalid_reason: ERROR_OFFSET_INVALID
 });
 
-export const AdminAccountListInput = with_default_fn(
+export const AdminAccountFindInput = with_default_fn(
 	object({
 		acting: ActingActor,
 		limit: page_limit(
-			ADMIN_ACCOUNT_LIST_LIMIT_MAX,
-			`Max accounts to return (default ${ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT}, max ${
-				ADMIN_ACCOUNT_LIST_LIMIT_MAX
+			ADMIN_ACCOUNT_FIND_LIMIT_MAX,
+			`Max accounts to return (default ${ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT}, max ${
+				ADMIN_ACCOUNT_FIND_LIMIT_MAX
 			}).`
 		),
 		offset: PageOffset,
@@ -144,39 +144,39 @@ export const AdminAccountListInput = with_default_fn(
 	}),
 	() => ({})
 );
-export type AdminAccountListInput = Infer<typeof AdminAccountListInput>;
+export type AdminAccountFindInput = Infer<typeof AdminAccountFindInput>;
 
 /**
  * A page of accounts, oldest first. `grantable_roles` is the same on every page: the
  * roles whose `RoleSpec.grant_paths` includes `'admin'`.
  */
-export const AdminAccountListOutput = object({
+export const AdminAccountFindOutput = object({
 	accounts: array(AdminAccountEntryJson),
 	grantable_roles: array(RoleName)
 });
-export type AdminAccountListOutput = Infer<typeof AdminAccountListOutput>;
+export type AdminAccountFindOutput = Infer<typeof AdminAccountFindOutput>;
 
-export const AdminSessionListInput = with_default_fn(
+export const AdminSessionFindInput = with_default_fn(
 	object({
 		acting: ActingActor,
 		limit: page_limit(
-			ADMIN_SESSION_LIST_LIMIT_MAX,
-			`Max sessions to return (default ${ADMIN_SESSION_LIST_LIMIT_DEFAULT}, max ${
-				ADMIN_SESSION_LIST_LIMIT_MAX
+			ADMIN_SESSION_FIND_LIMIT_MAX,
+			`Max sessions to return (default ${ADMIN_SESSION_FIND_LIMIT_DEFAULT}, max ${
+				ADMIN_SESSION_FIND_LIMIT_MAX
 			}).`
 		),
-		cursor: AdminSessionListCursor
+		cursor: AdminSessionFindCursor
 	}),
 	() => ({})
 );
-export type AdminSessionListInput = Infer<typeof AdminSessionListInput>;
+export type AdminSessionFindInput = Infer<typeof AdminSessionFindInput>;
 
 /** A page of the unexpired sessions of every account, newest first. */
-export const AdminSessionListOutput = list_page_output(
+export const AdminSessionFindOutput = find_page_output(
 	AdminSessionJson,
-	AdminSessionListCursorSchema
+	AdminSessionFindCursorSchema
 );
-export type AdminSessionListOutput = Infer<typeof AdminSessionListOutput>;
+export type AdminSessionFindOutput = Infer<typeof AdminSessionFindOutput>;
 
 export const AdminSessionRevokeAllInput = object({
 	account_id: meta(Uuid, {
@@ -209,14 +209,14 @@ export const AdminTokenRevokeAllOutput = object({
 export type AdminTokenRevokeAllOutput = Infer<typeof AdminTokenRevokeAllOutput>;
 
 /**
- * Input for `audit_log_list`. A row has to match every filter given.
+ * Input for `audit_log_find`. A row has to match every filter given.
  *
  * `since_seq` fills the gap after a dropped stream: pass the highest `seq` seen, and only
  * rows above it match. The page is still the newest `limit` of them, so read a longer gap
  * with `offset`. A row that commits late can have a `seq` below one already seen, and
  * this misses it. To catch it, pass a lower `since_seq` and drop repeats by `id`.
  */
-export const AuditLogListInput = with_default_fn(
+export const AuditLogFindInput = with_default_fn(
 	object({
 		event_type: meta(optional(nullable(AuditEventTypeName)), {
 			description: `Filter by event type. Accepts builtin or consumer-registered names (regex-validated, at most ${NAME_LENGTH_MAX} characters).`
@@ -230,8 +230,8 @@ export const AuditLogListInput = with_default_fn(
 			description: 'Filter by account id — matches the actor or the target account.'
 		}),
 		limit: page_limit(
-			AUDIT_LOG_LIST_LIMIT_MAX,
-			`Max rows to return (default ${AUDIT_LOG_LIST_LIMIT_DEFAULT}, max ${AUDIT_LOG_LIST_LIMIT_MAX}).`
+			AUDIT_LOG_FIND_LIMIT_MAX,
+			`Max rows to return (default ${AUDIT_LOG_FIND_LIMIT_DEFAULT}, max ${AUDIT_LOG_FIND_LIMIT_MAX}).`
 		),
 		offset: PageOffset,
 		since_seq: meta(SafeCount, {
@@ -242,19 +242,19 @@ export const AuditLogListInput = with_default_fn(
 	}),
 	() => ({})
 );
-export type AuditLogListInput = Infer<typeof AuditLogListInput>;
+export type AuditLogFindInput = Infer<typeof AuditLogFindInput>;
 
 /** A page of audit events, highest `seq` first. */
-export const AuditLogListOutput = object({
+export const AuditLogFindOutput = object({
 	events: array(AuditLogEventWithUsernamesJson)
 });
-export type AuditLogListOutput = Infer<typeof AuditLogListOutput>;
+export type AuditLogFindOutput = Infer<typeof AuditLogFindOutput>;
 
 export const AuditLogRoleGrantHistoryInput = with_default_fn(
 	object({
 		limit: page_limit(
-			AUDIT_LOG_LIST_LIMIT_MAX,
-			`Max rows to return (default ${AUDIT_LOG_LIST_LIMIT_DEFAULT}, max ${AUDIT_LOG_LIST_LIMIT_MAX}).`
+			AUDIT_LOG_FIND_LIMIT_MAX,
+			`Max rows to return (default ${AUDIT_LOG_FIND_LIMIT_DEFAULT}, max ${AUDIT_LOG_FIND_LIMIT_MAX}).`
 		),
 		offset: PageOffset,
 		acting: ActingActor
@@ -296,22 +296,22 @@ export const InviteCreateOutput = object({
 });
 export type InviteCreateOutput = Infer<typeof InviteCreateOutput>;
 
-export const InviteListInput = with_default_fn(
+export const InviteFindInput = with_default_fn(
 	object({
 		acting: ActingActor,
 		limit: page_limit(
-			INVITE_LIST_LIMIT_MAX,
-			`Max invites to return (default ${INVITE_LIST_LIMIT_DEFAULT}, max ${INVITE_LIST_LIMIT_MAX}).`
+			INVITE_FIND_LIMIT_MAX,
+			`Max invites to return (default ${INVITE_FIND_LIMIT_DEFAULT}, max ${INVITE_FIND_LIMIT_MAX}).`
 		),
-		cursor: InviteListCursor
+		cursor: InviteFindCursor
 	}),
 	() => ({})
 );
-export type InviteListInput = Infer<typeof InviteListInput>;
+export type InviteFindInput = Infer<typeof InviteFindInput>;
 
 /** A page of invites, newest first, the claimed ones included. */
-export const InviteListOutput = list_page_output(InviteWithUsernamesJson, InviteListCursorSchema);
-export type InviteListOutput = Infer<typeof InviteListOutput>;
+export const InviteFindOutput = find_page_output(InviteWithUsernamesJson, InviteFindCursorSchema);
+export type InviteFindOutput = Infer<typeof InviteFindOutput>;
 
 export const InviteDeleteInput = object({
 	invite_id: meta(Uuid, {
@@ -430,27 +430,27 @@ export type AccountLockoutClearOutput = Infer<typeof AccountLockoutClearOutput>;
 
 // -- Action specs -----------------------------------------------------------
 
-export const admin_account_list_action_spec = {
-	method: 'admin_account_list',
+export const admin_account_find_action_spec = {
+	method: 'admin_account_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
 	side_effects: false,
-	input: AdminAccountListInput,
-	output: AdminAccountListOutput,
+	input: AdminAccountFindInput,
+	output: AdminAccountFindOutput,
 	async: true,
 	description: 'List all accounts with their actors, role_grants, and pending offers. Admin-only.',
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-export const admin_session_list_action_spec = {
-	method: 'admin_session_list',
+export const admin_session_find_action_spec = {
+	method: 'admin_session_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
 	side_effects: false,
-	input: AdminSessionListInput,
-	output: AdminSessionListOutput,
+	input: AdminSessionFindInput,
+	output: AdminSessionFindOutput,
 	async: true,
 	description: 'List every active auth session across all accounts. Admin-only.',
 	rate_limit: 'account'
@@ -490,14 +490,14 @@ export const admin_token_revoke_all_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-export const audit_log_list_action_spec = {
-	method: 'audit_log_list',
+export const audit_log_find_action_spec = {
+	method: 'audit_log_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
 	side_effects: false,
-	input: AuditLogListInput,
-	output: AuditLogListOutput,
+	input: AuditLogFindInput,
+	output: AuditLogFindOutput,
 	async: true,
 	description: 'List audit log events with optional filters. Admin-only.',
 	rate_limit: 'account'
@@ -537,14 +537,14 @@ export const invite_create_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-export const invite_list_action_spec = {
-	method: 'invite_list',
+export const invite_find_action_spec = {
+	method: 'invite_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
 	side_effects: false,
-	input: InviteListInput,
-	output: InviteListOutput,
+	input: InviteFindInput,
+	output: InviteFindOutput,
 	async: true,
 	description: 'List all invites with creator and claimer usernames. Admin-only.',
 	rate_limit: 'account'
@@ -673,14 +673,14 @@ export const app_settings_update_action_spec = {
 
 /** The specs of the actions `create_admin_actions` builds, for codegen and frontend registries. */
 export const all_admin_action_specs: Array<RequestResponseActionSpec> = [
-	admin_account_list_action_spec,
-	admin_session_list_action_spec,
+	admin_account_find_action_spec,
+	admin_session_find_action_spec,
 	admin_session_revoke_all_action_spec,
 	admin_token_revoke_all_action_spec,
-	audit_log_list_action_spec,
+	audit_log_find_action_spec,
 	audit_log_role_grant_history_action_spec,
 	invite_create_action_spec,
-	invite_list_action_spec,
+	invite_find_action_spec,
 	invite_delete_action_spec,
 	account_delete_action_spec,
 	account_purge_action_spec,

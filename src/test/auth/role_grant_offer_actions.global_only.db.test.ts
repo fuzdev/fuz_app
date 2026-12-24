@@ -37,7 +37,7 @@ import {
 } from '#lib/http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { create_test_role_grant_direct } from '#lib/testing/db_entities.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { rpc_call, type RpcCallResult } from '#lib/testing/rpc_helpers.ts';
 import type { Db } from '#lib/db/db.ts';
 import { describe_db } from '../auth_db_default.ts';
@@ -131,11 +131,11 @@ describe_db('role_grant_offer_actions.global_only', (get_db) => {
 				scoped: 1
 			});
 
-			const listed = await call(test_app, 'admin_account_list', {}, headers);
+			const listed = await call(test_app, 'admin_account_find', {}, headers);
 			assert.strictEqual(listed.status, 403);
 			assert.strictEqual(error_reason(listed), ERROR_INSUFFICIENT_PERMISSIONS);
 
-			for (const method of ['role_grant_offer_list', 'role_grant_offer_history']) {
+			for (const method of ['role_grant_offer_find', 'role_grant_offer_history']) {
 				const inbox = await call(test_app, method, { account_id: other.account.id }, headers);
 				assert.strictEqual(inbox.status, 403, `${method} of another account`);
 			}
@@ -220,7 +220,7 @@ describe_db('role_grant_offer_actions.global_only', (get_db) => {
 			});
 			// Both refusals are forensic-audited with the scope pair.
 			// newest first: the keeper refusal, then the admin one
-			const failures = await query_audit_log_list(
+			const failures = await query_audit_log_find(
 				{ db },
 				{ event_type: 'role_grant_create', outcome: 'failure' }
 			);
@@ -281,7 +281,7 @@ describe_db('role_grant_offer_actions.global_only', (get_db) => {
 			});
 
 			// newest first: the global grant, the scoped re-assign, the scoped assign
-			const successes = await query_audit_log_list(
+			const successes = await query_audit_log_find(
 				{ db },
 				{ event_type: 'role_grant_create', outcome: 'success' }
 			);
@@ -312,7 +312,7 @@ describe_db('role_grant_offer_actions.global_only', (get_db) => {
 			assert.strictEqual(res.error.code, JSONRPC_ERROR_CODES.invalid_params);
 			assert.strictEqual(error_reason(res), ERROR_ROLE_GRANT_BUILTIN_SCOPED);
 			assert.strictEqual((await db.query(`SELECT 1 FROM role_grant_offer`)).length, 0);
-			const failures = await query_audit_log_list(
+			const failures = await query_audit_log_find(
 				{ db },
 				{ event_type: 'role_grant_offer_create', outcome: 'failure' }
 			);

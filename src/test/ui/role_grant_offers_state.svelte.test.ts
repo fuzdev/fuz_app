@@ -64,7 +64,7 @@ const pending_offer = (overrides: Partial<RoleGrantOfferJson> = {}): RoleGrantOf
 };
 
 const rpc_stub = (partial: Partial<RoleGrantOffersRpc> = {}): RoleGrantOffersRpc => ({
-	list: async () => ({ offers: [] }),
+	find: async () => ({ offers: [] }),
 	history: async () => ({ offers: [] }),
 	create: async () => {
 		throw new Error('rpc.create not stubbed');
@@ -91,7 +91,7 @@ const create_state = (partial: Partial<RoleGrantOffersRpc> = {}): RoleGrantOffer
 describe('RoleGrantOffersState — seed', () => {
 	test('fetch populates incoming from list', async () => {
 		const offer = pending_offer();
-		const state = create_state({ list: async () => ({ offers: [offer] }) });
+		const state = create_state({ find: async () => ({ offers: [offer] }) });
 
 		await state.fetch();
 
@@ -122,7 +122,7 @@ describe('RoleGrantOffersState — seed', () => {
 	test('incoming sorts by soonest-expiry first', async () => {
 		const later = pending_offer({ expires_at: new Date(Date.now() + 10_000_000).toISOString() });
 		const sooner = pending_offer({ expires_at: new Date(Date.now() + 1_000_000).toISOString() });
-		const state = create_state({ list: async () => ({ offers: [later, sooner] }) });
+		const state = create_state({ find: async () => ({ offers: [later, sooner] }) });
 
 		await state.fetch();
 
@@ -132,7 +132,7 @@ describe('RoleGrantOffersState — seed', () => {
 
 	test('incoming filters out expired rows', async () => {
 		const expired = pending_offer({ expires_at: new Date(Date.now() - 1000).toISOString() });
-		const state = create_state({ list: async () => ({ offers: [expired] }) });
+		const state = create_state({ find: async () => ({ offers: [expired] }) });
 
 		await state.fetch();
 
@@ -144,7 +144,7 @@ describe('RoleGrantOffersState — seed', () => {
 		const theirs = pending_offer({
 			to_account_id: OTHER_RECIPIENT_ID
 		});
-		const state = create_state({ list: async () => ({ offers: [theirs] }) });
+		const state = create_state({ find: async () => ({ offers: [theirs] }) });
 
 		await state.fetch();
 
@@ -153,7 +153,7 @@ describe('RoleGrantOffersState — seed', () => {
 
 	test('fetch records RPC failure in error', async () => {
 		const state = create_state({
-			list: async () => {
+			find: async () => {
 				throw rpc_error('boom');
 			}
 		});
@@ -455,7 +455,7 @@ describe('RoleGrantOffersState — mutations', () => {
 		const target = pending_offer();
 		const sibling = pending_offer();
 		const state = create_state({
-			list: async () => ({ offers: [target, sibling] }),
+			find: async () => ({ offers: [target, sibling] }),
 			accept: async () => ({
 				role_grant_id: next_uuid(),
 				offer: {
@@ -486,7 +486,7 @@ describe('RoleGrantOffersState — mutations', () => {
 		};
 		const calls: Array<Parameters<RoleGrantOffersRpc['decline']>[0]> = [];
 		const state = create_state({
-			list: async () => ({ offers: [offer] }),
+			find: async () => ({ offers: [offer] }),
 			decline: async (params) => {
 				calls.push(params);
 				return { offer: declined };
@@ -524,7 +524,7 @@ describe('RoleGrantOffersState — mutations', () => {
 		const offer = pending_offer();
 		const declined: RoleGrantOfferJson = { ...offer, declined_at: new Date().toISOString() };
 		const state = create_state({
-			list: async () => ({ offers: [offer] }),
+			find: async () => ({ offers: [offer] }),
 			decline: async () => ({ offer: declined })
 		});
 		await state.fetch();
@@ -545,7 +545,7 @@ describe('RoleGrantOffersState — mutations', () => {
 		const offer = pending_offer();
 		const declined: RoleGrantOfferJson = { ...offer, declined_at: new Date().toISOString() };
 		const state = create_state({
-			list: async () => ({ offers: [offer] }),
+			find: async () => ({ offers: [offer] }),
 			decline: async () => ({ offer: declined })
 		});
 		await state.fetch();
@@ -565,7 +565,7 @@ describe('RoleGrantOffersState — rpc params', () => {
 		const offer = pending_offer();
 		const calls: Array<[string, unknown]> = [];
 		const state = create_state({
-			list: async (params) => {
+			find: async (params) => {
 				calls.push(['list', params]);
 				return { offers: [offer] };
 			},
@@ -602,7 +602,7 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 		const first = pending_offer();
 		const second = pending_offer();
 		const state = create_state({
-			list: async () => ({ offers: [first, second] }),
+			find: async () => ({ offers: [first, second] }),
 			decline: async ({ offer_id }) => {
 				if (offer_id === first.id) throw rpc_error('first_failed');
 				return { offer: { ...second, declined_at: new Date().toISOString() } };
@@ -625,7 +625,7 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 		const second = pending_offer();
 		let resolve_accept: (() => void) | undefined;
 		const state = create_state({
-			list: async () => ({ offers: [first, second] }),
+			find: async () => ({ offers: [first, second] }),
 			accept: ({ offer_id }) =>
 				new Promise((resolve) => {
 					resolve_accept = () =>
@@ -649,7 +649,7 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 	test('reset clears the per-row slots', async () => {
 		const offer = pending_offer();
 		const state = create_state({
-			list: async () => ({ offers: [offer] }),
+			find: async () => ({ offers: [offer] }),
 			retract: async () => {
 				throw rpc_error('nope');
 			}
@@ -667,7 +667,7 @@ describe('RoleGrantOffersState — per-row verbs', () => {
 describe('RoleGrantOffersState — reset', () => {
 	test('reset clears the cache and every slot', async () => {
 		const offer = pending_offer();
-		const state = create_state({ list: async () => ({ offers: [offer] }) });
+		const state = create_state({ find: async () => ({ offers: [offer] }) });
 		await state.fetch();
 		assert.strictEqual(state.history.length, 1);
 
@@ -687,7 +687,7 @@ describe('RoleGrantOffersState — reset', () => {
 		let release!: () => void;
 		const answered = new Promise<void>((resolve) => (release = resolve));
 		const state = create_state({
-			list: () => answered.then(() => ({ offers: [offer] })),
+			find: () => answered.then(() => ({ offers: [offer] })),
 			history: () => answered.then(() => ({ offers: [offer] })),
 			create: () => answered.then(() => ({ offer })),
 			accept: () =>

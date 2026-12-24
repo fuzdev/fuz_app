@@ -5,7 +5,7 @@
  * their caller gates first.
  *
  * A soft-deleted cell reads as missing, and its `path` is free for another cell. Only
- * `query_cell_get` and `query_cell_list` can include one (`include_deleted`).
+ * `query_cell_get` and `query_cell_find` can include one (`include_deleted`).
  *
  * `refs` is derived from `data` by every write of `data` (`derive_cell_refs`), so no
  * input takes it.
@@ -21,12 +21,12 @@ import { is_fact_hash, type FactHash } from '@fuzdev/fuz_util/hash_schemas.ts';
 import { assert_row } from './assert_row.ts';
 import { iso8601_timestamp_expr, qualify_columns } from './sql_columns.ts';
 import {
-	list_page_key_after_sql,
-	list_page_key_micros_sql,
-	list_page_key_order_sql,
-	type ListPageDirection,
-	type ListPagePosition
-} from './list_page.ts';
+	find_page_key_after_sql,
+	find_page_key_micros_sql,
+	find_page_key_order_sql,
+	type FindPageDirection,
+	type FindPagePosition
+} from './find_page.ts';
 import {
 	can_view_cell_sql,
 	caller_role_grants_cte,
@@ -140,7 +140,7 @@ export interface CellUpdatePatch {
 	updated_by?: Uuid | null;
 }
 
-export interface CellListOptions {
+export interface CellFindOptions {
 	limit?: number;
 	offset?: number;
 	include_deleted?: boolean;
@@ -549,14 +549,14 @@ export const query_cell_delete = async (
 
 /**
  * The live cells of a kind, newest first by `created_at`, then by id descending. It checks no
- * access: `query_cell_list` does.
+ * access: `query_cell_find` does.
  *
  * @param options.limit - omitted, every cell of the kind
  */
-export const query_cell_list_by_kind = async (
+export const query_cell_find_by_kind = async (
 	deps: QueryDeps,
 	kind: string,
-	options?: Pick<CellListOptions, 'limit' | 'offset'>
+	options?: Pick<CellFindOptions, 'limit' | 'offset'>
 ): Promise<Array<CellRow>> =>
 	deps.db.query<CellRow>(
 		`SELECT ${cell_row_projection('cell')}
@@ -569,22 +569,22 @@ export const query_cell_list_by_kind = async (
 	);
 
 /**
- * The order's tag in a `cell_list` cursor (`db/list_page.ts`): `cell_cd`, `cell_ca`,
+ * The order's tag in a `cell_find` cursor (`db/find_page.ts`): `cell_cd`, `cell_ca`,
  * `cell_ud`, or `cell_ua`, for `created_at` or `updated_at`, descending or
- * ascending. Twin of the Rust `cell_list_order_tag`.
+ * ascending. Twin of the Rust `cell_find_order_tag`.
  */
-export const cell_list_order_tag = (
-	order_by: CellListOrderBy,
-	order_direction: ListPageDirection
+export const cell_find_order_tag = (
+	order_by: CellFindOrderBy,
+	order_direction: FindPageDirection
 ): string =>
 	`cell_${order_by === 'updated_at' ? 'u' : 'c'}${order_direction === 'asc' ? 'a' : 'd'}`;
 
 /**
  * The SQL sort key over the alias `c`. `updated_at` is NULL until the first
  * `query_cell_update` or delete, and until then the cell sorts by its creation, so the key is
- * never NULL. Twin of the Rust `CellListOrderBy::key_sql`.
+ * never NULL. Twin of the Rust `CellFindOrderBy::key_sql`.
  */
-const cell_list_key_sql = (order_by: CellListOrderBy): string =>
+const cell_find_key_sql = (order_by: CellFindOrderBy): string =>
 	order_by === 'updated_at' ? 'COALESCE(c.updated_at, c.created_at)' : 'c.created_at';
 
 /**
@@ -592,12 +592,12 @@ const cell_list_key_sql = (order_by: CellListOrderBy): string =>
  * filter given, each with the caller's level (`access`) and its page position (`page_micros`).
  *
  * Ordered by the sort field, then by id in the same direction. To learn whether there
- * is a next page, ask for one row more than the page holds (`to_list_page`).
+ * is a next page, ask for one row more than the page holds (`to_find_page`).
  */
-export const query_cell_list = async (
+export const query_cell_find = async (
 	deps: QueryDeps,
-	params: CellListParams
-): Promise<Array<CellListRow>> => {
+	params: CellFindParams
+): Promise<Array<CellFindRow>> => {
 	const order_by = params.order_by ?? 'created_at';
 	const order_direction = params.order_direction ?? 'desc';
 	const shared_with_caller_only = params.shared_with_caller_only === true;
@@ -612,7 +612,7 @@ export const query_cell_list = async (
 		after != null
 	);
 
-	return deps.db.query<CellListRow>(sql, [
+	return deps.db.query<CellFindRow>(sql, [
 		params.include_deleted === true,
 		params.kind ?? null,
 		params.ref ?? null,
@@ -631,17 +631,17 @@ export const query_cell_list = async (
 
 const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 
-/** Where `query_cell_list` binds the caller. */
-const LIST_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$6', actor_id: '$7' };
+/** Where `query_cell_find` binds the caller. */
+const FIND_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$6', actor_id: '$7' };
 
-const list_projection = (order_by: CellListOrderBy): string =>
-	`${cell_row_projection('c')}, ${cell_access_sql('c', LIST_CALLER_PARAMS)} AS access, ${list_page_key_micros_sql(cell_list_key_sql(order_by))} AS page_micros`;
+const find_projection = (order_by: CellFindOrderBy): string =>
+	`${cell_row_projection('c')}, ${cell_access_sql('c', FIND_CALLER_PARAMS)} AS access, ${find_page_key_micros_sql(cell_find_key_sql(order_by))} AS page_micros`;
 
 /**
- * The filters of both `query_cell_list` statements, each off when its parameter is NULL.
+ * The filters of both `query_cell_find` statements, each off when its parameter is NULL.
  * `starts_with` rather than `LIKE`, so a `%` or `_` in the prefix is literal.
  */
-const LIST_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
+const FIND_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
 	   AND ($12::text IS NULL OR c.visibility = $12::text)
 	   AND ($3::text IS NULL OR c.refs @> ARRAY[$3]::text[])
 	   AND ($4::uuid IS NULL OR c.created_by = $4)
@@ -650,60 +650,60 @@ const LIST_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
 	   AND ($13::uuid IS NULL OR c.root_id = $13)
 	   AND ($14::uuid IS NULL OR c.parent_id = $14)`;
 
-const list_tail = (
-	order_by: CellListOrderBy,
-	order_direction: ListPageDirection,
+const find_tail = (
+	order_by: CellFindOrderBy,
+	order_direction: FindPageDirection,
 	has_after: boolean
 ): string => {
-	const key = cell_list_key_sql(order_by);
+	const key = cell_find_key_sql(order_by);
 	const after = has_after
-		? `\n\t   AND ${list_page_key_after_sql(key, 'c.id', 15, 16, 'uuid', order_direction)}`
+		? `\n\t   AND ${find_page_key_after_sql(key, 'c.id', 15, 16, 'uuid', order_direction)}`
 		: '';
 	return `${after}
-	 ORDER BY ${list_page_key_order_sql(key, 'c.id', order_direction)}
+	 ORDER BY ${find_page_key_order_sql(key, 'c.id', order_direction)}
 	 LIMIT $10`;
 };
 
-/** The `query_cell_list` statement for every cell the caller may view. */
+/** The `query_cell_find` statement for every cell the caller may view. */
 const build_general_sql = (
-	order_by: CellListOrderBy,
-	order_direction: ListPageDirection,
+	order_by: CellFindOrderBy,
+	order_direction: FindPageDirection,
 	has_after: boolean
 ): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
-	 SELECT ${list_projection(order_by)} FROM cell c
+	 SELECT ${find_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
-${LIST_FILTERS_SQL}
-	   AND ${can_view_cell_sql('c', LIST_CALLER_PARAMS)}${list_tail(order_by, order_direction, has_after)}`;
+${FIND_FILTERS_SQL}
+	   AND ${can_view_cell_sql('c', FIND_CALLER_PARAMS)}${find_tail(order_by, order_direction, has_after)}`;
 
 /**
- * The `query_cell_list` statement for `shared_with_caller_only`. The filter doesn't read
+ * The `query_cell_find` statement for `shared_with_caller_only`. The filter doesn't read
  * the admin flag (`$6`). The `access` column does, so an admin's rows read `'manage'`.
  */
 const build_shared_with_sql = (
-	order_by: CellListOrderBy,
-	order_direction: ListPageDirection,
+	order_by: CellFindOrderBy,
+	order_direction: FindPageDirection,
 	has_after: boolean
 ): string =>
 	`${CALLER_ROLE_GRANTS_CTE}
-	 SELECT ${list_projection(order_by)} FROM cell c
+	 SELECT ${find_projection(order_by)} FROM cell c
 	 WHERE ($1::bool OR c.deleted_at IS NULL)
-${LIST_FILTERS_SQL}
-	   AND ${cell_shared_with_caller_sql('c', '$7')}${list_tail(order_by, order_direction, has_after)}`;
+${FIND_FILTERS_SQL}
+	   AND ${cell_shared_with_caller_sql('c', '$7')}${find_tail(order_by, order_direction, has_after)}`;
 
 /**
- * The sort field of a cell list. `updated_at` falls back to `created_at` while the cell has
+ * The sort field of a cell find. `updated_at` falls back to `created_at` while the cell has
  * none. A field or item write doesn't set it.
  */
-export type CellListOrderBy = 'created_at' | 'updated_at';
+export type CellFindOrderBy = 'created_at' | 'updated_at';
 
 /** A cell with the caller's level on it, and its position in the page's order in microseconds, for the cursor. */
-export interface CellListRow extends CellRow {
+export interface CellFindRow extends CellRow {
 	access: CellAccess;
 	page_micros: string;
 }
 
-export interface CellListParams {
+export interface CellFindParams {
 	kind?: string;
 	/**
 	 * Narrows what the caller may view, never widens it. `'public'` leaves out an
@@ -721,7 +721,7 @@ export interface CellListParams {
 	parent_id?: Uuid;
 	/**
 	 * Cells with one of these ids. One the caller can't view is left out, and the
-	 * rows come in the list's order, not this one's. An empty list matches nothing.
+	 * rows come in the find's order, not this one's. An empty list matches nothing.
 	 */
 	ids?: Array<Uuid>;
 	/** Who is reading. Build a request's with `cell_caller_from_auth`. */
@@ -732,13 +732,13 @@ export interface CellListParams {
 	 */
 	shared_with_caller_only?: boolean;
 	/** @default 'created_at' */
-	order_by?: CellListOrderBy;
+	order_by?: CellFindOrderBy;
 	/** @default 'desc' */
-	order_direction?: ListPageDirection;
+	order_direction?: FindPageDirection;
 	/** `null` or omitted reads every match. */
 	limit?: number | null;
 	/** Reads only the rows after this position, which must come from the same order. */
-	after?: ListPagePosition | null;
+	after?: FindPagePosition | null;
 	/** @default false */
 	include_deleted?: boolean;
 }

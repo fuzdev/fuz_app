@@ -57,18 +57,18 @@ import {
 } from '#lib/auth/audit_log_schema.ts';
 import { audit_log_event_specs } from '#lib/realtime/audit_log_sse.ts';
 import {
-	SessionListOutput,
+	SessionFindOutput,
 	SessionRevokeInput,
 	account_verify_action_spec
 } from '#lib/auth/account_action_specs.ts';
 import { AccountStatusOutput } from '#lib/auth/account_route_schema.ts';
 import {
-	AdminAccountListOutput,
-	AdminSessionListOutput,
-	AuditLogListOutput,
+	AdminAccountFindOutput,
+	AdminSessionFindOutput,
+	AuditLogFindOutput,
 	AuditLogRoleGrantHistoryOutput,
 	InviteCreateOutput,
-	InviteListOutput
+	InviteFindOutput
 } from '#lib/auth/admin_action_specs.ts';
 import { InviteJson, InviteWithUsernamesJson } from '#lib/auth/invite_schema.ts';
 import { issues_of, shape_of } from '../schema_test_helpers.ts';
@@ -171,7 +171,7 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 		[ENTRY, { ...ENTRY, actor: null, role_grants: [], pending_offers: [] }]
 	],
 	['AdminSessionJson', AdminSessionJson, [ADMIN_SESSION]],
-	['SessionListOutput', SessionListOutput, [{ sessions: [] }, { sessions: [SESSION] }]],
+	['SessionFindOutput', SessionFindOutput, [{ sessions: [] }, { sessions: [SESSION] }]],
 	['SessionRevokeInput', SessionRevokeInput, [{ session_id: HASH }]],
 	[
 		'AccountStatusOutput',
@@ -179,19 +179,19 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 		[{ account: SESSION_ACCOUNT, actor: ACTOR, role_grants: [GRANT] }]
 	],
 	[
-		'AdminAccountListOutput',
-		AdminAccountListOutput,
+		'AdminAccountFindOutput',
+		AdminAccountFindOutput,
 		[
 			{ accounts: [ENTRY], grantable_roles: ['admin'] },
 			{ accounts: [], grantable_roles: [] }
 		]
 	],
 	[
-		'AdminSessionListOutput',
-		AdminSessionListOutput,
+		'AdminSessionFindOutput',
+		AdminSessionFindOutput,
 		[
-			{ items: [ADMIN_SESSION], next_cursor: null },
-			{ items: [ADMIN_SESSION], next_cursor: `v1.session_cd.1767225600000001.${'0'.repeat(64)}` }
+			{ rows: [ADMIN_SESSION], next_cursor: null },
+			{ rows: [ADMIN_SESSION], next_cursor: `v1.session_cd.1767225600000001.${'0'.repeat(64)}` }
 		]
 	],
 	[
@@ -201,7 +201,7 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 	],
 	['AuditLogEventWithUsernamesJson', AuditLogEventWithUsernamesJson, [WITH_USERNAMES]],
 	['RoleGrantHistoryEventJson', RoleGrantHistoryEventJson, [WITH_USERNAMES]],
-	['AuditLogListOutput', AuditLogListOutput, [{ events: [] }, { events: [WITH_USERNAMES] }]],
+	['AuditLogFindOutput', AuditLogFindOutput, [{ events: [] }, { events: [WITH_USERNAMES] }]],
 	[
 		'AuditLogRoleGrantHistoryOutput',
 		AuditLogRoleGrantHistoryOutput,
@@ -211,12 +211,12 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 	['InviteWithUsernamesJson', InviteWithUsernamesJson, [INVITE_WITH_USERNAMES]],
 	['InviteCreateOutput', InviteCreateOutput, [{ ok: true, invite: INVITE }]],
 	[
-		'InviteListOutput',
-		InviteListOutput,
+		'InviteFindOutput',
+		InviteFindOutput,
 		[
-			{ items: [], next_cursor: null },
+			{ rows: [], next_cursor: null },
 			{
-				items: [INVITE_WITH_USERNAMES],
+				rows: [INVITE_WITH_USERNAMES],
 				next_cursor: 'v1.invite_cd.1767225600000001.0b1e9c3a-5d7f-4e21-9a6b-3c8d2f4e5a10'
 			}
 		]
@@ -293,7 +293,7 @@ describe('the declared differences, pinned', () => {
 			[AuditLogEventJson, { ...AUDIT_EVENT, created_at: bad }, ['created_at']],
 			[InviteJson, { ...INVITE, claimed_at: bad }, ['claimed_at']],
 			[
-				SessionListOutput,
+				SessionFindOutput,
 				{ sessions: [{ ...SESSION, created_at: bad }] },
 				['sessions', 0, 'created_at']
 			],
@@ -327,7 +327,7 @@ describe('the declared differences, pinned', () => {
 			['regex', ['username'], expected]
 		]);
 		assert.deepStrictEqual(
-			shape_of(AdminAccountListOutput, {
+			shape_of(AdminAccountFindOutput, {
 				accounts: [{ ...ENTRY, account: { ...ADMIN_ACCOUNT, username: 'Bob' } }],
 				grantable_roles: []
 			}),
@@ -360,7 +360,7 @@ describe('the declared differences, pinned', () => {
 			[['max_length', ['role'], `length <= ${NAME_LENGTH_MAX}`]]
 		);
 		assert.deepStrictEqual(
-			shape_of(AdminAccountListOutput, { accounts: [], grantable_roles: ['Admin'] }),
+			shape_of(AdminAccountFindOutput, { accounts: [], grantable_roles: ['Admin'] }),
 			[['regex', ['grantable_roles', 0], regex]]
 		);
 	});

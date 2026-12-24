@@ -10,16 +10,16 @@ import { assert_row } from '../db/assert_row.ts';
 import { is_pg_unique_violation } from '../db/pg_error.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
 import {
-	list_page_after_sql,
-	list_page_micros_sql,
-	list_page_order_sql,
-	to_list_page,
-	type ListPage,
-	type ListPagePosition,
-	type ListPageRow
-} from '../db/list_page.ts';
+	find_page_after_sql,
+	find_page_micros_sql,
+	find_page_order_sql,
+	to_find_page,
+	type FindPage,
+	type FindPagePosition,
+	type FindPageRow
+} from '../db/find_page.ts';
 import {
-	INVITE_LIST_CURSOR_GRAMMAR,
+	INVITE_FIND_CURSOR_GRAMMAR,
 	type Invite,
 	type CreateInviteInput,
 	type InviteWithUsernamesJson
@@ -29,7 +29,7 @@ import { query_account_lock_live_parties } from './account_queries.ts';
 /**
  * The full `invite` column set, named so a read fails loud on schema drift
  * (`ACCOUNT_COLUMNS`): invite rows go out raw in the `invite_create` and
- * `invite_list` responses. Keep in sync with `Invite` and the `invite` DDL.
+ * `invite_find` responses. Keep in sync with `Invite` and the `invite` DDL.
  */
 export const INVITE_COLUMNS = [
 	'id',
@@ -187,37 +187,37 @@ export const query_invite_claim_unscoped = async (
 
 /**
  * A page of invites with their creator and claimer names, newest first
- * (`db/list_page.ts`). It lists claimed invites too: they are kept as the record
+ * (`db/find_page.ts`). It lists claimed invites too: they are kept as the record
  * of who signed up through which. Twin of the Rust
- * `query_invite_list_all_with_usernames`.
+ * `query_invite_find_all_with_usernames`.
  *
  * @param deps - query dependencies
  * @param limit - the most invites the page holds
  * @param after - the position to read after, `null` for the first page
  */
-export const query_invite_list_all_with_usernames = async (
+export const query_invite_find_all_with_usernames = async (
 	deps: QueryDeps,
 	limit: number,
-	after: ListPagePosition | null
-): Promise<ListPage<InviteWithUsernamesJson>> => {
-	const rows = await deps.db.query<InviteWithUsernamesJson & ListPageRow>(
+	after: FindPagePosition | null
+): Promise<FindPage<InviteWithUsernamesJson>> => {
+	const rows = await deps.db.query<InviteWithUsernamesJson & FindPageRow>(
 		`SELECT ${qualify_columns(INVITE_COLUMNS, 'i', invite_expr('i'))},
 			act.name AS created_by_username,
 			a.username AS claimed_by_username,
-			${list_page_micros_sql('i')} AS page_micros
+			${find_page_micros_sql('i')} AS page_micros
 		 FROM invite i
 		 LEFT JOIN actor act ON act.id = i.created_by
 		 LEFT JOIN account a ON a.id = i.claimed_by
-		 ${after ? `WHERE ${list_page_after_sql('i', 2, 3, 'uuid')}` : ''}
-		 ORDER BY ${list_page_order_sql('i')}
+		 ${after ? `WHERE ${find_page_after_sql('i', 2, 3, 'uuid')}` : ''}
+		 ORDER BY ${find_page_order_sql('i')}
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
-	return to_list_page(
+	return to_find_page(
 		rows,
 		limit,
 		({ page_micros: _, ...invite }) => invite,
-		INVITE_LIST_CURSOR_GRAMMAR.tags[0]!
+		INVITE_FIND_CURSOR_GRAMMAR.tags[0]!
 	);
 };
 

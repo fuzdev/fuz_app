@@ -86,7 +86,7 @@ vi.mock('#lib/auth/api_token_queries.ts', () => ({
 	query_create_api_token: vi.fn(() => Promise.resolve()),
 	query_api_token_enforce_limit: vi.fn(() => Promise.resolve([])),
 	query_revoke_api_token_for_account: vi.fn(() => Promise.resolve(true)),
-	query_api_token_list_for_account: vi.fn(() => Promise.resolve([])),
+	query_api_token_find_for_account: vi.fn(() => Promise.resolve([])),
 	query_revoke_all_api_tokens_for_account: mock_revoke_all_tokens,
 	query_validate_api_token: vi.fn(() => Promise.resolve(undefined))
 }));

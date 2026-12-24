@@ -41,8 +41,8 @@ import {
 	TokenCreateInput
 } from '#lib/auth/account_action_specs.ts';
 import {
-	AdminAccountListInput,
-	AuditLogListInput,
+	AdminAccountFindInput,
+	AuditLogFindInput,
 	AuditLogRoleGrantHistoryInput
 } from '#lib/auth/admin_action_specs.ts';
 import { RoleGrantOfferHistoryInput } from '#lib/auth/role_grant_offer_action_specs.ts';
@@ -266,8 +266,8 @@ const reason_for = (input: AnySchema, params: unknown): unknown => {
 describe('the spine inputs declare the reasons the Rust twin sends', () => {
 	test('paged reads', () => {
 		for (const input of [
-			AdminAccountListInput,
-			AuditLogListInput,
+			AdminAccountFindInput,
+			AuditLogFindInput,
 			AuditLogRoleGrantHistoryInput,
 			RoleGrantOfferHistoryInput
 		]) {
@@ -281,10 +281,10 @@ describe('the spine inputs declare the reasons the Rust twin sends', () => {
 			assert.strictEqual(reason_for(input, { acting: 'not-a-uuid' }), undefined);
 		}
 		for (const since_seq of [-1, 1e16, 'x']) {
-			assert.strictEqual(reason_for(AuditLogListInput, { since_seq }), ERROR_SINCE_SEQ_INVALID);
+			assert.strictEqual(reason_for(AuditLogFindInput, { since_seq }), ERROR_SINCE_SEQ_INVALID);
 		}
 		for (const outcome of ['maybe', 42]) {
-			assert.strictEqual(reason_for(AuditLogListInput, { outcome }), ERROR_OUTCOME_INVALID);
+			assert.strictEqual(reason_for(AuditLogFindInput, { outcome }), ERROR_OUTCOME_INVALID);
 		}
 	});
 

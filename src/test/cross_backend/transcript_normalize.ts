@@ -20,7 +20,7 @@
  *   most, both spines reading one clock) and still see any shift of half a
  *   minute or more; anchoring on the earliest rather than the first seen
  *   keeps the anchor independent of key order, which differs between spines.
- * - **list-page cursors** — a cursor's micros (`v1.<tag>.<micros>.<id>`) are
+ * - **find-page cursors** — a cursor's micros (`v1.<tag>.<micros>.<id>`) are
  *   a row's timestamp, so they read as the same offset; its tag and id are
  *   compared as written.
  * - **audit `seq`** — an audit row's `seq` (an object carrying `seq` and
@@ -80,11 +80,11 @@ export const COMPARED_HEADER_VALUES: ReadonlyArray<string> = [
 
 const TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/g;
 /**
- * A list page's cursor up to its id, `v1.<tag>.<micros>.` (`db/list_page.ts`),
+ * A find page's cursor up to its id, `v1.<tag>.<micros>.` (`db/find_page.ts`),
  * or the shape of one a test bends to send refused (no tag, a bare order):
  * the micros are a row's timestamp, as variable per run.
  */
-const LIST_PAGE_CURSOR_PATTERN = /(?<![0-9A-Za-z.])v1\.((?:[a-z_]+\.)?)(0|[1-9][0-9]{0,17})\./g;
+const FIND_PAGE_CURSOR_PATTERN = /(?<![0-9A-Za-z.])v1\.((?:[a-z_]+\.)?)(0|[1-9][0-9]{0,17})\./g;
 const MICROS_PER_MS = 1000;
 const UPPER_UUID_PATTERN =
 	/(?<![0-9A-Za-z])(?=[0-9A-F-]*[A-F])[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}(?![0-9A-Za-z])/g;
@@ -244,7 +244,7 @@ export const normalize_transcript = (
 	const on_response_string = (s: string): string =>
 		s
 			.replace(
-				LIST_PAGE_CURSOR_PATTERN,
+				FIND_PAGE_CURSOR_PATTERN,
 				(_m, tag: string, micros: string) =>
 					`v1.${tag}${anchor_ms === null ? '<t>' : format_offset(Number(micros) / MICROS_PER_MS - anchor_ms)}.`
 			)

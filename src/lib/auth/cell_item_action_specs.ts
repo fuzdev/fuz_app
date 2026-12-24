@@ -1,6 +1,6 @@
 /**
  * RPC specs for a list cell's items: `cell_item_insert`, `cell_item_move`,
- * `cell_item_remove` and `cell_item_list`.
+ * `cell_item_remove` and `cell_item_find`.
  *
  * An item is a `(list_id, position) → item_id` row, and the
  * `(list_id, position)` key is its slot. A list's order is its positions compared
@@ -31,17 +31,17 @@ import {
 
 import { ActingActor, bounded_string, Timestamp, Uuid } from '../primitive_schemas.ts';
 import type {} from '../id_access.ts';
-import { CellRelationListLimit, CellRelationListWithCells } from './cell_relation_list_limit.ts';
+import { CellRelationFindLimit, CellRelationFindWithCells } from './cell_relation_find_limit.ts';
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
-import { list_page_cursor_schema, type ListPageCursorGrammar } from '../db/list_page.ts';
+import { find_page_cursor_schema, type FindPageCursorGrammar } from '../db/find_page.ts';
 import { CellJson } from './cell_json_schema.ts';
 
 // -- Error reasons ----------------------------------------------------------
 
-/** Error reason — `cell_item_list` got neither or both of `list_id` and `item_id`. */
-export const ERROR_CELL_ITEM_LIST_REQUIRES_LIST_OR_ITEM =
-	'cell_item_list_requires_list_or_item' as const;
+/** Error reason — `cell_item_find` got neither or both of `list_id` and `item_id`. */
+export const ERROR_CELL_ITEM_FIND_REQUIRES_LIST_OR_ITEM =
+	'cell_item_find_requires_list_or_item' as const;
 
 /**
  * Error reason — the `(list_id, position)` slot of a `cell_item_insert`, or the
@@ -129,54 +129,54 @@ export const CellItemRemoveOutput = object({
 });
 export type CellItemRemoveOutput = Infer<typeof CellItemRemoveOutput>;
 
-// -- cell_item_list ---------------------------------------------------------
+// -- cell_item_find ---------------------------------------------------------
 
 /**
- * The cursor grammar of a forward `cell_item_list` (`db/list_page.ts`), a list's
+ * The cursor grammar of a forward `cell_item_find` (`db/find_page.ts`), a list's
  * items in `position` order: `v1.item_pa.<position>`. Twin of the Rust
- * `CELL_ITEM_LIST_FORWARD_CURSOR_GRAMMAR`.
+ * `CELL_ITEM_FIND_FORWARD_CURSOR_GRAMMAR`.
  */
-export const CELL_ITEM_LIST_FORWARD_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const CELL_ITEM_FIND_FORWARD_CURSOR_GRAMMAR: FindPageCursorGrammar = {
 	tags: ['item_pa'],
 	id_kind: null,
 	natural_kind: 'position'
 };
 
 /**
- * The cursor grammar of a reverse `cell_item_list`, the items naming a cell,
+ * The cursor grammar of a reverse `cell_item_find`, the items naming a cell,
  * oldest first: `v1.item_ca.<micros>.<list_id>.<position>`. An item has no id of
  * its own, so its list's id and its position break ties on `created_at`. Twin of the
- * Rust `CELL_ITEM_LIST_REVERSE_CURSOR_GRAMMAR`.
+ * Rust `CELL_ITEM_FIND_REVERSE_CURSOR_GRAMMAR`.
  */
-export const CELL_ITEM_LIST_REVERSE_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const CELL_ITEM_FIND_REVERSE_CURSOR_GRAMMAR: FindPageCursorGrammar = {
 	tags: ['item_ca'],
 	id_kind: 'uuid',
 	natural_kind: 'position'
 };
 
-/** A `cell_item_list` cursor of either direction. */
-export const CellItemListCursor = list_page_cursor_schema([
-	CELL_ITEM_LIST_FORWARD_CURSOR_GRAMMAR,
-	CELL_ITEM_LIST_REVERSE_CURSOR_GRAMMAR
+/** A `cell_item_find` cursor of either direction. */
+export const CellItemFindCursor = find_page_cursor_schema([
+	CELL_ITEM_FIND_FORWARD_CURSOR_GRAMMAR,
+	CELL_ITEM_FIND_REVERSE_CURSOR_GRAMMAR
 ]);
-export type CellItemListCursor = Infer<typeof CellItemListCursor>;
+export type CellItemFindCursor = Infer<typeof CellItemFindCursor>;
 
 /**
- * Input for `cell_item_list`: `list_id` for a list's items, or `item_id` for
+ * Input for `cell_item_find`: `list_id` for a list's items, or `item_id` for
  * the lists holding a cell. Both or neither is refused
- * `ERROR_CELL_ITEM_LIST_REQUIRES_LIST_OR_ITEM`.
+ * `ERROR_CELL_ITEM_FIND_REQUIRES_LIST_OR_ITEM`.
  *
  * A cell the caller can't view is refused `ERROR_CELL_NOT_FOUND`. Either direction
- * answers a keyset page (`db/list_page.ts`) of up to `limit` items, by default
- * `CELL_RELATION_LIST_LIMIT_DEFAULT`, whose other end the caller can view. One whose
+ * answers a keyset page (`db/find_page.ts`) of up to `limit` items, by default
+ * `CELL_RELATION_FIND_LIMIT_DEFAULT`, whose other end the caller can view. One whose
  * other end is hidden or deleted is neither listed nor counted. Forward is in
  * `position` order, compared bytewise, and reverse is oldest item first.
  *
  * A cursor that is malformed or of the other direction is refused
- * `ERROR_CURSOR_INVALID`, and a `limit` past `CELL_LIST_LIMIT_MAX` beside `with_cells`
- * `ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT`.
+ * `ERROR_CURSOR_INVALID`, and a `limit` past `CELL_FIND_LIMIT_MAX` beside `with_cells`
+ * `ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT`.
  */
-export const CellItemListInput = meta(
+export const CellItemFindInput = meta(
 	object({
 		list_id: meta(optional(Uuid), {
 			id_access: { kind: 'view' },
@@ -186,12 +186,12 @@ export const CellItemListInput = meta(
 			id_access: { kind: 'view' },
 			description: 'List the lists that hold this cell.'
 		}),
-		limit: CellRelationListLimit,
-		with_cells: CellRelationListWithCells,
+		limit: CellRelationFindLimit,
+		with_cells: CellRelationFindWithCells,
 		// `acting` ahead of `cursor`: the first issue names the reason, and the
 		// Rust twin decodes `acting` before it reads the cursor
 		acting: ActingActor,
-		cursor: meta(optional(nullable(CellItemListCursor)), {
+		cursor: meta(optional(nullable(CellItemFindCursor)), {
 			description:
 				"The previous page's `next_cursor`, in the same direction; absent or null for the first page.",
 			invalid_reason: ERROR_CURSOR_INVALID
@@ -199,20 +199,20 @@ export const CellItemListInput = meta(
 	}),
 	{ empty_input_handler_guarded: true }
 );
-export type CellItemListInput = Infer<typeof CellItemListInput>;
+export type CellItemFindInput = Infer<typeof CellItemFindInput>;
 
 /**
- * Output for `cell_item_list`. `cells` is there when the input asked `with_cells`:
+ * Output for `cell_item_find`. `cells` is there when the input asked `with_cells`:
  * each distinct far end of the page once (the item cell forward, the list
  * reverse), in the order the items first name it. A cell deleted or hidden from the
  * caller since the items were read is missing from it.
  */
-export const CellItemListOutput = object({
-	items: array(CellItemJson),
-	next_cursor: nullable(CellItemListCursor),
+export const CellItemFindOutput = object({
+	rows: array(CellItemJson),
+	next_cursor: nullable(CellItemFindCursor),
 	cells: optional(array(CellJson))
 });
-export type CellItemListOutput = Infer<typeof CellItemListOutput>;
+export type CellItemFindOutput = Infer<typeof CellItemFindOutput>;
 
 // -- Action specs -----------------------------------------------------------
 
@@ -258,14 +258,14 @@ export const cell_item_remove_action_spec = {
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
-export const cell_item_list_action_spec = {
-	method: 'cell_item_list',
+export const cell_item_find_action_spec = {
+	method: 'cell_item_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'optional', actor: 'optional' },
 	side_effects: false,
-	input: CellItemListInput,
-	output: CellItemListOutput,
+	input: CellItemFindInput,
+	output: CellItemFindOutput,
 	async: true,
 	rate_limit: 'ip',
 	description:
@@ -277,5 +277,5 @@ export const all_cell_item_action_specs = [
 	cell_item_insert_action_spec,
 	cell_item_move_action_spec,
 	cell_item_remove_action_spec,
-	cell_item_list_action_spec
+	cell_item_find_action_spec
 ] as const;

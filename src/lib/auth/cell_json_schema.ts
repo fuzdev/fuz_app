@@ -65,7 +65,7 @@ export type CellRevision = Infer<typeof CellRevision>;
 
 /**
  * A cell on the wire. Its fields and items aren't on it: `cell_get` bundles them
- * (`CellGetOutput`), and the relation lists page them.
+ * (`CellGetOutput`), and the relation finds page them.
  *
  * `updated_by` is `null` to a caller below edit on the cell, and `grant_count` to one
  * below manage (`to_cell_json`).

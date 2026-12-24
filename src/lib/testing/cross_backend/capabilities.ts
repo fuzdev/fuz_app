@@ -61,13 +61,13 @@ export interface BackendCapabilities {
 	readonly sse: boolean;
 	/**
 	 * The plain cell verbs (`cell_create`, `cell_get`, `cell_update`,
-	 * `cell_delete`, `cell_list`) are mounted on the backend's RPC path, over a
+	 * `cell_delete`, `cell_find`) are mounted on the backend's RPC path, over a
 	 * database with the `fuz_cell` migration namespace.
 	 */
 	readonly cell_crud: boolean;
 	/**
 	 * The cell verbs beyond plain CRUD (`cell_grant_*`, `cell_field_*`,
-	 * `cell_item_*`, `cell_clone`, `cell_audit_list`) are mounted on the
+	 * `cell_item_*`, `cell_clone`, `cell_audit_find`) are mounted on the
 	 * backend's RPC path. A backend mounting only plain CRUD states
 	 * `cell_crud: true, cell_relations: false`.
 	 */

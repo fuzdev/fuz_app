@@ -12,7 +12,7 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
 	query_create_session,
-	query_session_list_for_account,
+	query_session_find_for_account,
 	query_session_revoke_for_account,
 	query_session_revoke_all_for_account,
 	query_session_get_valid,
@@ -20,7 +20,7 @@ import {
 } from '#lib/auth/session_queries.ts';
 import {
 	query_create_api_token,
-	query_api_token_list_for_account,
+	query_api_token_find_for_account,
 	query_revoke_api_token_for_account,
 	query_revoke_all_api_tokens_for_account,
 	query_validate_api_token
@@ -31,7 +31,7 @@ import {
 	query_create_role_grant,
 	query_role_grant_find_active_for_actor
 } from '#lib/auth/role_grant_queries.ts';
-import { query_audit_log, query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log, query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -66,8 +66,8 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		await query_create_session(deps, hash_session_token('alice_s2'), alice.account_id);
 		await query_create_session(deps, hash_session_token('bob_s1'), bob.account_id);
 
-		const alice_sessions = await query_session_list_for_account(deps, alice.account_id);
-		const bob_sessions = await query_session_list_for_account(deps, bob.account_id);
+		const alice_sessions = await query_session_find_for_account(deps, alice.account_id);
+		const bob_sessions = await query_session_find_for_account(deps, bob.account_id);
 
 		assert.strictEqual(alice_sessions.length, 2);
 		assert.strictEqual(bob_sessions.length, 1);
@@ -114,7 +114,7 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		assert.strictEqual(count, 2);
 
 		// bob's session unaffected
-		const bob_sessions = await query_session_list_for_account(deps, bob.account_id);
+		const bob_sessions = await query_session_find_for_account(deps, bob.account_id);
 		assert.strictEqual(bob_sessions.length, 1);
 	});
 
@@ -148,8 +148,8 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		);
 		await query_create_api_token(deps, tok_b1, bob.account_id, 'bob-1', h_b1, token_scope_full());
 
-		const alice_tokens = await query_api_token_list_for_account(deps, alice.account_id);
-		const bob_tokens = await query_api_token_list_for_account(deps, bob.account_id);
+		const alice_tokens = await query_api_token_find_for_account(deps, alice.account_id);
+		const bob_tokens = await query_api_token_find_for_account(deps, bob.account_id);
 
 		assert.strictEqual(alice_tokens.length, 2);
 		assert.strictEqual(bob_tokens.length, 1);
@@ -176,7 +176,7 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		assert.strictEqual(revoked, false);
 
 		// alice's token still listed
-		const tokens = await query_api_token_list_for_account(deps, alice.account_id);
+		const tokens = await query_api_token_find_for_account(deps, alice.account_id);
 		assert.strictEqual(tokens.length, 1);
 	});
 
@@ -211,7 +211,7 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		assert.strictEqual(count, 3);
 
 		// bob's token unaffected
-		const bob_tokens = await query_api_token_list_for_account(deps, bob.account_id);
+		const bob_tokens = await query_api_token_find_for_account(deps, bob.account_id);
 		assert.strictEqual(bob_tokens.length, 1);
 	});
 
@@ -284,8 +284,8 @@ describe_db('CrossAccountIsolation', (get_db) => {
 			metadata: { username: 'iso_bob_audit' }
 		});
 
-		const alice_events = await query_audit_log_list(deps, { account_id: alice.account_id });
-		const bob_events = await query_audit_log_list(deps, { account_id: bob.account_id });
+		const alice_events = await query_audit_log_find(deps, { account_id: alice.account_id });
+		const bob_events = await query_audit_log_find(deps, { account_id: bob.account_id });
 
 		assert.strictEqual(alice_events.length, 1);
 		assert.strictEqual(alice_events[0]!.event_type, 'password_change');
@@ -311,8 +311,8 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		});
 
 		// event visible to both admin (as actor) and target (as target)
-		const admin_events = await query_audit_log_list(deps, { account_id: admin.account_id });
-		const target_events = await query_audit_log_list(deps, { account_id: target.account_id });
+		const admin_events = await query_audit_log_find(deps, { account_id: admin.account_id });
+		const target_events = await query_audit_log_find(deps, { account_id: target.account_id });
 
 		assert.strictEqual(admin_events.length, 1);
 		assert.strictEqual(target_events.length, 1);
@@ -335,8 +335,8 @@ describe_db('CrossAccountIsolation', (get_db) => {
 			metadata: { role: 'admin', role_grant_id: create_uuid(), scope_id: null, reason: 'cleanup' }
 		});
 
-		const admin_events = await query_audit_log_list(deps, { account_id: admin.account_id });
-		const target_events = await query_audit_log_list(deps, { account_id: target.account_id });
+		const admin_events = await query_audit_log_find(deps, { account_id: admin.account_id });
+		const target_events = await query_audit_log_find(deps, { account_id: target.account_id });
 
 		assert.strictEqual(admin_events.length, 1);
 		assert.strictEqual(target_events.length, 1);
@@ -362,14 +362,14 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		// Alice also has a logout, to verify the event_type filter is doing work
 		await query_audit_log(deps, { event_type: 'logout', account_id: alice.account_id });
 
-		const alice_logins = await query_audit_log_list(deps, {
+		const alice_logins = await query_audit_log_find(deps, {
 			event_type: 'login',
 			account_id: alice.account_id
 		});
 		assert.strictEqual(alice_logins.length, 1, 'only Alice’s login matches both filters');
 		assert.strictEqual(alice_logins[0]!.account_id, alice.account_id);
 
-		const alice_all = await query_audit_log_list(deps, { account_id: alice.account_id });
+		const alice_all = await query_audit_log_find(deps, { account_id: alice.account_id });
 		assert.strictEqual(alice_all.length, 2, 'event_type filter dropped to 2 (login + logout)');
 		for (const e of alice_all) {
 			assert.notStrictEqual(e.account_id, bob.account_id);

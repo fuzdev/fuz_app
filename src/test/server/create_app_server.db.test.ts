@@ -951,7 +951,7 @@ describe('create_app_server', () => {
 		assert.strictEqual(rpc_endpoint.methods.length, 15 + 8 + 7);
 		const method_names = new Set(rpc_endpoint.methods.map((m) => m.name));
 		// sample a few from each surface
-		assert.isTrue(method_names.has('admin_account_list'));
+		assert.isTrue(method_names.has('admin_account_find'));
 		assert.isTrue(method_names.has('account_delete'));
 		assert.isTrue(method_names.has('account_purge'));
 		assert.isTrue(method_names.has('account_undelete'));
@@ -971,7 +971,7 @@ describe('create_app_server', () => {
 			},
 			body: JSON.stringify({
 				jsonrpc: '2.0',
-				method: 'admin_account_list',
+				method: 'admin_account_find',
 				id: 1
 			})
 		});

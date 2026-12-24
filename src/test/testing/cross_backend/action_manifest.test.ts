@@ -54,13 +54,13 @@ describe('action_manifest_entry', () => {
 	test('passes the auth axes + side_effects through', () => {
 		const entry = action_manifest_entry(
 			spec(
-				'admin_account_list',
+				'admin_account_find',
 				{ account: 'required', actor: 'required', roles: ['admin'] },
 				false
 			)
 		);
 		assert.deepStrictEqual(entry, {
-			method: 'admin_account_list',
+			method: 'admin_account_find',
 			input: 'object',
 			side_effects: false,
 			account: 'required',

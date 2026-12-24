@@ -17,7 +17,7 @@ import { assert, describe, test } from 'vitest';
 import { ERROR_ROLE_GRANT_OFFER_ROLE_NOT_GRANTABLE } from '../../auth/role_grant_offer_action_specs.ts';
 import { ERROR_ROLE_NOT_WEB_GRANTABLE } from '../../http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
-import { list_audit_events } from './audit_cross_helpers.ts';
+import { find_audit_events } from './audit_cross_helpers.ts';
 import { cross_rpc_call, error_reason } from './cross_rpc.ts';
 import type { RpcPathCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
@@ -157,7 +157,7 @@ export const describe_role_grant_role_grammar_cross_tests = (
 			// both spines write failure rows off the request path, so each read is
 			// behind the drain barrier
 			for (const event_type of GRANT_EVENT_TYPES) {
-				const events = await list_audit_events(fixture, { event_type }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type }, rpc_path);
 				const roles = events.map((event) => (event.metadata as { role?: unknown } | null)?.role);
 				for (const role of roles) {
 					assert.ok(
@@ -227,7 +227,7 @@ export const describe_role_grant_role_grammar_cross_tests = (
 				}
 			}
 			for (const event_type of GRANT_EVENT_TYPES) {
-				const events = await list_audit_events(fixture, { event_type }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type }, rpc_path);
 				const scope_kinds = events.map(
 					(event) => (event.metadata as { scope_kind?: unknown } | null)?.scope_kind
 				);

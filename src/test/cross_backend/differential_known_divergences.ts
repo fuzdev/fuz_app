@@ -33,29 +33,29 @@ const ts_dev_issues = (method: ReadonlyArray<string>): KnownDivergence => ({
 	what_differs: [{ path: 'body.error.data.issues', b: undefined }]
 });
 
-/** The admin lists with `limit` / `offset` or keyset (`limit` / `cursor`) paging. */
-const PAGED_LIST_METHODS = [
-	'admin_account_list',
-	'admin_session_list',
-	'audit_log_list',
+/** The admin finds with `limit` / `offset` or keyset (`limit` / `cursor`) paging. */
+const PAGED_FIND_METHODS = [
+	'admin_account_find',
+	'admin_session_find',
+	'audit_log_find',
 	'audit_log_role_grant_history',
-	'invite_list',
+	'invite_find',
 	'role_grant_offer_history'
 ];
 
 /** Divergences the main conformance arrays show, over HTTP and over the WebSocket leg alike. */
 export const differential_known_divergences: ReadonlyArray<KnownDivergence> = [
 	ts_dev_issues([
-		...PAGED_LIST_METHODS,
+		...PAGED_FIND_METHODS,
 		'account_token_create',
 		'account_verify',
 		'actor_lookup',
 		'actor_search',
 		'cell_grant_create',
-		'cell_grant_list',
-		'cell_list',
-		'cell_field_list',
-		'cell_item_list'
+		'cell_grant_find',
+		'cell_find',
+		'cell_field_find',
+		'cell_item_find'
 	])
 ];
 

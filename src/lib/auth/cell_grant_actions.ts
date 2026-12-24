@@ -12,10 +12,10 @@
  * - `cell_grant_revoke` — manage, or the caller's own actor-shaped grant ("leave shared
  *   cell"), or the steward of a scoped role grant's scope when `authorize_grant_revoke`
  *   is mounted.
- * - `cell_grant_list` — manage.
+ * - `cell_grant_find` — manage.
  *
  * A miss and a caller without the authority answer the same 404: `cell_not_found` for
- * create and list, `cell_grant_not_found` for a revoke, a grant on a deleted cell
+ * create and find, `cell_grant_not_found` for a revoke, a grant on a deleted cell
  * included.
  *
  * Both writes first decide on an unlocked read, so a caller without the authority takes
@@ -32,7 +32,7 @@ import {
 	type RpcAction
 } from '../actions/action_types.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
-import { parse_list_page_cursor_admitted, to_list_page } from '../db/list_page.ts';
+import { parse_find_page_cursor_admitted, to_find_page } from '../db/find_page.ts';
 import type { RoleRegistry } from './role_schema.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 import type { RequestActorContext } from './request_context.ts';
@@ -41,9 +41,9 @@ import type { Uuid } from '../primitive_schemas.ts';
 import {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
-	cell_grant_list_action_spec,
-	CELL_GRANT_LIST_CURSOR_GRAMMAR,
-	CELL_GRANT_LIST_LIMIT_DEFAULT,
+	cell_grant_find_action_spec,
+	CELL_GRANT_FIND_CURSOR_GRAMMAR,
+	CELL_GRANT_FIND_LIMIT_DEFAULT,
 	ERROR_CELL_GRANT_NOT_AUTHORIZED,
 	ERROR_CELL_GRANT_NOT_FOUND,
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
@@ -52,8 +52,8 @@ import {
 	type CellGrantCreateOutput,
 	type CellGrantRevokeInput,
 	type CellGrantRevokeOutput,
-	type CellGrantListInput,
-	type CellGrantListOutput,
+	type CellGrantFindInput,
+	type CellGrantFindOutput,
 	type CellGrantLevel,
 	type CellGrantJson
 } from './cell_grant_action_specs.ts';
@@ -69,7 +69,7 @@ import {
 	query_cell_grant_create,
 	query_cell_grant_get,
 	query_cell_grant_delete,
-	query_cell_grant_list_for_cell,
+	query_cell_grant_find_for_cell,
 	type CellGrantRow,
 	type CellGrantPrincipalQueryInput
 } from '../db/cell_grant_queries.ts';
@@ -390,29 +390,29 @@ export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcA
 		return { ok: true, still_admitted };
 	};
 
-	const list_handler = async (
-		input: CellGrantListInput,
+	const find_handler = async (
+		input: CellGrantFindInput,
 		ctx: ActionActorContext
-	): Promise<CellGrantListOutput> => {
+	): Promise<CellGrantFindOutput> => {
 		const auth = ctx.auth;
 		const { cell } = await require_manageable_cell(ctx, auth, input.cell_id);
 		// the schema holds the cursor to the grammar; a `null` one is the first page
 		const after =
 			input.cursor != null
-				? parse_list_page_cursor_admitted(input.cursor, CELL_GRANT_LIST_CURSOR_GRAMMAR).position
+				? parse_find_page_cursor_admitted(input.cursor, CELL_GRANT_FIND_CURSOR_GRAMMAR).position
 				: null;
-		const limit = input.limit ?? CELL_GRANT_LIST_LIMIT_DEFAULT;
-		const rows = await query_cell_grant_list_for_cell(ctx, cell.id, {
+		const limit = input.limit ?? CELL_GRANT_FIND_LIMIT_DEFAULT;
+		const rows = await query_cell_grant_find_for_cell(ctx, cell.id, {
 			// one past the page, to learn whether a next one exists
 			limit: limit + 1,
 			after
 		});
-		return to_list_page(rows, limit, to_cell_grant_json, CELL_GRANT_LIST_CURSOR_GRAMMAR.tags[0]!);
+		return to_find_page(rows, limit, to_cell_grant_json, CELL_GRANT_FIND_CURSOR_GRAMMAR.tags[0]!);
 	};
 
 	return [
 		rpc_action(cell_grant_create_action_spec, create_handler),
 		rpc_action(cell_grant_revoke_action_spec, revoke_handler),
-		rpc_action(cell_grant_list_action_spec, list_handler)
+		rpc_action(cell_grant_find_action_spec, find_handler)
 	];
 };

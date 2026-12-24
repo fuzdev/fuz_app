@@ -14,7 +14,7 @@ import { assert } from 'vitest';
 import type { Schema } from '@fuzdev/fuz_schema/schema.ts';
 
 import { SessionAccountJson } from '../../auth/account_schema.ts';
-import { InviteListOutput } from '../../auth/admin_action_specs.ts';
+import { InviteFindOutput } from '../../auth/admin_action_specs.ts';
 import { DAEMON_TOKEN_HEADER } from '../../auth/daemon_token.ts';
 import type { Db } from '../../db/db.ts';
 import { query_schema_version_has_checksum } from '../../db/migrate.ts';
@@ -380,7 +380,7 @@ export const verified_account_id = async (
 };
 
 /**
- * Whether a session passes the admin gate: `invite_list` answered (`true`) or
+ * Whether a session passes the admin gate: `invite_find` answered (`true`) or
  * refused 403 `insufficient_permissions` (`false`). Any other refusal, a dead
  * session's 401 included, fails the test.
  *
@@ -393,13 +393,13 @@ export const passes_admin_gate = async (
 	const res = await backend_rpc(
 		config,
 		backend_transport(config, cookies),
-		'invite_list',
+		'invite_find',
 		undefined
 	);
 	if (res.status === 403) {
 		assert.strictEqual(error_reason(res), ERROR_INSUFFICIENT_PERMISSIONS);
 		return false;
 	}
-	expect_output(res, InviteListOutput);
+	expect_output(res, InviteFindOutput);
 	return true;
 };

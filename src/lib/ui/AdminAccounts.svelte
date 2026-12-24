@@ -5,7 +5,7 @@ The admin accounts table: each account with its role grants and pending offers, 
 buttons to offer a role, revoke a grant, retract an offer, delete or reactivate the account,
 and clear its lockout (`AdminAccountsState`).
 
-It lists one page, the oldest `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT` accounts, and doesn't show when
+It lists one page, the oldest `ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT` accounts, and doesn't show when
 there are more.
 
 The grants are those of the account's oldest actor (`AdminAccountEntryJson`). A `+ role`

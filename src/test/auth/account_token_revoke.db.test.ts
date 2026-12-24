@@ -15,7 +15,7 @@ import { is } from '@fuzdev/fuz_schema/schema.ts';
 import { create_account_actions } from '#lib/auth/account_actions.ts';
 import {
 	account_token_create_action_spec,
-	account_token_list_action_spec,
+	account_token_find_action_spec,
 	account_token_revoke_action_spec
 } from '#lib/auth/account_action_specs.ts';
 import { API_TOKEN_ID_REGEX } from '#lib/auth/api_token.ts';
@@ -93,7 +93,7 @@ describe_db('account_token_revoke', (get_db) => {
 		const listed = await rpc_call_for_spec({
 			app: test_app.app,
 			path: RPC_PATH,
-			spec: account_token_list_action_spec,
+			spec: account_token_find_action_spec,
 			params: undefined,
 			headers: test_app.create_session_headers()
 		});

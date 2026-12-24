@@ -52,7 +52,7 @@ Needs `admin_accounts_rpc_context`.
 	{:else if admin_sessions.pages.list.error}
 		<p class="negative_60">{format_request_error(admin_sessions.pages.list.error, texts)}</p>
 	{:else}
-		<Datatable {columns} rows={admin_sessions.pages.items} row_key={(row) => row.id} height="400px">
+		<Datatable {columns} rows={admin_sessions.pages.rows} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'id'}
 					<code class="font_size_sm text_50">{truncate_uuid(row.id)}</code>

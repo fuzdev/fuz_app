@@ -1,13 +1,13 @@
 /**
  * Role grant offer RPC action handlers — the consentful-role-grants action surface.
  *
- * The offer-lifecycle methods (create / accept / decline / retract / list /
+ * The offer-lifecycle methods (create / accept / decline / retract / find /
  * history) plus `role_grant_revoke` and `role_grant_assign` (both
  * admin-only). All mount
  * on a consumer's JSON-RPC endpoint through `rpc_endpoints`. The action
  * specs themselves live in `auth/role_grant_offer_action_specs.ts`. Mutations
  * declare `side_effects: true` so the RPC dispatcher wraps the handler in
- * a DB transaction; `role_grant_offer_list` and `role_grant_offer_history` declare
+ * a DB transaction; `role_grant_offer_find` and `role_grant_offer_history` declare
  * `side_effects: false` so they are addressable via GET.
  *
  * Authorization:
@@ -32,7 +32,7 @@
  *   same way and supersedes the ones that fail. A scope teardown
  *   (`query_role_grant_revoke_for_scope`) doesn't re-check them.
  * - `role_grant_offer_retract` — keyed to the caller's actor.
- * - `role_grant_offer_list` / `role_grant_offer_history` — self by default;
+ * - `role_grant_offer_find` / `role_grant_offer_history` — self by default;
  *   `{account_id}` is admin-only.
  * - `role_grant_revoke` — spec-level `roles: ['admin']`; the RPC
  *   dispatcher rejects non-admin callers before the handler runs.
@@ -93,7 +93,7 @@ import {
 	query_role_grant_offer_create,
 	query_role_grant_offer_decline,
 	query_role_grant_offer_retract,
-	query_role_grant_offer_list,
+	query_role_grant_offer_find,
 	query_role_grant_offer_history_for_account,
 	query_accept_offer,
 	RoleGrantOfferActorAccountMismatchError,
@@ -120,7 +120,7 @@ import {
 	query_create_role_grant,
 	query_role_grant_find_active_role_for_actor,
 	type ActiveRoleGrantForActor,
-	query_role_grant_list_unrevoked_for_actor_roles,
+	query_role_grant_find_unrevoked_for_actor_roles,
 	query_scope_lock_shared,
 	type RevokeForScopeResult
 } from './role_grant_queries.ts';
@@ -171,7 +171,7 @@ import {
 	role_grant_offer_accept_action_spec,
 	role_grant_offer_decline_action_spec,
 	role_grant_offer_retract_action_spec,
-	role_grant_offer_list_action_spec,
+	role_grant_offer_find_action_spec,
 	role_grant_offer_history_action_spec,
 	role_grant_revoke_action_spec,
 	role_grant_assign_action_spec,
@@ -183,8 +183,8 @@ import {
 	type RoleGrantOfferDeclineOutput,
 	type RoleGrantOfferRetractInput,
 	type RoleGrantOfferRetractOutput,
-	type RoleGrantOfferListInput,
-	type RoleGrantOfferListOutput,
+	type RoleGrantOfferFindInput,
+	type RoleGrantOfferFindOutput,
 	type RoleGrantOfferHistoryInput,
 	type RoleGrantOfferHistoryOutput,
 	type RoleGrantRevokeInput,
@@ -923,10 +923,10 @@ export const create_role_grant_offer_actions = (
 		return { offer: offer_json };
 	};
 
-	const list_handler = async (
-		input: RoleGrantOfferListInput,
+	const find_handler = async (
+		input: RoleGrantOfferFindInput,
 		ctx: ActionActorContext
-	): Promise<RoleGrantOfferListOutput> => {
+	): Promise<RoleGrantOfferFindOutput> => {
 		const auth = ctx.auth;
 		const target = input.account_id ?? auth.account.id;
 		// Cross-account inspection requires **global** admin — a scoped admin
@@ -934,7 +934,7 @@ export const create_role_grant_offer_actions = (
 		if (target !== auth.account.id && !has_scoped_role(auth, ROLE_ADMIN, null)) {
 			throw jsonrpc_errors.forbidden('admin required to inspect another account');
 		}
-		const offers = await query_role_grant_offer_list(ctx, target);
+		const offers = await query_role_grant_offer_find(ctx, target);
 		return { offers: offers.map(to_role_grant_offer_json) };
 	};
 
@@ -1181,7 +1181,7 @@ export const create_role_grant_offer_actions = (
 		// first (read here) or waits for this revoke; their offers are locked
 		// already.
 		if (dependent_roles.length > 0) {
-			const dependents = await query_role_grant_list_unrevoked_for_actor_roles(
+			const dependents = await query_role_grant_find_unrevoked_for_actor_roles(
 				ctx,
 				target_actor_id,
 				dependent_roles
@@ -1358,7 +1358,7 @@ export const create_role_grant_offer_actions = (
 		rpc_action(role_grant_offer_accept_action_spec, accept_handler),
 		rpc_action(role_grant_offer_decline_action_spec, decline_handler),
 		rpc_action(role_grant_offer_retract_action_spec, retract_handler),
-		rpc_action(role_grant_offer_list_action_spec, list_handler),
+		rpc_action(role_grant_offer_find_action_spec, find_handler),
 		rpc_action(role_grant_offer_history_action_spec, history_handler),
 		rpc_action(role_grant_revoke_action_spec, revoke_handler),
 		rpc_action(role_grant_assign_action_spec, assign_handler)

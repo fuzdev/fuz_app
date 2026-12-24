@@ -5,7 +5,7 @@
  * role_grant like `{role: 'admin', scope_id: <some uuid>}` admit the holder to
  * every `auth: {account: 'required', actor: 'required', roles: ['admin']}`
  * route in fuz_app — including the global admin RPC surface
- * (`account_list`, `audit_log_list`, `app_settings_update`, etc.).
+ * (`account_find`, `audit_log_find`, `app_settings_update`, etc.).
  *
  * Threat path: a global admin offers `{role: 'admin', scope_id: scope_X}`
  * intending to delegate scoped admin authority over scope_X. The recipient
@@ -21,7 +21,7 @@
 
 import { describe, test, assert } from 'vitest';
 
-import { admin_account_list_action_spec } from '#lib/auth/admin_action_specs.ts';
+import { admin_account_find_action_spec } from '#lib/auth/admin_action_specs.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { query_create_role_grant } from '#lib/auth/role_grant_queries.ts';
@@ -36,7 +36,7 @@ const test_scope_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' as Uuid;
 
 describe_db('role_grant_scope_role_gate', (get_db) => {
 	describe('scoped admin role_grant must not unlock unscoped admin RPC actions', () => {
-		test('account holding admin@scope is rejected by `admin_account_list`', async () => {
+		test('account holding admin@scope is rejected by `admin_account_find`', async () => {
 			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
 
 			// Create a non-admin account ("alice") with no role_grants.
@@ -57,7 +57,7 @@ describe_db('role_grant_scope_role_gate', (get_db) => {
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: admin_account_list_action_spec,
+				spec: admin_account_find_action_spec,
 				params: {},
 				headers: alice.create_session_headers()
 			});
@@ -67,7 +67,7 @@ describe_db('role_grant_scope_role_gate', (get_db) => {
 			// and rejects scoped-admin role_grants → 403.
 			assert.ok(
 				!res.ok,
-				`scoped admin@${test_scope_id} should NOT unlock global admin_account_list — ` +
+				`scoped admin@${test_scope_id} should NOT unlock global admin_account_find — ` +
 					`but the gate admitted alice. This is the privilege escalation Finding 6 documents.`
 			);
 			assert.strictEqual(res.status, 403);

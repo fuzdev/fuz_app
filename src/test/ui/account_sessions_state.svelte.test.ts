@@ -4,7 +4,7 @@
  * Tests for `AccountSessionsState` — session management UI state.
  *
  * Every operation flows through the injected `AccountSessionsRpc` adapter
- * (`list` / `revoke` / `revoke_all`).
+ * (`find` / `revoke` / `revoke_all`).
  *
  * @module
  */
@@ -17,7 +17,7 @@ import {
 	type AccountSessionsRpc
 } from '#lib/ui/account_sessions_state.svelte.ts';
 import type { SessionId } from '#lib/auth/account_schema.ts';
-import type { SessionListOutput } from '#lib/auth/account_action_specs.ts';
+import type { SessionFindOutput } from '#lib/auth/account_action_specs.ts';
 
 import { make_auth_session as make_session } from './session_fixtures.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
@@ -31,7 +31,7 @@ afterEach(() => {
 const session_id = (id: string): SessionId => id as SessionId;
 
 const make_rpc = (overrides: Partial<AccountSessionsRpc> = {}): AccountSessionsRpc => ({
-	list: vi.fn().mockResolvedValue({ sessions: [] }),
+	find: vi.fn().mockResolvedValue({ sessions: [] }),
 	revoke: vi.fn().mockResolvedValue({ ok: true, revoked: true }),
 	revoke_all: vi.fn().mockResolvedValue({ ok: true, count: 0 }),
 	...overrides
@@ -40,7 +40,7 @@ const make_rpc = (overrides: Partial<AccountSessionsRpc> = {}): AccountSessionsR
 describe('AccountSessionsState.fetch', () => {
 	test('populates sessions on success', async () => {
 		const sessions = [make_session({ id: 'sess-1' }), make_session({ id: 'sess-2' })];
-		const rpc = make_rpc({ list: vi.fn().mockResolvedValueOnce({ sessions }) });
+		const rpc = make_rpc({ find: vi.fn().mockResolvedValueOnce({ sessions }) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
 		await state.fetch();
@@ -54,8 +54,8 @@ describe('AccountSessionsState.fetch', () => {
 	test('a superseded fetch does not overwrite the newer list', async () => {
 		const kept = make_session({ id: 'sess-1' });
 		const revoked = make_session({ id: 'sess-2' });
-		const answers: Array<(output: SessionListOutput) => void> = [];
-		const rpc = make_rpc({ list: () => new Promise((resolve) => answers.push(resolve)) });
+		const answers: Array<(output: SessionFindOutput) => void> = [];
+		const rpc = make_rpc({ find: () => new Promise((resolve) => answers.push(resolve)) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
 		const older = state.fetch();
@@ -74,7 +74,7 @@ describe('AccountSessionsState.fetch', () => {
 			make_session({ id: 's-2' }),
 			make_session({ id: 's-3' })
 		];
-		const rpc = make_rpc({ list: vi.fn().mockResolvedValueOnce({ sessions }) });
+		const rpc = make_rpc({ find: vi.fn().mockResolvedValueOnce({ sessions }) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
 		await state.fetch();
@@ -83,7 +83,7 @@ describe('AccountSessionsState.fetch', () => {
 	});
 
 	test('sets error on rpc rejection', async () => {
-		const rpc = make_rpc({ list: vi.fn().mockRejectedValueOnce(rpc_error('unauthorized')) });
+		const rpc = make_rpc({ find: vi.fn().mockRejectedValueOnce(rpc_error('unauthorized')) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
 		await state.fetch();
@@ -92,19 +92,19 @@ describe('AccountSessionsState.fetch', () => {
 		assert.strictEqual(state.sessions.length, 0);
 	});
 
-	test('calls rpc.list', async () => {
+	test('calls rpc.find', async () => {
 		const rpc = make_rpc();
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 		await state.fetch();
-		assert.strictEqual((rpc.list as ReturnType<typeof vi.fn>).mock.calls.length, 1);
+		assert.strictEqual((rpc.find as ReturnType<typeof vi.fn>).mock.calls.length, 1);
 	});
 });
 
 describe('AccountSessionsState.submit_revoke', () => {
 	test('refetches sessions after successful revoke', async () => {
 		const sessions_after = [make_session({ id: 'sess-2' })];
-		const list = vi.fn().mockResolvedValueOnce({ sessions: sessions_after });
-		const rpc = make_rpc({ list });
+		const find = vi.fn().mockResolvedValueOnce({ sessions: sessions_after });
+		const rpc = make_rpc({ find });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 		state.sessions = [make_session({ id: 'sess-1' }), make_session({ id: 'sess-2' })];
 
@@ -125,7 +125,7 @@ describe('AccountSessionsState.submit_revoke', () => {
 		await state.submit_revoke(session_id('sess-1'));
 
 		assert.strictEqual(request_error_code(state.revoke.error('sess-1')), 'not_found');
-		assert.strictEqual((rpc.list as ReturnType<typeof vi.fn>).mock.calls.length, 0);
+		assert.strictEqual((rpc.find as ReturnType<typeof vi.fn>).mock.calls.length, 0);
 	});
 });
 
@@ -142,8 +142,8 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 	});
 
 	test('a fetch in flight does not refill the list with revoked sessions', async () => {
-		const listed = Promise.withResolvers<SessionListOutput>();
-		const rpc = make_rpc({ list: () => listed.promise });
+		const listed = Promise.withResolvers<SessionFindOutput>();
+		const rpc = make_rpc({ find: () => listed.promise });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
 		const fetching = state.fetch();
@@ -155,9 +155,9 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 	});
 
 	test('a revoke-all that fails leaves a fetch in flight running', async () => {
-		const listed = Promise.withResolvers<SessionListOutput>();
+		const listed = Promise.withResolvers<SessionFindOutput>();
 		const rpc = make_rpc({
-			list: () => listed.promise,
+			find: () => listed.promise,
 			revoke_all: vi.fn().mockRejectedValueOnce(rpc_error('server_error'))
 		});
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
@@ -193,8 +193,8 @@ describe('create_account_sessions_rpc_adapter', () => {
 	test('each method calls its action through the api, passing the params on', async () => {
 		const calls: Array<[string, unknown]> = [];
 		const adapter = create_account_sessions_rpc_adapter({
-			account_session_list: async () => {
-				calls.push(['account_session_list', undefined]);
+			account_session_find: async () => {
+				calls.push(['account_session_find', undefined]);
 				return { sessions: [] };
 			},
 			account_session_revoke: async (input) => {
@@ -206,11 +206,11 @@ describe('create_account_sessions_rpc_adapter', () => {
 				return { ok: true, count: 0 };
 			}
 		});
-		await adapter.list();
+		await adapter.find();
 		await adapter.revoke({ session_id: session_id('s1') });
 		await adapter.revoke_all();
 		assert.deepEqual(calls, [
-			['account_session_list', undefined],
+			['account_session_find', undefined],
 			['account_session_revoke', { session_id: 's1' }],
 			['account_session_revoke_all', undefined]
 		]);

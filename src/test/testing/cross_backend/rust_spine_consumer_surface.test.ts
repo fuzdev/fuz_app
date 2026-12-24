@@ -121,7 +121,7 @@ describe('create_rust_spine_consumer_surface_spec', () => {
 		const methods = rpc_methods(spec);
 		assert.include(methods, actor_lookup_action_spec.method);
 		assert.include(methods, 'account_token_create');
-		assert.include(methods, 'admin_account_list');
+		assert.include(methods, 'admin_account_find');
 		for (const protocol of protocol_action_specs) assert.notInclude(methods, protocol.method);
 		assert.notInclude(methods, role_grant_offer_received_action_spec.method);
 	});

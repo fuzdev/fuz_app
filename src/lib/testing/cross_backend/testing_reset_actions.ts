@@ -116,7 +116,7 @@ const to_seeded_account = ({
  * Restamps a seeded account's session at the wall clock, run right after the
  * account is seeded. The reset seeds every account in one transaction, where
  * `NOW()` is one instant, so the seeded sessions would tie on `created_at` and
- * a list ordered by it (`admin_session_list`) would break the tie by the
+ * a list ordered by it (`admin_session_find`) would break the tie by the
  * random session hash — a different order per run and per spine. Stamped in
  * seed order, they list the same on both. The Rust reset runs this statement
  * byte for byte (`fuz_testing::testing_reset`); the actor twin is
@@ -180,7 +180,7 @@ export const testing_reset_action_spec = {
 
 /**
  * `_testing_drain_effects` — wait for the effects of the requests already answered, so that a
- * following `audit_log_list` or database read sees them. Use it in place of a poll or a sleep.
+ * following `audit_log_find` or database read sees them. Use it in place of a poll or a sleep.
  *
  * A WS request is answered before its effects flush, so a failure's audit row or a post-commit
  * effect can still be running when the caller reads the reply. Over HTTP a TS binary
@@ -201,7 +201,7 @@ export const testing_drain_effects_action_spec = {
 	output: object({ ok: boolean }),
 	async: true,
 	description:
-		'Test-binary only — await in-flight fire-and-forget writes so a following audit_log_list or database read is authoritative.'
+		'Test-binary only — await in-flight fire-and-forget writes so a following audit_log_find or database read is authoritative.'
 } as const satisfies RequestResponseActionSpec;
 
 /**

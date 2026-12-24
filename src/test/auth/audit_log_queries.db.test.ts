@@ -4,9 +4,9 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
 	query_audit_log,
-	query_audit_log_list,
-	query_audit_log_list_with_usernames,
-	query_audit_log_list_role_grant_history,
+	query_audit_log_find,
+	query_audit_log_find_with_usernames,
+	query_audit_log_find_role_grant_history,
 	query_audit_log_delete_expired,
 	get_audit_metadata_validation_failures,
 	reset_audit_metadata_validation_failures,
@@ -50,7 +50,7 @@ describe_db('AuditLogQueries', (get_db) => {
 
 	test('log creates an entry', async () => {
 		await query_audit_log(deps, { event_type: 'login', outcome: 'success', ip: '127.0.0.1' });
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.event_type, 'login');
 		assert.strictEqual(events[0]!.outcome, 'success');
@@ -59,7 +59,7 @@ describe_db('AuditLogQueries', (get_db) => {
 
 	test('log defaults outcome to success', async () => {
 		await query_audit_log(deps, { event_type: 'logout' });
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events[0]!.outcome, 'success');
 	});
 
@@ -68,7 +68,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			event_type: 'login',
 			metadata: { username: 'alice', sessions_evicted: 2 }
 		});
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual((events[0]!.metadata as any).username, 'alice');
 		assert.strictEqual((events[0]!.metadata as any).sessions_evicted, 2);
 	});
@@ -80,7 +80,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			actor_id,
 			account_id
 		});
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events[0]!.actor_id, actor_id);
 		assert.strictEqual(events[0]!.account_id, account_id);
 	});
@@ -95,14 +95,14 @@ describe_db('AuditLogQueries', (get_db) => {
 			target_account_id: target.account_id,
 			metadata: { role: 'admin', role_grant_id: create_uuid() }
 		});
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events[0]!.target_account_id, target.account_id);
 	});
 
 	test('list returns newest first', async () => {
 		await query_audit_log(deps, { event_type: 'login', ip: '1.1.1.1' });
 		await query_audit_log(deps, { event_type: 'logout', ip: '2.2.2.2' });
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 2);
 		assert.strictEqual(events[0]!.event_type, 'logout');
 		assert.strictEqual(events[1]!.event_type, 'login');
@@ -112,7 +112,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'login' });
 		await query_audit_log(deps, { event_type: 'logout' });
 		await query_audit_log(deps, { event_type: 'bootstrap' });
-		const events = await query_audit_log_list(deps, { limit: 2 });
+		const events = await query_audit_log_find(deps, { limit: 2 });
 		assert.strictEqual(events.length, 2);
 	});
 
@@ -120,42 +120,42 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'login' });
 		await query_audit_log(deps, { event_type: 'logout' });
 		await query_audit_log(deps, { event_type: 'bootstrap' });
-		const events = await query_audit_log_list(deps, { limit: 10, offset: 1 });
+		const events = await query_audit_log_find(deps, { limit: 10, offset: 1 });
 		assert.strictEqual(events.length, 2);
 	});
 
-	test('list filters by event_type', async () => {
+	test('find filters by event_type', async () => {
 		await query_audit_log(deps, { event_type: 'login' });
 		await query_audit_log(deps, { event_type: 'logout' });
 		await query_audit_log(deps, { event_type: 'login' });
-		const events = await query_audit_log_list(deps, { event_type: 'login' });
+		const events = await query_audit_log_find(deps, { event_type: 'login' });
 		assert.strictEqual(events.length, 2);
 		for (const e of events) {
 			assert.strictEqual(e.event_type, 'login');
 		}
 	});
 
-	test('list filters by event_type_in', async () => {
+	test('find filters by event_type_in', async () => {
 		await query_audit_log(deps, { event_type: 'login' });
 		await query_audit_log(deps, { event_type: 'logout' });
 		await query_audit_log(deps, { event_type: 'role_grant_create' });
 		await query_audit_log(deps, { event_type: 'role_grant_revoke' });
-		const events = await query_audit_log_list(deps, {
+		const events = await query_audit_log_find(deps, {
 			event_type_in: ['role_grant_create', 'role_grant_revoke']
 		});
 		assert.strictEqual(events.length, 2);
 	});
 
-	test('list filters by outcome', async () => {
+	test('find filters by outcome', async () => {
 		await query_audit_log(deps, { event_type: 'login', outcome: 'success' });
 		await query_audit_log(deps, { event_type: 'login', outcome: 'failure' });
 		await query_audit_log(deps, { event_type: 'login', outcome: 'success' });
-		const failures = await query_audit_log_list(deps, { outcome: 'failure' });
+		const failures = await query_audit_log_find(deps, { outcome: 'failure' });
 		assert.strictEqual(failures.length, 1);
 		assert.strictEqual(failures[0]!.outcome, 'failure');
 	});
 
-	test('list filters by account_id (matches account_id or target_account_id)', async () => {
+	test('find filters by account_id (matches account_id or target_account_id)', async () => {
 		const alice = await create_test_account(get_db(), 'alice');
 		const bob = await create_test_account(get_db(), 'bob');
 		// alice logs in
@@ -168,7 +168,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		});
 		// bob logs in (unrelated)
 		await query_audit_log(deps, { event_type: 'login', account_id: bob.account_id });
-		for (const list of [query_audit_log_list, query_audit_log_list_with_usernames]) {
+		for (const list of [query_audit_log_find, query_audit_log_find_with_usernames]) {
 			const alice_events = await list(deps, { account_id: alice.account_id });
 			assert.deepStrictEqual(
 				alice_events.map((event) => event.event_type),
@@ -190,7 +190,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		]);
 	};
 	const remaining_ips = async (): Promise<Array<string | null>> =>
-		(await query_audit_log_list(deps))
+		(await query_audit_log_find(deps))
 			.map((e) => e.ip)
 			.sort((a, b) => String(a).localeCompare(String(b)));
 
@@ -215,16 +215,16 @@ describe_db('AuditLogQueries', (get_db) => {
 	test('delete_expired deletes at most its limit', async () => {
 		for (let i = 0; i < 5; i++) await insert_aged('failure', '100 days', `old-${i}`);
 		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 2);
-		assert.strictEqual((await query_audit_log_list(deps)).length, 3);
+		assert.strictEqual((await query_audit_log_find(deps)).length, 3);
 		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 2);
 		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 1);
 		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 90, 2), 0);
-		assert.strictEqual((await query_audit_log_list(deps)).length, 0);
+		assert.strictEqual((await query_audit_log_find(deps)).length, 0);
 	});
 
 	test('log generates UUID id and sets created_at', async () => {
 		await query_audit_log(deps, { event_type: 'login' });
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 1);
 		// id is a UUID
 		assert.match(events[0]!.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -236,7 +236,7 @@ describe_db('AuditLogQueries', (get_db) => {
 
 	test('log with null metadata stores null', async () => {
 		await query_audit_log(deps, { event_type: 'login', metadata: null });
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events[0]!.metadata, null);
 	});
 
@@ -244,7 +244,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'login', outcome: 'success' });
 		await query_audit_log(deps, { event_type: 'login', outcome: 'failure' });
 		await query_audit_log(deps, { event_type: 'logout', outcome: 'success' });
-		const events = await query_audit_log_list(deps, { event_type: 'login', outcome: 'failure' });
+		const events = await query_audit_log_find(deps, { event_type: 'login', outcome: 'failure' });
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.event_type, 'login');
 		assert.strictEqual(events[0]!.outcome, 'failure');
@@ -253,21 +253,21 @@ describe_db('AuditLogQueries', (get_db) => {
 	test('list with empty event_type_in returns all events', async () => {
 		await query_audit_log(deps, { event_type: 'login' });
 		await query_audit_log(deps, { event_type: 'logout' });
-		const events = await query_audit_log_list(deps, { event_type_in: [] });
+		const events = await query_audit_log_find(deps, { event_type_in: [] });
 		assert.strictEqual(events.length, 2);
 	});
 
-	test('list filters by since_seq', async () => {
+	test('find filters by since_seq', async () => {
 		const e1 = await query_audit_log(deps, { event_type: 'login' });
 		const e2 = await query_audit_log(deps, { event_type: 'logout' });
 		await query_audit_log(deps, { event_type: 'bootstrap' });
 		// only events after e1's seq
-		const events = await query_audit_log_list(deps, { since_seq: e1.seq });
+		const events = await query_audit_log_find(deps, { since_seq: e1.seq });
 		assert.strictEqual(events.length, 2);
 		// newest first — e3 then e2
 		assert.ok(events.every((e) => e.seq > e1.seq));
 		// only events after e2's seq
-		const events2 = await query_audit_log_list(deps, { since_seq: e2.seq });
+		const events2 = await query_audit_log_find(deps, { since_seq: e2.seq });
 		assert.strictEqual(events2.length, 1);
 		assert.strictEqual(events2[0]!.event_type, 'bootstrap');
 	});
@@ -291,7 +291,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'login', account_id: alice.account_id });
 		await query_audit_log(deps, { event_type: 'logout', account_id: alice.account_id });
 		await query_audit_log(deps, { event_type: 'login', account_id: alice.account_id });
-		const events = await query_audit_log_list(deps, { account_id: alice.account_id, limit: 2 });
+		const events = await query_audit_log_find(deps, { account_id: alice.account_id, limit: 2 });
 		assert.strictEqual(events.length, 2);
 	});
 
@@ -300,7 +300,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'login' });
 		assert.strictEqual(await query_audit_log_delete_expired(deps, 'failure', 1, 1000), 0);
 		assert.strictEqual(await query_audit_log_delete_expired(deps, 'success', 1, 1000), 0);
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 2);
 	});
 
@@ -313,33 +313,33 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'login', actor_id, account_id });
 		// Hard-purge the account (cascades actor); the audit row's ids persist.
 		await get_db().query(`DELETE FROM account WHERE id = $1`, [account_id]);
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.actor_id, actor_id);
 		assert.strictEqual(events[0]!.account_id, account_id);
 	});
 
-	test('list_with_usernames resolves username via direct account JOIN', async () => {
+	test('find_with_usernames resolves username via direct account JOIN', async () => {
 		const alice = await create_test_account(get_db(), 'wu_direct');
 		await query_audit_log(deps, { event_type: 'login', account_id: alice.account_id });
-		const events = await query_audit_log_list_with_usernames(deps);
+		const events = await query_audit_log_find_with_usernames(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.username, 'wu_direct');
 		assert.strictEqual(events[0]!.target_username, null);
 	});
 
-	test('list_with_usernames resolves username via actor chain when account_id is null', async () => {
+	test('find_with_usernames resolves username via actor chain when account_id is null', async () => {
 		// Stage 4 route-spec wrappers stamp `actor_id` but may leave
 		// `account_id` null on actor-bound events; the chain branch of
 		// the COALESCE must still produce a username.
 		const alice = await create_test_account(get_db(), 'wu_chain');
 		await query_audit_log(deps, { event_type: 'logout', actor_id: alice.actor_id });
-		const events = await query_audit_log_list_with_usernames(deps);
+		const events = await query_audit_log_find_with_usernames(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.username, 'wu_chain');
 	});
 
-	test('list_with_usernames prefers actor chain over account_id when both diverge', async () => {
+	test('find_with_usernames prefers actor chain over account_id when both diverge', async () => {
 		// Forensic future-proofing for N:1 multi-actor: if the denormalized
 		// pair ever disagree, COALESCE must pick the actor-chained username.
 		// Under v1 1:1 they always agree; the test forces divergence to pin
@@ -351,12 +351,12 @@ describe_db('AuditLogQueries', (get_db) => {
 			actor_id: truth.actor_id,
 			account_id: decoy.account_id
 		});
-		const events = await query_audit_log_list_with_usernames(deps);
+		const events = await query_audit_log_find_with_usernames(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.username, 'wu_truth');
 	});
 
-	test('list_with_usernames resolves target_username via actor chain', async () => {
+	test('find_with_usernames resolves target_username via actor chain', async () => {
 		const admin = await create_test_account(get_db(), 'wu_t_admin');
 		const target = await create_test_account(get_db(), 'wu_t_target');
 		await query_audit_log(deps, {
@@ -365,21 +365,21 @@ describe_db('AuditLogQueries', (get_db) => {
 			account_id: admin.account_id,
 			target_actor_id: target.actor_id
 		});
-		const events = await query_audit_log_list_with_usernames(deps);
+		const events = await query_audit_log_find_with_usernames(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.username, 'wu_t_admin');
 		assert.strictEqual(events[0]!.target_username, 'wu_t_target');
 	});
 
-	test('list_with_usernames returns null usernames when both branches miss', async () => {
+	test('find_with_usernames returns null usernames when both branches miss', async () => {
 		await query_audit_log(deps, { event_type: 'login' });
-		const events = await query_audit_log_list_with_usernames(deps);
+		const events = await query_audit_log_find_with_usernames(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.username, null);
 		assert.strictEqual(events[0]!.target_username, null);
 	});
 
-	test('list_role_grant_history returns role_grant_create and role_grant_revoke with usernames', async () => {
+	test('find_role_grant_history returns role_grant_create and role_grant_revoke with usernames', async () => {
 		const admin = await create_test_account(get_db(), 'ph_admin');
 		const target = await create_test_account(get_db(), 'ph_target');
 		const role_grant_id = create_uuid();
@@ -403,7 +403,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			actor_id: admin.actor_id,
 			account_id: admin.account_id
 		});
-		const history = await query_audit_log_list_role_grant_history(deps);
+		const history = await query_audit_log_find_role_grant_history(deps);
 		assert.strictEqual(history.length, 2);
 		for (const entry of history) {
 			assert.strictEqual(entry.username, 'ph_admin');
@@ -414,7 +414,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		assert.ok(event_types.includes('role_grant_revoke'));
 	});
 
-	test('list_role_grant_history respects limit and offset', async () => {
+	test('find_role_grant_history respects limit and offset', async () => {
 		const admin = await create_test_account(get_db(), 'ph_limit_admin');
 		const target = await create_test_account(get_db(), 'ph_limit_target');
 		for (let i = 0; i < 3; i++) {
@@ -426,9 +426,9 @@ describe_db('AuditLogQueries', (get_db) => {
 				metadata: { role: 'admin', role_grant_id: create_uuid() }
 			});
 		}
-		const limited = await query_audit_log_list_role_grant_history(deps, 2);
+		const limited = await query_audit_log_find_role_grant_history(deps, 2);
 		assert.strictEqual(limited.length, 2);
-		const offset_results = await query_audit_log_list_role_grant_history(deps, 10, 1);
+		const offset_results = await query_audit_log_find_role_grant_history(deps, 10, 1);
 		assert.strictEqual(offset_results.length, 2);
 	});
 
@@ -439,14 +439,14 @@ describe_db('AuditLogQueries', (get_db) => {
 		await query_audit_log(deps, { event_type: 'logout' });
 		await query_audit_log(deps, { event_type: 'bootstrap' });
 
-		const events = await query_audit_log_list(deps, {
+		const events = await query_audit_log_find(deps, {
 			event_type: 'login',
 			event_type_in: ['logout', 'bootstrap']
 		});
 		assert.strictEqual(events.length, 0);
 	});
 
-	test('list_role_grant_history returns null usernames for deleted accounts', async () => {
+	test('find_role_grant_history returns null usernames for deleted accounts', async () => {
 		const doomed = await create_test_account(get_db(), 'ph_doomed');
 		const target = await create_test_account(get_db(), 'ph_doomed_target');
 		await query_audit_log(deps, {
@@ -459,7 +459,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		// delete both accounts
 		await get_db().query(`DELETE FROM account WHERE id = $1`, [doomed.account_id]);
 		await get_db().query(`DELETE FROM account WHERE id = $1`, [target.account_id]);
-		const history = await query_audit_log_list_role_grant_history(deps);
+		const history = await query_audit_log_find_role_grant_history(deps);
 		assert.strictEqual(history.length, 1);
 		assert.strictEqual(history[0]!.username, null);
 		assert.strictEqual(history[0]!.target_username, null);
@@ -480,7 +480,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			const after = get_audit_metadata_validation_failures();
 			assert.strictEqual(after - before, 1);
 			// Audit row was still written.
-			const events = await query_audit_log_list(deps);
+			const events = await query_audit_log_find(deps);
 			assert.strictEqual(events.length, 1);
 			assert.strictEqual(events[0]!.event_type, 'login');
 			assert.strictEqual(error_spy.mock.calls.length, 1);
@@ -508,7 +508,7 @@ describe_db('AuditLogQueries', (get_db) => {
 
 	// --- consumer-extensible audit-log config -----------------
 
-	test('consumer event type round-trips through query_audit_log_list', async () => {
+	test('consumer event type round-trips through query_audit_log_find', async () => {
 		const config = create_audit_log_config({
 			extra_events: {
 				classroom_create: s.loose_object({ classroom_id: s.string, name: s.string })
@@ -522,7 +522,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			},
 			config
 		);
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.event_type, 'classroom_create');
 		assert.strictEqual((events[0]!.metadata as any).name, 'Period 3 English');
@@ -531,7 +531,7 @@ describe_db('AuditLogQueries', (get_db) => {
 	test('consumer event type passes AuditLogEventJson schema (wire round-trip)', async () => {
 		// Locks in the v0.39.x widening of `AuditLogEventJson.event_type`
 		// from the closed `AuditEventType` enum to `AuditEventTypeName`.
-		// Before the widening, `audit_log_list` RPC responses carrying a
+		// Before the widening, `audit_log_find` RPC responses carrying a
 		// consumer event type threw on `spec.output.safeParse`. The
 		// JSON.parse(JSON.stringify(...)) hop simulates the Hono wire
 		// serialization where Date → ISO string before `safeParse` runs.
@@ -543,7 +543,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			{ event_type: 'classroom_create', metadata: { classroom_id: 'cls-1' } },
 			config
 		);
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		const wire = JSON.parse(JSON.stringify(events[0]));
 		const parsed = s.parse(AuditLogEventJson, wire);
 		assert.ok(
@@ -572,7 +572,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			assert.strictEqual(after - before, 1);
 			assert.match(String(error_spy.mock.calls[0]![0]), /metadata mismatch for 'classroom_create'/);
 			// row was still written
-			const events = await query_audit_log_list(deps);
+			const events = await query_audit_log_find(deps);
 			assert.strictEqual(events.length, 1);
 		} finally {
 			error_spy.mockRestore();
@@ -592,7 +592,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			);
 			const after = get_audit_metadata_validation_failures();
 			assert.strictEqual(after, before);
-			const events = await query_audit_log_list(deps);
+			const events = await query_audit_log_find(deps);
 			assert.strictEqual((events[0]!.metadata as any).anything, true);
 		} finally {
 			reset_audit_metadata_validation_failures();
@@ -631,7 +631,7 @@ describe_db('AuditLogQueries', (get_db) => {
 			assert.strictEqual(after - before, 1);
 			assert.match(String(error_spy.mock.calls[0]![0]), /unknown event_type 'classroom_create'/);
 			// row was still written
-			const events = await query_audit_log_list(deps);
+			const events = await query_audit_log_find(deps);
 			assert.strictEqual(events.length, 1);
 			assert.strictEqual(events[0]!.event_type, 'classroom_create');
 		} finally {
@@ -721,7 +721,7 @@ describe_db('AuditLogQueries', (get_db) => {
 		// a success row reaches the listeners from the post-commit queue
 		await flush_post_commit_effects(post_commit_effects, log);
 		assert.deepStrictEqual(seen, ['classroom_create']);
-		const events = await query_audit_log_list(deps);
+		const events = await query_audit_log_find(deps);
 		assert.strictEqual(events.length, 1);
 		assert.strictEqual(events[0]!.event_type, 'classroom_create');
 	});
@@ -751,12 +751,12 @@ describe_db('AuditLogQueries', (get_db) => {
 			assert.strictEqual(get_audit_write_failures(), 1, 'the lost row is counted');
 			assert.throws(assert_no_audit_drift, /failed to write/);
 			assert.deepStrictEqual(seen, [], 'there is no row to announce');
-			assert.strictEqual((await query_audit_log_list(deps)).length, 0);
+			assert.strictEqual((await query_audit_log_find(deps)).length, 0);
 
 			// a write the database takes leaves the counter alone
 			await audit.emit_pool({ event_type: 'login', outcome: 'failure' });
 			assert.strictEqual(get_audit_write_failures(), 1);
-			assert.strictEqual((await query_audit_log_list(deps)).length, 1);
+			assert.strictEqual((await query_audit_log_find(deps)).length, 1);
 		} finally {
 			reset_audit_write_failures();
 		}

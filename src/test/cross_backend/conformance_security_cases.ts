@@ -283,22 +283,22 @@ const token_scope_cases: ReadonlyArray<ConformanceCase> = [
 		note: 'security.md §API Token Security — a narrowed token still authenticates and still reaches the methods it names; this is the non-vacuous control for the denials below (a spine that rejected the credential outright would pass those and fail this)'
 	},
 	{
-		name: 'scoped token → account_token_list (not admitted) → 403 token_scope_required',
-		request: { method: 'account_token_list', as: 'scoped_token' },
+		name: 'scoped token → account_token_find (not admitted) → 403 token_scope_required',
+		request: { method: 'account_token_find', as: 'scoped_token' },
 		expect: {
 			status: 403,
 			error_reason: ERROR_TOKEN_SCOPE_REQUIRED,
-			fields: { required_scope: 'rpc:account_token_list' }
+			fields: { required_scope: 'rpc:account_token_find' }
 		},
 		note: 'security.md §API Token Security — a token scoped to named methods denies every method it does not list, and both spines name the missing capability identically'
 	},
 	{
-		name: 'scoped token → account_session_list (not admitted) → 403 token_scope_required',
-		request: { method: 'account_session_list', as: 'scoped_token' },
+		name: 'scoped token → account_session_find (not admitted) → 403 token_scope_required',
+		request: { method: 'account_session_find', as: 'scoped_token' },
 		expect: {
 			status: 403,
 			error_reason: ERROR_TOKEN_SCOPE_REQUIRED,
-			fields: { required_scope: 'rpc:account_session_list' }
+			fields: { required_scope: 'rpc:account_session_find' }
 		},
 		note: 'security.md §API Token Security — the second unadmitted method pins that `required_scope` names the method that was refused rather than a fixed string, on both spines'
 	},
@@ -330,7 +330,7 @@ const token_scope_cases: ReadonlyArray<ConformanceCase> = [
 			method: 'account_token_create',
 			as: 'keeper',
 			params: {
-				scope: { kind: 'methods', methods: ['account_token_list', 'account_token_list'] },
+				scope: { kind: 'methods', methods: ['account_token_find', 'account_token_find'] },
 				lifetime: { kind: 'eternal' }
 			}
 		},
@@ -342,7 +342,7 @@ const token_scope_cases: ReadonlyArray<ConformanceCase> = [
 			['an unknown key', { kind: 'full', junk: 1 }],
 			['a version', { kind: 'full', version: 99 }],
 			['a grandfathered flag', { kind: 'full', grandfathered: true }],
-			['methods on kind full', { kind: 'full', methods: ['account_token_list'] }],
+			['methods on kind full', { kind: 'full', methods: ['account_token_find'] }],
 			['a null methods on kind full', { kind: 'full', methods: null }],
 			[
 				'an over-cap document',
@@ -577,8 +577,8 @@ const phase_order_cases: ReadonlyArray<ConformanceCase> = [
 
 const response_header_hygiene_cases: ReadonlyArray<ConformanceCase> = [
 	{
-		name: 'anonymous → admin_account_list → 401 emits no backend-fingerprinting headers',
-		request: { method: 'admin_account_list', as: 'anonymous' },
+		name: 'anonymous → admin_account_find → 401 emits no backend-fingerprinting headers',
+		request: { method: 'admin_account_find', as: 'anonymous' },
 		expect: {
 			status: 401,
 			error_reason: ERROR_AUTHENTICATION_REQUIRED,
@@ -599,14 +599,14 @@ const response_header_hygiene_cases: ReadonlyArray<ConformanceCase> = [
 // each list carries >= 1 element to search.
 const data_exposure_cases: ReadonlyArray<ConformanceCase> = [
 	{
-		name: 'admin_account_list (keeper) → 200 never serializes password_hash',
-		request: { method: 'admin_account_list', as: 'keeper' },
+		name: 'admin_account_find (keeper) → 200 never serializes password_hash',
+		request: { method: 'admin_account_find', as: 'keeper' },
 		expect: { status: 200, absent_fields: ['password_hash'] },
 		note: 'security.md §Password Hashing — the password hash is never exposed on any account-listing surface; the keeper is always in its own list so the assertion is non-vacuous'
 	},
 	{
-		name: 'account_token_list (keeper) → 200 never serializes token_hash',
-		request: { method: 'account_token_list', as: 'keeper' },
+		name: 'account_token_find (keeper) → 200 never serializes token_hash',
+		request: { method: 'account_token_find', as: 'keeper' },
 		expect: { status: 200, absent_fields: ['token_hash'] },
 		note: 'security.md §API Token Security — the raw token is never stored, and its blake3 hash is never listed; the keeper always holds the seeded api token so the list is non-empty'
 	}

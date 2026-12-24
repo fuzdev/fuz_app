@@ -2,7 +2,7 @@ import '../assert_dev_env.ts';
 
 /**
  * Cross-backend parity suite for the cell CRUD verbs: the lifecycle, the access
- * matrix, `cell_list`'s paging and filters, and the order of refusals.
+ * matrix, `cell_find`'s paging and filters, and the order of refusals.
  *
  * The verbs are stateful: an update, a delete, or a get by id needs the id of a
  * cell created first. The generic `describe_rpc_round_trip_tests` can't thread
@@ -28,15 +28,15 @@ import { jsonrpc_error_messages } from '../../http/jsonrpc_errors.ts';
 import { WireIssue } from '../../schema_issues.ts';
 
 import {
-	CELL_LIST_LIMIT_DEFAULT,
-	CELL_LIST_LIMIT_MAX,
-	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
-	ERROR_CELL_LIST_IDS_UNPAGED,
-	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
+	CELL_FIND_LIMIT_DEFAULT,
+	CELL_FIND_LIMIT_MAX,
+	ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH,
+	ERROR_CELL_FIND_IDS_UNPAGED,
+	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellGetOutput,
-	CellListOutput,
+	CellFindOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
 import { CELL_KIND_LENGTH_MAX } from '../../auth/cell_json_schema.ts';
@@ -106,7 +106,7 @@ const assert_cell_not_found = (r: RpcResult, label: string): void => {
 export interface CellCrudCrossSuiteOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/**
 	 * A fixture whose keeper account holds a second actor, for the
-	 * account-grain `cell_list` refusals; the case is skipped without it.
+	 * account-grain `cell_find` refusals; the case is skipped without it.
 	 */
 	readonly setup_test_multi_actor?: SetupTest;
 }
@@ -118,7 +118,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 	describe('cell CRUD parity', () => {
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'owner lifecycle: create → get → update → delete → list',
+			'owner lifecycle: create → get → update → delete → find',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_owner' });
@@ -180,12 +180,12 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 				// list includes it
 				const listed = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', {}, owner_headers),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', {}, owner_headers),
+					CellFindOutput
 				);
 				assert.ok(
-					listed.items.some((c) => c.id === cell_id),
-					'owner cell_list omitted the cell'
+					listed.rows.some((c) => c.id === cell_id),
+					'owner cell_find omitted the cell'
 				);
 
 				// delete → subsequent get is 404
@@ -300,11 +300,11 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				assert.ok(!anon_priv.ok, 'anon read a private cell');
 				assert.strictEqual(error_reason(anon_priv), 'cell_not_found');
 
-				const anon_list = expect_output(
-					await cross_rpc_call(anon, rpc_path, 'cell_list', {}, {}),
-					CellListOutput
+				const anon_find = expect_output(
+					await cross_rpc_call(anon, rpc_path, 'cell_find', {}, {}),
+					CellFindOutput
 				);
-				const anon_ids = anon_list.items.map((c) => c.id);
+				const anon_ids = anon_find.rows.map((c) => c.id);
 				assert.ok(anon_ids.includes(pub.id), 'anon list missing public cell');
 				assert.ok(!anon_ids.includes(priv.id), 'anon list leaked private cell');
 			}
@@ -312,7 +312,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list {ids: []} matches no cell, not every visible one',
+			'cell_find {ids: []} matches no cell, not every visible one',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_empty_ids_owner' });
@@ -325,20 +325,20 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 				// control: the cell is visible to its owner unfiltered
 				const all = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', {}, headers),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', {}, headers),
+					CellFindOutput
 				);
 				assert.ok(
-					all.items.some((c) => c.id === cell.id),
+					all.rows.some((c) => c.id === cell.id),
 					'the owner must see the cell unfiltered'
 				);
 
 				// an empty id list names no cell: an empty page, never the unfiltered one
 				const none = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { ids: [] }, headers),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { ids: [] }, headers),
+					CellFindOutput
 				);
-				assert.deepStrictEqual(none.items, [], '`ids: []` must match nothing');
+				assert.deepStrictEqual(none.rows, [], '`ids: []` must match nothing');
 			}
 		);
 
@@ -494,7 +494,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list pages by cursor; hidden rows never crowd visible ones out of a page',
+			'cell_find pages by cursor; hidden rows never crowd visible ones out of a page',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_page_owner' });
@@ -536,10 +536,10 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					params: Record<string, unknown>
 				): Promise<{ ids: Array<string>; next_cursor: string | null }> => {
 					const out = expect_output(
-						await cross_rpc_call(transport, rpc_path, 'cell_list', { kind, ...params }, headers),
-						CellListOutput
+						await cross_rpc_call(transport, rpc_path, 'cell_find', { kind, ...params }, headers),
+						CellFindOutput
 					);
-					return { ids: out.items.map((c) => c.id), next_cursor: out.next_cursor };
+					return { ids: out.rows.map((c) => c.id), next_cursor: out.next_cursor };
 				};
 				/** Every page from the first, following `next_cursor` to the end. */
 				const all_pages = async (
@@ -609,7 +609,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list: a row added between two fetches shifts no page; an edit moves a row to the front of updated_at',
+			'cell_find: a row added between two fetches shifts no page; an edit moves a row to the front of updated_at',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_page_added' });
@@ -623,8 +623,8 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					).cell.id;
 				const list = async (params: Record<string, unknown>) =>
 					expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_list', { kind, ...params }, h),
-						CellListOutput
+						await cross_rpc_call(t, rpc_path, 'cell_find', { kind, ...params }, h),
+						CellFindOutput
 					);
 				const ids: Array<string> = [];
 				for (let i = 0; i < 4; i++) ids.push(await create());
@@ -632,7 +632,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 				const first = await list({ limit: 2 });
 				assert.deepStrictEqual(
-					first.items.map((c) => c.id),
+					first.rows.map((c) => c.id),
 					desc.slice(0, 2)
 				);
 				assert.ok(first.next_cursor, 'a full first page has a cursor');
@@ -641,12 +641,12 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				const added = await create();
 				const second = await list({ limit: 2, cursor: first.next_cursor });
 				assert.deepStrictEqual(
-					second.items.map((c) => c.id),
+					second.rows.map((c) => c.id),
 					desc.slice(2),
 					'the next page neither repeats nor skips a row'
 				);
 				assert.ok(
-					!second.items.some((c) => c.id === added),
+					!second.rows.some((c) => c.id === added),
 					'the added row is not on a page after the cursor'
 				);
 
@@ -662,7 +662,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				assert.ok(updated.ok, JSON.stringify(updated.error));
 				const by_edit = await list({ order_by: 'updated_at', limit: 50 });
 				assert.deepStrictEqual(
-					by_edit.items.map((c) => c.id),
+					by_edit.rows.map((c) => c.id),
 					[ids[0], added, ...desc.slice(0, 3)],
 					'the edited cell first, then the never-edited ones by creation'
 				);
@@ -671,7 +671,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list refuses a cursor of another order or another verb as cursor_invalid',
+			'cell_find refuses a cursor of another order or another verb as cursor_invalid',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_page_cursor' });
@@ -685,13 +685,13 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					);
 				}
 				const first = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { kind, limit: 1 }, h),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { kind, limit: 1 }, h),
+					CellFindOutput
 				);
 				const cursor = first.next_cursor;
 				assert.ok(cursor?.startsWith('v1.cell_cd.'), `a created_at desc cursor: ${cursor}`);
 				// the same cursor under the order that minted it pages on
-				const next = await cross_rpc_call(t, rpc_path, 'cell_list', { kind, limit: 1, cursor }, h);
+				const next = await cross_rpc_call(t, rpc_path, 'cell_find', { kind, limit: 1, cursor }, h);
 				assert.ok(next.ok, JSON.stringify(next.error));
 				// under any other order it names no position
 				for (const order of [
@@ -702,16 +702,16 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					const refused = await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
+						'cell_find',
 						{ kind, limit: 1, cursor, ...order },
 						h
 					);
 					assert.strictEqual(refused.status, 400, JSON.stringify(order));
 					assert.strictEqual(error_reason(refused), ERROR_CURSOR_INVALID, JSON.stringify(order));
 				}
-				// another list's cursor is no `cell_list` cursor (`invite_list`'s,
-				// `admin_session_list`'s), nor is an untagged one, nor one whose tag
-				// names an order with no list
+				// another find's cursor is no `cell_find` cursor (`invite_find`'s,
+				// `admin_session_find`'s), nor is an untagged one, nor one whose tag
+				// names an order with no find
 				const [, micros, id] = cursor!.split('.').slice(1);
 				for (const foreign of [
 					`v1.invite_cd.${micros}.${id}`,
@@ -722,7 +722,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					const refused = await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
+						'cell_find',
 						{ kind, cursor: foreign },
 						h
 					);
@@ -734,7 +734,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list ids: a batch at its cap answers whole with no cursor; a page field beside it is refused',
+			'cell_find ids: a batch at its cap answers whole with no cursor; a page field beside it is refused',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_ids_cap' });
@@ -742,7 +742,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				const t = fixture.fresh_transport();
 				// a batch past the default page: every id named comes back
 				const named: Array<string> = [];
-				for (let i = 0; i < CELL_LIST_LIMIT_DEFAULT + 2; i++) {
+				for (let i = 0; i < CELL_FIND_LIMIT_DEFAULT + 2; i++) {
 					named.push(
 						expect_output(
 							await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'ids_cap', data: {} }, h),
@@ -752,13 +752,13 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				}
 				// the cap, filled out with ids naming no cell
 				const ids = [...named];
-				while (ids.length < CELL_LIST_LIMIT_MAX) ids.push(crypto.randomUUID());
+				while (ids.length < CELL_FIND_LIMIT_MAX) ids.push(crypto.randomUUID());
 				const batch = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { ids }, h),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { ids }, h),
+					CellFindOutput
 				);
 				assert.deepStrictEqual(
-					new Set(batch.items.map((c) => c.id)),
+					new Set(batch.rows.map((c) => c.id)),
 					new Set(named),
 					'every live, viewable id named'
 				);
@@ -767,22 +767,22 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				const over = await cross_rpc_call(
 					t,
 					rpc_path,
-					'cell_list',
+					'cell_find',
 					{ ids: [...ids, crypto.randomUUID()] },
 					h
 				);
 				assert_schema_refusal(over, 'ids past the cap');
 				// a filter combines with a batch
 				const filtered = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { ids, kind: 'other_kind' }, h),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { ids, kind: 'other_kind' }, h),
+					CellFindOutput
 				);
-				assert.deepStrictEqual(filtered.items, []);
+				assert.deepStrictEqual(filtered.rows, []);
 				// a page field beside a batch is refused, a cursor minted by a page
 				// included (a minted one, so a transcript reads its time as an offset)
 				const { next_cursor } = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { kind: 'ids_cap', limit: 1 }, h),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { kind: 'ids_cap', limit: 1 }, h),
+					CellFindOutput
 				);
 				assert.ok(next_cursor, 'a page of one of many names the next');
 				for (const extra of [
@@ -794,14 +794,14 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					const refused = await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
+						'cell_find',
 						{ ids: named.slice(0, 2), ...extra },
 						h
 					);
 					assert.strictEqual(refused.status, 400, JSON.stringify(extra));
 					assert.strictEqual(
 						error_reason(refused),
-						ERROR_CELL_LIST_IDS_UNPAGED,
+						ERROR_CELL_FIND_IDS_UNPAGED,
 						JSON.stringify(extra)
 					);
 				}
@@ -809,7 +809,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				const null_cursor = await cross_rpc_call(
 					t,
 					rpc_path,
-					'cell_list',
+					'cell_find',
 					{ ids: named.slice(0, 2), cursor: null },
 					h
 				);
@@ -819,7 +819,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'cell_list parent_id lists the children of one cell the caller may view',
+			'cell_find parent_id lists the children of one cell the caller may view',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_parent_owner' });
@@ -839,9 +839,9 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				const children = async (headers: Record<string, string>): Promise<Set<string>> =>
 					new Set(
 						expect_output(
-							await cross_rpc_call(t, rpc_path, 'cell_list', { parent_id: parent }, headers),
-							CellListOutput
-						).items.map((c) => c.id)
+							await cross_rpc_call(t, rpc_path, 'cell_find', { parent_id: parent }, headers),
+							CellFindOutput
+						).rows.map((c) => c.id)
 					);
 				assert.deepStrictEqual(await children(h), new Set([public_child, private_child]));
 				assert.deepStrictEqual(
@@ -893,9 +893,9 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 						CellGetOutput
 					).cell;
 					const listed = expect_output(
-						await cross_rpc_call(transport, rpc_path, 'cell_list', { ids: [created.id] }, headers),
-						CellListOutput
-					).items;
+						await cross_rpc_call(transport, rpc_path, 'cell_find', { ids: [created.id] }, headers),
+						CellFindOutput
+					).rows;
 					assert.strictEqual(listed.length, 1);
 					return [got, listed[0]!].map(({ updated_by, grant_count }) => ({
 						updated_by,
@@ -975,9 +975,9 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 						CellGetOutput
 					).cell;
 					const listed = expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_list', { ids: [created.id] }, headers),
-						CellListOutput
-					).items;
+						await cross_rpc_call(t, rpc_path, 'cell_find', { ids: [created.id] }, headers),
+						CellFindOutput
+					).rows;
 					assert.strictEqual(listed.length, 1);
 					return [got, listed[0]!].map(({ updated_by, grant_count }) => ({
 						updated_by,
@@ -993,7 +993,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud'], setup_test_multi_actor !== undefined),
-			'an account-grain caller is refused created_by and shared_with on cell_list',
+			'an account-grain caller is refused created_by and shared_with on cell_find',
 			async () => {
 				const fixture = await setup_test_multi_actor!();
 				assert.ok(fixture.extra_actors.length >= 1, 'multi-actor setup seeded no second actor');
@@ -1001,10 +1001,10 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				const h = fixture.create_session_headers();
 				// no `acting`: the account has two actors, so the caller acts as none
 				for (const [params, reason] of [
-					[{ created_by: fixture.actor.id }, ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH],
-					[{ shared_with: 'me' }, ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH]
+					[{ created_by: fixture.actor.id }, ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH],
+					[{ shared_with: 'me' }, ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH]
 				] as const) {
-					const refused = await cross_rpc_call(t, rpc_path, 'cell_list', params, h);
+					const refused = await cross_rpc_call(t, rpc_path, 'cell_find', params, h);
 					assert.strictEqual(refused.status, 400, JSON.stringify(params));
 					assert.strictEqual(error_reason(refused), reason, JSON.stringify(params));
 				}
@@ -1013,14 +1013,14 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					const served = await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
+						'cell_find',
 						{ ...params, acting: fixture.actor.id },
 						h
 					);
 					assert.ok(served.ok, `${JSON.stringify(params)}: ${JSON.stringify(served.error)}`);
 				}
 				// and an unfiltered list still serves the account-grain caller as anonymous
-				const unfiltered = await cross_rpc_call(t, rpc_path, 'cell_list', {}, h);
+				const unfiltered = await cross_rpc_call(t, rpc_path, 'cell_find', {}, h);
 				assert.ok(unfiltered.ok, JSON.stringify(unfiltered.error));
 			}
 		);
@@ -1045,19 +1045,19 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'null-auth cell_list with created_by → invalid_params',
+			'null-auth cell_find with created_by → invalid_params',
 			async () => {
 				const fixture = await setup_test();
 				const anon = fixture.fresh_transport({ origin: null });
 				const bad = await cross_rpc_call(
 					anon,
 					rpc_path,
-					'cell_list',
+					'cell_find',
 					{ created_by: fixture.actor.id },
 					{}
 				);
 				assert.ok(!bad.ok, 'anon created_by filter accepted');
-				assert.strictEqual(error_reason(bad), 'cell_list_created_by_requires_auth');
+				assert.strictEqual(error_reason(bad), 'cell_find_created_by_requires_auth');
 			}
 		);
 
@@ -1146,11 +1146,11 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					CellCreateOutput
 				).cell;
 				const listed = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_list', { kind: '' }, owner_headers),
-					CellListOutput
+					await cross_rpc_call(t, rpc_path, 'cell_find', { kind: '' }, owner_headers),
+					CellFindOutput
 				);
 				assert.ok(
-					!listed.items.some((c) => c.id === note.id),
+					!listed.rows.some((c) => c.id === note.id),
 					'empty-kind filter matched a non-empty-kind cell'
 				);
 			}
@@ -1158,7 +1158,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
-			'kind length cap: stored whole at the cap; one unit past it is invalid_params on create and list',
+			'kind length cap: stored whole at the cap; one unit past it is invalid_params on create and find',
 			async () => {
 				const fixture = await setup_test();
 				const owner = await fixture.create_account({ username: 'cell_kind_cap' });
@@ -1175,11 +1175,11 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					).cell;
 					assert.strictEqual(created.kind, kind, 'a kind at the cap must be stored whole');
 					const listed = expect_output(
-						await cross_rpc_call(t, rpc_path, 'cell_list', { kind }, owner_headers),
-						CellListOutput
+						await cross_rpc_call(t, rpc_path, 'cell_find', { kind }, owner_headers),
+						CellFindOutput
 					);
 					assert.ok(
-						listed.items.some((c) => c.id === created.id),
+						listed.rows.some((c) => c.id === created.id),
 						'a kind filter at the cap must match the cell that carries it'
 					);
 				}
@@ -1187,7 +1187,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				for (const kind of ['k'.repeat(CELL_KIND_LENGTH_MAX + 1), astral_at_cap + 'k']) {
 					for (const [method, params] of [
 						['cell_create', { kind, data: {} }],
-						['cell_list', { kind }]
+						['cell_find', { kind }]
 					] as const) {
 						const refused = await cross_rpc_call(t, rpc_path, method, params, owner_headers);
 						assert.ok(!refused.ok, `${method} admitted a ${kind.length}-unit kind`);
@@ -1208,18 +1208,18 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				t: FetchTransport,
 				keeper_headers: Record<string, string>
 			): Promise<number> => {
-				const { items: cells } = expect_output(
+				const { rows: cells } = expect_output(
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'cell_list',
-						{ limit: CELL_LIST_LIMIT_MAX },
+						'cell_find',
+						{ limit: CELL_FIND_LIMIT_MAX },
 						keeper_headers
 					),
-					CellListOutput
+					CellFindOutput
 				);
 				assert.ok(
-					cells.length < CELL_LIST_LIMIT_MAX,
+					cells.length < CELL_FIND_LIMIT_MAX,
 					'the count needs a page that holds every cell'
 				);
 				return cells.length;
@@ -1309,7 +1309,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 					const before = await count_cells(t, keeper_headers);
 
 					for (const with_data_patch of MISTYPED_CELL_DATA) {
-						for (const [source_id, headers, who] of [
+						for (const [original_id, headers, who] of [
 							[missing, writer.create_session_headers(), 'a missing cell'],
 							[hidden, stranger.create_session_headers(), 'a hidden cell']
 						] as const) {
@@ -1318,7 +1318,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 									t,
 									rpc_path,
 									'cell_clone',
-									{ source_id, with_data_patch },
+									{ original_id, with_data_patch },
 									headers
 								),
 								`cell_clone of ${who} with_data_patch ${JSON.stringify(with_data_patch)}`
@@ -1331,7 +1331,7 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 							t,
 							rpc_path,
 							'cell_clone',
-							{ source_id: hidden, with_data_patch: { label: 'patched' } },
+							{ original_id: hidden, with_data_patch: { label: 'patched' } },
 							stranger.create_session_headers()
 						),
 						'cell_clone of a hidden cell with_data_patch {label}'

@@ -287,7 +287,7 @@ export const query_role_grant_find_active_role_for_actor = async (
 /**
  * Find all active (non-revoked, non-expired) role_grants for an actor, oldest
  * first, grants of one instant (bootstrap's keeper and admin) by role, scope
- * and id — the admin account list's order, and the Rust twin's.
+ * and id — the admin account find's order, and the Rust twin's.
  *
  * Doesn't check that the actor and its account are live, and a soft delete keeps
  * their grants, so call it for an actor already resolved as live.
@@ -468,9 +468,9 @@ export const query_account_global_role_revoke_stands = async (
  * Unlocked: the revoke holds the revokee's account row
  * (`query_account_lock_for_revoke`), and each grant read here is then revoked
  * through `query_revoke_role_grant`, whose update re-checks it. Twin of the
- * Rust `query_role_grant_list_unrevoked_for_actor_roles`.
+ * Rust `query_role_grant_find_unrevoked_for_actor_roles`.
  */
-export const query_role_grant_list_unrevoked_for_actor_roles = async (
+export const query_role_grant_find_unrevoked_for_actor_roles = async (
 	deps: QueryDeps,
 	actor_id: Uuid,
 	roles: ReadonlyArray<string>

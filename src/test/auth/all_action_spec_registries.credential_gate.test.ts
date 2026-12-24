@@ -74,7 +74,7 @@ const GATED_ACTION_SPECS: Record<string, { credential_types: Array<string>; reas
 	account_session_revoke: {
 		credential_types: [CREDENTIAL_TYPE_SESSION],
 		reason:
-			'lockout by composition — a leaked bearer enumerates via `account_session_list` then revokes each session, reaching `_revoke_all` in pieces'
+			'lockout by composition — a leaked bearer enumerates via `account_session_find` then revokes each session, reaching `_revoke_all` in pieces'
 	},
 	account_session_revoke_all: {
 		credential_types: [CREDENTIAL_TYPE_SESSION],

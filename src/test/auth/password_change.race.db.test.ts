@@ -35,7 +35,7 @@ import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
 import { create_account_route_specs } from '#lib/auth/account_routes.ts';
 import { prefix_route_specs } from '#lib/http/route_spec.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { ERROR_INVALID_CREDENTIALS } from '#lib/http/error_schemas.ts';
 
 import { describe_pg } from '../db_fixture.ts';
@@ -195,7 +195,7 @@ describe_pg('password change concurrent race', (get_db) => {
 		);
 
 		// Audit completeness: exactly one success + one failure for password_change.
-		const audit_events = await query_audit_log_list(
+		const audit_events = await query_audit_log_find(
 			{ db: test_app.backend.deps.db },
 			{ event_type: 'password_change' }
 		);
@@ -239,7 +239,7 @@ describe_pg('password change concurrent race', (get_db) => {
 		);
 
 		const failure_rows = (
-			await query_audit_log_list(
+			await query_audit_log_find(
 				{ db: test_app.backend.deps.db },
 				{ event_type: 'password_change' }
 			)

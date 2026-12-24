@@ -36,7 +36,7 @@ import {
 	type CreateAccountInput,
 	type AdminAccountEntryJson
 } from './account_schema.ts';
-import { ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT } from './admin_action_specs.ts';
+import { ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT } from './admin_action_specs.ts';
 import { ROLE_GRANT_COLUMNS } from './role_grant_queries.ts';
 import { offer_pending_predicate, role_grant_active_sql } from './role_grant_sql.ts';
 
@@ -801,12 +801,12 @@ interface PendingOfferRow {
 	expires_at: string;
 }
 
-export interface AdminAccountListOptions {
+export interface AdminAccountFindOptions {
 	/**
 	 * Max accounts to return, `null` for no limit. A wire caller's is bounded by
-	 * `ADMIN_ACCOUNT_LIST_LIMIT_MAX` in the action's schema, not here.
+	 * `ADMIN_ACCOUNT_FIND_LIMIT_MAX` in the action's schema, not here.
 	 *
-	 * @default ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT
+	 * @default ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT
 	 */
 	limit?: number | null;
 	/**
@@ -836,12 +836,12 @@ export interface AdminAccountListOptions {
  * keys compare under the database's collation, so two backends can order the same rows
  * differently.
  */
-export const query_admin_account_list = async (
+export const query_admin_account_find = async (
 	deps: QueryDeps,
-	options?: AdminAccountListOptions
+	options?: AdminAccountFindOptions
 ): Promise<Array<AdminAccountEntryJson>> => {
 	const limit =
-		options?.limit === null ? null : (options?.limit ?? ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT);
+		options?.limit === null ? null : (options?.limit ?? ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT);
 	const offset = options?.offset ?? 0;
 	const where = options?.include_deleted ? '' : 'WHERE deleted_at IS NULL';
 	const account_query =

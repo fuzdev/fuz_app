@@ -269,7 +269,7 @@ const generate_valid_string = (field_schema: AnySchema): string => {
 		if (slug !== null && accepts(field_schema, slug)) return slug;
 	}
 
-	// A keyset list cursor (`db/list_page.ts`): `v1.<tag>.<micros>.<id>`, the
+	// A keyset find cursor (`db/find_page.ts`): `v1.<tag>.<micros>.<id>`, the
 	// tag the first the pattern names, over a UUID-keyed list or a
 	// digest-keyed one.
 	const tag = pattern === null ? undefined : /^\^v1\\\.\(([a-z_]+)/.exec(pattern)?.[1];

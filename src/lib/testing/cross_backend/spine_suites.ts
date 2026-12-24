@@ -973,10 +973,10 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		required: { setup_test: true, capabilities: true, base_url: true }
 	},
 	cell_crud: {
-		// the multi-actor setup is the account-grain caller `cell_list` refuses filters to
+		// the multi-actor setup is the account-grain caller `cell_find` refuses filters to
 		derive: (c) => ({
 			...rpc_gated(c),
-			setup_test_multi_actor: c.setup({ extra_actors: ['cell_list_persona'] })
+			setup_test_multi_actor: c.setup({ extra_actors: ['cell_find_persona'] })
 		}),
 		describe: describe_cell_crud_cross_tests,
 		transcript: 'http',

@@ -32,7 +32,7 @@ import '../assert_dev_env.ts';
 import { describe, test, assert } from 'vitest';
 
 import { account_verify_action_spec } from '../../auth/account_action_specs.ts';
-import { role_grant_offer_list_action_spec } from '../../auth/role_grant_offer_action_specs.ts';
+import { role_grant_offer_find_action_spec } from '../../auth/role_grant_offer_action_specs.ts';
 import { ERROR_INVALID_QUERY_PARAMS } from '../../http/error_schemas.ts';
 import { create_rpc_request_text } from '../rpc_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
@@ -190,7 +190,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 			);
 		});
 
-		for (const { method } of [account_verify_action_spec, role_grant_offer_list_action_spec]) {
+		for (const { method } of [account_verify_action_spec, role_grant_offer_find_action_spec]) {
 			test(`rpc: every empty params is the no-arg call: ${method}`, async () => {
 				const fixture = await setup_test();
 				const calls: Array<[label: string, url: string, init: RequestInit]> = [

@@ -30,7 +30,7 @@ import {
 } from '../../auth/self_service_role_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
 import type { TestAccount } from '../test_app.ts';
-import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
+import { assert_audit_metadata_fields, find_audit_events } from './audit_cross_helpers.ts';
 import { cross_rpc_call, error_reason, type RpcResult } from './cross_rpc.ts';
 import {
 	create_active_role_grant,
@@ -78,7 +78,7 @@ export const describe_self_service_role_cross_tests = (
 	): Promise<void> => {
 		assert_toggled(await toggle(fixture, account, true), true, true);
 		// the grant's id, off the success row the toggle wrote
-		const created = await list_audit_events(
+		const created = await find_audit_events(
 			fixture,
 			{ event_type: 'role_grant_create', outcome: 'success', account_id: account.account.id },
 			rpc_path
@@ -106,7 +106,7 @@ export const describe_self_service_role_cross_tests = (
 			assert.strictEqual(res.error?.message, 'role not eligible for self-service');
 			assert.strictEqual(error_reason(res), ERROR_ROLE_NOT_SELF_SERVICE_ELIGIBLE);
 
-			const created = await list_audit_events(
+			const created = await find_audit_events(
 				fixture,
 				{ event_type: 'role_grant_create', outcome: 'success', account_id: account.account.id },
 				rpc_path
@@ -125,7 +125,7 @@ export const describe_self_service_role_cross_tests = (
 			assert.strictEqual(res.error?.message, 'role was revoked by an admin');
 			assert.strictEqual(error_reason(res), ERROR_ROLE_SELF_SERVICE_REVOKED);
 
-			const failures = await list_audit_events(
+			const failures = await find_audit_events(
 				fixture,
 				{ event_type: 'role_grant_create', outcome: 'failure', account_id: account.account.id },
 				rpc_path
@@ -143,7 +143,7 @@ export const describe_self_service_role_cross_tests = (
 				self_service: true,
 				reason: ERROR_ROLE_SELF_SERVICE_REVOKED
 			});
-			const successes = await list_audit_events(
+			const successes = await find_audit_events(
 				fixture,
 				{ event_type: 'role_grant_create', outcome: 'success', account_id: account.account.id },
 				rpc_path
@@ -205,7 +205,7 @@ export const describe_self_service_role_cross_tests = (
 			assert.ok(revoked.ok, JSON.stringify(revoked.error));
 			assert.deepStrictEqual(revoked.result, { ok: true, revoked: true });
 
-			const rows = await list_audit_events(
+			const rows = await find_audit_events(
 				fixture,
 				{ event_type: 'role_grant_revoke', outcome: 'success', account_id: account.account.id },
 				rpc_path
@@ -239,7 +239,7 @@ export const describe_self_service_role_cross_tests = (
 			assert.strictEqual(dependent_row.target_actor_id, account.actor.id);
 
 			// the pending offer of the dependent ended with it, caused by its revoke
-			const supersedes = await list_audit_events(
+			const supersedes = await find_audit_events(
 				fixture,
 				{
 					event_type: 'role_grant_offer_supersede',

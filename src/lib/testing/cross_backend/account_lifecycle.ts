@@ -21,14 +21,14 @@ import {
 	AccountDeleteOutput,
 	AccountUndeleteOutput,
 	AccountPurgeOutput,
-	AdminAccountListOutput,
+	AdminAccountFindOutput,
 	ERROR_CANNOT_DELETE_KEEPER,
-	InviteListOutput
+	InviteFindOutput
 } from '../../auth/admin_action_specs.ts';
 import {
 	ERROR_ROLE_GRANT_OFFER_TERMINAL,
 	RoleGrantOfferHistoryOutput,
-	RoleGrantOfferListOutput
+	RoleGrantOfferFindOutput
 } from '../../auth/role_grant_offer_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { JSONRPC_INVALID_REQUEST } from '../../http/jsonrpc.ts';
@@ -38,7 +38,7 @@ import {
 	ERROR_CREDENTIAL_TYPE_REQUIRED
 } from '../../http/error_schemas.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
-import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
+import { assert_audit_metadata_fields, find_audit_events } from './audit_cross_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
 import { assert_iso8601_seconds } from './wire_shapes.ts';
@@ -117,19 +117,19 @@ export const describe_account_lifecycle_cross_tests = (
 		assert.ok(res.ok, `account_undelete must succeed: ${JSON.stringify(res)}`);
 	};
 
-	/** `account`'s `admin_account_list` entry, tombstoned or not. */
+	/** `account`'s `admin_account_find` entry, tombstoned or not. */
 	const listed_account = async (fixture: TestFixture, account_id: string) => {
 		const { accounts } = expect_output(
 			await rpc(
 				fixture,
-				'admin_account_list',
+				'admin_account_find',
 				{ include_deleted: true },
 				fixture.create_session_headers()
 			),
-			AdminAccountListOutput
+			AdminAccountFindOutput
 		);
 		const entry = accounts.find((a) => a.account.id === account_id);
-		assert.ok(entry, 'admin_account_list lists the account');
+		assert.ok(entry, 'admin_account_find lists the account');
 		return entry;
 	};
 
@@ -247,9 +247,9 @@ export const describe_account_lifecycle_cross_tests = (
 				assert.strictEqual(undeleted.undeleted, true);
 
 				// each verb audits the victim's identity snapshot, attributed to
-				// the admin (`list_audit_events` parses the metadata)
+				// the admin (`find_audit_events` parses the metadata)
 				for (const event_type of ['account_delete', 'account_undelete'] as const) {
-					const events = await list_audit_events(fixture, { event_type }, rpc_path);
+					const events = await find_audit_events(fixture, { event_type }, rpc_path);
 					const row = events.find(
 						(e) => e.outcome === 'success' && e.target_account_id === victim.account.id
 					);
@@ -285,7 +285,7 @@ export const describe_account_lifecycle_cross_tests = (
 				assert.strictEqual(purged.purged, true);
 
 				// the purge row outlives the account it names, carrying its identity
-				const events = await list_audit_events(fixture, { event_type: 'account_purge' }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type: 'account_purge' }, rpc_path);
 				const row = events.find(
 					(e) => e.outcome === 'success' && e.target_account_id === victim.account.id
 				);
@@ -334,7 +334,7 @@ export const describe_account_lifecycle_cross_tests = (
 					AccountPurgeOutput
 				);
 
-				const supersedes = await list_audit_events(
+				const supersedes = await find_audit_events(
 					fixture,
 					{ event_type: 'role_grant_offer_supersede' },
 					rpc_path
@@ -556,7 +556,7 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				assert.strictEqual(error_reason(del), ERROR_CANNOT_DELETE_KEEPER);
 
-				const events = await list_audit_events(fixture, { event_type: 'account_delete' }, rpc_path);
+				const events = await find_audit_events(fixture, { event_type: 'account_delete' }, rpc_path);
 				const failure = events.find(
 					(e) =>
 						e.outcome === 'failure' &&
@@ -568,7 +568,7 @@ export const describe_account_lifecycle_cross_tests = (
 				);
 				// Byte-shape gate on the audit row's timestamp — the `Timestamp` in
 				// `AuditLogEventWithUsernamesJson` accepts a millisecond stamp too.
-				assert_iso8601_seconds(failure.created_at, 'audit_log_list.created_at');
+				assert_iso8601_seconds(failure.created_at, 'audit_log_find.created_at');
 			}
 		);
 
@@ -617,7 +617,7 @@ export const describe_account_lifecycle_cross_tests = (
 				assert.strictEqual(error_reason(again), ERROR_ACCOUNT_NOT_FOUND);
 
 				// the refused undelete is audited as a failure naming the probed id
-				const events = await list_audit_events(
+				const events = await find_audit_events(
 					fixture,
 					{ event_type: 'account_undelete', outcome: 'failure' },
 					rpc_path
@@ -636,7 +636,7 @@ export const describe_account_lifecycle_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['account_lifecycle']),
-			'admin_account_list include_deleted surfaces tombstoned rows with deleted_at set',
+			'admin_account_find include_deleted surfaces tombstoned rows with deleted_at set',
 			async () => {
 				const fixture = await setup_test();
 				const victim = await fixture.create_account({ username: 'lifecycle_listed' });
@@ -656,8 +656,8 @@ export const describe_account_lifecycle_cross_tests = (
 				assert.strictEqual(deleted.deleted, true);
 
 				const active_only = expect_output(
-					await cross_rpc_call(t, rpc_path, 'admin_account_list', {}, admin_headers),
-					AdminAccountListOutput
+					await cross_rpc_call(t, rpc_path, 'admin_account_find', {}, admin_headers),
+					AdminAccountFindOutput
 				);
 				assert.ok(
 					!active_only.accounts.some((a) => a.account.id === victim.account.id),
@@ -668,11 +668,11 @@ export const describe_account_lifecycle_cross_tests = (
 					await cross_rpc_call(
 						t,
 						rpc_path,
-						'admin_account_list',
+						'admin_account_find',
 						{ include_deleted: true },
 						admin_headers
 					),
-					AdminAccountListOutput
+					AdminAccountFindOutput
 				);
 				const row = with_deleted.accounts.find((a) => a.account.id === victim.account.id);
 				assert.ok(row, 'include_deleted surfaces the tombstoned row');
@@ -680,9 +680,9 @@ export const describe_account_lifecycle_cross_tests = (
 					row.account.deleted_at !== null,
 					'tombstoned row carries a non-null deleted_at on both spines'
 				);
-				assert_iso8601_seconds(row.account.created_at, 'admin_account_list.created_at');
-				assert_iso8601_seconds(row.account.updated_at, 'admin_account_list.updated_at');
-				assert_iso8601_seconds(row.account.deleted_at, 'admin_account_list.deleted_at');
+				assert_iso8601_seconds(row.account.created_at, 'admin_account_find.created_at');
+				assert_iso8601_seconds(row.account.updated_at, 'admin_account_find.updated_at');
+				assert_iso8601_seconds(row.account.deleted_at, 'admin_account_find.deleted_at');
 			}
 		);
 
@@ -760,7 +760,7 @@ export const describe_account_lifecycle_cross_tests = (
 				const victim_id = victim.account.id;
 				// an admin-gated read, so a 200 is the grant conferring
 				const admin_read = (headers: Record<string, string>) =>
-					rpc(fixture, 'admin_account_list', {}, headers);
+					rpc(fixture, 'admin_account_find', {}, headers);
 				assert.strictEqual(
 					(await admin_read(victim.create_session_headers())).status,
 					200,
@@ -834,8 +834,8 @@ export const describe_account_lifecycle_cross_tests = (
 				});
 				const inbox = async (headers: Record<string, string>) =>
 					expect_output(
-						await rpc(fixture, 'role_grant_offer_list', {}, headers),
-						RoleGrantOfferListOutput
+						await rpc(fixture, 'role_grant_offer_find', {}, headers),
+						RoleGrantOfferFindOutput
 					).offers.map((o) => o.id);
 				assert.deepStrictEqual(
 					(await inbox(victim.create_session_headers())).sort(),
@@ -905,9 +905,9 @@ export const describe_account_lifecycle_cross_tests = (
 				assert.strictEqual(no_invite.status, 403, 'signup is invite-gated');
 				const invites = async () =>
 					expect_output(
-						await rpc(fixture, 'invite_list', {}, fixture.create_session_headers()),
-						InviteListOutput
-					).items;
+						await rpc(fixture, 'invite_find', {}, fixture.create_session_headers()),
+						InviteFindOutput
+					).rows;
 
 				await delete_account(fixture, inviter.account.id);
 				assert.deepStrictEqual(
@@ -922,7 +922,7 @@ export const describe_account_lifecycle_cross_tests = (
 					'the claimed invite is untouched'
 				);
 				const voided = (
-					await list_audit_events(fixture, { event_type: 'invite_delete' }, rpc_path)
+					await find_audit_events(fixture, { event_type: 'invite_delete' }, rpc_path)
 				).filter((e) => (e.metadata as { invite_id?: unknown } | null)?.invite_id === open_id);
 				assert.strictEqual(voided.length, 1, 'one invite_delete row for the voided invite');
 

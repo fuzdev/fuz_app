@@ -14,7 +14,7 @@
  * - `cell_delete` — manage (admin or owner), so an editor-grant holder edits a cell but
  *   can't delete it. A delete can't be undone, ends every grant's access and the
  *   owner's, and on a scope's cell tears the scope down.
- * - `cell_list` — anyone, for the cells they may view. A caller with no acting actor
+ * - `cell_find` — anyone, for the cells they may view. A caller with no acting actor
  *   sees public cells only, and is refused the `created_by` and `shared_with` filters.
  * - `cell_clone` — an acting actor who can view the source. Each cell it writes passes
  *   `validate_data` and `authorize_create` as a parentless `cell_create` does, and one
@@ -62,7 +62,7 @@ import {
 	cell_get_action_spec,
 	cell_update_action_spec,
 	cell_delete_action_spec,
-	cell_list_action_spec,
+	cell_find_action_spec,
 	cell_clone_action_spec,
 	ERROR_CELL_PATH_ADMIN_ONLY,
 	ERROR_CELL_PATH_TAKEN,
@@ -71,12 +71,12 @@ import {
 	ERROR_CELL_KIND_EMPTY,
 	ERROR_CELL_CLONE_TOO_LARGE,
 	ERROR_CELL_CREATE_FORBIDDEN,
-	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
-	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
-	ERROR_CELL_LIST_IDS_UNPAGED,
-	CELL_LIST_LIMIT_DEFAULT,
-	CELL_LIST_CURSOR_GRAMMAR,
-	CELL_LIST_LIMIT_MAX,
+	ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH,
+	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
+	ERROR_CELL_FIND_IDS_UNPAGED,
+	CELL_FIND_LIMIT_DEFAULT,
+	CELL_FIND_CURSOR_GRAMMAR,
+	CELL_FIND_LIMIT_MAX,
 	CELL_CLONE_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
 	type CellCreateInput,
@@ -87,8 +87,8 @@ import {
 	type CellUpdateOutput,
 	type CellDeleteInput,
 	type CellDeleteOutput,
-	type CellListInput,
-	type CellListOutput,
+	type CellFindInput,
+	type CellFindOutput,
 	type CellCloneInput,
 	type CellCloneOutput
 } from './cell_action_specs.ts';
@@ -101,20 +101,20 @@ import {
 	query_cell_update,
 	query_cell_delete,
 	query_cell_lock_for_write,
-	query_cell_list,
+	query_cell_find,
 	query_cell_data_bytes,
 	query_cell_load_many_within,
-	cell_list_order_tag,
+	cell_find_order_tag,
 	type CellRow
 } from '../db/cell_queries.ts';
-import { parse_list_page_cursor, to_list_page } from '../db/list_page.ts';
+import { parse_find_page_cursor, to_find_page } from '../db/find_page.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import { query_cell_grants_for_caller_in_cells } from '../db/cell_grant_queries.ts';
 import {
-	query_cell_field_list_for_source,
+	query_cell_field_find_for_source,
 	query_cell_field_set
 } from '../db/cell_field_queries.ts';
-import { query_cell_item_insert, query_cell_item_list_for_list } from '../db/cell_item_queries.ts';
+import { query_cell_item_insert, query_cell_item_find_for_list } from '../db/cell_item_queries.ts';
 import {
 	cell_access_edits,
 	cell_caller_from_auth,
@@ -194,7 +194,7 @@ export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 });
 
 /**
- * The far-end cells of a relation list's page (`with_cells`), each once, in the
+ * The far-end cells of a relation find's page (`with_cells`), each once, in the
  * order `ids` first names it, projected for `caller` (`to_cell_json`). One
  * deleted, or hidden from `caller`, is left out, though the page's edges may still
  * name it. Twin of the Rust `far_end_cells`.
@@ -208,7 +208,7 @@ export const query_far_end_cells_json = async (
 ): Promise<Array<CellJson>> => {
 	const distinct = [...new Set(ids)];
 	if (distinct.length === 0) return [];
-	const rows = await query_cell_list(deps, { ids: distinct, caller, limit: distinct.length });
+	const rows = await query_cell_find(deps, { ids: distinct, caller, limit: distinct.length });
 	const by_id = new Map(rows.map((r) => [r.id, r]));
 	const cells: Array<CellJson> = [];
 	for (const id of distinct) {
@@ -345,10 +345,10 @@ export const create_cell_actions = (
 		// One row past the cap detects truncation without a count query.
 		const caller = cell_caller_from_auth(auth);
 		const [fields, items] = await Promise.all([
-			query_cell_field_list_for_source(ctx, caller, row.id, {
+			query_cell_field_find_for_source(ctx, caller, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			}),
-			query_cell_item_list_for_list(ctx, caller, row.id, {
+			query_cell_item_find_for_list(ctx, caller, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			})
 		]);
@@ -544,7 +544,7 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellCloneOutput> => {
 		const auth = ctx.auth;
-		const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id);
+		const { cell: source } = await require_viewable_cell(ctx, auth, input.original_id);
 
 		// A patch is wire-supplied `data` — reject a stray `kind` (kind is the
 		// immutable top-level column; the clone inherits `source.kind`).
@@ -558,13 +558,13 @@ export const create_cell_actions = (
 		// past it: counting the raw edges would leak that some are hidden.
 		const caller = cell_caller_from_auth(auth);
 		const edges_limit = { limit: CELL_RELATIONS_BUNDLE_LIMIT + 1 };
-		const source_fields = await query_cell_field_list_for_source(
+		const source_fields = await query_cell_field_find_for_source(
 			ctx,
 			caller,
 			source.id,
 			edges_limit
 		);
-		const source_items = await query_cell_item_list_for_list(ctx, caller, source.id, edges_limit);
+		const source_items = await query_cell_item_find_for_list(ctx, caller, source.id, edges_limit);
 		if (
 			source_fields.length > CELL_RELATIONS_BUNDLE_LIMIT ||
 			source_items.length > CELL_RELATIONS_BUNDLE_LIMIT
@@ -632,7 +632,7 @@ export const create_cell_actions = (
 		}
 
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_clone', {
-			source_id: source.id,
+			original_id: source.id,
 			new_id: cloned_root.id,
 			deep,
 			item_count: cloned_item_count,
@@ -642,10 +642,10 @@ export const create_cell_actions = (
 		return { cell: to_cell_json(cloned_root, 'manage') };
 	};
 
-	const list_handler = async (
-		input: CellListInput,
+	const find_handler = async (
+		input: CellFindInput,
 		ctx: ActionContext
-	): Promise<CellListOutput> => {
+	): Promise<CellFindOutput> => {
 		const auth = ctx.auth;
 		// An `ids` batch is never paged: a `limit` or `cursor` beside it would cut
 		// the batch short with nothing saying so. A `null` cursor is the first page.
@@ -657,8 +657,8 @@ export const create_cell_actions = (
 				input.order_by !== undefined ||
 				input.order_direction !== undefined)
 		) {
-			throw jsonrpc_errors.invalid_params('cell_list ids is not paged', {
-				reason: ERROR_CELL_LIST_IDS_UNPAGED
+			throw jsonrpc_errors.invalid_params('cell_find ids is not paged', {
+				reason: ERROR_CELL_FIND_IDS_UNPAGED
 			});
 		}
 		// A caller with no acting actor — unauthenticated, or account-grain (an
@@ -668,33 +668,33 @@ export const create_cell_actions = (
 		// grants, so both need an actor.
 		const actor_less = auth === null || auth.actor === null;
 		if (actor_less && input.created_by !== undefined) {
-			throw jsonrpc_errors.invalid_params('cell_list created_by requires authentication', {
-				reason: ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH
+			throw jsonrpc_errors.invalid_params('cell_find created_by requires authentication', {
+				reason: ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH
 			});
 		}
 		if (actor_less && input.shared_with !== undefined) {
-			throw jsonrpc_errors.invalid_params('cell_list shared_with requires authentication', {
-				reason: ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH
+			throw jsonrpc_errors.invalid_params('cell_find shared_with requires authentication', {
+				reason: ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH
 			});
 		}
 		// A cursor is a position in the order that minted it, named by its tag:
 		// under another order it is no position, and refused.
 		const order_by = input.order_by ?? 'created_at';
 		const order_direction = input.order_direction ?? 'desc';
-		const order_tag = cell_list_order_tag(order_by, order_direction);
+		const order_tag = cell_find_order_tag(order_by, order_direction);
 		const parsed =
-			input.cursor != null ? parse_list_page_cursor(input.cursor, CELL_LIST_CURSOR_GRAMMAR) : null;
+			input.cursor != null ? parse_find_page_cursor(input.cursor, CELL_FIND_CURSOR_GRAMMAR) : null;
 		const after = parsed?.tag === order_tag ? parsed.position : null;
 		if (input.cursor != null && after === null) {
-			throw jsonrpc_errors.invalid_params('cell_list cursor names another order', {
+			throw jsonrpc_errors.invalid_params('cell_find cursor names another order', {
 				reason: ERROR_CURSOR_INVALID
 			});
 		}
 		const caller = cell_caller_from_auth(auth);
-		// A batch names at most `CELL_LIST_LIMIT_MAX` ids, so it fits one page
+		// A batch names at most `CELL_FIND_LIMIT_MAX` ids, so it fits one page
 		// of the cap whole.
-		const limit = ids_batch ? CELL_LIST_LIMIT_MAX : (input.limit ?? CELL_LIST_LIMIT_DEFAULT);
-		const rows = await query_cell_list(ctx, {
+		const limit = ids_batch ? CELL_FIND_LIMIT_MAX : (input.limit ?? CELL_FIND_LIMIT_DEFAULT);
+		const rows = await query_cell_find(ctx, {
 			ids: input.ids,
 			kind: input.kind,
 			visibility: input.visibility,
@@ -711,12 +711,12 @@ export const create_cell_actions = (
 			// one past the page, to learn whether a next one exists
 			limit: limit + 1
 		});
-		const page = to_list_page(rows, limit, (r) => r, order_tag);
+		const page = to_find_page(rows, limit, (r) => r, order_tag);
 		let cell_grants: Record<string, Array<CellGrantJson>> | undefined;
-		if (input.shared_with === 'me' && page.items.length > 0 && caller.kind === 'actor') {
+		if (input.shared_with === 'me' && page.rows.length > 0 && caller.kind === 'actor') {
 			const grant_rows = await query_cell_grants_for_caller_in_cells(
 				ctx,
-				page.items.map((r) => r.id),
+				page.rows.map((r) => r.id),
 				caller
 			);
 			cell_grants = {};
@@ -725,7 +725,7 @@ export const create_cell_actions = (
 			}
 		}
 		return {
-			items: page.items.map((r) => to_cell_json(r, r.access)),
+			rows: page.rows.map((r) => to_cell_json(r, r.access)),
 			next_cursor: ids_batch ? null : page.next_cursor,
 			cell_grants
 		};
@@ -736,7 +736,7 @@ export const create_cell_actions = (
 		rpc_action(cell_get_action_spec, get_handler),
 		rpc_action(cell_update_action_spec, update_handler),
 		rpc_action(cell_delete_action_spec, delete_handler),
-		rpc_action(cell_list_action_spec, list_handler),
+		rpc_action(cell_find_action_spec, find_handler),
 		rpc_action(cell_clone_action_spec, clone_handler)
 	];
 };

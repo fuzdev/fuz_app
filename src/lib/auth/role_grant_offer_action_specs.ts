@@ -7,7 +7,7 @@
  *
  * Authorization enforcement: offer-lifecycle specs declare account+actor
  * required (no roles) and rely on `query_*` IDOR guards or in-handler
- * policy checks (e.g. `role_grant_offer_list`/`_history` elevate to admin only
+ * policy checks (e.g. `role_grant_offer_find`/`_history` elevate to admin only
  * when inspecting another account — an input-dependent check that can't be
  * expressed at the spec level). `role_grant_revoke` and `role_grant_assign` add
  * `roles: ['admin']`, so the RPC dispatcher
@@ -249,8 +249,8 @@ export const RoleGrantOfferRetractInput = object({
 });
 export type RoleGrantOfferRetractInput = Infer<typeof RoleGrantOfferRetractInput>;
 
-/** Input for `role_grant_offer_list`. An omitted input reads as a fresh `{}`. */
-export const RoleGrantOfferListInput = with_default_fn(
+/** Input for `role_grant_offer_find`. An omitted input reads as a fresh `{}`. */
+export const RoleGrantOfferFindInput = with_default_fn(
 	object({
 		account_id: meta(optional(nullable(Uuid)), {
 			id_access: { kind: 'self_or_admin' },
@@ -260,7 +260,7 @@ export const RoleGrantOfferListInput = with_default_fn(
 	}),
 	() => ({})
 );
-export type RoleGrantOfferListInput = Infer<typeof RoleGrantOfferListInput>;
+export type RoleGrantOfferFindInput = Infer<typeof RoleGrantOfferFindInput>;
 
 /**
  * Input for `role_grant_revoke`. The grant must be `actor_id`'s and not yet
@@ -340,11 +340,11 @@ export const RoleGrantOfferRetractOutput = object({ offer: RoleGrantOfferJson })
 export type RoleGrantOfferRetractOutput = Infer<typeof RoleGrantOfferRetractOutput>;
 
 /**
- * Output for `role_grant_offer_list`: the pending, unexpired offers made to
+ * Output for `role_grant_offer_find`: the pending, unexpired offers made to
  * the account, not those it made, soonest expiry first.
  */
-export const RoleGrantOfferListOutput = object({ offers: array(RoleGrantOfferJson) });
-export type RoleGrantOfferListOutput = Infer<typeof RoleGrantOfferListOutput>;
+export const RoleGrantOfferFindOutput = object({ offers: array(RoleGrantOfferJson) });
+export type RoleGrantOfferFindOutput = Infer<typeof RoleGrantOfferFindOutput>;
 
 export const RoleGrantOfferHistoryOutput = object({ offers: array(RoleGrantOfferJson) });
 export type RoleGrantOfferHistoryOutput = Infer<typeof RoleGrantOfferHistoryOutput>;
@@ -495,14 +495,14 @@ export const role_grant_offer_retract_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-export const role_grant_offer_list_action_spec = {
-	method: 'role_grant_offer_list',
+export const role_grant_offer_find_action_spec = {
+	method: 'role_grant_offer_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required' },
 	side_effects: false,
-	input: RoleGrantOfferListInput,
-	output: RoleGrantOfferListOutput,
+	input: RoleGrantOfferFindInput,
+	output: RoleGrantOfferFindOutput,
 	async: true,
 	description:
 		'List pending, non-expired offers for the caller. Admins may pass `account_id` to inspect another account.'
@@ -580,7 +580,7 @@ export const all_role_grant_offer_action_specs: Array<RequestResponseActionSpec>
 	role_grant_offer_accept_action_spec,
 	role_grant_offer_decline_action_spec,
 	role_grant_offer_retract_action_spec,
-	role_grant_offer_list_action_spec,
+	role_grant_offer_find_action_spec,
 	role_grant_offer_history_action_spec,
 	role_grant_revoke_action_spec,
 	role_grant_assign_action_spec

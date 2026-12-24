@@ -55,9 +55,9 @@ export const TWIN_TABLES: ReadonlyArray<TwinTable> = [
 		rust_path: 'crates/fuz_cell/src/cell_role_scope_cases.json'
 	},
 	{
-		name: 'list_page_cursor_vectors.json',
-		ts_url: new URL('../db/list_page_cursor_vectors.json', import.meta.url),
-		rust_path: 'crates/fuz_db/src/list_page_cursor_vectors.json'
+		name: 'find_page_cursor_vectors.json',
+		ts_url: new URL('../db/find_page_cursor_vectors.json', import.meta.url),
+		rust_path: 'crates/fuz_db/src/find_page_cursor_vectors.json'
 	},
 	{
 		name: 'db_invariants.sql',

@@ -1,7 +1,7 @@
 /**
- * Tests for `role_grant_offer_queries.ts` — list / sweep readers.
+ * Tests for `role_grant_offer_queries.ts` — find / sweep readers.
  *
- * Covers the active-offer filter on `query_role_grant_offer_list` and the
+ * Covers the active-offer filter on `query_role_grant_offer_find` and the
  * expired-only `sweep_expired` reader. The supersede × sweep interaction
  * lives in `role_grant_offer_queries.supersede.db.test.ts`.
  *
@@ -15,7 +15,7 @@ import {
 	query_accept_offer,
 	query_role_grant_offer_decline,
 	query_role_grant_offer_retract,
-	query_role_grant_offer_list,
+	query_role_grant_offer_find,
 	query_role_grant_offer_sweep_expired
 } from '#lib/auth/role_grant_offer_queries.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
@@ -32,8 +32,8 @@ import { offer_grantor_check_admit_all } from './offer_grantor_check_helpers.ts'
 
 const log = new Logger('test', { level: 'off' });
 
-describe_db('role_grant_offer_queries.list', (get_db) => {
-	test('list filters out every terminal state plus expired-pending', async () => {
+describe_db('role_grant_offer_queries.find', (get_db) => {
+	test('find filters out every terminal state plus expired-pending', async () => {
 		// Each terminal column (accepted_at / declined_at / retracted_at /
 		// superseded_at) is an independent gate in the WHERE clause; the
 		// expired-pending case is a separate `expires_at > NOW()` gate. Cover
@@ -41,8 +41,8 @@ describe_db('role_grant_offer_queries.list', (get_db) => {
 		// here rather than leaking terminal rows into a recipient's inbox.
 		const db = get_db();
 		const deps = { db, log };
-		const grantor = await make_account(db, 'grantor_list');
-		const recipient = await make_account(db, 'recipient_list');
+		const grantor = await make_account(db, 'grantor_find');
+		const recipient = await make_account(db, 'recipient_find');
 
 		// pending, in-window — should appear
 		const pending = await create_pending_offer(db, grantor, recipient);
@@ -95,7 +95,7 @@ describe_db('role_grant_offer_queries.list', (get_db) => {
 			expires_at: future(-hour)
 		});
 
-		const list = await query_role_grant_offer_list(deps, recipient.account_id);
+		const list = await query_role_grant_offer_find(deps, recipient.account_id);
 		assert.strictEqual(list.length, 1);
 		assert.strictEqual(list[0]!.id, pending.id);
 	});
@@ -119,15 +119,15 @@ describe_db('role_grant_offer_queries.list', (get_db) => {
 		assert.notInclude(swept_ids, fresh.id);
 	});
 
-	test('list orders by expires_at ASC (soonest first)', async () => {
-		// `query_role_grant_offer_list` ORDER BY expires_at ASC is part of the
+	test('find orders by expires_at ASC (soonest first)', async () => {
+		// `query_role_grant_offer_find` ORDER BY expires_at ASC is part of the
 		// inbox contract — closest deadline first so users act on the most
 		// urgent offer. Three rows with distinct deadlines pin both order
 		// and stability.
 		const db = get_db();
 		const deps = { db, log };
-		const grantor = await make_account(db, 'grantor_list_order');
-		const recipient = await make_account(db, 'recipient_list_order');
+		const grantor = await make_account(db, 'grantor_find_order');
+		const recipient = await make_account(db, 'recipient_find_order');
 		// Insert in reverse expiry order so the result depends on ORDER BY,
 		// not insertion order.
 		const late = await create_pending_offer(db, grantor, recipient, {
@@ -145,7 +145,7 @@ describe_db('role_grant_offer_queries.list', (get_db) => {
 			scope_id: create_uuid(),
 			expires_at: future(hour)
 		});
-		const list = await query_role_grant_offer_list(deps, recipient.account_id);
+		const list = await query_role_grant_offer_find(deps, recipient.account_id);
 		assert.deepStrictEqual(
 			list.map((o) => o.id),
 			[soon.id, middle.id, late.id]

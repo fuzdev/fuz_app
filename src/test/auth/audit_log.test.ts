@@ -47,16 +47,16 @@ const {
 	mock_session_revoke,
 	mock_session_revoke_all,
 	mock_session_revoke_for_account,
-	mock_session_list_for_account,
-	mock_session_list_all_active,
+	mock_session_find_for_account,
+	mock_session_find_all_active,
 	mock_api_token_create,
 	mock_api_token_enforce_limit,
 	mock_api_token_revoke_for_account,
-	mock_api_token_list_for_account,
+	mock_api_token_find_for_account,
 	mock_audit_log,
-	mock_audit_log_list,
-	mock_audit_log_list_with_usernames,
-	mock_audit_log_list_role_grant_history
+	mock_audit_log_find,
+	mock_audit_log_find_with_usernames,
+	mock_audit_log_find_role_grant_history
 } = vi.hoisted(() => ({
 	mock_account_with_password_hash: vi.fn((..._args: Array<any>): Promise<any> =>
 		Promise.resolve(undefined)
@@ -67,20 +67,20 @@ const {
 	mock_session_revoke: vi.fn((..._args: Array<any>) => Promise.resolve()),
 	mock_session_revoke_all: vi.fn((..._args: Array<any>) => Promise.resolve(2)),
 	mock_session_revoke_for_account: vi.fn((..._args: Array<any>) => Promise.resolve(true)),
-	mock_session_list_for_account: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
-	mock_session_list_all_active: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
+	mock_session_find_for_account: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
+	mock_session_find_all_active: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
 	mock_api_token_create: vi.fn((..._args: Array<any>) => Promise.resolve()),
 	mock_api_token_enforce_limit: vi.fn((..._args: Array<any>) => Promise.resolve([])),
 	mock_api_token_revoke_for_account: vi.fn((..._args: Array<any>) => Promise.resolve(true)),
-	mock_api_token_list_for_account: vi.fn((..._args: Array<any>) =>
+	mock_api_token_find_for_account: vi.fn((..._args: Array<any>) =>
 		Promise.resolve([] as Array<any>)
 	),
 	mock_audit_log: vi.fn((..._args: Array<any>) => Promise.resolve()),
-	mock_audit_log_list: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
-	mock_audit_log_list_with_usernames: vi.fn((..._args: Array<any>) =>
+	mock_audit_log_find: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
+	mock_audit_log_find_with_usernames: vi.fn((..._args: Array<any>) =>
 		Promise.resolve([] as Array<any>)
 	),
-	mock_audit_log_list_role_grant_history: vi.fn((..._args: Array<any>) =>
+	mock_audit_log_find_role_grant_history: vi.fn((..._args: Array<any>) =>
 		Promise.resolve([] as Array<any>)
 	)
 }));
@@ -99,7 +99,7 @@ vi.mock('#lib/auth/account_queries.ts', () => ({
 	query_account_with_password_hash: mock_account_with_password_hash,
 	query_update_account_password: mock_update_password,
 	query_account_lock_live: vi.fn(() => Promise.resolve(true)),
-	query_admin_account_list: vi.fn(() => Promise.resolve([])),
+	query_admin_account_find: vi.fn(() => Promise.resolve([])),
 	// the login's locked re-read finds the account as its verify read it
 	query_account_lock_verified: vi.fn(() => Promise.resolve(true))
 }));
@@ -113,8 +113,8 @@ vi.mock('#lib/auth/session_queries.ts', async (importOriginal) => {
 		query_session_revoke_by_hash_unscoped: mock_session_revoke,
 		query_session_revoke_all_for_account: mock_session_revoke_all,
 		query_session_revoke_for_account: mock_session_revoke_for_account,
-		query_session_list_for_account: mock_session_list_for_account,
-		query_session_list_all_active: mock_session_list_all_active,
+		query_session_find_for_account: mock_session_find_for_account,
+		query_session_find_all_active: mock_session_find_all_active,
 		// the hash the session lives under — the fixture account's
 		query_session_live_password_hash: vi.fn(() => Promise.resolve('fake_hash')),
 		query_session_is_live: vi.fn(() => Promise.resolve(true))
@@ -124,7 +124,7 @@ vi.mock('#lib/auth/session_queries.ts', async (importOriginal) => {
 vi.mock('#lib/auth/api_token_queries.ts', () => ({
 	query_create_api_token: mock_api_token_create,
 	query_api_token_enforce_limit: mock_api_token_enforce_limit,
-	query_api_token_list_for_account: mock_api_token_list_for_account,
+	query_api_token_find_for_account: mock_api_token_find_for_account,
 	query_revoke_api_token_for_account: mock_api_token_revoke_for_account,
 	query_revoke_all_api_tokens_for_account: vi.fn(() => Promise.resolve(0)),
 	query_validate_api_token: vi.fn(() => Promise.resolve(undefined))
@@ -135,9 +135,9 @@ vi.mock('#lib/auth/audit_log_queries.ts', async (importOriginal) => {
 	return {
 		...actual,
 		query_audit_log: mock_audit_log,
-		query_audit_log_list: mock_audit_log_list,
-		query_audit_log_list_with_usernames: mock_audit_log_list_with_usernames,
-		query_audit_log_list_role_grant_history: mock_audit_log_list_role_grant_history
+		query_audit_log_find: mock_audit_log_find,
+		query_audit_log_find_with_usernames: mock_audit_log_find_with_usernames,
+		query_audit_log_find_role_grant_history: mock_audit_log_find_role_grant_history
 	};
 });
 

@@ -22,7 +22,7 @@ import { assert, describe } from 'vitest';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
 	account_session_revoke_all_action_spec
 } from '../../auth/account_action_specs.ts';
@@ -444,20 +444,20 @@ export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOpt
 					);
 					streams.push(survivor);
 					// the first session's id: the row its own list marks current
-					const list_init = create_rpc_post_init(account_session_list_action_spec.method);
-					const list_res = await fixture.fresh_transport()(rpc_path!, {
-						...list_init,
-						headers: target.create_session_headers(list_init.headers as Record<string, string>)
+					const find_init = create_rpc_post_init(account_session_find_action_spec.method);
+					const find_res = await fixture.fresh_transport()(rpc_path!, {
+						...find_init,
+						headers: target.create_session_headers(find_init.headers as Record<string, string>)
 					});
 					assert.strictEqual(
-						list_res.status,
+						find_res.status,
 						200,
-						`account_session_list RPC failed (status=${list_res.status})`
+						`account_session_find RPC failed (status=${find_res.status})`
 					);
-					const list_body = (await list_res.json()) as {
+					const find_body = (await find_res.json()) as {
 						result?: { sessions?: ReadonlyArray<{ id?: unknown; is_current?: unknown }> };
 					};
-					const sessions = list_body.result?.sessions ?? [];
+					const sessions = find_body.result?.sessions ?? [];
 					assert.ok(sessions.length >= 2, `expected two sessions, got ${sessions.length}`);
 					const current = sessions.filter((row) => row.is_current === true);
 					assert.strictEqual(current.length, 1, "exactly one session is the caller's own");

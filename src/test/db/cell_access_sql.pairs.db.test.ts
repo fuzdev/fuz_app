@@ -8,15 +8,15 @@
  *   `query_cell_for_caller`'s level (called the one read below: a read
  *   the cell gates decide on, run once a cell), `query_cell_access_for_caller`
  *   (that statement's level alone, the read after a row lock),
- *   `query_cell_list` (its general predicate), `query_cell_list` with
+ *   `query_cell_find` (its general predicate), `query_cell_find` with
  *   `shared_with_caller_only`, `query_cell_load_many_within`, and
- *   `query_cell_item_list_for_list` for the relation lists (every relation
- *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
+ *   `query_cell_item_find_for_list` for the relation finds (every relation
+ *   find embeds the same `can_view_cell_sql` text, aliased, so one stands for
  *   them all), and `query_cell_grants_for_caller_in_cells` against the grants
  *   the model says name the caller. And, across two forms, over the singles:
  *   on another actor's private cell, for a caller without the global `admin`
  *   grant, grants-for-caller returns the cell's lone grant exactly when
- *   `query_cell_list` lists the cell.
+ *   `query_cell_find` lists the cell.
  *
  * Every pair of held grants runs in both orders, since they bind as parallel
  * arrays whose order a query could favor. Each pair of cell grants is seeded
@@ -55,11 +55,11 @@ import { run_migrations } from '#lib/db/migrate.ts';
 import {
 	query_cell_access_for_caller,
 	query_cell_for_caller,
-	query_cell_list,
+	query_cell_find,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grants_for_caller_in_cells } from '#lib/db/cell_grant_queries.ts';
-import { query_cell_item_list_for_list } from '#lib/db/cell_item_queries.ts';
+import { query_cell_item_find_for_list } from '#lib/db/cell_item_queries.ts';
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
@@ -599,9 +599,9 @@ const bind_access_form = <T>(form: AccessForm<T>): BoundAccessForm<T> => {
 	};
 };
 
-const LIST_FORM = bind_access_form(
-	view_form('query_cell_list', async (db, caller) =>
-		(await query_cell_list({ db }, { caller, limit: UNBOUNDED })).map((r) => r.id)
+const FIND_FORM = bind_access_form(
+	view_form('query_cell_find', async (db, caller) =>
+		(await query_cell_find({ db }, { caller, limit: UNBOUNDED })).map((r) => r.id)
 	)
 );
 
@@ -692,13 +692,13 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 	ACCESS_LEVEL_FORM,
 	ONE_READ_FORM,
 	LEVEL_ONLY_FORM,
-	LIST_FORM,
+	FIND_FORM,
 	bind_access_form(
 		view_form(
-			'query_cell_list shared_with',
+			'query_cell_find shared_with',
 			async (db, caller) =>
 				(
-					await query_cell_list(
+					await query_cell_find(
 						{ db },
 						{
 							caller,
@@ -718,8 +718,8 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 		})
 	),
 	bind_access_form(
-		view_form('query_cell_item_list_for_list', async (db, caller, seed) =>
-			(await query_cell_item_list_for_list({ db }, caller, seed.hub)).map((r) => r.item_id)
+		view_form('query_cell_item_find_for_list', async (db, caller, seed) =>
+			(await query_cell_item_find_for_list({ db }, caller, seed.hub)).map((r) => r.item_id)
 		)
 	),
 	GRANTS_FOR_CALLER_FORM
@@ -792,34 +792,34 @@ describe('the SQL cell forms against the model', () => {
 		form_named(ACCESS_FORMS, 'query_cell_access_for_caller').check();
 	});
 
-	test('query_cell_list', () => {
-		form_named(ACCESS_FORMS, 'query_cell_list').check();
+	test('query_cell_find', () => {
+		form_named(ACCESS_FORMS, 'query_cell_find').check();
 	});
 
-	test('query_cell_list with shared_with_caller_only', () => {
-		form_named(ACCESS_FORMS, 'query_cell_list shared_with').check();
+	test('query_cell_find with shared_with_caller_only', () => {
+		form_named(ACCESS_FORMS, 'query_cell_find shared_with').check();
 	});
 
 	test('query_cell_load_many_within', () => {
 		form_named(ACCESS_FORMS, 'query_cell_load_many_within').check();
 	});
 
-	test('query_cell_item_list_for_list, for the relation lists', () => {
-		form_named(ACCESS_FORMS, 'query_cell_item_list_for_list').check();
+	test('query_cell_item_find_for_list, for the relation finds', () => {
+		form_named(ACCESS_FORMS, 'query_cell_item_find_for_list').check();
 	});
 
 	test('query_cell_grants_for_caller_in_cells', () => {
 		form_named(ACCESS_FORMS, 'query_cell_grants_for_caller_in_cells').check();
 	});
 
-	test('query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_list lists its cell', () => {
+	test('query_cell_grants_for_caller_in_cells returns a lone grant exactly when query_cell_find lists its cell', () => {
 		const failures: Array<PairFailure> = [];
 		let checked = 0;
 		const seen = { listed: 0, unlisted: 0 };
 		const scoped = { listed: 0, unlisted: 0 };
 		for (const [cell, caller, grants] of cross_form_cases()) {
 			checked++;
-			const listed = LIST_FORM.single_answer(cell, caller, grants);
+			const listed = FIND_FORM.single_answer(cell, caller, grants);
 			seen[listed ? 'listed' : 'unlisted']++;
 			// a role grant at a scope, on a caller holding its role: where a scope compare decides
 			const [g] = grants;
@@ -837,7 +837,7 @@ describe('the SQL cell forms against the model', () => {
 			if (direction === null) continue;
 			failures.push({
 				form: 'query_cell_grants_for_caller_in_cells',
-				check: 'against query_cell_list',
+				check: 'against query_cell_find',
 				direction,
 				case: `${pair_caller_label(caller)} ${pair_cell_label(cell)} ${pair_grants_label(grants)}`,
 				got: pair_set_label(got),

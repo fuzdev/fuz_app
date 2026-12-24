@@ -22,8 +22,8 @@ const session_cookie_name = '__Host-test_rpc_adversarial_overrides_session';
 const RPC_PATH = '/api/rpc';
 
 // the envelope cases need a read beside the mutation
-const gizmo_list_spec: RequestResponseActionSpec = {
-	method: 'gizmo_list',
+const gizmo_find_spec: RequestResponseActionSpec = {
+	method: 'gizmo_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none' },
@@ -54,7 +54,7 @@ const rpc_endpoints: Array<RpcEndpointSpec> = [
 	{
 		path: RPC_PATH,
 		actions: [
-			{ spec: gizmo_list_spec, handler: () => ({ items: [] }) },
+			{ spec: gizmo_find_spec, handler: () => ({ items: [] }) },
 			{ spec: gizmo_register_spec, handler: () => ({ ok: true }) }
 		]
 	}

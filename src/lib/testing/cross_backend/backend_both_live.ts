@@ -33,7 +33,7 @@ import '../assert_dev_env.ts';
 import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import {
-	SessionListOutput,
+	SessionFindOutput,
 	SessionRevokeOutput,
 	TokenCreateOutput,
 	TokenRevokeOutput
@@ -45,7 +45,7 @@ import {
 	RoleGrantOfferAcceptOutput,
 	RoleGrantOfferCreateOutput,
 	RoleGrantOfferHistoryOutput,
-	RoleGrantOfferListOutput,
+	RoleGrantOfferFindOutput,
 	RoleGrantRevokeOutput
 } from '../../auth/role_grant_offer_action_specs.ts';
 import { ROLE_GRANT_OFFER_RECEIVED_NOTIFICATION_METHOD } from '../../auth/role_grant_offer_notifications.ts';
@@ -574,9 +574,9 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 						const { sessions } = await backend_rpc_as(
 							first,
 							target,
-							'account_session_list',
+							'account_session_find',
 							undefined,
-							SessionListOutput
+							SessionFindOutput
 						);
 						const current = sessions.find((s) => s.is_current);
 						assert.ok(current, 'the session list names the caller');
@@ -706,9 +706,9 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 						const { offers } = await backend_rpc_as(
 							second,
 							cookies,
-							'role_grant_offer_list',
+							'role_grant_offer_find',
 							undefined,
-							RoleGrantOfferListOutput
+							RoleGrantOfferFindOutput
 						);
 						assert.deepStrictEqual(
 							offers.map((o) => o.id),
@@ -914,7 +914,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 							try {
 								// admitted at the gate: the grant is live on the first
 								socket = await open_session_socket(first, session, gated_ws_path);
-								await socket.request('invite_list', undefined, { id: 'admin_before' });
+								await socket.request('invite_find', undefined, { id: 'admin_before' });
 								const revoked = await backend_rpc_as(
 									second,
 									live.keeper_cookies,
@@ -933,7 +933,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 								// per-message dispatch re-reads the grants: the socket keeps
 								// the gate's pushes, not the role's actions
 								const refused = await socket
-									.request('invite_list', undefined, { id: 'admin_after' })
+									.request('invite_find', undefined, { id: 'admin_after' })
 									.then(
 										() => null,
 										(err: unknown) => err

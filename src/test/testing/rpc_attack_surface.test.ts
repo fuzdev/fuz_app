@@ -48,7 +48,7 @@ const session_cookie_name = '__Host-test_rpc_session';
 // --- Fixture action specs ---
 
 const public_read_spec: RequestResponseActionSpec = {
-	method: 'widget_list',
+	method: 'widget_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'none', actor: 'none' },

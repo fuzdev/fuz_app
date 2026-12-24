@@ -39,7 +39,7 @@ import '../assert_dev_env.ts';
 
 import { describe, test, assert } from 'vitest';
 
-import { SessionListOutput } from '../../auth/account_action_specs.ts';
+import { SessionFindOutput } from '../../auth/account_action_specs.ts';
 import { DEFAULT_MAX_SESSIONS } from '../../auth/account_route_schema.ts';
 import { ERROR_RATE_LIMIT_EXCEEDED } from '../../http/error_schemas.ts';
 import { raw_http_request, raw_http_send } from '../transports/raw_http.ts';
@@ -49,7 +49,7 @@ import {
 	default_login_success_rate_limit
 } from '../../rate_limiter.ts';
 import type { SetupTest } from './setup.ts';
-import { list_audit_events } from './audit_cross_helpers.ts';
+import { find_audit_events } from './audit_cross_helpers.ts';
 import { test_if } from './capabilities.ts';
 import { cross_rpc_call, expect_output } from './cross_rpc.ts';
 import {
@@ -305,7 +305,7 @@ export const describe_login_security_cross_tests = (
 				'the walk must stop at the malformed hop, not reach the entry left of it'
 			);
 
-			const events = await list_audit_events(fixture, { event_type: 'login', outcome: 'failure' });
+			const events = await find_audit_events(fixture, { event_type: 'login', outcome: 'failure' });
 			const ips = events.map((e) => e.ip);
 			assert.ok(
 				ips.some((ip) => ip === '127.0.0.1' || ip === '::1'),
@@ -333,7 +333,7 @@ export const describe_login_security_cross_tests = (
 			// The limiter keys the /64; the audit trail keeps the address. Read
 			// this test's login rows behind the drain barrier (`_testing_reset`
 			// wiped the log at setup).
-			const events = await list_audit_events(fixture, { event_type: 'login', outcome: 'failure' });
+			const events = await find_audit_events(fixture, { event_type: 'login', outcome: 'failure' });
 			const ips = events.map((e) => e.ip);
 			assert.ok(ips.includes(XFF_V6_EXHAUST), `audit ips: ${JSON.stringify(ips)}`);
 			assert.ok(ips.includes(XFF_V6_OTHER_64), `audit ips: ${JSON.stringify(ips)}`);
@@ -422,11 +422,11 @@ export const describe_login_security_cross_tests = (
 					await cross_rpc_call(
 						fixture.fresh_transport({ origin: null }),
 						rpc_path,
-						'account_session_list',
+						'account_session_find',
 						undefined,
 						account.create_bearer_headers()
 					),
-					SessionListOutput
+					SessionFindOutput
 				);
 				assert.strictEqual(
 					sessions.length,

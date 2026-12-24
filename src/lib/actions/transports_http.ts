@@ -43,7 +43,7 @@ const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
 
 /**
  * The longest path and query, in characters, a read is sent as a `GET`
- * with. Past it the call goes as a `POST`: a `cell_list` naming its
+ * with. Past it the call goes as a `POST`: a `cell_find` naming its
  * full id cap runs over it, and proxies refuse a request line past their own
  * limit (nginx's default 8 KiB buffer) with a `414` the RPC client could not
  * read.

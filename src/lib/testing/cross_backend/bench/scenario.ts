@@ -60,14 +60,14 @@ const rpc_scenario =
  * actions. All are reads.
  *
  * - `account_verify` — dispatch and auth, with one account read.
- * - `account_session_list` — an authed DB read.
- * - `audit_log_list` — an admin paginated read (the keeper holds `ROLE_ADMIN`).
+ * - `account_session_find` — an authed DB read.
+ * - `audit_log_find` — an admin paginated read (the keeper holds `ROLE_ADMIN`).
  *
  * `login` is left out: the test binaries use a fast Argon2 hasher, so it would
  * measure dispatch rather than real Argon2 cost.
  */
 export const default_bench_scenarios: ReadonlyArray<BenchScenario> = [
 	{ name: 'account_verify', run: rpc_scenario('account_verify') },
-	{ name: 'account_session_list', run: rpc_scenario('account_session_list') },
-	{ name: 'audit_log_list', run: rpc_scenario('audit_log_list', { limit: 20 }) }
+	{ name: 'account_session_find', run: rpc_scenario('account_session_find') },
+	{ name: 'audit_log_find', run: rpc_scenario('audit_log_find', { limit: 20 }) }
 ];

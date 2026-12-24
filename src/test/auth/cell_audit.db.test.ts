@@ -8,14 +8,14 @@
  *   registry entries).
  * - idempotent no-op deletes (`cell_field_remove` / `cell_item_remove` with
  *   no matching row) emit nothing.
- * - `cell_audit_list` admin-only gate: a global admin reads the timeline;
+ * - `cell_audit_find` admin-only gate: a global admin reads the timeline;
  *   the owner, viewers, editors, and any authed caller on a public cell get
  *   the 404 a missing id gets, as does an admin on a missing or deleted
  *   cell; the wire shape carries no `ip`.
- * - `cell_audit_list` relation keys: a cell named only as a relation event's
+ * - `cell_audit_find` relation keys: a cell named only as a relation event's
  *   `target_id` / `item_id` / `new_id` still reaches its own timeline, so
  *   `CELL_AUDIT_METADATA_KEYS` can't lose a key silently.
- * - `cell_audit_list` paging: `seq_before` walks every row with no gap or
+ * - `cell_audit_find` paging: `seq_before` walks every row with no gap or
  *   duplicate, a flood of newer rows hides no older one, and the bounds on
  *   `limit` / `seq_before` refuse with `invalid_params` before the admin gate.
  *
@@ -47,14 +47,14 @@ import {
 	type CellItemPosition
 } from '#lib/auth/cell_item_action_specs.ts';
 import {
-	cell_audit_list_action_spec,
-	CELL_AUDIT_LIST_LIMIT_DEFAULT,
-	CELL_AUDIT_LIST_LIMIT_MAX,
+	cell_audit_find_action_spec,
+	CELL_AUDIT_FIND_LIMIT_DEFAULT,
+	CELL_AUDIT_FIND_LIMIT_MAX,
 	CellAuditEventJson
 } from '#lib/auth/cell_audit_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { fractional_index_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
@@ -164,12 +164,12 @@ describe_db('cell audit', (get_db) => {
 			);
 
 			// cell_clone
-			assert.ok((await call(app, cell_clone_action_spec, { source_id: parent }, h)).ok);
+			assert.ok((await call(app, cell_clone_action_spec, { original_id: parent }, h)).ok);
 
 			// cell_delete
 			assert.ok((await call(app, cell_delete_action_spec, { cell_id: child_b }, h)).ok);
 
-			const rows = await query_audit_log_list({ db: get_db() }, { limit: 200 });
+			const rows = await query_audit_log_find({ db: get_db() }, { limit: 200 });
 			const emitted = new Set(rows.map((r) => r.event_type));
 			const registered = new Set(Object.keys(cell_audit_events));
 
@@ -206,14 +206,14 @@ describe_db('cell audit', (get_db) => {
 			);
 			assert.ok(itd.ok && !itd.result.removed, JSON.stringify(itd));
 
-			const rows = await query_audit_log_list({ db: get_db() }, { limit: 50 });
+			const rows = await query_audit_log_find({ db: get_db() }, { limit: 50 });
 			const types = rows.map((r) => r.event_type);
 			assert.ok(!types.includes('cell_field_remove'), 'no field-remove event');
 			assert.ok(!types.includes('cell_item_remove'), 'no item-remove event');
 		});
 	});
 
-	describe('cell_audit_list admin-only gate', () => {
+	describe('cell_audit_find admin-only gate', () => {
 		test('an admin reads the timeline; owner / viewer / editor get the 404 a missing id gets', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'al_owner' });
@@ -242,7 +242,7 @@ describe_db('cell audit', (get_db) => {
 			// Admin: allowed, timeline populated (the create + the two grants).
 			const as_admin = await call(
 				app,
-				cell_audit_list_action_spec,
+				cell_audit_find_action_spec,
 				{ cell_id: id },
 				admin.create_session_headers()
 			);
@@ -257,7 +257,7 @@ describe_db('cell audit', (get_db) => {
 			// Owner, viewer, editor: each answer is a missing id's.
 			const miss = await call(
 				app,
-				cell_audit_list_action_spec,
+				cell_audit_find_action_spec,
 				{ cell_id: NIL_UUID },
 				owner.create_session_headers()
 			);
@@ -267,7 +267,7 @@ describe_db('cell audit', (get_db) => {
 			for (const acct of [owner, viewer, editor]) {
 				const res = await call(
 					app,
-					cell_audit_list_action_spec,
+					cell_audit_find_action_spec,
 					{ cell_id: id },
 					acct.create_session_headers()
 				);
@@ -297,7 +297,7 @@ describe_db('cell audit', (get_db) => {
 			for (const acct of [owner, stranger, keeper]) {
 				const res = await call(
 					app,
-					cell_audit_list_action_spec,
+					cell_audit_find_action_spec,
 					{ cell_id: id },
 					acct.create_session_headers()
 				);
@@ -318,7 +318,7 @@ describe_db('cell audit', (get_db) => {
 				headers: owner.create_session_headers()
 			});
 			assert.ok(
-				(await call(app, cell_audit_list_action_spec, { cell_id: id }, admin_h)).ok,
+				(await call(app, cell_audit_find_action_spec, { cell_id: id }, admin_h)).ok,
 				'the admin reads the live cell'
 			);
 			const deleted = await call(
@@ -329,11 +329,11 @@ describe_db('cell audit', (get_db) => {
 			);
 			assert.ok(deleted.ok, JSON.stringify(deleted));
 
-			const miss = await call(app, cell_audit_list_action_spec, { cell_id: NIL_UUID }, admin_h);
+			const miss = await call(app, cell_audit_find_action_spec, { cell_id: NIL_UUID }, admin_h);
 			assert.ok(!miss.ok);
 			assert.strictEqual(miss.status, 404);
 			assert.strictEqual(error_reason(miss), ERROR_CELL_NOT_FOUND);
-			const gone = await call(app, cell_audit_list_action_spec, { cell_id: id }, admin_h);
+			const gone = await call(app, cell_audit_find_action_spec, { cell_id: id }, admin_h);
 			assert.ok(!gone.ok);
 			assert.deepStrictEqual(
 				{ status: gone.status, error: gone.error },
@@ -385,11 +385,11 @@ describe_db('cell audit', (get_db) => {
 				).ok
 			);
 			// `cell_clone` names the new cell as `new_id` only.
-			const cloned = await call(app, cell_clone_action_spec, { source_id: parent }, h);
+			const cloned = await call(app, cell_clone_action_spec, { original_id: parent }, h);
 			assert.ok(cloned.ok, JSON.stringify(cloned));
 
 			const timeline = async (cell_id: Uuid): Promise<Set<string>> => {
-				const res = await call(app, cell_audit_list_action_spec, { cell_id }, admin_h);
+				const res = await call(app, cell_audit_find_action_spec, { cell_id }, admin_h);
 				assert.ok(res.ok, JSON.stringify(res));
 				return new Set(res.result.events.map((e) => e.event_type));
 			};
@@ -401,15 +401,15 @@ describe_db('cell audit', (get_db) => {
 			const clone_events = await timeline(cloned.result.cell.id);
 			assert.ok(clone_events.has('cell_clone'), 'reached via new_id');
 
-			// `source_id` names the parent on both the field and clone events.
+			// `source_id` names the parent on the field event, `original_id` on the clone event.
 			const parent_events = await timeline(parent);
 			assert.ok(parent_events.has('cell_field_set'), 'reached via source_id');
-			assert.ok(parent_events.has('cell_clone'), 'reached via source_id');
+			assert.ok(parent_events.has('cell_clone'), 'reached via original_id');
 			// `list_id` names it on the item event.
 			assert.ok(parent_events.has('cell_item_insert'), 'reached via list_id');
 		});
 	});
-	describe('cell_audit_list paging', () => {
+	describe('cell_audit_find paging', () => {
 		test('seq_before walks every row once, newest first', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'ap_walk_owner' });
@@ -425,8 +425,8 @@ describe_db('cell audit', (get_db) => {
 
 			const all = await call(
 				app,
-				cell_audit_list_action_spec,
-				{ cell_id: id, limit: CELL_AUDIT_LIST_LIMIT_MAX },
+				cell_audit_find_action_spec,
+				{ cell_id: id, limit: CELL_AUDIT_FIND_LIMIT_MAX },
 				h
 			);
 			assert.ok(all.ok, JSON.stringify(all));
@@ -438,7 +438,7 @@ describe_db('cell audit', (get_db) => {
 			for (;;) {
 				const page = await call(
 					app,
-					cell_audit_list_action_spec,
+					cell_audit_find_action_spec,
 					{ cell_id: id, seq_before, limit: 3 },
 					h
 				);
@@ -466,12 +466,12 @@ describe_db('cell audit', (get_db) => {
 			});
 			// the timeline is an admin's to read
 			const h = admin.create_session_headers();
-			const flood = CELL_AUDIT_LIST_LIMIT_MAX + CELL_AUDIT_LIST_LIMIT_DEFAULT;
+			const flood = CELL_AUDIT_FIND_LIMIT_MAX + CELL_AUDIT_FIND_LIMIT_DEFAULT;
 			await flood_audit_rows(get_db(), id, flood);
 
-			const first = await call(app, cell_audit_list_action_spec, { cell_id: id }, h);
+			const first = await call(app, cell_audit_find_action_spec, { cell_id: id }, h);
 			assert.ok(first.ok, JSON.stringify(first));
-			assert.strictEqual(first.result.events.length, CELL_AUDIT_LIST_LIMIT_DEFAULT);
+			assert.strictEqual(first.result.events.length, CELL_AUDIT_FIND_LIMIT_DEFAULT);
 			assert.ok(!first.result.events.some((e) => e.event_type === 'cell_create'));
 
 			const types: Array<string> = [];
@@ -479,8 +479,8 @@ describe_db('cell audit', (get_db) => {
 			for (;;) {
 				const page = await call(
 					app,
-					cell_audit_list_action_spec,
-					{ cell_id: id, seq_before, limit: CELL_AUDIT_LIST_LIMIT_MAX },
+					cell_audit_find_action_spec,
+					{ cell_id: id, seq_before, limit: CELL_AUDIT_FIND_LIMIT_MAX },
 					h
 				);
 				assert.ok(page.ok, JSON.stringify(page));
@@ -504,19 +504,19 @@ describe_db('cell audit', (get_db) => {
 			});
 			const h = admin.create_session_headers();
 
-			for (const limit of [1, CELL_AUDIT_LIST_LIMIT_MAX]) {
-				const res = await call(app, cell_audit_list_action_spec, { cell_id: id, limit }, h);
+			for (const limit of [1, CELL_AUDIT_FIND_LIMIT_MAX]) {
+				const res = await call(app, cell_audit_find_action_spec, { cell_id: id, limit }, h);
 				assert.ok(res.ok, JSON.stringify(res));
 				assert.ok(res.result.events.length <= limit);
 			}
 			// The smallest cursor is valid and leaves nothing below it.
-			const empty = await call(app, cell_audit_list_action_spec, { cell_id: id, seq_before: 1 }, h);
+			const empty = await call(app, cell_audit_find_action_spec, { cell_id: id, seq_before: 1 }, h);
 			assert.ok(empty.ok, JSON.stringify(empty));
 			assert.deepStrictEqual(empty.result.events, []);
 
 			const refused: Array<Record<string, unknown>> = [
 				{ limit: 0 },
-				{ limit: CELL_AUDIT_LIST_LIMIT_MAX + 1 },
+				{ limit: CELL_AUDIT_FIND_LIMIT_MAX + 1 },
 				{ limit: 1.5 },
 				{ limit: null },
 				{ seq_before: 0 },
@@ -536,7 +536,7 @@ describe_db('cell audit', (get_db) => {
 				]) {
 					const res = await call(
 						app,
-						cell_audit_list_action_spec,
+						cell_audit_find_action_spec,
 						{ cell_id: id, ...extra },
 						headers
 					);
@@ -549,7 +549,7 @@ describe_db('cell audit', (get_db) => {
 			// In bounds, the stranger meets the 404 mask.
 			const masked = await call(
 				app,
-				cell_audit_list_action_spec,
+				cell_audit_find_action_spec,
 				{ cell_id: id, limit: 1 },
 				stranger.create_session_headers()
 			);

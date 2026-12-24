@@ -7,14 +7,14 @@ import '../assert_dev_env.ts';
  * A failure row is written on the pool, outside the request, so it can land
  * after the answer to the call it records. A read straight after that call can
  * miss the row, and an assertion that a row is absent then passes vacuously.
- * Read through `list_audit_events`, which drains first.
+ * Read through `find_audit_events`, which drains first.
  *
  * @module
  */
 
 import { assert } from 'vitest';
 
-import { AuditLogListOutput } from '../../auth/admin_action_specs.ts';
+import { AuditLogFindOutput } from '../../auth/admin_action_specs.ts';
 import type { AuditLogEventWithUsernamesJson } from '../../auth/audit_log_schema.ts';
 import { assert_audit_event_metadata } from '../audit_drift_guard.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
@@ -95,14 +95,14 @@ export const assert_audit_metadata_fields = (
  * `fixture.reject_unknown_audit_metadata_keys` is set. The wire schema leaves
  * `metadata` a loose record, so parsing the output doesn't check it.
  *
- * Returns one page, newest first: `AUDIT_LOG_LIST_LIMIT_DEFAULT` rows unless
+ * Returns one page, newest first: `AUDIT_LOG_FIND_LIMIT_DEFAULT` rows unless
  * `params.limit` says otherwise. To assert that a row is absent, filter so that
  * the page can't cut it off.
  *
- * @param params - `audit_log_list` params, e.g. `{event_type: 'login', outcome: 'failure'}`
+ * @param params - `audit_log_find` params, e.g. `{event_type: 'login', outcome: 'failure'}`
  * @param rpc_path - the RPC endpoint both actions are mounted on
  */
-export const list_audit_events = async (
+export const find_audit_events = async (
 	fixture: AuditReadFixture,
 	params: Record<string, unknown>,
 	rpc_path: string = SPINE_RPC_PATH
@@ -112,11 +112,11 @@ export const list_audit_events = async (
 		await cross_rpc_call(
 			fixture.fresh_transport(),
 			rpc_path,
-			'audit_log_list',
+			'audit_log_find',
 			params,
 			fixture.create_session_headers()
 		),
-		AuditLogListOutput
+		AuditLogFindOutput
 	);
 	const reject_unknown_keys = fixture.reject_unknown_audit_metadata_keys ?? false;
 	for (const event of events) assert_audit_event_metadata(event, { reject_unknown_keys });

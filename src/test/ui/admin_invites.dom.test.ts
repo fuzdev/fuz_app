@@ -43,13 +43,13 @@ const app_settings_rpc = {
 
 const mount_invites = async (
 	create: () => Promise<unknown>,
-	list: () => Promise<unknown> = async () => ({ items: [], next_cursor: null })
+	find: () => Promise<unknown> = async () => ({ rows: [], next_cursor: null })
 ): Promise<{
 	form: HTMLFormElement;
 	email: HTMLInputElement;
 	default_button: HTMLButtonElement;
 }> => {
-	const rpc = { list, create } as unknown as AdminInvitesRpc;
+	const rpc = { find, create } as unknown as AdminInvitesRpc;
 	const target = await mount_settled(ContextHarness, {
 		setup: () => {
 			admin_invites_rpc_context.set(() => rpc);
@@ -110,18 +110,18 @@ describe('AdminInvites create form', () => {
 	});
 
 	test('while the list reloads after a create, a second submit creates nothing', async () => {
-		const empty_page = { items: [], next_cursor: null };
+		const empty_page = { rows: [], next_cursor: null };
 		const reloaded = Promise.withResolvers<unknown>();
-		const list = vi
+		const find = vi
 			.fn<() => Promise<unknown>>()
 			.mockResolvedValueOnce(empty_page)
 			.mockReturnValueOnce(reloaded.promise);
 		const create = vi.fn(async () => ({ ok: true }));
-		const { email, default_button } = await mount_invites(create, list);
+		const { email, default_button } = await mount_invites(create, find);
 		await type_value(email, 'a@b.c');
 		default_button.click();
 		await settle();
-		assert.strictEqual(list.mock.calls.length, 2, 'the reload is in flight');
+		assert.strictEqual(find.mock.calls.length, 2, 'the reload is in flight');
 
 		default_button.click();
 		await settle();

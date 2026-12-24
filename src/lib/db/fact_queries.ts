@@ -50,7 +50,7 @@ export const FACT_COLUMNS = [
 // `iso8601_timestamp_column` here: these rows feed `PgFactStore`, whose
 // `FactMeta.created_at` is a `Date` in the `@fuzdev/fuz_util` `FactStore`
 // contract, and nothing serializes them. The orphan-sweep sample in
-// `query_orphan_facts_list` projects the ISO-8601 wire string.
+// `query_orphan_facts_find` projects the ISO-8601 wire string.
 
 /** `FACT_COLUMNS` minus the payload — the `FactMetaRow` projection. */
 const FACT_META_COLUMNS = omit_columns(FACT_COLUMNS, 'bytes');
@@ -284,12 +284,12 @@ const ORPHAN_FACT_NOT_RECENTLY_HELD = `NOT EXISTS (
 		 )`;
 
 /**
- * The orphan set `query_orphan_facts_list` found. `count` and
+ * The orphan set `query_orphan_facts_find` found. `count` and
  * `total_size_bytes` cover all of it, and `sample` is its oldest rows by
  * `created_at`, up to `sample_limit`, for an operator to look over before a
  * delete.
  */
-export interface OrphanFactsListResult {
+export interface OrphanFactsFindResult {
 	count: number;
 	total_size_bytes: number;
 	sample: Array<{
@@ -320,12 +320,12 @@ export interface OrphanFactsListResult {
  * @throws Error when a reference names an invalid SQL identifier or one of
  *   `FACT_STORE_TABLES`, before any query runs
  */
-export const query_orphan_facts_list = async (
+export const query_orphan_facts_find = async (
 	deps: QueryDeps,
 	references: ReadonlyArray<FactReferenceColumn>,
 	older_than: Date | null,
 	sample_limit: number
-): Promise<OrphanFactsListResult> => {
+): Promise<OrphanFactsFindResult> => {
 	const not_referenced = orphan_fact_not_referenced_sql(references);
 	const summary = await deps.db.query_one<{
 		count: number | string;
@@ -369,7 +369,7 @@ export const query_orphan_facts_list = async (
  * Delete the orphan facts past the `older_than` grace cutoff, returning the
  * deleted rows in hash order. The caller unlinks each returned row's disk file
  * once its transaction commits. `references` are the app's own typed references
- * to facts, as for `query_orphan_facts_list`; pass the same set to both, or
+ * to facts, as for `query_orphan_facts_find`; pass the same set to both, or
  * the preview and the sweep disagree.
  *
  * Run it in a `READ COMMITTED` transaction, PostgreSQL's default. Its locks
@@ -377,7 +377,7 @@ export const query_orphan_facts_list = async (
  * snapshot of its own.
  *
  * The cutoff is required, and is the grace cutoff of
- * `query_orphan_facts_list`. To delete every orphan, pass a far-future date.
+ * `query_orphan_facts_find`. To delete every orphan, pass a far-future date.
  *
  * The sweep meets a cell write on the fact row. Cell ref admission
  * (`auth/cell_ref_admission.ts`) takes each fact a write newly references

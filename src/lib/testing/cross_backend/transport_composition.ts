@@ -147,7 +147,7 @@ const NARROWED_ADMITTED_METHOD = account_verify_action_spec.method;
  * A read with no credential-type or role gate, so the scope gate is the only
  * one that can refuse it, over `GET` as over `POST`.
  */
-const NARROWED_REFUSED_METHOD = 'account_session_list';
+const NARROWED_REFUSED_METHOD = 'account_session_find';
 
 const FORBIDDEN_ORIGIN: TransportCompositionExpect = { status: 403, error: ERROR_FORBIDDEN_ORIGIN };
 const PAYLOAD_TOO_LARGE: TransportCompositionExpect = {

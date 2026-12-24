@@ -53,7 +53,7 @@ import { create_account_route_specs } from '#lib/auth/account_routes.ts';
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import { prefix_route_specs } from '#lib/http/route_spec.ts';
 import { query_account_soft_delete } from '#lib/auth/account_queries.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { rpc_call, rpc_call_non_browser } from '#lib/testing/rpc_helpers.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
@@ -218,7 +218,7 @@ const logout = (test_app: TestApp, cookie: string) =>
 const assert_change_lost_to_dead_session = async (s: Setup, answer: Response, label: string) => {
 	assert.strictEqual(answer.status, 401, label);
 	assert.deepStrictEqual(await answer.json(), { error: ERROR_INVALID_CREDENTIALS }, label);
-	const changes = await query_audit_log_list(
+	const changes = await query_audit_log_find(
 		{ db: s.test_app.backend.deps.db },
 		{ event_type: 'password_change', account_id: s.victim_id }
 	);
@@ -267,7 +267,7 @@ const count_rows = async (s: Setup, table: 'auth_session' | 'api_token'): Promis
 };
 
 const count_failed_logins = async (s: Setup): Promise<number> => {
-	const rows = await query_audit_log_list(
+	const rows = await query_audit_log_find(
 		{ db: s.test_app.backend.deps.db },
 		{ event_type: 'login', outcome: 'failure', account_id: s.victim_id }
 	);
@@ -349,7 +349,7 @@ describe_db('credential mint race', (get_db) => {
 		const answer = await raced;
 		assert.strictEqual(answer.status, 401, 'the change after the delete');
 		assert.deepStrictEqual(await answer.json(), { error: ERROR_INVALID_CREDENTIALS });
-		const changes = await query_audit_log_list(
+		const changes = await query_audit_log_find(
 			{ db: s.test_app.backend.deps.db },
 			{ event_type: 'password_change', account_id: s.victim_id }
 		);
@@ -410,7 +410,7 @@ describe_db('credential mint race', (get_db) => {
 			const answer = await raced;
 			assert.strictEqual(answer.status, 401, 'the outlived change');
 			assert.deepStrictEqual(await answer.json(), { error: ERROR_INVALID_CREDENTIALS });
-			const failures = await query_audit_log_list(
+			const failures = await query_audit_log_find(
 				{ db: s.test_app.backend.deps.db },
 				{ event_type: 'password_change', outcome: 'failure', account_id: s.victim_id }
 			);
@@ -478,7 +478,7 @@ describe_db('credential mint race', (get_db) => {
 		const answer = await raced;
 		assert.strictEqual(answer.status, 401, 'the change after the purge');
 		assert.deepStrictEqual(await answer.json(), { error: ERROR_INVALID_CREDENTIALS });
-		const failures = await query_audit_log_list(
+		const failures = await query_audit_log_find(
 			{ db: s.test_app.backend.deps.db },
 			{ event_type: 'password_change', outcome: 'failure', account_id: s.victim_id }
 		);

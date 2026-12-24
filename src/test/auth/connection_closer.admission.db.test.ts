@@ -237,7 +237,7 @@ const session_hash_of = async (h: Harness, headers: Record<string, string>): Pro
 	const res = await rpc_call({
 		app: h.test_app.app,
 		path: RPC_PATH,
-		method: 'account_session_list',
+		method: 'account_session_find',
 		headers
 	});
 	assert.strictEqual(res.ok, true);

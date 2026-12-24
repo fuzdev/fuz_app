@@ -9,7 +9,7 @@
  * - `cell_field_remove` — edit on the source. A field whose target the caller can't view
  *   is removed too, and answers `removed: true`, since the field list is the source
  *   editor's.
- * - `cell_field_list` — view of the cell named, the source (forward) or the target
+ * - `cell_field_find` — view of the cell named, the source (forward) or the target
  *   (reverse), then only the fields whose other end the caller may view, filtered in
  *   SQL before the limit.
  *
@@ -28,25 +28,25 @@ import {
 	type ActionContext,
 	type RpcAction
 } from '../actions/action_types.ts';
-import { CELL_LIST_LIMIT_MAX } from './cell_action_specs.ts';
+import { CELL_FIND_LIMIT_MAX } from './cell_action_specs.ts';
 import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import type { ActionFactoryDeps } from './deps.ts';
 
 import {
 	cell_field_set_action_spec,
 	cell_field_remove_action_spec,
-	cell_field_list_action_spec,
+	cell_field_find_action_spec,
 	type CellFieldSetInput,
 	type CellFieldSetOutput,
 	type CellFieldRemoveInput,
 	type CellFieldRemoveOutput,
-	type CellFieldListInput,
-	type CellFieldListOutput,
+	type CellFieldFindInput,
+	type CellFieldFindOutput,
 	type CellFieldName,
 	type CellFieldJson,
-	ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET,
-	CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR,
-	CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR
+	ERROR_CELL_FIELD_FIND_REQUIRES_SOURCE_OR_TARGET,
+	CELL_FIELD_FIND_FORWARD_CURSOR_GRAMMAR,
+	CELL_FIELD_FIND_REVERSE_CURSOR_GRAMMAR
 } from './cell_field_action_specs.ts';
 import { cell_caller_from_auth } from '../db/cell_access_sql.ts';
 import {
@@ -57,22 +57,22 @@ import {
 	require_viewable_cell
 } from './cell_action_helpers.ts';
 import {
-	CELL_RELATION_LIST_LIMIT_DEFAULT,
-	ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT
-} from './cell_relation_list_limit.ts';
+	CELL_RELATION_FIND_LIMIT_DEFAULT,
+	ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT
+} from './cell_relation_find_limit.ts';
 import {
-	parse_list_page_natural_cursor,
-	to_list_page_natural,
-	type ListPage
-} from '../db/list_page.ts';
+	parse_find_page_natural_cursor,
+	to_find_page_natural,
+	type FindPage
+} from '../db/find_page.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import { query_far_end_cells_json } from './cell_actions.ts';
 import {
 	query_cell_field_set,
 	query_cell_field_remove,
-	query_cell_field_list_for_source,
-	query_cell_field_list_for_target,
+	query_cell_field_find_for_source,
+	query_cell_field_find_for_target,
 	type CellFieldRow
 } from '../db/cell_field_queries.ts';
 import type {
@@ -129,28 +129,28 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		return { ok: true, removed: removed !== null };
 	};
 
-	const list_handler = async (
-		input: CellFieldListInput,
+	const find_handler = async (
+		input: CellFieldFindInput,
 		ctx: ActionContext
-	): Promise<CellFieldListOutput> => {
+	): Promise<CellFieldFindOutput> => {
 		const auth = ctx.auth;
 		// exactly one endpoint — both optional on the wire, so the handler
 		// holds the rule and names it in the reason
 		if ((input.source_id === undefined) === (input.target_id === undefined)) {
 			throw jsonrpc_errors.invalid_params('invalid params', {
-				reason: ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
+				reason: ERROR_CELL_FIELD_FIND_REQUIRES_SOURCE_OR_TARGET
 			});
 		}
 		// a cells answer is one cell read's worth at most, as an `ids` batch is
 		if (
 			input.with_cells === true &&
 			input.limit !== undefined &&
-			input.limit > CELL_LIST_LIMIT_MAX
+			input.limit > CELL_FIND_LIMIT_MAX
 		) {
 			throw jsonrpc_errors.invalid_params(
-				"cell_field_list with_cells pages at most cell_list's cap",
+				"cell_field_find with_cells pages at most cell_find's cap",
 				{
-					reason: ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT
+					reason: ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT
 				}
 			);
 		}
@@ -159,56 +159,56 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		// tag: in the other it is no position, and refused. A `null` cursor is
 		// the first page.
 		const grammar = forward
-			? CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR
-			: CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR;
+			? CELL_FIELD_FIND_FORWARD_CURSOR_GRAMMAR
+			: CELL_FIELD_FIND_REVERSE_CURSOR_GRAMMAR;
 		const after =
-			input.cursor != null ? parse_list_page_natural_cursor(input.cursor, grammar) : null;
+			input.cursor != null ? parse_find_page_natural_cursor(input.cursor, grammar) : null;
 		if (input.cursor != null && after === null) {
-			throw jsonrpc_errors.invalid_params('cell_field_list cursor names another direction', {
+			throw jsonrpc_errors.invalid_params('cell_field_find cursor names another direction', {
 				reason: ERROR_CURSOR_INVALID
 			});
 		}
-		const limit = input.limit ?? CELL_RELATION_LIST_LIMIT_DEFAULT;
+		const limit = input.limit ?? CELL_RELATION_FIND_LIMIT_DEFAULT;
 		const caller = cell_caller_from_auth(auth);
-		let page: ListPage<CellFieldJson>;
+		let page: FindPage<CellFieldJson>;
 		let far_ends: Array<Uuid>;
 		if (forward) {
 			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id!);
-			const rows = await query_cell_field_list_for_source(ctx, caller, source.id, {
+			const rows = await query_cell_field_find_for_source(ctx, caller, source.id, {
 				// one past the page, to learn whether a next one exists
 				limit: limit + 1,
 				name_after: after?.position.key
 			});
-			page = to_list_page_natural(
+			page = to_find_page_natural(
 				rows,
 				limit,
 				to_cell_field_json,
 				(row) => ({ edge: null, key: row.name }),
-				CELL_FIELD_LIST_FORWARD_CURSOR_GRAMMAR.tags[0]!,
+				CELL_FIELD_FIND_FORWARD_CURSOR_GRAMMAR.tags[0]!,
 				'name'
 			);
-			far_ends = page.items.map((f) => f.target_id);
+			far_ends = page.rows.map((f) => f.target_id);
 		} else {
 			// View of the target first. Without it, the count of returned rows leaks
 			// "at least N viewable cells link to this private target."
 			const { cell: target } = await require_viewable_cell(ctx, auth, input.target_id!);
 			const edge = after?.position.edge;
-			const rows = await query_cell_field_list_for_target(ctx, caller, target.id, {
+			const rows = await query_cell_field_find_for_target(ctx, caller, target.id, {
 				limit: limit + 1,
 				after: edge ? { edge, name: after.position.key } : undefined
 			});
-			page = to_list_page_natural(
+			page = to_find_page_natural(
 				rows,
 				limit,
 				to_cell_field_json,
 				(row) => ({ edge: { micros: row.page_micros, id: row.source_id }, key: row.name }),
-				CELL_FIELD_LIST_REVERSE_CURSOR_GRAMMAR.tags[0]!,
+				CELL_FIELD_FIND_REVERSE_CURSOR_GRAMMAR.tags[0]!,
 				'name'
 			);
-			far_ends = page.items.map((f) => f.source_id);
+			far_ends = page.rows.map((f) => f.source_id);
 		}
 		return {
-			items: page.items,
+			rows: page.rows,
 			next_cursor: page.next_cursor,
 			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, caller, far_ends) } : {})
 		};
@@ -217,6 +217,6 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 	return [
 		rpc_action(cell_field_set_action_spec, set_handler),
 		rpc_action(cell_field_remove_action_spec, remove_handler),
-		rpc_action(cell_field_list_action_spec, list_handler)
+		rpc_action(cell_field_find_action_spec, find_handler)
 	];
 };

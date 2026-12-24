@@ -84,7 +84,7 @@ const void_notify_spec = {
 } satisfies ActionSpecUnion;
 
 const optional_input_spec = {
-	method: 'things_list',
+	method: 'things_find',
 	kind: 'request_response',
 	initiator: 'backend',
 	auth: { account: 'none', actor: 'none' },
@@ -203,10 +203,10 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive still refuses unknown keys on a request', async () => {
-		expect_logged_error('[peer] receive request failed: things_list');
+		expect_logged_error('[peer] receive request failed: things_find');
 		const env = new TestEnvironment([optional_input_spec], 'backend');
 		let handled = false;
-		env.add_handler('things_list', 'receive_request', () => {
+		env.add_handler('things_find', 'receive_request', () => {
 			handled = true;
 			return { ok: true };
 		});
@@ -214,7 +214,7 @@ describe('ActionDispatcher', () => {
 
 		const result = await peer.receive({
 			jsonrpc: '2.0',
-			method: 'things_list',
+			method: 'things_find',
 			id: 1,
 			params: { limit: 1, extra: true }
 		});
@@ -263,10 +263,10 @@ describe('ActionDispatcher', () => {
 	});
 
 	test('receive reads absent and null params of an all-optional input as {}', async () => {
-		expect_logged_error('[peer] receive request failed: things_list');
+		expect_logged_error('[peer] receive request failed: things_find');
 		const env = new TestEnvironment([optional_input_spec], 'backend');
 		const inputs: Array<unknown> = [];
-		env.add_handler('things_list', 'receive_request', (event) => {
+		env.add_handler('things_find', 'receive_request', (event) => {
 			inputs.push(event.data.input);
 			return { ok: true };
 		});
@@ -275,7 +275,7 @@ describe('ActionDispatcher', () => {
 		for (const params of [{}, { params: null }, { params: { limit: 2 } }]) {
 			const result = await peer.receive({
 				jsonrpc: '2.0',
-				method: 'things_list',
+				method: 'things_find',
 				id: 1,
 				...params
 			});
@@ -285,7 +285,7 @@ describe('ActionDispatcher', () => {
 
 		const strict = await peer.receive({
 			jsonrpc: '2.0',
-			method: 'things_list',
+			method: 'things_find',
 			id: 1,
 			params: { extra: true }
 		});

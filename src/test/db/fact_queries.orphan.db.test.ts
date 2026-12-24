@@ -20,7 +20,7 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import {
 	query_orphan_facts_delete,
-	query_orphan_facts_list,
+	query_orphan_facts_find,
 	type FactReferenceColumn
 } from '#lib/db/fact_queries.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -48,7 +48,7 @@ class Rollback extends Error {}
  */
 const orphans_past_an_hour = async (db: Db): Promise<Array<string>> => {
 	const cutoff = new Date(Date.now() - HOUR_MS);
-	const preview = await query_orphan_facts_list({ db }, [], cutoff, 20);
+	const preview = await query_orphan_facts_find({ db }, [], cutoff, 20);
 	const listed = preview.sample.map((s) => s.hash).sort();
 	let selected: Array<string> = [];
 	try {
@@ -92,7 +92,7 @@ describe_db('orphan fact cutoff', (get_db) => {
 		assert.deepEqual(await orphans_past_an_hour(db), [stale, seeded].sort());
 
 		// the cutoff is the whole grace filter: the unfiltered preview counts all
-		assert.strictEqual((await query_orphan_facts_list({ db }, [], null, 20)).count, 4);
+		assert.strictEqual((await query_orphan_facts_find({ db }, [], null, 20)).count, 4);
 	});
 });
 
@@ -135,7 +135,7 @@ const listed_orphans = async (
 	db: Db,
 	references: ReadonlyArray<FactReferenceColumn>
 ): Promise<{ count: number; hashes: Array<string> }> => {
-	const listed = await query_orphan_facts_list({ db }, references, null, 20);
+	const listed = await query_orphan_facts_find({ db }, references, null, 20);
 	return { count: listed.count, hashes: listed.sample.map((s) => s.hash).sort() };
 };
 
@@ -225,7 +225,7 @@ describe_db('orphan facts and reference columns', (get_db) => {
 		];
 		for (const references of invalid) {
 			await assert_rejects(
-				() => query_orphan_facts_list({ db }, references, null, 20),
+				() => query_orphan_facts_find({ db }, references, null, 20),
 				/Invalid SQL identifier/
 			);
 			await assert_rejects(
@@ -251,7 +251,7 @@ describe_db('orphan facts and reference columns', (get_db) => {
 		];
 		for (const reference of own) {
 			await assert_rejects(
-				() => query_orphan_facts_list({ db }, [reference], null, 20),
+				() => query_orphan_facts_find({ db }, [reference], null, 20),
 				/the fact store's own table/
 			);
 			await assert_rejects(

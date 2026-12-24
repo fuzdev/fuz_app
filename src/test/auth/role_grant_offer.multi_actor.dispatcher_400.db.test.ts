@@ -15,7 +15,7 @@ import { assert, describe, test } from 'vitest';
 
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { TEST_ORIGIN } from '#lib/testing/test_origin.ts';
-import { role_grant_offer_list_action_spec } from '#lib/auth/role_grant_offer_action_specs.ts';
+import { role_grant_offer_find_action_spec } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { ERROR_ACTOR_REQUIRED } from '#lib/http/error_schemas.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 
@@ -43,13 +43,13 @@ describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
 			});
 			await add_second_actor(recipient.account.id, 'middleware_second');
 
-			// `role_grant_offer_list` is `side_effects: false` so it exercises
+			// `role_grant_offer_find` is `side_effects: false` so it exercises
 			// the dispatcher's authorization-phase path without depending
 			// on handler logic.
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: {},
 				headers: recipient.create_session_headers()
 			});
@@ -73,14 +73,14 @@ describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
 				username: 'multi_actor_single_passes'
 			});
 
-			const list_res = await rpc_call_for_spec({
+			const find_res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: {},
 				headers: recipient.create_session_headers()
 			});
-			assert.ok(list_res.ok);
+			assert.ok(find_res.ok);
 		});
 
 		test('actor_required body is wrapped in a full JSON-RPC envelope (regression for the dispatcher fold)', async () => {
@@ -109,7 +109,7 @@ describe_db('role_grant_offer.multi_actor — dispatcher_400', (get_db) => {
 				body: JSON.stringify({
 					jsonrpc: '2.0',
 					id: 'envelope_regression_id',
-					method: role_grant_offer_list_action_spec.method,
+					method: role_grant_offer_find_action_spec.method,
 					params: {}
 				})
 			};

@@ -246,7 +246,7 @@ export interface TestFixture {
 	/**
 	 * Whether the suites' audit reads refuse metadata keys an event type
 	 * doesn't declare — the setup's `reject_unknown_audit_metadata_keys`.
-	 * `list_audit_events` and the admin suite's readers pass it to
+	 * `find_audit_events` and the admin suite's readers pass it to
 	 * `assert_audit_event_metadata`.
 	 */
 	readonly reject_unknown_audit_metadata_keys?: boolean;
@@ -707,8 +707,8 @@ export const assert_credential_authenticates = async (
 /** Structural subset of `account_token_create`'s output that the revoked-token mint reads. */
 const MintTokenResponseShape = strip_object({ token: string, id: string });
 
-/** Structural subset of `account_session_list`'s output that the revoked-session mint reads. */
-const SessionListResponseShape = strip_object({
+/** Structural subset of `account_session_find`'s output that the revoked-session mint reads. */
+const SessionFindResponseShape = strip_object({
 	sessions: array(strip_object({ id: string, is_current: boolean }))
 });
 
@@ -1322,12 +1322,12 @@ export const default_cross_process_setup = (
 					accessor: 'mint_revoked_session'
 				});
 				const listed = parse_capture_answer(
-					'account_session_list',
-					SessionListResponseShape,
+					'account_session_find',
+					SessionFindResponseShape,
 					await rpc_via_transport(
 						session_transport,
 						handle.config.rpc_path,
-						'account_session_list',
+						'account_session_find',
 						undefined,
 						handle.config.name
 					)
@@ -1335,7 +1335,7 @@ export const default_cross_process_setup = (
 				const current = listed.sessions.find((session) => session.is_current);
 				if (!current) {
 					throw new Error(
-						`mint_revoked_session: account_session_list(${handle.config.name}) marked no session current`
+						`mint_revoked_session: account_session_find(${handle.config.name}) marked no session current`
 					);
 				}
 				parse_capture_answer(

@@ -20,7 +20,7 @@ import {
 	PASSWORD_LENGTH_MAX,
 	PASSWORD_LENGTH_MIN
 } from '#lib/auth/password.ts';
-import { CellCreateInput, CellListInput } from '#lib/auth/cell_action_specs.ts';
+import { CellCreateInput, CellFindInput } from '#lib/auth/cell_action_specs.ts';
 import {
 	CellPath,
 	CELL_KIND_LENGTH_MAX,
@@ -57,7 +57,7 @@ const capped: Array<[name: string, schema: AnySchema, max: number]> = [
 	['PasswordProvided', PasswordProvided, PASSWORD_LENGTH_MAX],
 	['CellPath', CellPath, CELL_PATH_LENGTH_MAX],
 	['cell_create kind', CellCreateInput.def.kind, CELL_KIND_LENGTH_MAX],
-	['cell_list kind', CellListInput.def.schema.def.kind, CELL_KIND_LENGTH_MAX],
+	['cell_find kind', CellFindInput.def.schema.def.kind, CELL_KIND_LENGTH_MAX],
 	['token_create name', TokenCreateInput.def.name, API_TOKEN_NAME_LENGTH_MAX],
 	[
 		'role_grant_offer_create message',

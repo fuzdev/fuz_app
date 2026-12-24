@@ -37,11 +37,11 @@ export type CellAuditMetadata = Infer<typeof CellAuditMetadata>;
  * items it copies emit none of their own.
  *
  * `item_count` is how many item cells were copied, so it is `0` for a shallow
- * clone, which shares the source's. `kind` is the source's, absent when null. Nothing
- * records the items left out because the caller can't view them.
+ * clone, which shares the original's. `kind` is the original's, absent when null.
+ * Nothing records the items left out because the caller can't view them.
  */
 export const CellCloneAuditMetadata = loose_object({
-	source_id: Uuid,
+	original_id: Uuid,
 	new_id: Uuid,
 	deep: boolean,
 	item_count: pipe(number, safe_integer, min_value(0)),

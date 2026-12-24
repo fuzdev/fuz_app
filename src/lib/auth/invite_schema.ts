@@ -1,5 +1,5 @@
 /**
- * The invite row type, its client-safe schemas, and the list's cursor grammar.
+ * The invite row type, its client-safe schemas, and `invite_find`'s cursor grammar.
  *
  * @module
  */
@@ -7,7 +7,7 @@
 import { nullable, object, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Email, Timestamp, UsernameCanonical, Uuid, type Username } from '../primitive_schemas.ts';
-import type { ListPageCursorGrammar } from '../db/list_page.ts';
+import type { FindPageCursorGrammar } from '../db/find_page.ts';
 
 /** Invite row from the database. */
 export interface Invite {
@@ -63,11 +63,11 @@ export interface CreateInviteInput {
 }
 
 /**
- * The `invite_list` cursor grammar (`db/list_page.ts`): `invite_cd`, newest
+ * The `invite_find` cursor grammar (`db/find_page.ts`): `invite_cd`, newest
  * first by `created_at`, over the invite's UUID. Twin of the Rust
- * `INVITE_LIST_CURSOR_GRAMMAR`.
+ * `INVITE_FIND_CURSOR_GRAMMAR`.
  */
-export const INVITE_LIST_CURSOR_GRAMMAR: ListPageCursorGrammar = {
+export const INVITE_FIND_CURSOR_GRAMMAR: FindPageCursorGrammar = {
 	tags: ['invite_cd'],
 	id_kind: 'uuid'
 };

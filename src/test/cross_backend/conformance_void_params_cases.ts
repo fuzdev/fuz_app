@@ -26,8 +26,8 @@ export const conformance_void_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: 'an empty params object carries no parameters, so a void input reads it as absent'
 	},
 	{
-		name: 'keeper → account_session_list via GET with ?params={} → 200',
-		request: { method: 'account_session_list', as: 'keeper', params: {}, verb: 'GET' },
+		name: 'keeper → account_session_find via GET with ?params={} → 200',
+		request: { method: 'account_session_find', as: 'keeper', params: {}, verb: 'GET' },
 		expect: { status: 200 },
 		note: 'the GET query path reads an empty params object as absent too'
 	},

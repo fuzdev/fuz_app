@@ -4,7 +4,7 @@
  *
  * - A scoped `admin` row (legacy data — no grant path mints one) gets no admin
  *   bypass: a private cell it doesn't own stays 404-masked on `cell_get`, out
- *   of its `cell_list`, and `path` writes stay `cell_path_admin_only`; the
+ *   of its `cell_find`, and `path` writes stay `cell_path_admin_only`; the
  *   global admin is the positive control.
  * - `cell_clone` runs the mounted creation authorizer for every cell it
  *   writes, each as a parentless create: a caller denied a root `cell_create`
@@ -25,7 +25,7 @@ import {
 	cell_clone_action_spec,
 	cell_create_action_spec,
 	cell_get_action_spec,
-	cell_list_action_spec,
+	cell_find_action_spec,
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_PATH_ADMIN_ONLY
@@ -73,13 +73,13 @@ describe_db('cell actions global-admin authority', (get_db) => {
 		const global_get = await call(app, cell_get_action_spec, { id }, app.create_session_headers());
 		assert.ok(global_get.ok, JSON.stringify(global_get));
 
-		// cell_list: the admin visibility branch is global-only.
-		const scoped_list = await call(app, cell_list_action_spec, {}, scoped_headers);
-		assert.ok(scoped_list.ok);
-		assert.isFalse(scoped_list.result.items.some((c) => c.id === id));
-		const global_list = await call(app, cell_list_action_spec, {}, app.create_session_headers());
-		assert.ok(global_list.ok);
-		assert.isTrue(global_list.result.items.some((c) => c.id === id));
+		// cell_find: the admin visibility branch is global-only.
+		const scoped_find = await call(app, cell_find_action_spec, {}, scoped_headers);
+		assert.ok(scoped_find.ok);
+		assert.isFalse(scoped_find.result.rows.some((c) => c.id === id));
+		const global_find = await call(app, cell_find_action_spec, {}, app.create_session_headers());
+		assert.ok(global_find.ok);
+		assert.isTrue(global_find.result.rows.some((c) => c.id === id));
 
 		// `path` writes are global-admin-only.
 		const scoped_path = await call(
@@ -120,7 +120,12 @@ describe_db('cell actions global-admin authority', (get_db) => {
 		const before = await count_cells(get_db());
 
 		// The member may not create a `space` root, so it may not clone one.
-		const denied = await call(app, cell_clone_action_spec, { source_id: space.id }, member_headers);
+		const denied = await call(
+			app,
+			cell_clone_action_spec,
+			{ original_id: space.id },
+			member_headers
+		);
 		assert.ok(!denied.ok);
 		assert.strictEqual(denied.status, 403);
 		assert.strictEqual(error_reason(denied), ERROR_CELL_CREATE_FORBIDDEN);
@@ -130,7 +135,7 @@ describe_db('cell actions global-admin authority', (get_db) => {
 		const deep = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: note.id, deep: true },
+			{ original_id: note.id, deep: true },
 			member_headers
 		);
 		assert.strictEqual(deep.status, 403);
@@ -139,13 +144,18 @@ describe_db('cell actions global-admin authority', (get_db) => {
 
 		// What the policy admits still clones: a shallow note clone (the child is
 		// an edge, not a new cell), and the admin's space clone.
-		const shallow = await call(app, cell_clone_action_spec, { source_id: note.id }, member_headers);
+		const shallow = await call(
+			app,
+			cell_clone_action_spec,
+			{ original_id: note.id },
+			member_headers
+		);
 		assert.ok(shallow.ok, JSON.stringify(shallow));
 		assert.notStrictEqual(shallow.result.cell.id, note.id);
 		const admin_clone = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: space.id },
+			{ original_id: space.id },
 			app.create_session_headers()
 		);
 		assert.ok(admin_clone.ok, JSON.stringify(admin_clone));
@@ -167,7 +177,7 @@ describe_db('cell actions global-admin authority', (get_db) => {
 		const res = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: space.id },
+			{ original_id: space.id },
 			scoped.create_session_headers()
 		);
 		assert.strictEqual(error_reason(res), ERROR_CELL_CREATE_FORBIDDEN);

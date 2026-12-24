@@ -25,7 +25,7 @@ export const token_scope_methods_bytes = (methods: Array<string>): number =>
 
 /**
  * Method names whose `methods` scope document is exactly `bytes` compact UTF-8
- * bytes: `account_token_list` (so a token over it can list its own account's
+ * bytes: `account_token_find` (so a token over it can list its own account's
  * tokens), names `scope_cap_<i>_<filler>` while they fit, and an ASCII pad of
  * `x`s. A multibyte `filler` makes a document far under `bytes` in UTF-16 code
  * units. Unless `filler` holds a `:` or `,`, no name does.
@@ -39,7 +39,7 @@ export const token_scope_methods_bytes = (methods: Array<string>): number =>
  *   empty pad
  */
 export const token_scope_methods_at_bytes = (bytes: number, filler: string): Array<string> => {
-	const methods = ['account_token_list'];
+	const methods = ['account_token_find'];
 	for (let i = 0; ; i++) {
 		const next = `scope_cap_${String(i).padStart(3, '0')}_${filler}`;
 		if (token_scope_methods_bytes([...methods, next, '']) > bytes) break;

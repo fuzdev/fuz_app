@@ -1,5 +1,5 @@
 /**
- * `query_cell_list` with `shared_with_caller_only` (`shared_with: 'me'`) lists
+ * `query_cell_find` with `shared_with_caller_only` (`shared_with: 'me'`) lists
  * what a grant lets the caller view and the caller doesn't own: a cell the
  * caller owns never appears, even under a grant naming the caller, by actor or
  * by a role it holds. The other actor's cell with the same grants is the
@@ -12,7 +12,7 @@ import { assert, test } from 'vitest';
 
 import { cell_caller_from_auth } from '#lib/db/cell_access_sql.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
-import { query_cell_create, query_cell_list } from '#lib/db/cell_queries.ts';
+import { query_cell_create, query_cell_find } from '#lib/db/cell_queries.ts';
 import { query_cell_grant_create } from '#lib/db/cell_grant_queries.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
@@ -48,7 +48,7 @@ describe_db('shared_with: me', (get_db) => {
 		const base = create_test_context([{ actor_id: caller_actor, role: ROLE, scope_id: null }]);
 		const auth: RequestContext = { ...base, actor: { ...base.actor, id: caller_actor } };
 		const listed = (
-			await query_cell_list(deps, {
+			await query_cell_find(deps, {
 				caller: cell_caller_from_auth(auth),
 				limit: 100,
 				shared_with_caller_only: true

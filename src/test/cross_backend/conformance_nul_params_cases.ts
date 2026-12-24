@@ -40,9 +40,9 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; a void input is walked like any other`
 	},
 	{
-		name: 'keeper → account_session_list via GET with a NUL in a params string → 400 params_nul',
+		name: 'keeper → account_session_find via GET with a NUL in a params string → 400 params_nul',
 		request: {
-			method: 'account_session_list',
+			method: 'account_session_find',
 			as: 'keeper',
 			params: { x: 'a\u0000b' },
 			verb: 'GET'
@@ -51,9 +51,9 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; the GET query path refuses it as the POST body does`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with a NUL in a declared field → 400 params_nul',
+		name: 'keeper → role_grant_offer_find with a NUL in a declared field → 400 params_nul',
 		request: {
-			method: 'role_grant_offer_list',
+			method: 'role_grant_offer_find',
 			as: 'keeper',
 			params_json: '{"account_id":"\\u0000"}'
 		},
@@ -61,15 +61,15 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; ahead of the field's own (reasonless) refusal`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with a NUL in a key → 400 params_nul',
-		request: { method: 'role_grant_offer_list', as: 'keeper', params_json: '{"\\u0000":1}' },
+		name: 'keeper → role_grant_offer_find with a NUL in a key → 400 params_nul',
+		request: { method: 'role_grant_offer_find', as: 'keeper', params_json: '{"\\u0000":1}' },
 		expect: { status: 400, error_reason: ERROR_PARAMS_NUL },
 		note: `${note}; keys too, ahead of the strict input's unknown-key refusal`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with a NUL nested under an unknown key → 400 params_nul',
+		name: 'keeper → role_grant_offer_find with a NUL nested under an unknown key → 400 params_nul',
 		request: {
-			method: 'role_grant_offer_list',
+			method: 'role_grant_offer_find',
 			as: 'keeper',
 			params_json: '{"bogus":{"a":[1,"\\u0000"]}}'
 		},
@@ -77,9 +77,9 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; at any depth`
 	},
 	{
-		name: 'keeper → role_grant_offer_list via GET with a NUL nested under an unknown key → 400 params_nul',
+		name: 'keeper → role_grant_offer_find via GET with a NUL nested under an unknown key → 400 params_nul',
 		request: {
-			method: 'role_grant_offer_list',
+			method: 'role_grant_offer_find',
 			as: 'keeper',
 			params: { bogus: { a: [1, '\u0000'] } },
 			verb: 'GET'
@@ -88,9 +88,9 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; at any depth, on the GET query path too`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with an own __proto__ and a NUL → 400 params_proto_key',
+		name: 'keeper → role_grant_offer_find with an own __proto__ and a NUL → 400 params_proto_key',
 		request: {
-			method: 'role_grant_offer_list',
+			method: 'role_grant_offer_find',
 			as: 'keeper',
 			params_json: '{"__proto__":{},"bogus":"\\u0000"}'
 		},
@@ -98,9 +98,9 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; the proto key answers first`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with a NUL under a dropped duplicate key → 200',
+		name: 'keeper → role_grant_offer_find with a NUL under a dropped duplicate key → 200',
 		request: {
-			method: 'role_grant_offer_list',
+			method: 'role_grant_offer_find',
 			as: 'keeper',
 			params_json: '{"account_id":"\\u0000","account_id":null}'
 		},
@@ -108,9 +108,9 @@ export const conformance_nul_params_cases: ReadonlyArray<ConformanceCase> = [
 		note: `${note}; the parsed value keeps the last duplicate on both spines, so only it is walked`
 	},
 	{
-		name: 'keeper → role_grant_offer_list with a NUL under the kept duplicate key → 400 params_nul',
+		name: 'keeper → role_grant_offer_find with a NUL under the kept duplicate key → 400 params_nul',
 		request: {
-			method: 'role_grant_offer_list',
+			method: 'role_grant_offer_find',
 			as: 'keeper',
 			params_json: '{"account_id":null,"account_id":"\\u0000"}'
 		},

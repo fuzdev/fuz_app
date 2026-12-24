@@ -4,7 +4,7 @@ import './assert_dev_env.ts';
  * A suite that drives auth mutations over the real middleware and database and
  * checks that they write their audit events.
  *
- * It reads the events back through the `audit_log_list` RPC, the path an admin UI
+ * It reads the events back through the `audit_log_find` RPC, the path an admin UI
  * uses, so a break in that action fails here too. To test only that a handler
  * emits, use `create_recording_audit_emitter`.
  *
@@ -45,17 +45,17 @@ import {
 	account_lockout_clear_action_spec,
 	admin_token_revoke_all_action_spec,
 	app_settings_update_action_spec,
-	audit_log_list_action_spec,
-	AUDIT_LOG_LIST_LIMIT_MAX,
+	audit_log_find_action_spec,
+	AUDIT_LOG_FIND_LIMIT_MAX,
 	invite_create_action_spec,
 	invite_delete_action_spec
 } from '../auth/admin_action_specs.ts';
 import {
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
 	account_session_revoke_all_action_spec,
 	account_token_create_action_spec,
-	account_token_list_action_spec,
+	account_token_find_action_spec,
 	account_token_revoke_action_spec
 } from '../auth/account_action_specs.ts';
 import type { AppSurfaceSpec } from '../http/surface.ts';
@@ -81,12 +81,12 @@ const create_admin_observer = (fixture: TestFixture): Promise<TestAccount> =>
 	fixture.create_account({ username: 'audit_observer', roles: [ROLE_ADMIN] });
 
 /**
- * List audit events newest first through the `audit_log_list` RPC, up to
- * `AUDIT_LOG_LIST_LIMIT_MAX`.
+ * List audit events newest first through the `audit_log_find` RPC, up to
+ * `AUDIT_LOG_FIND_LIMIT_MAX`.
  *
  * In-process only: it drains nothing before the read, since `create_test_app`
  * settles a request's effects before it responds. The cross-process reader is
- * `list_audit_events`.
+ * `find_audit_events`.
  *
  * @param observer - the account to read as (`create_admin_observer`)
  */
@@ -99,11 +99,11 @@ const read_audit_log = async (
 	const res = await rpc_call_for_spec({
 		app,
 		path: rpc_path,
-		spec: audit_log_list_action_spec,
-		params: { limit: AUDIT_LOG_LIST_LIMIT_MAX, ...params },
+		spec: audit_log_find_action_spec,
+		params: { limit: AUDIT_LOG_FIND_LIMIT_MAX, ...params },
 		headers: observer.create_session_headers()
 	});
-	assert.ok(res.ok, `audit_log_list failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
+	assert.ok(res.ok, `audit_log_find failed: ${res.ok ? '' : JSON.stringify(res.error)}`);
 	return res.result.events;
 };
 
@@ -285,15 +285,15 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 				const fixture = await options.setup_test();
 				const observer = await create_admin_observer(fixture);
 
-				const list_res = await rpc_call_for_spec({
+				const find_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_token_list_action_spec,
+					spec: account_token_find_action_spec,
 					params: undefined,
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(list_res.ok, 'account_token_list should succeed');
-				const { tokens } = list_res.result;
+				assert.ok(find_res.ok, 'account_token_find should succeed');
+				const { tokens } = find_res.result;
 				assert.ok(tokens.length > 0, 'Expected at least one token');
 
 				const res = await rpc_call_for_spec({
@@ -329,18 +329,18 @@ export const describe_audit_completeness_tests = (options: AuditCompletenessTest
 					})
 				});
 
-				// get session IDs (newest first — `account_session_list` orders DESC
+				// get session IDs (newest first — `account_session_find` orders DESC
 				// by `created_at`, so [0] is the just-logged-in session and [1] is
 				// the bootstrap session driving the RPC call).
-				const list_res = await rpc_call_for_spec({
+				const find_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_session_list_action_spec,
+					spec: account_session_find_action_spec,
 					params: undefined,
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(list_res.ok, 'account_session_list should succeed');
-				const { sessions } = list_res.result;
+				assert.ok(find_res.ok, 'account_session_find should succeed');
+				const { sessions } = find_res.result;
 				assert.ok(sessions.length >= 2, 'Expected at least 2 sessions');
 
 				const res = await rpc_call_for_spec({

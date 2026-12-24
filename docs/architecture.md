@@ -222,11 +222,11 @@ and resource-side ACL in `cell_grant`. Authorization is SQL
 (`db/cell_access_sql.ts`): a gate reads the caller's level on the cell
 (`none`, `view`, `edit` or `manage`) in one statement on the request context,
 `query_cell_for_caller` (with the row) or `query_cell_access_for_caller`,
-and the lists filter by the same view predicate, with strict
+and the finds filter by the same view predicate, with strict
 relation-read visibility filtering and `404`-masking. The RPC surface is a
-set of generic verbs; `cell_list`, the relation lists (both directions) and
-`cell_grant_list` answer keyset pages (`db/list_page.ts`) whose cursor names
-its list and order, and every verb answering a cell projects it for
+set of generic verbs; `cell_find`, the relation finds (both directions) and
+`cell_grant_find` answer keyset pages (`db/find_page.ts`) whose cursor names
+its find and order, and every verb answering a cell projects it for
 the caller's level (`updated_by` `null` below edit, `grant_count` below
 manage). See usage.md §"Cell data layer".
 
@@ -524,7 +524,7 @@ twin refuses unknown keys first — for a fuz_schema strict `object` input
 checked against the input directly, since its hundred-issue cap can crowd
 the unknown key out of the issues. Every declared reason is named
 `<field>_invalid`. The paged reads declare `ERROR_LIMIT_INVALID` /
-`ERROR_OFFSET_INVALID` (and `audit_log_list` `ERROR_SINCE_SEQ_INVALID` /
+`ERROR_OFFSET_INVALID` (and `audit_log_find` `ERROR_SINCE_SEQ_INVALID` /
 `ERROR_OUTCOME_INVALID`); `account_token_create` declares
 `ERROR_TOKEN_SCOPE_INVALID` / `ERROR_TOKEN_LIFETIME_INVALID`. REST
 route validation keeps its flat `{error: 'invalid_request_body'}` — the

@@ -36,11 +36,11 @@ import {
 import { is_public_auth } from '../http/auth_shape.ts';
 import {
 	account_verify_action_spec,
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
 	account_session_revoke_all_action_spec,
 	account_token_create_action_spec,
-	account_token_list_action_spec,
+	account_token_find_action_spec,
 	account_token_revoke_action_spec
 } from '../auth/account_action_specs.ts';
 import { invite_create_action_spec } from '../auth/admin_action_specs.ts';
@@ -508,16 +508,16 @@ export const describe_standard_integration_tests = (
 				const headers = fixture.create_session_headers();
 
 				// List own sessions to get the session ID
-				const list_res = await rpc_call_for_spec({
+				const find_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_session_list_action_spec,
+					spec: account_session_find_action_spec,
 					params: undefined,
 					headers
 				});
-				assert.ok(list_res.ok, 'account_session_list should succeed');
-				assert.ok(list_res.result.sessions.length >= 1);
-				const session = list_res.result.sessions[0]!;
+				assert.ok(find_res.ok, 'account_session_find should succeed');
+				assert.ok(find_res.result.sessions.length >= 1);
+				const session = find_res.result.sessions[0]!;
 				// Byte-shape gate on the session timestamps — see the account-status
 				// case for why the output schema alone can't catch the divergence.
 				assert_iso8601_seconds(session.created_at, 'session.created_at');
@@ -894,16 +894,16 @@ export const describe_standard_integration_tests = (
 				const user_b_headers = { cookie: `${cookie_name}=${user_b.session_cookie}` };
 
 				// Get user B's session ID by listing as user B
-				const list_res = await rpc_call_for_spec({
+				const find_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_session_list_action_spec,
+					spec: account_session_find_action_spec,
 					params: undefined,
 					headers: user_b_headers
 				});
-				assert.ok(list_res.ok, 'account_session_list should succeed');
-				assert.ok(list_res.result.sessions.length >= 1);
-				const session_id_b = list_res.result.sessions[0]!.id;
+				assert.ok(find_res.ok, 'account_session_find should succeed');
+				assert.ok(find_res.result.sessions.length >= 1);
+				const session_id_b = find_res.result.sessions[0]!.id;
 
 				// User A tries to revoke user B's session by ID
 				const revoke_res = await rpc_call_for_spec({
@@ -938,16 +938,16 @@ export const describe_standard_integration_tests = (
 				const user_b_headers = { cookie: `${cookie_name}=${user_b.session_cookie}` };
 
 				// Get user B's token ID by listing as user B
-				const list_res = await rpc_call_for_spec({
+				const find_res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_token_list_action_spec,
+					spec: account_token_find_action_spec,
 					params: undefined,
 					headers: user_b_headers
 				});
-				assert.ok(list_res.ok, 'account_token_list should succeed');
-				assert.ok(list_res.result.tokens.length >= 1);
-				const token_id_b = list_res.result.tokens[0]!.id;
+				assert.ok(find_res.ok, 'account_token_find should succeed');
+				assert.ok(find_res.result.tokens.length >= 1);
+				const token_id_b = find_res.result.tokens[0]!.id;
 
 				// User A tries to revoke user B's token by ID
 				const revoke_res = await rpc_call_for_spec({
@@ -985,11 +985,11 @@ export const describe_standard_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_session_list_action_spec,
+					spec: account_session_find_action_spec,
 					params: undefined,
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(res.ok, 'account_session_list should succeed');
+				assert.ok(res.ok, 'account_session_find should succeed');
 
 				// Sessions should only belong to user A's account
 				for (const session of res.result.sessions) {
@@ -1010,11 +1010,11 @@ export const describe_standard_integration_tests = (
 				const res = await rpc_call_for_spec({
 					app: { request: fixture.transport },
 					path: rpc_path,
-					spec: account_token_list_action_spec,
+					spec: account_token_find_action_spec,
 					params: undefined,
 					headers: fixture.create_session_headers()
 				});
-				assert.ok(res.ok, 'account_token_list should succeed');
+				assert.ok(res.ok, 'account_token_find should succeed');
 
 				// Tokens should only belong to user A's account
 				for (const token of res.result.tokens) {
@@ -1111,14 +1111,14 @@ export const describe_standard_integration_tests = (
 				// auth before params validation, so any well-formed param body works
 				// — we just need each call to be type-correct wrt its spec.
 				const unauthed = fixture.fresh_transport();
-				const session_list = await rpc_call_for_spec({
+				const session_find = await rpc_call_for_spec({
 					app: { request: unauthed },
 					path: rpc_path,
-					spec: account_session_list_action_spec,
+					spec: account_session_find_action_spec,
 					params: undefined,
 					headers: { host: 'localhost' }
 				});
-				assert.strictEqual(session_list.status, 401);
+				assert.strictEqual(session_find.status, 401);
 
 				const session_revoke_all = await rpc_call_for_spec({
 					app: { request: unauthed },
@@ -1129,14 +1129,14 @@ export const describe_standard_integration_tests = (
 				});
 				assert.strictEqual(session_revoke_all.status, 401);
 
-				const token_list = await rpc_call_for_spec({
+				const token_find = await rpc_call_for_spec({
 					app: { request: unauthed },
 					path: rpc_path,
-					spec: account_token_list_action_spec,
+					spec: account_token_find_action_spec,
 					params: undefined,
 					headers: { host: 'localhost' }
 				});
-				assert.strictEqual(token_list.status, 401);
+				assert.strictEqual(token_find.status, 401);
 
 				const token_create = await rpc_call_for_spec({
 					app: { request: unauthed },

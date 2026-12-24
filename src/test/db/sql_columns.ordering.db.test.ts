@@ -19,7 +19,7 @@
 import { assert, test } from 'vitest';
 
 import { query_create_account } from '#lib/auth/account_queries.ts';
-import { query_session_list_for_account } from '#lib/auth/session_queries.ts';
+import { query_session_find_for_account } from '#lib/auth/session_queries.ts';
 import { ISO8601_SECONDS } from '#lib/timestamp.ts';
 
 import { describe_db } from '../db_fixture.ts';
@@ -47,7 +47,7 @@ describe_db('projected ORDER BY', (get_db) => {
 			);
 		}
 
-		const sessions = await query_session_list_for_account(deps, account.id);
+		const sessions = await query_session_find_for_account(deps, account.id);
 
 		// Newest first by the raw instant: .900, .500, .100. A bare
 		// `ORDER BY created_at` sorts the formatted text — all three render

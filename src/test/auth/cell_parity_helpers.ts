@@ -35,7 +35,7 @@ import { test_cell_gated_create_authorize } from '#lib/testing/cross_backend/tes
  * The full cell RPC surface mounted on the spine RPC path, alongside the
  * standard spine surface + the `_testing_drain_effects` barrier — matching
  * what the TS spine binary and the Rust `testing_spine_stub` mount, so the
- * shared suite body can reach `audit_log_list` (the clone no-count-leak
+ * shared suite body can reach `audit_log_find` (the clone no-count-leak
  * check) and the drain barrier in-process exactly as it does cross-process.
  *
  * `authorize_create` is the cell layer's create authorizer: none

@@ -57,30 +57,30 @@ import {
 	query_actor_soft_delete,
 	query_actor_undelete,
 	query_actors_by_account,
-	query_admin_account_list,
+	query_admin_account_find,
 	query_purge_account
 } from './account_queries.ts';
 import {
-	query_session_list_all_active,
+	query_session_find_all_active,
 	query_session_revoke_all_for_account
 } from './session_queries.ts';
 import { query_revoke_all_api_tokens_for_account } from './api_token_queries.ts';
 import {
-	query_audit_log_list_role_grant_history,
-	query_audit_log_list_with_usernames
+	query_audit_log_find_role_grant_history,
+	query_audit_log_find_with_usernames
 } from './audit_log_queries.ts';
-import { AUDIT_LOG_LIST_LIMIT_DEFAULT } from './audit_log_schema.ts';
+import { AUDIT_LOG_FIND_LIMIT_DEFAULT } from './audit_log_schema.ts';
 import {
 	InviteDuplicateError,
 	InviteIssuerNotActiveError,
 	query_create_invite,
 	query_invite_delete_unclaimed,
 	query_invite_delete_unclaimed_by_creators,
-	query_invite_list_all_with_usernames
+	query_invite_find_all_with_usernames
 } from './invite_queries.ts';
-import { parse_list_page_cursor_admitted } from '../db/list_page.ts';
-import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from './account_schema.ts';
-import { INVITE_LIST_CURSOR_GRAMMAR } from './invite_schema.ts';
+import { parse_find_page_cursor_admitted } from '../db/find_page.ts';
+import { ADMIN_SESSION_FIND_CURSOR_GRAMMAR } from './account_schema.ts';
+import { INVITE_FIND_CURSOR_GRAMMAR } from './invite_schema.ts';
 import {
 	query_app_settings_load,
 	query_app_settings_load_with_username,
@@ -97,18 +97,18 @@ import {
 	ERROR_INVITE_NOT_FOUND
 } from '../http/error_schemas.ts';
 import {
-	admin_account_list_action_spec,
-	admin_session_list_action_spec,
+	admin_account_find_action_spec,
+	admin_session_find_action_spec,
 	admin_session_revoke_all_action_spec,
 	admin_token_revoke_all_action_spec,
-	audit_log_list_action_spec,
+	audit_log_find_action_spec,
 	audit_log_role_grant_history_action_spec,
 	invite_create_action_spec,
-	invite_list_action_spec,
+	invite_find_action_spec,
 	invite_delete_action_spec,
-	ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT,
-	INVITE_LIST_LIMIT_DEFAULT,
-	ADMIN_SESSION_LIST_LIMIT_DEFAULT,
+	ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT,
+	INVITE_FIND_LIMIT_DEFAULT,
+	ADMIN_SESSION_FIND_LIMIT_DEFAULT,
 	account_delete_action_spec,
 	account_purge_action_spec,
 	account_undelete_action_spec,
@@ -126,22 +126,22 @@ import {
 	type AccountUndeleteOutput,
 	type AccountLockoutClearInput,
 	type AccountLockoutClearOutput,
-	type AdminAccountListInput,
-	type AdminAccountListOutput,
-	type AdminSessionListInput,
-	type AdminSessionListOutput,
+	type AdminAccountFindInput,
+	type AdminAccountFindOutput,
+	type AdminSessionFindInput,
+	type AdminSessionFindOutput,
 	type AdminSessionRevokeAllInput,
 	type AdminSessionRevokeAllOutput,
 	type AdminTokenRevokeAllInput,
 	type AdminTokenRevokeAllOutput,
-	type AuditLogListInput,
-	type AuditLogListOutput,
+	type AuditLogFindInput,
+	type AuditLogFindOutput,
 	type AuditLogRoleGrantHistoryInput,
 	type AuditLogRoleGrantHistoryOutput,
 	type InviteCreateInput,
 	type InviteCreateOutput,
-	type InviteListInput,
-	type InviteListOutput,
+	type InviteFindInput,
+	type InviteFindOutput,
 	type InviteDeleteInput,
 	type InviteDeleteOutput,
 	type AppSettingsGetInput,
@@ -152,7 +152,7 @@ import {
 
 export interface AdminActionOptions {
 	/**
-	 * The registry `admin_account_list` derives its `grantable_roles` from.
+	 * The registry `admin_account_find` derives its `grantable_roles` from.
 	 *
 	 * @default builtin_role_registry
 	 */
@@ -180,28 +180,28 @@ export const create_admin_actions = (
 	const { connection_closer } = deps;
 	const { login_account_rate_limiter } = options;
 
-	const account_list_handler = async (
-		input: AdminAccountListInput,
+	const account_find_handler = async (
+		input: AdminAccountFindInput,
 		ctx: ActionActorContext
-	): Promise<AdminAccountListOutput> => {
-		const accounts = await query_admin_account_list(ctx, {
+	): Promise<AdminAccountFindOutput> => {
+		const accounts = await query_admin_account_find(ctx, {
 			// the query reads `null` as no limit
-			limit: input.limit ?? ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT,
+			limit: input.limit ?? ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT,
 			offset: input.offset,
 			include_deleted: input.include_deleted
 		});
 		return { accounts, grantable_roles };
 	};
 
-	const session_list_handler = async (
-		input: AdminSessionListInput,
+	const session_find_handler = async (
+		input: AdminSessionFindInput,
 		ctx: ActionActorContext
-	): Promise<AdminSessionListOutput> =>
-		query_session_list_all_active(
+	): Promise<AdminSessionFindOutput> =>
+		query_session_find_all_active(
 			ctx,
-			input.limit ?? ADMIN_SESSION_LIST_LIMIT_DEFAULT,
+			input.limit ?? ADMIN_SESSION_FIND_LIMIT_DEFAULT,
 			input.cursor
-				? parse_list_page_cursor_admitted(input.cursor, ADMIN_SESSION_LIST_CURSOR_GRAMMAR).position
+				? parse_find_page_cursor_admitted(input.cursor, ADMIN_SESSION_FIND_CURSOR_GRAMMAR).position
 				: null
 		);
 
@@ -292,15 +292,15 @@ export const create_admin_actions = (
 		return { ok: true };
 	};
 
-	const audit_log_list_handler = async (
-		input: AuditLogListInput,
+	const audit_log_find_handler = async (
+		input: AuditLogFindInput,
 		ctx: ActionActorContext
-	): Promise<AuditLogListOutput> => {
-		const events = await query_audit_log_list_with_usernames(ctx, {
+	): Promise<AuditLogFindOutput> => {
+		const events = await query_audit_log_find_with_usernames(ctx, {
 			event_type: input.event_type ?? undefined,
 			outcome: input.outcome ?? undefined,
 			account_id: input.account_id ?? undefined,
-			limit: input.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT,
+			limit: input.limit ?? AUDIT_LOG_FIND_LIMIT_DEFAULT,
 			offset: input.offset ?? 0,
 			since_seq: input.since_seq ?? undefined
 		});
@@ -311,9 +311,9 @@ export const create_admin_actions = (
 		input: AuditLogRoleGrantHistoryInput,
 		ctx: ActionActorContext
 	): Promise<AuditLogRoleGrantHistoryOutput> => {
-		const events = await query_audit_log_list_role_grant_history(
+		const events = await query_audit_log_find_role_grant_history(
 			ctx,
-			input.limit ?? AUDIT_LOG_LIST_LIMIT_DEFAULT,
+			input.limit ?? AUDIT_LOG_FIND_LIMIT_DEFAULT,
 			input.offset ?? 0
 		);
 		return { events };
@@ -377,15 +377,15 @@ export const create_admin_actions = (
 		return { ok: true, invite };
 	};
 
-	const invite_list_handler = async (
-		input: InviteListInput,
+	const invite_find_handler = async (
+		input: InviteFindInput,
 		ctx: ActionActorContext
-	): Promise<InviteListOutput> =>
-		query_invite_list_all_with_usernames(
+	): Promise<InviteFindOutput> =>
+		query_invite_find_all_with_usernames(
 			ctx,
-			input.limit ?? INVITE_LIST_LIMIT_DEFAULT,
+			input.limit ?? INVITE_FIND_LIMIT_DEFAULT,
 			input.cursor
-				? parse_list_page_cursor_admitted(input.cursor, INVITE_LIST_CURSOR_GRAMMAR).position
+				? parse_find_page_cursor_admitted(input.cursor, INVITE_FIND_CURSOR_GRAMMAR).position
 				: null
 		);
 
@@ -809,18 +809,18 @@ export const create_admin_actions = (
 	};
 
 	const actions: Array<RpcAction> = [
-		rpc_action(admin_account_list_action_spec, account_list_handler),
+		rpc_action(admin_account_find_action_spec, account_find_handler),
 		rpc_action(account_delete_action_spec, account_delete_handler),
 		rpc_action(account_purge_action_spec, account_purge_handler),
 		rpc_action(account_undelete_action_spec, account_undelete_handler),
 		rpc_action(account_lockout_clear_action_spec, lockout_clear_handler),
-		rpc_action(admin_session_list_action_spec, session_list_handler),
+		rpc_action(admin_session_find_action_spec, session_find_handler),
 		rpc_action(admin_session_revoke_all_action_spec, session_revoke_all_handler),
 		rpc_action(admin_token_revoke_all_action_spec, token_revoke_all_handler),
-		rpc_action(audit_log_list_action_spec, audit_log_list_handler),
+		rpc_action(audit_log_find_action_spec, audit_log_find_handler),
 		rpc_action(audit_log_role_grant_history_action_spec, audit_log_role_grant_history_handler),
 		rpc_action(invite_create_action_spec, invite_create_handler),
-		rpc_action(invite_list_action_spec, invite_list_handler),
+		rpc_action(invite_find_action_spec, invite_find_handler),
 		rpc_action(invite_delete_action_spec, invite_delete_handler)
 	];
 

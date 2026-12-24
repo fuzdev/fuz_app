@@ -81,7 +81,7 @@ const create_post_spec = (): RequestResponseActionSpec => ({
 });
 
 const create_get_spec = (): RequestResponseActionSpec => ({
-	method: 'thing_list',
+	method: 'thing_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'none', actor: 'none' },
@@ -420,7 +420,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ method: 'thing_list' }) // missing jsonrpc and id
+			body: JSON.stringify({ method: 'thing_find' }) // missing jsonrpc and id
 		});
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
@@ -433,7 +433,7 @@ describe('POST dispatcher', () => {
 		// `id: null` for any non-object body.
 		const app = create_test_app([{ spec: create_get_spec(), handler: () => ({ items: [] }) }]);
 
-		for (const raw of ['5', '"thing_list"', 'true']) {
+		for (const raw of ['5', '"thing_find"', 'true']) {
 			const res = await app.request('/api/rpc', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -574,7 +574,7 @@ describe('POST dispatcher', () => {
 		const app = create_test_app([{ spec: create_post_spec(), handler: () => ({ id: '1' }) }], {
 			auth_context: create_test_context(),
 			credential_type: 'api_token',
-			token_scope: token_scope_methods(['thing_list'])
+			token_scope: token_scope_methods(['thing_find'])
 		});
 
 		const res = await app.request('/api/rpc', {
@@ -643,7 +643,7 @@ describe('POST dispatcher', () => {
 		await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(received_auth, null);
 	});
@@ -675,14 +675,14 @@ describe('POST dispatcher', () => {
 			await app.request('/api/rpc', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: `{"jsonrpc":"2.0","id":"1","method":"thing_list","params":${proto}}`
+				body: `{"jsonrpc":"2.0","id":"1","method":"thing_find","params":${proto}}`
 			}),
 			await app.request('/api/rpc', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: `{"jsonrpc":"2.0","id":"1","method":"thing_search","params":${strict}}`
 			}),
-			await app.request(`/api/rpc?method=thing_list&id=1&params=${encodeURIComponent(proto)}`),
+			await app.request(`/api/rpc?method=thing_find&id=1&params=${encodeURIComponent(proto)}`),
 			await app.request(`/api/rpc?method=thing_search&id=1&params=${encodeURIComponent(strict)}`)
 		];
 		for (const [i, res] of responses.entries()) {
@@ -713,7 +713,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 200);
 		assert.strictEqual(received_input, undefined);
@@ -736,7 +736,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list', {})
+			body: rpc_request('thing_find', {})
 		});
 		assert.strictEqual(res.status, 200);
 		assert.strictEqual(received_input, undefined);
@@ -748,7 +748,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list', { nope: 1 })
+			body: rpc_request('thing_find', { nope: 1 })
 		});
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
@@ -767,7 +767,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ jsonrpc: '2.0', method: 'thing_list', params: null, id: '1' })
+			body: JSON.stringify({ jsonrpc: '2.0', method: 'thing_find', params: null, id: '1' })
 		});
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
@@ -775,7 +775,7 @@ describe('POST dispatcher', () => {
 	});
 
 	test('object input schemas treat missing params as empty object', async () => {
-		// Mirrors audit_log_list / audit_log_role_grant_history shape: a strict object
+		// Mirrors audit_log_find / audit_log_role_grant_history shape: a strict object
 		// with every field nullish. Callers that don't pass `params` on the
 		// envelope must not trip schema validation — the handler gets `{}`.
 		let received_input: unknown = 'sentinel';
@@ -822,7 +822,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 404);
 		const body = await res.json();
@@ -851,7 +851,7 @@ describe('POST dispatcher', () => {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			// has id but missing required jsonrpc field
-			body: JSON.stringify({ id: 'salvage-me', method: 'thing_list' })
+			body: JSON.stringify({ id: 'salvage-me', method: 'thing_find' })
 		});
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
@@ -865,7 +865,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify([{ jsonrpc: '2.0', id: '1', method: 'thing_list' }])
+			body: JSON.stringify([{ jsonrpc: '2.0', id: '1', method: 'thing_find' }])
 		});
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
@@ -874,7 +874,7 @@ describe('POST dispatcher', () => {
 	});
 
 	test('unhandled error returns 500 with JSON-RPC format', async () => {
-		expect_logged_error('unhandled action handler error: thing_list Error: unexpected kaboom');
+		expect_logged_error('unhandled action handler error: thing_find Error: unexpected kaboom');
 		const app = create_test_app([
 			{
 				spec: create_get_spec(),
@@ -887,7 +887,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 500);
 		const body = await res.json();
@@ -909,7 +909,7 @@ describe('POST dispatcher', () => {
 		]
 	] as const) {
 		test(`${label} is an internal error, not its own code`, async () => {
-			expect_logged_error('unhandled action handler error: thing_list');
+			expect_logged_error('unhandled action handler error: thing_find');
 			const app = create_test_app([
 				{
 					spec: create_get_spec(),
@@ -922,7 +922,7 @@ describe('POST dispatcher', () => {
 			const res = await app.request('/api/rpc', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: rpc_request('thing_list')
+				body: rpc_request('thing_find')
 			});
 			assert.strictEqual(res.status, 500);
 			const body = await res.json();
@@ -931,7 +931,7 @@ describe('POST dispatcher', () => {
 	}
 
 	test('a foreign error class carrying a JSON-RPC code is an internal error, its data dropped', async () => {
-		expect_logged_error('unhandled action handler error: thing_list Error: bad');
+		expect_logged_error('unhandled action handler error: thing_find Error: bad');
 		const app = create_test_app([
 			{
 				spec: create_get_spec(),
@@ -946,7 +946,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 500);
 		const text = await res.text();
@@ -971,7 +971,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 409);
 		const body = await res.json();
@@ -993,7 +993,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
@@ -1186,7 +1186,7 @@ describe('POST dispatcher', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
@@ -1211,7 +1211,7 @@ describe('GET dispatcher', () => {
 			{ auth_context: create_test_context() }
 		);
 		for (const url of [
-			'/api/rpc?method=thing_list&id=1',
+			'/api/rpc?method=thing_find&id=1',
 			'/api/rpc?method=nope&id=1',
 			'/api/rpc?method=thing_create&id=1',
 			'/api/rpc?id=1'
@@ -1230,7 +1230,7 @@ describe('GET dispatcher', () => {
 	});
 
 	test('a GET whose action handler throws answers a 500 carrying no-store', async () => {
-		expect_logged_error('unhandled action handler error: thing_list Error: the handler failed');
+		expect_logged_error('unhandled action handler error: thing_find Error: the handler failed');
 		const app = create_test_app(
 			[
 				{
@@ -1242,7 +1242,7 @@ describe('GET dispatcher', () => {
 			],
 			{ auth_context: create_test_context() }
 		);
-		const res = await app.request('/api/rpc?method=thing_list&id=1');
+		const res = await app.request('/api/rpc?method=thing_find&id=1');
 		assert.strictEqual(res.status, 500);
 		assert.strictEqual(res.headers.get('cache-control'), RPC_GET_CACHE_CONTROL);
 	});
@@ -1275,7 +1275,7 @@ describe('GET dispatcher', () => {
 			}
 		]);
 
-		const res = await app.request('/api/rpc?method=thing_list&id=1');
+		const res = await app.request('/api/rpc?method=thing_find&id=1');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.jsonrpc, '2.0');
@@ -1300,7 +1300,7 @@ describe('GET dispatcher', () => {
 			]);
 
 			const res = await app.request(
-				`/api/rpc?method=thing_list&id=1&params=${encodeURIComponent(raw)}`
+				`/api/rpc?method=thing_find&id=1&params=${encodeURIComponent(raw)}`
 			);
 			assert.strictEqual(res.status, 200, `?params=${raw}`);
 			assert.strictEqual(received_input, undefined, `?params=${raw}`);
@@ -1312,7 +1312,7 @@ describe('GET dispatcher', () => {
 
 		for (const raw of ['{"nope":1}', '[]', '1', '"x"']) {
 			const res = await app.request(
-				`/api/rpc?method=thing_list&id=1&params=${encodeURIComponent(raw)}`
+				`/api/rpc?method=thing_find&id=1&params=${encodeURIComponent(raw)}`
 			);
 			assert.strictEqual(res.status, 400, `?params=${raw}`);
 			const body = await res.json();
@@ -1362,7 +1362,7 @@ describe('GET dispatcher', () => {
 	test('returns error for missing id query param', async () => {
 		const app = create_test_app([{ spec: create_get_spec(), handler: () => ({ items: [] }) }]);
 
-		const res = await app.request('/api/rpc?method=thing_list');
+		const res = await app.request('/api/rpc?method=thing_find');
 		assert.strictEqual(res.status, 400);
 		const body = await res.json();
 		assert.strictEqual(body.error.code, JSONRPC_ERROR_CODES.invalid_request);
@@ -1376,7 +1376,7 @@ describe('GET dispatcher', () => {
 			}
 		]);
 
-		const res = await app.request('/api/rpc?method=thing_list&id=42');
+		const res = await app.request('/api/rpc?method=thing_find&id=42');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, 42);
@@ -1391,7 +1391,7 @@ describe('GET dispatcher', () => {
 			}
 		]);
 
-		const res = await app.request('/api/rpc?method=thing_list&id=0');
+		const res = await app.request('/api/rpc?method=thing_find&id=0');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, 0);
@@ -1405,7 +1405,7 @@ describe('GET dispatcher', () => {
 			}
 		]);
 
-		const res = await app.request('/api/rpc?method=thing_list&id=-1');
+		const res = await app.request('/api/rpc?method=thing_find&id=-1');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, -1);
@@ -1420,7 +1420,7 @@ describe('GET dispatcher', () => {
 		]);
 
 		// "042" round-trips as "42", so it stays a string
-		const res = await app.request('/api/rpc?method=thing_list&id=042');
+		const res = await app.request('/api/rpc?method=thing_find&id=042');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, '042');
@@ -1434,7 +1434,7 @@ describe('GET dispatcher', () => {
 			}
 		]);
 
-		const res = await app.request('/api/rpc?method=thing_list&id=abc-123');
+		const res = await app.request('/api/rpc?method=thing_find&id=abc-123');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, 'abc-123');
@@ -1449,7 +1449,7 @@ describe('GET dispatcher', () => {
 		]);
 
 		// JSON-RPC spec: "Numbers SHOULD NOT contain fractional parts"
-		const res = await app.request('/api/rpc?method=thing_list&id=3.14');
+		const res = await app.request('/api/rpc?method=thing_find&id=3.14');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, '3.14');
@@ -1464,7 +1464,7 @@ describe('GET dispatcher', () => {
 		]);
 
 		// 1e5 parses to 100000 but String(100000) !== "1e5"
-		const res = await app.request('/api/rpc?method=thing_list&id=1e5');
+		const res = await app.request('/api/rpc?method=thing_find&id=1e5');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, '1e5');
@@ -1488,7 +1488,7 @@ describe('GET dispatcher', () => {
 		// Pinned because the Rust twin's GET dispatch used to read the query
 		// into a HashMap whose insertion semantics kept the LAST occurrence —
 		// the same request dispatched a different method per backend.
-		const res = await app.request('/api/rpc?method=thing_list&method=thing_missing&id=1&id=2');
+		const res = await app.request('/api/rpc?method=thing_find&method=thing_missing&id=1&id=2');
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.strictEqual(body.id, 1);
@@ -1578,7 +1578,7 @@ describe('RPC endpoint in app surface', () => {
 						rate_limit_key: null
 					},
 					{
-						name: 'thing_list',
+						name: 'thing_find',
 						auth: { account: 'none', actor: 'none' },
 						input_schema: null,
 						output_schema: surface.rpc_endpoints[0]!.methods[1]!.output_schema,
@@ -1616,7 +1616,7 @@ describe('ActionContext notify + signal', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 200);
 		assert.strictEqual(typeof captured_notify, 'function');
@@ -1637,7 +1637,7 @@ describe('ActionContext notify + signal', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 200);
 		assert.ok(captured_signal instanceof AbortSignal);
@@ -1662,7 +1662,7 @@ describe('ActionContext notify + signal', () => {
 			new Request('http://localhost/api/rpc', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: rpc_request('thing_list'),
+				body: rpc_request('thing_find'),
 				signal: controller.signal
 			})
 		);
@@ -1713,7 +1713,7 @@ describe('ActionContext.notification_sender', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 200);
 		assert.deepStrictEqual(sent, [{ account_id, method: 'poked' }]);
@@ -1755,7 +1755,7 @@ describe('ActionContext.notification_sender', () => {
 		const res = await app.request('/api/rpc', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: rpc_request('thing_list')
+			body: rpc_request('thing_find')
 		});
 		assert.strictEqual(res.status, 200);
 		assert.deepStrictEqual(sent, [{ account_id, method: ROLE_GRANT_REVOKED_NOTIFICATION_METHOD }]);

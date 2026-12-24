@@ -1,8 +1,8 @@
 /**
- * Focused `cell_list` coverage — exercises every filter so the SQL-side
+ * Focused `cell_find` coverage — exercises every filter so the SQL-side
  * visibility predicate + positional-parameter layout are validated end to
  * end (this is what guards the no-hub parameter renumbering in
- * `query_cell_list`):
+ * `query_cell_find`):
  *
  * - `kind`, `visibility`, `created_by`, `path_prefix`, `ids`, `ref`,
  *   `parent_id`.
@@ -24,19 +24,19 @@
 import { describe, test, assert } from 'vitest';
 
 import {
-	CELL_LIST_LIMIT_DEFAULT,
-	CELL_LIST_LIMIT_MAX,
+	CELL_FIND_LIMIT_DEFAULT,
+	CELL_FIND_LIMIT_MAX,
 	cell_create_action_spec,
 	cell_delete_action_spec,
 	cell_get_action_spec,
-	cell_list_action_spec,
+	cell_find_action_spec,
 	cell_update_action_spec,
-	ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH,
-	ERROR_CELL_LIST_IDS_UNPAGED,
-	ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH,
+	ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH,
+	ERROR_CELL_FIND_IDS_UNPAGED,
+	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
 	ERROR_CELL_PATH_TAKEN,
 	type CellCreateInput,
-	type CellListInput
+	type CellFindInput
 } from '#lib/auth/cell_action_specs.ts';
 import { type CellPath } from '#lib/auth/cell_json_schema.ts';
 import { ERROR_CURSOR_INVALID } from '#lib/http/error_schemas.ts';
@@ -52,7 +52,7 @@ import { describe_db } from '../cell_db_fixture.ts';
 
 const FACT_HASH = `blake3:${'a'.repeat(64)}` as FactHash;
 
-describe_db('cell_actions cell_list', (get_db) => {
+describe_db('cell_actions cell_find', (get_db) => {
 	describe('scalar filters', () => {
 		test('kind narrows to the matching kind', async () => {
 			const app = await create_cell_test_app(get_db);
@@ -62,10 +62,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 			await create_cell(app, { kind: 'apple', data: {}, headers: h });
 			await create_cell(app, { kind: 'banana', data: {}, headers: h });
 
-			const res = await call(app, cell_list_action_spec, { kind: 'apple' }, h);
+			const res = await call(app, cell_find_action_spec, { kind: 'apple' }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, 2);
-			assert.ok(res.result.items.every((c) => c.kind === 'apple'));
+			assert.strictEqual(res.result.rows.length, 2);
+			assert.ok(res.result.rows.every((c) => c.kind === 'apple'));
 		});
 
 		test('visibility filter narrows owner results to public', async () => {
@@ -75,10 +75,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 			await create_cell(app, { kind: 'note', data: {}, visibility: 'public', headers: h });
 			await create_cell(app, { kind: 'note', data: {}, headers: h }); // private
 
-			const res = await call(app, cell_list_action_spec, { visibility: 'public' }, h);
+			const res = await call(app, cell_find_action_spec, { visibility: 'public' }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, 1);
-			assert.strictEqual(res.result.items[0]!.visibility, 'public');
+			assert.strictEqual(res.result.rows.length, 1);
+			assert.strictEqual(res.result.rows[0]!.visibility, 'public');
 		});
 
 		test('created_by filter (admin viewer) narrows to the creator', async () => {
@@ -91,13 +91,13 @@ describe_db('cell_actions cell_list', (get_db) => {
 
 			const res = await call(
 				app,
-				cell_list_action_spec,
+				cell_find_action_spec,
 				{ created_by: owner1.actor.id },
 				admin.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, 1);
-			assert.strictEqual(res.result.items[0]!.created_by, owner1.actor.id);
+			assert.strictEqual(res.result.rows.length, 1);
+			assert.strictEqual(res.result.rows[0]!.created_by, owner1.actor.id);
 		});
 
 		test('path_prefix matches a path subtree (admin-authored paths)', async () => {
@@ -108,10 +108,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 			await create_cell(app, { kind: 'note', data: {}, path: '/a/2' as CellPath, headers: h });
 			await create_cell(app, { kind: 'note', data: {}, path: '/b/1' as CellPath, headers: h });
 
-			const res = await call(app, cell_list_action_spec, { path_prefix: '/a' as CellPath }, h);
+			const res = await call(app, cell_find_action_spec, { path_prefix: '/a' as CellPath }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, 2);
-			assert.ok(res.result.items.every((c) => c.path?.startsWith('/a')));
+			assert.strictEqual(res.result.rows.length, 2);
+			assert.ok(res.result.rows.every((c) => c.path?.startsWith('/a')));
 		});
 
 		test('ids batch-fetches the requested cells', async () => {
@@ -122,9 +122,9 @@ describe_db('cell_actions cell_list', (get_db) => {
 			const { id: b } = await create_cell(app, { kind: 'note', data: {}, headers: h });
 			await create_cell(app, { kind: 'note', data: {}, headers: h }); // not requested
 
-			const res = await call(app, cell_list_action_spec, { ids: [a, b] }, h);
+			const res = await call(app, cell_find_action_spec, { ids: [a, b] }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.deepStrictEqual(new Set(res.result.items.map((c) => c.id)), new Set([a, b]));
+			assert.deepStrictEqual(new Set(res.result.rows.map((c) => c.id)), new Set([a, b]));
 		});
 
 		test('ref matches cells whose data references a fact hash', async () => {
@@ -144,10 +144,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 			});
 			await create_cell(app, { kind: 'note', data: {}, headers: h }); // no ref
 
-			const res = await call(app, cell_list_action_spec, { ref: FACT_HASH }, h);
+			const res = await call(app, cell_find_action_spec, { ref: FACT_HASH }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, 1);
-			assert.strictEqual(res.result.items[0]!.id, id);
+			assert.strictEqual(res.result.rows.length, 1);
+			assert.strictEqual(res.result.rows[0]!.id, id);
 		});
 	});
 
@@ -155,16 +155,16 @@ describe_db('cell_actions cell_list', (get_db) => {
 		/** Every page of `params` from the first, following `next_cursor`. */
 		const all_pages = async (
 			app: TestApp,
-			params: CellListInput,
+			params: CellFindInput,
 			headers: Record<string, string>
 		): Promise<Array<Array<string>>> => {
-			const list = (p: CellListInput) => call(app, cell_list_action_spec, p, headers);
+			const list = (p: CellFindInput) => call(app, cell_find_action_spec, p, headers);
 			const pages: Array<Array<string>> = [];
 			let cursor: string | null = null;
 			do {
 				const res: Awaited<ReturnType<typeof list>> = await list({ ...params, cursor });
 				assert.ok(res.ok, JSON.stringify(res));
-				pages.push(res.result.items.map((c) => c.id));
+				pages.push(res.result.rows.map((c) => c.id));
 				cursor = res.result.next_cursor;
 				assert.ok(pages.length <= 50, 'paging never ends');
 			} while (cursor !== null);
@@ -238,26 +238,26 @@ describe_db('cell_actions cell_list', (get_db) => {
 				ids.push((await create_cell(app, { kind: 'note', data: {}, headers: h })).id);
 			}
 			const desc = [...ids].reverse();
-			const first = await call(app, cell_list_action_spec, { kind: 'note', limit: 2 }, h);
+			const first = await call(app, cell_find_action_spec, { kind: 'note', limit: 2 }, h);
 			assert.ok(first.ok, JSON.stringify(first));
 			assert.deepStrictEqual(
-				first.result.items.map((c) => c.id),
+				first.result.rows.map((c) => c.id),
 				desc.slice(0, 2)
 			);
 			const { id: added } = await create_cell(app, { kind: 'note', data: {}, headers: h });
 			const second = await call(
 				app,
-				cell_list_action_spec,
+				cell_find_action_spec,
 				{ kind: 'note', limit: 2, cursor: first.result.next_cursor },
 				h
 			);
 			assert.ok(second.ok, JSON.stringify(second));
 			assert.deepStrictEqual(
-				second.result.items.map((c) => c.id),
+				second.result.rows.map((c) => c.id),
 				desc.slice(2),
 				'an offset would repeat a row here'
 			);
-			assert.ok(!second.result.items.some((c) => c.id === added));
+			assert.ok(!second.result.rows.some((c) => c.id === added));
 			// a `cell_update` moves a cell to the front of `updated_at`; one with
 			// no `updated_at` sorts by its creation
 			const edited = await call(
@@ -267,10 +267,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 				h
 			);
 			assert.ok(edited.ok, JSON.stringify(edited));
-			const by_edit = await call(app, cell_list_action_spec, { order_by: 'updated_at' }, h);
+			const by_edit = await call(app, cell_find_action_spec, { order_by: 'updated_at' }, h);
 			assert.ok(by_edit.ok, JSON.stringify(by_edit));
 			assert.deepStrictEqual(
-				by_edit.result.items.map((c) => c.id),
+				by_edit.result.rows.map((c) => c.id),
 				[ids[0], added, ...desc.slice(0, 3)]
 			);
 		});
@@ -280,7 +280,7 @@ describe_db('cell_actions cell_list', (get_db) => {
 			const owner = await app.create_account({ username: 'l_cursor' });
 			const h = owner.create_session_headers();
 			for (let i = 0; i < 3; i++) await create_cell(app, { kind: 'note', data: {}, headers: h });
-			const first = await call(app, cell_list_action_spec, { limit: 1 }, h);
+			const first = await call(app, cell_find_action_spec, { limit: 1 }, h);
 			assert.ok(first.ok, JSON.stringify(first));
 			const cursor = first.result.next_cursor!;
 			assert.match(cursor, /^v1\.cell_cd\./);
@@ -289,13 +289,13 @@ describe_db('cell_actions cell_list', (get_db) => {
 				{ order_by: 'updated_at' },
 				{ order_by: 'updated_at', order_direction: 'asc' }
 			] as const) {
-				const res = await call(app, cell_list_action_spec, { cursor, ...order }, h);
+				const res = await call(app, cell_find_action_spec, { cursor, ...order }, h);
 				assert.ok(!res.ok, JSON.stringify(order));
 				assert.strictEqual(res.status, 400);
 				assert.strictEqual(error_reason(res), ERROR_CURSOR_INVALID);
 			}
-			// another list's cursor (`invite_list`'s, `admin_session_list`'s), an
-			// untagged one, one naming an order with no list
+			// another find's cursor (`invite_find`'s, `admin_session_find`'s), an
+			// untagged one, one naming an order with no find
 			const [, , micros, id] = cursor.split('.');
 			for (const foreign of [
 				`v1.${micros}.${id}`,
@@ -306,7 +306,7 @@ describe_db('cell_actions cell_list', (get_db) => {
 			]) {
 				const res = await call(
 					app,
-					cell_list_action_spec,
+					cell_find_action_spec,
 					{ cursor: foreign as unknown as string },
 					h
 				);
@@ -324,7 +324,7 @@ describe_db('cell_actions cell_list', (get_db) => {
 			const stranger = await app.create_account({ username: 'l_ids_cap_stranger' });
 			const h = owner.create_session_headers();
 			const named: Array<Uuid> = [];
-			for (let i = 0; i < CELL_LIST_LIMIT_DEFAULT + 2; i++) {
+			for (let i = 0; i < CELL_FIND_LIMIT_DEFAULT + 2; i++) {
 				named.push((await create_cell(app, { kind: 'note', data: {}, headers: h })).id);
 			}
 			const { id: hidden } = await create_cell(app, {
@@ -335,10 +335,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 			const { id: deleted } = await create_cell(app, { kind: 'note', data: {}, headers: h });
 			assert.ok((await call(app, cell_delete_action_spec, { cell_id: deleted }, h)).ok);
 			const ids: Array<Uuid> = [...named, hidden, deleted];
-			while (ids.length < CELL_LIST_LIMIT_MAX) ids.push(create_uuid());
-			const res = await call(app, cell_list_action_spec, { ids }, h);
+			while (ids.length < CELL_FIND_LIMIT_MAX) ids.push(create_uuid());
+			const res = await call(app, cell_find_action_spec, { ids }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.deepStrictEqual(new Set(res.result.items.map((c) => c.id)), new Set(named));
+			assert.deepStrictEqual(new Set(res.result.rows.map((c) => c.id)), new Set(named));
 			assert.strictEqual(res.result.next_cursor, null);
 		});
 
@@ -354,18 +354,18 @@ describe_db('cell_actions cell_list', (get_db) => {
 				{ order_by: 'created_at' },
 				{ order_direction: 'desc' }
 			] as const) {
-				const res = await call(app, cell_list_action_spec, { ids: [a, b], ...extra }, h);
+				const res = await call(app, cell_find_action_spec, { ids: [a, b], ...extra }, h);
 				assert.ok(!res.ok, JSON.stringify(extra));
 				assert.strictEqual(res.status, 400);
-				assert.strictEqual(error_reason(res), ERROR_CELL_LIST_IDS_UNPAGED);
+				assert.strictEqual(error_reason(res), ERROR_CELL_FIND_IDS_UNPAGED);
 			}
-			const filtered = await call(app, cell_list_action_spec, { ids: [a, b], kind: 'apple' }, h);
+			const filtered = await call(app, cell_find_action_spec, { ids: [a, b], kind: 'apple' }, h);
 			assert.ok(filtered.ok, JSON.stringify(filtered));
 			assert.deepStrictEqual(
-				filtered.result.items.map((c) => c.id),
+				filtered.result.rows.map((c) => c.id),
 				[a]
 			);
-			const null_cursor = await call(app, cell_list_action_spec, { ids: [a], cursor: null }, h);
+			const null_cursor = await call(app, cell_find_action_spec, { ids: [a], cursor: null }, h);
 			assert.ok(null_cursor.ok, JSON.stringify(null_cursor));
 		});
 	});
@@ -386,9 +386,9 @@ describe_db('cell_actions cell_list', (get_db) => {
 			const private_child = await make({ parent_id: parent });
 			await make({ parent_id: await make({}) });
 			const children = async (headers: Record<string, string>): Promise<Set<string>> => {
-				const res = await call(app, cell_list_action_spec, { parent_id: parent }, headers);
+				const res = await call(app, cell_find_action_spec, { parent_id: parent }, headers);
 				assert.ok(res.ok, JSON.stringify(res));
-				return new Set(res.result.items.map((c) => c.id));
+				return new Set(res.result.rows.map((c) => c.id));
 			};
 			assert.deepStrictEqual(await children(h), new Set([public_child, private_child]));
 			assert.deepStrictEqual(
@@ -431,9 +431,9 @@ describe_db('cell_actions cell_list', (get_db) => {
 			const seen = async (headers: Record<string, string>) => {
 				const got = await call(app, cell_get_action_spec, { id }, headers);
 				assert.ok(got.ok, JSON.stringify(got));
-				const listed = await call(app, cell_list_action_spec, { ids: [id] }, headers);
+				const listed = await call(app, cell_find_action_spec, { ids: [id] }, headers);
 				assert.ok(listed.ok, JSON.stringify(listed));
-				return [got.result.cell, listed.result.items[0]!].map((c) => ({
+				return [got.result.cell, listed.result.rows[0]!].map((c) => ({
 					updated_by: c.updated_by,
 					grant_count: c.grant_count
 				}));
@@ -480,13 +480,13 @@ describe_db('cell_actions cell_list', (get_db) => {
 
 			const res = await call(
 				app,
-				cell_list_action_spec,
+				cell_find_action_spec,
 				{ shared_with: 'me' },
 				viewer.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
-				res.result.items.map((c) => c.id),
+				res.result.rows.map((c) => c.id),
 				[shared]
 			);
 			assert.ok(res.result.cell_grants);
@@ -503,19 +503,19 @@ describe_db('cell_actions cell_list', (get_db) => {
 			await create_cell(app, { kind: 'note', data: {}, visibility: 'public', headers: h });
 			await create_cell(app, { kind: 'note', data: {}, headers: h }); // private
 
-			const res = await call(app, cell_list_action_spec, {});
+			const res = await call(app, cell_find_action_spec, {});
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.ok(res.result.items.every((c) => c.visibility === 'public'));
-			assert.strictEqual(res.result.items.length, 1);
+			assert.ok(res.result.rows.every((c) => c.visibility === 'public'));
+			assert.strictEqual(res.result.rows.length, 1);
 		});
 
 		test('null-auth created_by is rejected', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'anon_cb' });
-			const res = await call(app, cell_list_action_spec, { created_by: owner.actor.id });
+			const res = await call(app, cell_find_action_spec, { created_by: owner.actor.id });
 			assert.ok(!res.ok);
 			assert.strictEqual(res.status, 400);
-			assert.strictEqual(error_reason(res), ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH);
+			assert.strictEqual(error_reason(res), ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH);
 		});
 
 		test('an account-grain caller is refused created_by and shared_with', async () => {
@@ -529,16 +529,16 @@ describe_db('cell_actions cell_list', (get_db) => {
 			]);
 			const h = owner.create_session_headers();
 			for (const [params, reason] of [
-				[{ created_by: owner.actor.id }, ERROR_CELL_LIST_CREATED_BY_REQUIRES_AUTH],
-				[{ shared_with: 'me' }, ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH]
+				[{ created_by: owner.actor.id }, ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH],
+				[{ shared_with: 'me' }, ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH]
 			] as const) {
-				const res = await call(app, cell_list_action_spec, params, h);
+				const res = await call(app, cell_find_action_spec, params, h);
 				assert.ok(!res.ok, JSON.stringify(params));
 				assert.strictEqual(res.status, 400);
 				assert.strictEqual(error_reason(res), reason);
 				const acting = await call(
 					app,
-					cell_list_action_spec,
+					cell_find_action_spec,
 					{ ...params, acting: owner.actor.id },
 					h
 				);
@@ -548,10 +548,10 @@ describe_db('cell_actions cell_list', (get_db) => {
 
 		test('null-auth shared_with is rejected', async () => {
 			const app = await create_cell_test_app(get_db);
-			const res = await call(app, cell_list_action_spec, { shared_with: 'me' });
+			const res = await call(app, cell_find_action_spec, { shared_with: 'me' });
 			assert.ok(!res.ok);
 			assert.strictEqual(res.status, 400);
-			assert.strictEqual(error_reason(res), ERROR_CELL_LIST_SHARED_WITH_REQUIRES_AUTH);
+			assert.strictEqual(error_reason(res), ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH);
 		});
 	});
 

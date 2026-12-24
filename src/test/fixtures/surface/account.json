@@ -56,7 +56,7 @@
 			"rate_limit_key": null
 		},
 		{
-			"name": "account_session_list",
+			"name": "account_session_find",
 			"auth": {
 				"account": "required",
 				"actor": "none"
@@ -337,7 +337,7 @@
 			"rate_limit_key": "account"
 		},
 		{
-			"name": "account_token_list",
+			"name": "account_token_find",
 			"auth": {
 				"account": "required",
 				"actor": "none"

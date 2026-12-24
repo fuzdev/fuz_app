@@ -3,9 +3,9 @@
  * `../cell_role_scope_cases.ts`. Each case's caller is bound through
  * `cell_caller_from_auth`, and each form must answer as the case says:
  *
- * - `query_cell_list`, general and `shared_with_caller_only`,
- *   `query_cell_load_many_within`, and `query_cell_item_list_for_list` (every
- *   relation list embeds the same `can_view_cell_sql`): the case's cell exactly
+ * - `query_cell_find`, general and `shared_with_caller_only`,
+ *   `query_cell_load_many_within`, and `query_cell_item_find_for_list` (every
+ *   relation find embeds the same `can_view_cell_sql`): the case's cell exactly
  *   when it says view. The cell is another actor's, so a grant that gives view
  *   also puts it in the caller's `shared_with: 'me'` list.
  * - `query_cell_grants_for_caller_in_cells`: the case's grant exactly when it
@@ -24,7 +24,7 @@ import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import type { RequestContext } from '#lib/auth/request_context.ts';
 import {
 	query_cell_create,
-	query_cell_list,
+	query_cell_find,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import {
@@ -33,7 +33,7 @@ import {
 } from '#lib/db/cell_grant_queries.ts';
 import {
 	query_cell_item_insert,
-	query_cell_item_list_for_list
+	query_cell_item_find_for_list
 } from '#lib/db/cell_item_queries.ts';
 import {
 	caller_role_grants_cte,
@@ -138,14 +138,14 @@ const check_cases = async (
 const view = (c: ScopeCase): boolean => c.view;
 
 describe_db('role-scope matching, the SQL forms', (get_db) => {
-	test('query_cell_list lists the cell exactly when the case gives view', async () => {
+	test('query_cell_find lists the cell exactly when the case gives view', async () => {
 		const deps = { db: get_db() };
 		const seeded = await seed(deps);
 		await check_cases(
 			seeded,
 			async (s) =>
 				(
-					await query_cell_list(deps, {
+					await query_cell_find(deps, {
 						caller: s.caller,
 						ids: [s.cell_id],
 						limit: UNBOUNDED
@@ -162,7 +162,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 			seeded,
 			async (s) =>
 				(
-					await query_cell_list(deps, {
+					await query_cell_find(deps, {
 						caller: s.caller,
 						ids: [s.cell_id],
 						limit: UNBOUNDED,
@@ -187,13 +187,13 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 		);
 	});
 
-	test('a relation list shows the cell exactly when the case gives view', async () => {
+	test('a relation find shows the cell exactly when the case gives view', async () => {
 		const deps = { db: get_db() };
 		const seeded = await seed(deps);
 		await check_cases(
 			seeded,
 			async (s) =>
-				(await query_cell_item_list_for_list(deps, s.caller, seeded.hub)).some(
+				(await query_cell_item_find_for_list(deps, s.caller, seeded.hub)).some(
 					(i) => i.item_id === s.cell_id
 				),
 			view

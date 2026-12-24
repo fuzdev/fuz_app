@@ -18,7 +18,7 @@ import {
 	create_capped_session,
 	hash_session_token,
 	query_session_get_valid,
-	query_session_list_for_account
+	query_session_find_for_account
 } from '#lib/auth/session_queries.ts';
 import type { Db } from '#lib/db/db.ts';
 import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
@@ -114,9 +114,9 @@ describe_db('create_capped_session', (get_db) => {
 			]);
 		}
 
-		const sessions = await query_session_list_for_account({ db }, account.id);
+		const sessions = await query_session_find_for_account({ db }, account.id);
 		assert.strictEqual(sessions.length, 2, 'cap should evict to the newest 2');
-		// `query_session_list_for_account` orders newest first; the two survivors
+		// `query_session_find_for_account` orders newest first; the two survivors
 		// must be the last two creates, in that order, proving oldest-first eviction.
 		assert.deepStrictEqual(
 			sessions.map((s) => s.id),
@@ -133,7 +133,7 @@ describe_db('create_capped_session', (get_db) => {
 			await create_capped_session({ deps: { db }, account_id: account.id });
 		}
 
-		const sessions = await query_session_list_for_account({ db }, account.id);
+		const sessions = await query_session_find_for_account({ db }, account.id);
 		assert.strictEqual(sessions.length, DEFAULT_MAX_SESSIONS);
 	});
 
@@ -146,7 +146,7 @@ describe_db('create_capped_session', (get_db) => {
 			await fire_create_session({ keyring, db, account_id: account.id, max_sessions: null });
 		}
 
-		const sessions = await query_session_list_for_account({ db }, account.id);
+		const sessions = await query_session_find_for_account({ db }, account.id);
 		assert.strictEqual(sessions.length, DEFAULT_MAX_SESSIONS + 1);
 	});
 });

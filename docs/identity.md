@@ -180,7 +180,7 @@ would be a footgun:
 
 `role_grant_offer` is the consentful path. The grantor issues an offer
 (`role_grant_offer_create`), the recipient sees it in their inbox
-(`role_grant_offer_list` / `RoleGrantOfferInbox`), and a role_grant only exists
+(`role_grant_offer_find` / `RoleGrantOfferInbox`), and a role_grant only exists
 after `role_grant_offer_accept` runs atomically: one transaction inserts
 the role_grant, stamps the offer with `resulting_role_grant_id`, supersedes
 any sibling pending offers for the same `(account, role, scope)`, and

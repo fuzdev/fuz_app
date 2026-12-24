@@ -13,8 +13,8 @@ import {
 	query_session_revoke_by_hash_unscoped,
 	query_session_revoke_for_account,
 	query_session_revoke_all_for_account,
-	query_session_list_for_account,
-	query_session_list_all_active,
+	query_session_find_for_account,
+	query_session_find_all_active,
 	query_session_enforce_limit,
 	query_session_cleanup_expired,
 	hash_session_token,
@@ -22,8 +22,8 @@ import {
 	AUTH_SESSION_LIFETIME_MS
 } from '#lib/auth/session_queries.ts';
 import type { Db } from '#lib/db/db.ts';
-import { parse_list_page_cursor } from '#lib/db/list_page.ts';
-import { ADMIN_SESSION_LIST_CURSOR_GRAMMAR } from '#lib/auth/account_schema.ts';
+import { parse_find_page_cursor } from '#lib/db/find_page.ts';
+import { ADMIN_SESSION_FIND_CURSOR_GRAMMAR } from '#lib/auth/account_schema.ts';
 import {
 	create_test_account_with_actor,
 	create_test_session_row
@@ -235,18 +235,18 @@ describe_db('AuthSessionQueries', (get_db) => {
 		const count = await query_session_revoke_all_for_account(deps, account_id);
 		assert.strictEqual(count, 3);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 0);
 	});
 
-	test('list_for_account returns sessions newest first', async () => {
+	test('find_for_account returns sessions newest first', async () => {
 		const db = get_db();
 		const deps = { db };
 		const { account_id } = await create_test_account(db, 'eve');
 		await query_create_session(deps, hash_session_token('first'), account_id);
 		await query_create_session(deps, hash_session_token('second'), account_id);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 2);
 		// newest first
 		assert.ok(new Date(list[0]!.created_at) >= new Date(list[1]!.created_at));
@@ -289,7 +289,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		const swept = await query_session_cleanup_expired(deps);
 		assert.deepEqual([...swept].sort(), [expired_1, expired_2].sort());
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 1);
 
 		assert.deepEqual(await query_session_cleanup_expired(deps), []);
@@ -343,7 +343,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 
 		await query_purge_account(deps, account_id);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 0);
 	});
 
@@ -362,7 +362,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		);
 		assert.strictEqual(evicted.length, 0);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 2);
 	});
 
@@ -397,7 +397,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 			[hash_session_token('oldest'), hash_session_token('old')].sort()
 		);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 2);
 		// newest sessions should be kept (list is newest-first)
 		assert.strictEqual(list[0]!.id, hash_session_token('newest'));
@@ -430,7 +430,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		);
 		assert.strictEqual(evicted.length, 2);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.strictEqual(list.length, 1);
 		assert.strictEqual(list[0]!.id, hash_session_token('third'));
 	});
@@ -465,7 +465,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		);
 		assert.deepStrictEqual(evicted, [hash_session_token('older')]);
 
-		const list = await query_session_list_for_account(deps, account_id);
+		const list = await query_session_find_for_account(deps, account_id);
 		assert.deepStrictEqual(
 			list.map((row) => row.id),
 			[hash_session_token('newest'), hash_session_token('newer'), hash_session_token('minted')]
@@ -484,9 +484,9 @@ describe_db('AuthSessionQueries', (get_db) => {
 
 		await query_session_enforce_limit(deps, alice_id, hash_session_token('alice_s3'), 1);
 
-		const alice_list = await query_session_list_for_account(deps, alice_id);
+		const alice_list = await query_session_find_for_account(deps, alice_id);
 		assert.strictEqual(alice_list.length, 1);
-		const bob_list = await query_session_list_for_account(deps, bob_id);
+		const bob_list = await query_session_find_for_account(deps, bob_id);
 		assert.strictEqual(bob_list.length, 1);
 	});
 
@@ -524,7 +524,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 			const evicted = await query_session_enforce_limit(deps, account_id, minted_hash, limit);
 			assert.strictEqual(evicted.length, expected_evictions);
 
-			const remaining = await query_session_list_for_account(deps, account_id);
+			const remaining = await query_session_find_for_account(deps, account_id);
 			assert.strictEqual(remaining.length, session_count - expected_evictions);
 		});
 	}
@@ -590,7 +590,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		assert.strictEqual(all.length, 3);
 	});
 
-	test('list_all_active returns active sessions with username, excludes expired', async () => {
+	test('find_all_active returns active sessions with username, excludes expired', async () => {
 		const db = get_db();
 		const deps = { db };
 		const { account_id: alice_id } = await create_test_account(db, 'active_alice');
@@ -601,7 +601,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		// Bob gets an expired session
 		await create_test_session_row(db, hash_session_token('bob_expired'), bob_id, -1);
 
-		const active_sessions = (await query_session_list_all_active(deps, 200, null)).items;
+		const active_sessions = (await query_session_find_all_active(deps, 200, null)).rows;
 
 		// Only Alice's active session should appear
 		const alice_sessions = active_sessions.filter((s) => s.account_id === alice_id);
@@ -613,7 +613,7 @@ describe_db('AuthSessionQueries', (get_db) => {
 		assert.strictEqual(bob_sessions.length, 0);
 	});
 
-	test('list_all_active pages: a walk over sessions that share a created_at visits each live one once, by id', async () => {
+	test('find_all_active pages: a walk over sessions that share a created_at visits each live one once, by id', async () => {
 		const db = get_db();
 		const deps = { db };
 		const { account_id } = await create_test_account(db, 'walk_alice');
@@ -634,11 +634,11 @@ describe_db('AuthSessionQueries', (get_db) => {
 				const after =
 					cursor === null
 						? null
-						: (parse_list_page_cursor(cursor, ADMIN_SESSION_LIST_CURSOR_GRAMMAR)?.position ?? null);
+						: (parse_find_page_cursor(cursor, ADMIN_SESSION_FIND_CURSOR_GRAMMAR)?.position ?? null);
 				assert.ok(cursor === null || after, 'a minted cursor parses');
-				const page = await query_session_list_all_active(deps, limit, after);
-				assert.ok(page.items.length <= limit);
-				seen.push(...page.items.map((s) => s.id));
+				const page = await query_session_find_all_active(deps, limit, after);
+				assert.ok(page.rows.length <= limit);
+				seen.push(...page.rows.map((s) => s.id));
 				cursor = page.next_cursor;
 				if (cursor === null) break;
 			}

@@ -24,24 +24,24 @@ import {
 const ACCESS: Record<CommittedSurfaceName, Record<string, string>> = {
 	account: {
 		account_verify: 'account required, actor none, rate none',
-		account_session_list: 'account required, actor none, rate none',
+		account_session_find: 'account required, actor none, rate none',
 		account_session_revoke:
 			'account required, actor none, credential session, rate account, mutates',
 		account_session_revoke_all:
 			'account required, actor none, credential session, rate account, mutates',
 		account_token_create: 'account required, actor none, credential session, rate account, mutates',
-		account_token_list: 'account required, actor none, rate none',
+		account_token_find: 'account required, actor none, rate none',
 		account_token_revoke: 'account required, actor none, credential session, rate account, mutates'
 	},
 	admin: {
-		admin_account_list: 'account required, actor required, role admin, rate account',
-		admin_session_list: 'account required, actor required, role admin, rate account',
+		admin_account_find: 'account required, actor required, role admin, rate account',
+		admin_session_find: 'account required, actor required, role admin, rate account',
 		admin_session_revoke_all: 'account required, actor required, role admin, rate account, mutates',
 		admin_token_revoke_all: 'account required, actor required, role admin, rate account, mutates',
-		audit_log_list: 'account required, actor required, role admin, rate account',
+		audit_log_find: 'account required, actor required, role admin, rate account',
 		audit_log_role_grant_history: 'account required, actor required, role admin, rate account',
 		invite_create: 'account required, actor required, role admin, rate account, mutates',
-		invite_list: 'account required, actor required, role admin, rate account',
+		invite_find: 'account required, actor required, role admin, rate account',
 		invite_delete: 'account required, actor required, role admin, rate account, mutates',
 		// no role or credential: the handler asks for a session to delete one's own account,
 		// and for admin to delete another
@@ -60,7 +60,7 @@ const ACCESS: Record<CommittedSurfaceName, Record<string, string>> = {
 			'account required, actor required, credential session, rate account, mutates',
 		role_grant_offer_decline: 'account required, actor required, rate account, mutates',
 		role_grant_offer_retract: 'account required, actor required, rate account, mutates',
-		role_grant_offer_list: 'account required, actor required, rate none',
+		role_grant_offer_find: 'account required, actor required, rate none',
 		role_grant_offer_history: 'account required, actor required, rate none',
 		role_grant_revoke: 'account required, actor required, role admin, rate account, mutates',
 		role_grant_assign: 'account required, actor required, role admin, rate account, mutates'

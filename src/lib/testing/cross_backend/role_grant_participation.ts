@@ -24,7 +24,7 @@ import {
 } from '../../auth/role_grant_offer_action_specs.ts';
 import type { RoleGrantOfferJson } from '../../auth/role_grant_offer_schema.ts';
 import { JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST } from '../../http/jsonrpc.ts';
-import { assert_audit_metadata_fields, list_audit_events } from './audit_cross_helpers.ts';
+import { assert_audit_metadata_fields, find_audit_events } from './audit_cross_helpers.ts';
 import { test_if } from './capabilities.ts';
 import {
 	SPINE_PARTICIPANT_ROLE,
@@ -183,11 +183,11 @@ export const describe_role_grant_participation_cross_tests = (
 
 				const listed = await rpc(
 					fixture.transport,
-					'admin_account_list',
+					'admin_account_find',
 					{},
 					fixture.create_session_headers()
 				);
-				assert.ok(listed.ok, `admin_account_list must succeed: ${JSON.stringify(listed)}`);
+				assert.ok(listed.ok, `admin_account_find must succeed: ${JSON.stringify(listed)}`);
 				const entry = (
 					listed.result as {
 						accounts: Array<{
@@ -283,11 +283,11 @@ export const describe_role_grant_participation_cross_tests = (
 				// grants; the one at the live scope stays
 				const listed = await rpc(
 					fixture.fresh_transport(),
-					'admin_account_list',
+					'admin_account_find',
 					{},
 					fixture.create_session_headers()
 				);
-				assert.ok(listed.ok, `admin_account_list must succeed: ${JSON.stringify(listed)}`);
+				assert.ok(listed.ok, `admin_account_find must succeed: ${JSON.stringify(listed)}`);
 				const entry = (
 					listed.result as {
 						accounts: Array<{ account: { id: string }; role_grants: Array<{ id: string }> }>;
@@ -301,7 +301,7 @@ export const describe_role_grant_participation_cross_tests = (
 				// the offer at the deleted scope is superseded; the live one stays pending
 				const pending = await rpc(
 					fixture.fresh_transport(),
-					'role_grant_offer_list',
+					'role_grant_offer_find',
 					{},
 					recipient.create_session_headers()
 				);
@@ -342,7 +342,7 @@ export const describe_role_grant_participation_cross_tests = (
 				// one revoke row for the grant, one supersede row for the offer, both
 				// scope_destroyed by the deleter; the live scope's rows none
 				const revokes = (
-					await list_audit_events(fixture, { event_type: 'role_grant_revoke' }, rpc_path)
+					await find_audit_events(fixture, { event_type: 'role_grant_revoke' }, rpc_path)
 				).filter((e) => {
 					const id = (e.metadata as { role_grant_id?: unknown } | null)?.role_grant_id;
 					return id === grant_id || id === live_grant_id;
@@ -358,7 +358,7 @@ export const describe_role_grant_participation_cross_tests = (
 					['cause_id']
 				);
 				const supersedes = (
-					await list_audit_events(fixture, { event_type: 'role_grant_offer_supersede' }, rpc_path)
+					await find_audit_events(fixture, { event_type: 'role_grant_offer_supersede' }, rpc_path)
 				).filter((e) => {
 					const id = (e.metadata as { offer_id?: unknown } | null)?.offer_id;
 					return id === offer_id || id === live_offer_id;
@@ -408,7 +408,7 @@ export const describe_role_grant_participation_cross_tests = (
 		const count_audit_rows = async (
 			fixture: Awaited<ReturnType<SetupTest>>,
 			event_type: string
-		): Promise<number> => (await list_audit_events(fixture, { event_type }, rpc_path)).length;
+		): Promise<number> => (await find_audit_events(fixture, { event_type }, rpc_path)).length;
 
 		test('re-accepting an accepted offer answers the same grant and writes no audit row', async () => {
 			const fixture = await setup_test();

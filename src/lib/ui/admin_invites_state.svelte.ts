@@ -11,15 +11,15 @@ import type { Uuid } from '../primitive_schemas.ts';
 
 import { AsyncSlot } from './async_slot.svelte.ts';
 import { KeyedAsyncSlot } from './keyed_async_slot.svelte.ts';
-import { ListPager } from './list_pager.svelte.ts';
+import { FindPager } from './find_pager.svelte.ts';
 import type { InviteWithUsernamesJson } from '../auth/invite_schema.ts';
 import type {
 	InviteCreateInput,
 	InviteCreateOutput,
 	InviteDeleteInput,
 	InviteDeleteOutput,
-	InviteListInput,
-	InviteListOutput
+	InviteFindInput,
+	InviteFindOutput
 } from '../auth/admin_action_specs.ts';
 
 /**
@@ -27,7 +27,7 @@ import type {
  * client.
  */
 export interface AdminInvitesRpc {
-	list: (params?: InviteListInput) => Promise<InviteListOutput>;
+	find: (params?: InviteFindInput) => Promise<InviteFindOutput>;
 	create: (params: InviteCreateInput) => Promise<InviteCreateOutput>;
 	delete: (params: InviteDeleteInput) => Promise<InviteDeleteOutput>;
 }
@@ -47,18 +47,18 @@ export class AdminInvitesState {
 	readonly #get_rpc: () => AdminInvitesRpc;
 
 	/** The invites, newest first, a page at a time. */
-	readonly pages: ListPager<InviteWithUsernamesJson> = new ListPager({
+	readonly pages: FindPager<InviteWithUsernamesJson> = new FindPager({
 		fetch_page: (cursor) =>
-			cursor === null ? this.#get_rpc().list() : this.#get_rpc().list({ cursor })
+			cursor === null ? this.#get_rpc().find() : this.#get_rpc().find({ cursor })
 	});
 	readonly create = new AsyncSlot<void>();
 	/** Keyed by invite id. */
 	readonly remove = new KeyedAsyncSlot<Uuid, void>();
 
 	/** How many invites are loaded, which may not be all of them. */
-	readonly invite_count: number = $derived(this.pages.items.length);
+	readonly invite_count: number = $derived(this.pages.rows.length);
 	/** How many loaded invites are unclaimed. */
-	readonly unclaimed_count: number = $derived(this.pages.items.filter((i) => !i.claimed_at).length);
+	readonly unclaimed_count: number = $derived(this.pages.rows.filter((i) => !i.claimed_at).length);
 
 	constructor(options: AdminInvitesStateOptions) {
 		this.#get_rpc = options.get_rpc;

@@ -7,13 +7,13 @@
  * sides alike. The pair check holds the rule to the model and the stated
  * cases to `docs/security.md`.
  *
- * The relation lists and `query_cell_list` filter in SQL, before their limit;
+ * The relation finds and `query_cell_find` filter in SQL, before their limit;
  * `query_cell_for_caller`, called the one read here, is a read the cell gates
  * decide on. This seeds a matrix — visibility × grant (none, actor-shaped and
  * role-shaped, each at `viewer` and at `editor`) × owner (an actor, system)
  * — links each cell into all four
- * relation lists, and checks, for every caller kind, that each list and
- * `query_cell_list` return exactly the cells the one read admits the caller
+ * relation finds, and checks, for every caller kind, that each list and
+ * `query_cell_find` return exactly the cells the one read admits the caller
  * to view. A tombstoned cell rides along to pin the liveness clause. Twin of
  * the Rust `fuz_cell` `cell_access_sql` suite.
  *
@@ -31,23 +31,23 @@ import {
 	query_cell_create,
 	query_cell_delete,
 	query_cell_for_caller,
-	query_cell_list,
+	query_cell_find,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import {
 	query_cell_grant_create,
-	query_cell_grant_list_for_cell,
+	query_cell_grant_find_for_cell,
 	type CellGrantPrincipalQueryInput
 } from '#lib/db/cell_grant_queries.ts';
 import {
-	query_cell_field_list_for_source,
-	query_cell_field_list_for_target,
+	query_cell_field_find_for_source,
+	query_cell_field_find_for_target,
 	query_cell_field_set
 } from '#lib/db/cell_field_queries.ts';
 import {
 	query_cell_item_insert,
-	query_cell_item_list_for_item,
-	query_cell_item_list_for_list
+	query_cell_item_find_for_item,
+	query_cell_item_find_for_list
 } from '#lib/db/cell_item_queries.ts';
 import { CELL_CALLER_ANONYMOUS, cell_caller_from_auth } from '#lib/db/cell_access_sql.ts';
 import { create_test_context } from '#lib/testing/entities.ts';
@@ -194,38 +194,38 @@ describe_db('the listing forms', (get_db) => {
 			}
 
 			const caller = cell_caller_from_auth(auth);
-			const forward_fields = await query_cell_field_list_for_source(deps, caller, source);
+			const forward_fields = await query_cell_field_find_for_source(deps, caller, source);
 			assert.deepEqual(
 				sorted(forward_fields.map((f) => f.target_id)),
 				expected,
 				`${label}: forward fields`
 			);
-			const reverse_fields = await query_cell_field_list_for_target(deps, caller, target);
+			const reverse_fields = await query_cell_field_find_for_target(deps, caller, target);
 			assert.deepEqual(
 				sorted(reverse_fields.map((f) => f.source_id)),
 				expected,
 				`${label}: reverse fields`
 			);
-			const forward_items = await query_cell_item_list_for_list(deps, caller, parent);
+			const forward_items = await query_cell_item_find_for_list(deps, caller, parent);
 			assert.deepEqual(
 				sorted(forward_items.map((i) => i.item_id)),
 				expected,
 				`${label}: forward items`
 			);
-			const reverse_items = await query_cell_item_list_for_item(deps, caller, child);
+			const reverse_items = await query_cell_item_find_for_item(deps, caller, child);
 			assert.deepEqual(
 				sorted(reverse_items.map((i) => i.list_id)),
 				expected,
 				`${label}: reverse items`
 			);
 
-			// `query_cell_list` embeds the same predicate.
-			const listed = await query_cell_list(deps, {
+			// `query_cell_find` embeds the same predicate.
+			const listed = await query_cell_find(deps, {
 				ids: matrix,
 				caller,
 				limit: 1000
 			});
-			assert.deepEqual(sorted(listed.map((c) => c.id)), expected, `${label}: query_cell_list`);
+			assert.deepEqual(sorted(listed.map((c) => c.id)), expected, `${label}: query_cell_find`);
 		}
 	});
 
@@ -246,14 +246,14 @@ describe_db('the listing forms', (get_db) => {
 		await query_cell_field_set(deps, { source_id: visible, name: 'link', target_id: target });
 		await query_cell_item_insert(deps, { list_id: visible, position: 'a0', item_id: child });
 
-		const fields = await query_cell_field_list_for_target(deps, CELL_CALLER_ANONYMOUS, target, {
+		const fields = await query_cell_field_find_for_target(deps, CELL_CALLER_ANONYMOUS, target, {
 			limit: 1
 		});
 		assert.deepEqual(
 			fields.map((f) => f.source_id),
 			[visible]
 		);
-		const items = await query_cell_item_list_for_item(deps, CELL_CALLER_ANONYMOUS, child, {
+		const items = await query_cell_item_find_for_item(deps, CELL_CALLER_ANONYMOUS, child, {
 			limit: 1
 		});
 		assert.deepEqual(
@@ -344,19 +344,19 @@ describe_db('the listing forms', (get_db) => {
 			const lists: Array<[string, Array<Uuid>]> = [
 				[
 					'forward fields',
-					(await query_cell_field_list_for_source(deps, caller, source)).map((f) => f.target_id)
+					(await query_cell_field_find_for_source(deps, caller, source)).map((f) => f.target_id)
 				],
 				[
 					'reverse fields',
-					(await query_cell_field_list_for_target(deps, caller, target)).map((f) => f.source_id)
+					(await query_cell_field_find_for_target(deps, caller, target)).map((f) => f.source_id)
 				],
 				[
 					'forward items',
-					(await query_cell_item_list_for_list(deps, caller, parent)).map((i) => i.item_id)
+					(await query_cell_item_find_for_list(deps, caller, parent)).map((i) => i.item_id)
 				],
 				[
 					'reverse items',
-					(await query_cell_item_list_for_item(deps, caller, child)).map((i) => i.list_id)
+					(await query_cell_item_find_for_item(deps, caller, child)).map((i) => i.list_id)
 				]
 			];
 			for (const [list, ids] of lists) {
@@ -419,7 +419,7 @@ describe_db('the listing forms', (get_db) => {
 		}
 		for (const id of deleted) assert.ok(await query_cell_delete(deps, id));
 		let kept = 0;
-		for (const id of deleted) kept += (await query_cell_grant_list_for_cell(deps, id)).length;
+		for (const id of deleted) kept += (await query_cell_grant_find_for_cell(deps, id)).length;
 		assert.strictEqual(kept, 4, 'the deleted cells kept their grants');
 
 		const callers: Array<readonly [string, RequestContext | null]> = [
@@ -434,13 +434,13 @@ describe_db('the listing forms', (get_db) => {
 			assert.ok(within, `${label}: the load refused a set within its bound`);
 			const forms: Array<[string, Array<Uuid>]> = [
 				[
-					'query_cell_list',
-					(await query_cell_list(deps, { caller, limit: 1000 })).map((c) => c.id)
+					'query_cell_find',
+					(await query_cell_find(deps, { caller, limit: 1000 })).map((c) => c.id)
 				],
 				[
-					'query_cell_list shared_with',
+					'query_cell_find shared_with',
 					(
-						await query_cell_list(deps, {
+						await query_cell_find(deps, {
 							caller,
 							limit: 1000,
 							shared_with_caller_only: true
@@ -450,19 +450,19 @@ describe_db('the listing forms', (get_db) => {
 				['query_cell_load_many_within', within.map((c) => c.id)],
 				[
 					'forward fields',
-					(await query_cell_field_list_for_source(deps, caller, source)).map((f) => f.target_id)
+					(await query_cell_field_find_for_source(deps, caller, source)).map((f) => f.target_id)
 				],
 				[
 					'reverse fields',
-					(await query_cell_field_list_for_target(deps, caller, target)).map((f) => f.source_id)
+					(await query_cell_field_find_for_target(deps, caller, target)).map((f) => f.source_id)
 				],
 				[
 					'forward items',
-					(await query_cell_item_list_for_list(deps, caller, parent)).map((i) => i.item_id)
+					(await query_cell_item_find_for_list(deps, caller, parent)).map((i) => i.item_id)
 				],
 				[
 					'reverse items',
-					(await query_cell_item_list_for_item(deps, caller, child)).map((i) => i.list_id)
+					(await query_cell_item_find_for_item(deps, caller, child)).map((i) => i.list_id)
 				]
 			];
 			for (const [form, ids] of forms) {

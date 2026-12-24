@@ -1,7 +1,7 @@
 {
 	"methods": [
 		{
-			"name": "admin_account_list",
+			"name": "admin_account_find",
 			"auth": {
 				"account": "required",
 				"actor": "required",
@@ -347,7 +347,7 @@
 			"rate_limit_key": "account"
 		},
 		{
-			"name": "admin_session_list",
+			"name": "admin_session_find",
 			"auth": {
 				"account": "required",
 				"actor": "required",
@@ -398,7 +398,7 @@
 			"output_schema": {
 				"type": "object",
 				"properties": {
-					"items": {
+					"rows": {
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -450,7 +450,7 @@
 					}
 				},
 				"required": [
-					"items",
+					"rows",
 					"next_cursor"
 				],
 				"additionalProperties": false
@@ -564,7 +564,7 @@
 			"rate_limit_key": "account"
 		},
 		{
-			"name": "audit_log_list",
+			"name": "audit_log_find",
 			"auth": {
 				"account": "required",
 				"actor": "required",
@@ -1158,7 +1158,7 @@
 			"rate_limit_key": "account"
 		},
 		{
-			"name": "invite_list",
+			"name": "invite_find",
 			"auth": {
 				"account": "required",
 				"actor": "required",
@@ -1209,7 +1209,7 @@
 			"output_schema": {
 				"type": "object",
 				"properties": {
-					"items": {
+					"rows": {
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -1326,7 +1326,7 @@
 					}
 				},
 				"required": [
-					"items",
+					"rows",
 					"next_cursor"
 				],
 				"additionalProperties": false
@@ -1754,7 +1754,7 @@
 			"level": "info",
 			"category": "schema",
 			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/accounts/items/properties/account/properties/email/anyOf/0: it holds a function",
-			"source": "/api/rpc admin_account_list output"
+			"source": "/api/rpc admin_account_find output"
 		},
 		{
 			"level": "info",
@@ -1771,8 +1771,8 @@
 		{
 			"level": "info",
 			"category": "schema",
-			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/items/items/properties/email/anyOf/0: it holds a function",
-			"source": "/api/rpc invite_list output"
+			"message": "Part of the schema has no JSON Schema form and is left out or written as {} there: cannot express `check` at #/properties/rows/items/properties/email/anyOf/0: it holds a function",
+			"source": "/api/rpc invite_find output"
 		}
 	]
 }

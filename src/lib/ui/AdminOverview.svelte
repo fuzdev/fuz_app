@@ -8,7 +8,7 @@ system, each fetched once on mount.
   doesn't show when there are more.
 - The sessions and invites panels count the first page, shown as `N+` while more exist.
 - The security panel counts the failed logins and the role grant changes of the last 24 hours,
-  logged refusals included. Each count reads at most `AUDIT_LOG_LIST_LIMIT_MAX` rows, and is
+  logged refusals included. Each count reads at most `AUDIT_LOG_FIND_LIMIT_MAX` rows, and is
   shown as `N+` when that may cut the window off.
 
 The panels link to `/admin/accounts`, `/admin/sessions`, `/admin/invites`, and
@@ -27,7 +27,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 	import { AdminInvitesState, admin_invites_rpc_context } from './admin_invites_state.svelte.ts';
 	import { AuditLogState, audit_log_rpc_context } from './audit_log_state.svelte.ts';
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
-	import { AUDIT_LOG_LIST_LIMIT_MAX } from '../auth/admin_action_specs.ts';
+	import { AUDIT_LOG_FIND_LIMIT_MAX } from '../auth/admin_action_specs.ts';
 	import { format_datetime_local, count_in_window } from './ui_format.ts';
 	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
@@ -69,9 +69,9 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 	);
 
 	// sessions
-	const unique_users = $derived(new Set(sessions.pages.items.map((s) => s.username)).size);
+	const unique_users = $derived(new Set(sessions.pages.rows.map((s) => s.username)).size);
 	// the newest live session, not the last active: sessions carry no activity signal
-	const most_recent = $derived(sessions.pages.items[0] ?? null);
+	const most_recent = $derived(sessions.pages.rows[0] ?? null);
 
 	// audit log
 	const recent_events = $derived(audit_log.events.slice(0, 8));
@@ -81,10 +81,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 	const SECURITY_WINDOW_HOURS = 24;
 	const window_start = (): number => Date.now() - SECURITY_WINDOW_HOURS * 60 * 60 * 1000;
 	const failed_logins_in_window = $derived(
-		count_in_window(failed_logins, window_start(), AUDIT_LOG_LIST_LIMIT_MAX)
+		count_in_window(failed_logins, window_start(), AUDIT_LOG_FIND_LIMIT_MAX)
 	);
 	const role_grant_changes_in_window = $derived(
-		count_in_window(role_grant_changes, window_start(), AUDIT_LOG_LIST_LIMIT_MAX)
+		count_in_window(role_grant_changes, window_start(), AUDIT_LOG_FIND_LIMIT_MAX)
 	);
 
 	// the security slots read as loading until their fetch starts on mount
@@ -102,9 +102,9 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 			security_log.fetch({
 				event_type: 'login',
 				outcome: 'failure',
-				limit: AUDIT_LOG_LIST_LIMIT_MAX
+				limit: AUDIT_LOG_FIND_LIMIT_MAX
 			}),
-			security_log.fetch_role_grant_history(AUDIT_LOG_LIST_LIMIT_MAX),
+			security_log.fetch_role_grant_history(AUDIT_LOG_FIND_LIMIT_MAX),
 			app_settings.fetch()
 		]);
 	});
@@ -244,9 +244,9 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 					{texts.admin_overview_total({ count: invites.invite_count })}
 				</span>
 			</div>
-			{#if invites.pages.items.length > 0}
+			{#if invites.pages.rows.length > 0}
 				<ul class="compact-list">
-					{#each invites.pages.items.slice(0, 4) as invite (invite.id)}
+					{#each invites.pages.rows.slice(0, 4) as invite (invite.id)}
 						<li>
 							<span>{invite.email || invite.username || '—'}</span>
 							{#if invite.claimed_at}
@@ -256,12 +256,12 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 							{/if}
 						</li>
 					{/each}
-					{#if invites.pages.items.length > 4}
+					{#if invites.pages.rows.length > 4}
 						<li class="text_50 font_size_sm">
 							{#if invites.pages.has_more}
-								{texts.admin_more_at_least({ count: invites.pages.items.length - 4 })}
+								{texts.admin_more_at_least({ count: invites.pages.rows.length - 4 })}
 							{:else}
-								{texts.admin_more({ count: invites.pages.items.length - 4 })}
+								{texts.admin_more({ count: invites.pages.rows.length - 4 })}
 							{/if}
 						</li>
 					{/if}

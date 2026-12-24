@@ -29,7 +29,7 @@ import {
 	RoleGrantOfferCreateOutput,
 	RoleGrantOfferDeclineOutput,
 	RoleGrantOfferHistoryOutput,
-	RoleGrantOfferListOutput
+	RoleGrantOfferFindOutput
 } from '../../auth/role_grant_offer_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { create_db } from '../../db/create_db.ts';
@@ -205,9 +205,9 @@ const mint_swap_credentials = async (
 	const { offers } = await backend_rpc_as(
 		config,
 		member_cookies,
-		'role_grant_offer_list',
+		'role_grant_offer_find',
 		undefined,
-		RoleGrantOfferListOutput
+		RoleGrantOfferFindOutput
 	);
 	assert.sameMembers(
 		offers.map((o) => o.id),
@@ -294,9 +294,9 @@ const use_swap_credentials = async (
 	const { offers } = await backend_rpc_as(
 		config,
 		member_cookies,
-		'role_grant_offer_list',
+		'role_grant_offer_find',
 		undefined,
-		RoleGrantOfferListOutput
+		RoleGrantOfferFindOutput
 	);
 	assert.sameMembers(
 		offers.filter((o) => o.accepted_at === null && o.declined_at === null).map((o) => o.id),

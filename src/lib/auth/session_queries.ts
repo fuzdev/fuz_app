@@ -15,16 +15,16 @@ import { generate_random_base64url } from '../crypto.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
 import {
-	list_page_after_sql,
-	list_page_micros_sql,
-	list_page_order_sql,
-	to_list_page,
-	type ListPage,
-	type ListPagePosition,
-	type ListPageRow
-} from '../db/list_page.ts';
+	find_page_after_sql,
+	find_page_micros_sql,
+	find_page_order_sql,
+	to_find_page,
+	type FindPage,
+	type FindPagePosition,
+	type FindPageRow
+} from '../db/find_page.ts';
 import {
-	ADMIN_SESSION_LIST_CURSOR_GRAMMAR,
+	ADMIN_SESSION_FIND_CURSOR_GRAMMAR,
 	type AuthSession,
 	type SessionId
 } from './account_schema.ts';
@@ -232,9 +232,9 @@ export const query_session_revoke_all_for_account = async (
 
 /**
  * The newest `limit` sessions of an account, newest first. Expired sessions are included
- * until the auth cleanup deletes them, unlike in `query_session_list_all_active`.
+ * until the auth cleanup deletes them, unlike in `query_session_find_all_active`.
  */
-export const query_session_list_for_account = async (
+export const query_session_find_for_account = async (
 	deps: QueryDeps,
 	account_id: string,
 	limit = 50
@@ -291,31 +291,31 @@ export const query_session_enforce_limit = async (
 
 /**
  * A page of the unexpired sessions of every account, newest first, each with its account's
- * username (`db/list_page.ts`). Twin of the Rust `query_session_list_all_active`.
+ * username (`db/find_page.ts`). Twin of the Rust `query_session_find_all_active`.
  *
  * @param limit - the most sessions the page holds
  * @param after - the position to read after, `null` for the first page
  */
-export const query_session_list_all_active = async (
+export const query_session_find_all_active = async (
 	deps: QueryDeps,
 	limit: number,
-	after: ListPagePosition | null
-): Promise<ListPage<AuthSession & { username: string }>> => {
-	const rows = await deps.db.query<AuthSession & { username: string } & ListPageRow>(
+	after: FindPagePosition | null
+): Promise<FindPage<AuthSession & { username: string }>> => {
+	const rows = await deps.db.query<AuthSession & { username: string } & FindPageRow>(
 		`SELECT ${qualify_columns(AUTH_SESSION_COLUMNS, 's', auth_session_expr('s'))}, a.username,
-			${list_page_micros_sql('s')} AS page_micros
+			${find_page_micros_sql('s')} AS page_micros
 		 FROM auth_session s
 		 JOIN account a ON a.id = s.account_id
-		 WHERE s.expires_at > NOW()${after ? ` AND ${list_page_after_sql('s', 2, 3, 'hash')}` : ''}
-		 ORDER BY ${list_page_order_sql('s')}
+		 WHERE s.expires_at > NOW()${after ? ` AND ${find_page_after_sql('s', 2, 3, 'hash')}` : ''}
+		 ORDER BY ${find_page_order_sql('s')}
 		 LIMIT $1`,
 		after ? [limit + 1, after.micros, after.id] : [limit + 1]
 	);
-	return to_list_page(
+	return to_find_page(
 		rows,
 		limit,
 		({ page_micros: _, ...session }) => session,
-		ADMIN_SESSION_LIST_CURSOR_GRAMMAR.tags[0]!
+		ADMIN_SESSION_FIND_CURSOR_GRAMMAR.tags[0]!
 	);
 };
 

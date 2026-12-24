@@ -21,7 +21,7 @@ import {
 	ERROR_TOKEN_SCOPE_INVALID,
 	TokenCreateInput
 } from '#lib/auth/account_action_specs.ts';
-import { AuditLogListInput } from '#lib/auth/admin_action_specs.ts';
+import { AuditLogFindInput } from '#lib/auth/admin_action_specs.ts';
 import {
 	ERROR_LIMIT_INVALID,
 	ERROR_OFFSET_INVALID,
@@ -81,8 +81,8 @@ describe('expected_invalid_reason', () => {
 		}
 	});
 
-	test('audit_log_list owes the Rust spine its declared reasons', () => {
-		const cases = owed(AuditLogListInput);
+	test('audit_log_find owes the Rust spine its declared reasons', () => {
+		const cases = owed(AuditLogFindInput);
 		assert.strictEqual(
 			cases.get('wrong type: limit (string instead of number)'),
 			ERROR_LIMIT_INVALID

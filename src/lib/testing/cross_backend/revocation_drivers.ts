@@ -18,9 +18,9 @@ import '../assert_dev_env.ts';
 import { assert } from 'vitest';
 
 import {
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
-	SessionListOutput,
+	SessionFindOutput,
 	SessionRevokeOutput
 } from '../../auth/account_action_specs.ts';
 import {
@@ -62,11 +62,11 @@ export const cross_session_revoke_current = async (
 		await cross_rpc_call(
 			fixture.fresh_transport(),
 			rpc_path,
-			account_session_list_action_spec.method,
+			account_session_find_action_spec.method,
 			undefined,
 			headers
 		),
-		SessionListOutput
+		SessionFindOutput
 	);
 	const current = sessions.filter((session) => session.is_current);
 	assert.strictEqual(current.length, 1, `exactly one current session: ${JSON.stringify(sessions)}`);

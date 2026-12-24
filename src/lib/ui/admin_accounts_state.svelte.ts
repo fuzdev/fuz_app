@@ -16,16 +16,16 @@ import { type AdminAccountEntryJson, has_global_role } from '../auth/account_sch
 import type { RoleName } from '../auth/role_schema.ts';
 import type { RoleGrantOfferJson } from '../auth/role_grant_offer_schema.ts';
 import type {
-	AdminAccountListInput,
-	AdminAccountListOutput,
+	AdminAccountFindInput,
+	AdminAccountFindOutput,
 	AccountDeleteInput,
 	AccountDeleteOutput,
 	AccountUndeleteInput,
 	AccountUndeleteOutput,
 	AccountLockoutClearInput,
 	AccountLockoutClearOutput,
-	AdminSessionListInput,
-	AdminSessionListOutput,
+	AdminSessionFindInput,
+	AdminSessionFindOutput,
 	AdminSessionRevokeAllInput,
 	AdminSessionRevokeAllOutput,
 	AdminTokenRevokeAllInput,
@@ -45,7 +45,7 @@ import type {
  * input. `create_admin_rpc_adapters` builds one from a typed client.
  */
 export interface AdminAccountsRpc {
-	list_accounts: (params?: AdminAccountListInput) => Promise<AdminAccountListOutput>;
+	find_accounts: (params?: AdminAccountFindInput) => Promise<AdminAccountFindOutput>;
 	/**
 	 * `account_delete`, with `account_id` required, because the action deletes the caller's own
 	 * account without one.
@@ -55,7 +55,7 @@ export interface AdminAccountsRpc {
 	) => Promise<AccountDeleteOutput>;
 	undelete_account: (params: AccountUndeleteInput) => Promise<AccountUndeleteOutput>;
 	clear_lockout: (params: AccountLockoutClearInput) => Promise<AccountLockoutClearOutput>;
-	list_sessions: (params?: AdminSessionListInput) => Promise<AdminSessionListOutput>;
+	find_sessions: (params?: AdminSessionFindInput) => Promise<AdminSessionFindOutput>;
 	create_role_grant: (params: RoleGrantOfferCreateInput) => Promise<RoleGrantOfferCreateOutput>;
 	revoke_role_grant: (params: RoleGrantRevokeInput) => Promise<RoleGrantRevokeOutput>;
 	retract_offer: (params: RoleGrantOfferRetractInput) => Promise<RoleGrantOfferRetractOutput>;
@@ -121,7 +121,7 @@ export class AdminAccountsState {
 
 	/**
 	 * How many accounts are listed. `fetch` loads one page, the oldest
-	 * `ADMIN_ACCOUNT_LIST_LIMIT_DEFAULT` accounts, and nothing tells when there are more.
+	 * `ADMIN_ACCOUNT_FIND_LIMIT_DEFAULT` accounts, and nothing tells when there are more.
 	 */
 	readonly account_count: number = $derived(this.accounts.length);
 
@@ -131,7 +131,7 @@ export class AdminAccountsState {
 
 	async fetch(): Promise<void> {
 		await this.list.run(async (signal) => {
-			const { accounts, grantable_roles } = await this.#get_rpc().list_accounts({
+			const { accounts, grantable_roles } = await this.#get_rpc().find_accounts({
 				include_deleted: this.show_deleted
 			});
 			// a superseded fetch must not overwrite a newer one's listing

@@ -134,10 +134,10 @@ const current_session_hash = async (test_app: TestApp): Promise<string> => {
 	const res = await rpc_call({
 		app: test_app.app,
 		path: RPC_PATH,
-		method: 'account_session_list',
+		method: 'account_session_find',
 		headers: test_app.create_session_headers()
 	});
-	assert.ok(res.ok, 'account_session_list');
+	assert.ok(res.ok, 'account_session_find');
 	const sessions = (res.result as { sessions: Array<{ id: string; is_current?: boolean }> })
 		.sessions;
 	const current = sessions.filter((s) => s.is_current === true);
@@ -199,19 +199,19 @@ describe_db('connection_closer wiring', (get_db) => {
 			});
 
 			// Discover the active session's id (= blake3 hash) via the
-			// account_session_list RPC — that's the public surface a real
+			// account_session_find RPC — that's the public surface a real
 			// caller would use to know what to pass to session_revoke. The
 			// raw session token isn't exposed by the test fixture; the
 			// signed cookie value isn't the token.
-			const list_res = await rpc_call({
+			const find_res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
-				method: 'account_session_list',
+				method: 'account_session_find',
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(list_res.ok, true);
-			const listed = list_res.ok
-				? (list_res.result as { sessions: Array<{ id: string }> })
+			assert.strictEqual(find_res.ok, true);
+			const listed = find_res.ok
+				? (find_res.result as { sessions: Array<{ id: string }> })
 				: { sessions: [] };
 			assert.strictEqual(listed.sessions.length, 1, 'exactly one bootstrap session expected');
 			const session_id = listed.sessions[0]!.id;
@@ -296,21 +296,21 @@ describe_db('connection_closer wiring', (get_db) => {
 					create_audit_emitter({ ...params, on_audit_event: (e) => audit_events.push(e) })
 			});
 			const target = await test_app.create_account({ username: 'crossaccttarget' });
-			// Discover the target's session id via the list RPC against the
+			// Discover the target's session id via the find RPC against the
 			// target's own headers — same dance as the happy-path test above.
-			const list_res = await rpc_call({
+			const find_res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
-				method: 'account_session_list',
+				method: 'account_session_find',
 				headers: target.create_session_headers()
 			});
-			assert.strictEqual(list_res.ok, true);
-			const listed = list_res.ok
-				? (list_res.result as { sessions: Array<{ id: string }> })
+			assert.strictEqual(find_res.ok, true);
+			const listed = find_res.ok
+				? (find_res.result as { sessions: Array<{ id: string }> })
 				: { sessions: [] };
 			assert.strictEqual(listed.sessions.length, 1, 'target has one session');
 			const target_session_id = listed.sessions[0]!.id;
-			// Reset call log — the list call doesn't close, but be defensive.
+			// Reset call log — the find call doesn't close, but be defensive.
 			calls.length = 0;
 
 			// First account (bootstrap session) attempts to revoke the target's session.
@@ -330,15 +330,15 @@ describe_db('connection_closer wiring', (get_db) => {
 			);
 
 			// Target session is still alive — IDOR didn't bypass the guard at the SQL level either.
-			const target_list_after = await rpc_call({
+			const target_find_after = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
-				method: 'account_session_list',
+				method: 'account_session_find',
 				headers: target.create_session_headers()
 			});
-			assert.strictEqual(target_list_after.ok, true);
-			const target_listed_after = target_list_after.ok
-				? (target_list_after.result as { sessions: Array<{ id: string }> })
+			assert.strictEqual(target_find_after.ok, true);
+			const target_listed_after = target_find_after.ok
+				? (target_find_after.result as { sessions: Array<{ id: string }> })
 				: { sessions: [] };
 			assert.strictEqual(
 				target_listed_after.sessions.length,
@@ -497,15 +497,15 @@ describe_db('connection_closer wiring', (get_db) => {
 			assert.strictEqual(calls.length, 0, 'closer must NOT fire on cross-account token revoke');
 
 			// Target's token is still listed — IDOR didn't bypass the guard.
-			const target_list = await rpc_call({
+			const target_find = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
-				method: 'account_token_list',
+				method: 'account_token_find',
 				headers: target.create_session_headers()
 			});
-			assert.strictEqual(target_list.ok, true);
-			const target_listed = target_list.ok
-				? (target_list.result as { tokens: Array<{ id: string }> })
+			assert.strictEqual(target_find.ok, true);
+			const target_listed = target_find.ok
+				? (target_find.result as { tokens: Array<{ id: string }> })
 				: { tokens: [] };
 			assert.ok(
 				target_listed.tokens.some((t) => t.id === target_token_id),
@@ -1017,15 +1017,15 @@ describe_db('connection_closer wiring', (get_db) => {
 			// session invalidates `create_session_headers()` for any
 			// subsequent admin call.
 			calls.length = 0;
-			const list_res = await rpc_call({
+			const find_res = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
-				method: 'account_session_list',
+				method: 'account_session_find',
 				headers: test_app.create_session_headers()
 			});
-			assert.strictEqual(list_res.ok, true);
-			const listed = list_res.ok
-				? (list_res.result as { sessions: Array<{ id: string }> })
+			assert.strictEqual(find_res.ok, true);
+			const listed = find_res.ok
+				? (find_res.result as { sessions: Array<{ id: string }> })
 				: { sessions: [] };
 			const session_id = listed.sessions[0]!.id;
 
@@ -1233,7 +1233,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const res = await rpc_call({
 				app: h.test_app.app,
 				path: RPC_PATH,
-				method: 'account_session_list',
+				method: 'account_session_find',
 				headers: h.test_app.create_session_headers()
 			});
 			assert.strictEqual(res.ok, true);
@@ -1246,7 +1246,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const res = await rpc_call({
 				app: h.test_app.app,
 				path: RPC_PATH,
-				method: 'account_token_list',
+				method: 'account_token_find',
 				headers: h.test_app.create_session_headers()
 			});
 			assert.strictEqual(res.ok, true);
@@ -1853,7 +1853,7 @@ describe_db('connection_closer wiring', (get_db) => {
 			const sessions = await rpc_call({
 				app: test_app.app,
 				path: RPC_PATH,
-				method: 'account_session_list',
+				method: 'account_session_find',
 				headers: test_app.create_session_headers()
 			});
 			assert.ok(sessions.ok);

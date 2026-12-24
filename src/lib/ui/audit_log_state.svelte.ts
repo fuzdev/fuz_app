@@ -20,9 +20,9 @@ import type {
 	RoleGrantHistoryEventJson
 } from '../auth/audit_log_schema.ts';
 import {
-	AUDIT_LOG_LIST_LIMIT_MAX,
-	type AuditLogListInput,
-	type AuditLogListOutput,
+	AUDIT_LOG_FIND_LIMIT_MAX,
+	type AuditLogFindInput,
+	type AuditLogFindOutput,
 	type AuditLogRoleGrantHistoryInput,
 	type AuditLogRoleGrantHistoryOutput
 } from '../auth/admin_action_specs.ts';
@@ -33,7 +33,7 @@ import type { SseNotification } from '../realtime/sse.ts';
  * client.
  */
 export interface AuditLogRpc {
-	list: (params?: AuditLogListInput) => Promise<AuditLogListOutput>;
+	find: (params?: AuditLogFindInput) => Promise<AuditLogFindOutput>;
 	role_grant_history: (
 		params?: AuditLogRoleGrantHistoryInput
 	) => Promise<AuditLogRoleGrantHistoryOutput>;
@@ -46,16 +46,16 @@ export interface AuditLogRpc {
 export const audit_log_rpc_context = create_context<() => AuditLogRpc>();
 
 /**
- * The filter fields of `AuditLogListInput` — what `AuditLogState.subscribe`
+ * The filter fields of `AuditLogFindInput` — what `AuditLogState.subscribe`
  * applies to live events and to its gap fill, matching what a `fetch` with the
  * same fields returns. `account_id` matches either side of an event
- * (`account_id` or `target_account_id`), as the list query does.
+ * (`account_id` or `target_account_id`), as the find query does.
  */
-export type AuditLogFilter = Pick<AuditLogListInput, 'event_type' | 'outcome' | 'account_id'>;
+export type AuditLogFilter = Pick<AuditLogFindInput, 'event_type' | 'outcome' | 'account_id'>;
 
 /**
  * Whether an event passes an `AuditLogFilter` — the client-side twin of the
- * list query's filter conditions, applied to live stream events.
+ * find query's filter conditions, applied to live stream events.
  *
  * An absent filter, and an absent or empty field, match everything.
  */
@@ -187,14 +187,14 @@ export class AuditLogState {
 	 *
 	 * @param options - the list input; its filter fields become the list's filter
 	 */
-	async fetch(options?: AuditLogListInput): Promise<void> {
+	async fetch(options?: AuditLogFindInput): Promise<void> {
 		// a later page (`offset > 0`) doesn't cover the newest events
 		const newest_page = !options?.offset;
 		// the fill covers up to the stream's open, which this newer query covers too
 		if (newest_page) this.gap_fill.abort();
 		this.#fetching_newest = newest_page;
 		await this.list.run(async (signal) => {
-			const { events } = await this.#get_rpc().list(options);
+			const { events } = await this.#get_rpc().find(options);
 			// a superseded fetch must not overwrite a newer one's list
 			if (signal.aborted) return;
 			const filter = to_audit_log_filter(options);
@@ -337,8 +337,8 @@ export class AuditLogState {
 		const from = this.#fill_since ?? since_seq;
 		this.#fill_since = from;
 		await this.gap_fill.run(async (signal) => {
-			const limit = AUDIT_LOG_LIST_LIMIT_MAX;
-			const { events } = await this.#get_rpc().list({ ...filter, since_seq: from, limit });
+			const limit = AUDIT_LOG_FIND_LIMIT_MAX;
+			const { events } = await this.#get_rpc().find({ ...filter, since_seq: from, limit });
 			// aborted, such as by a disconnect or a newest-page fetch
 			if (signal.aborted) return;
 			// a later-page fetch under another filter replaced the list meanwhile
@@ -381,7 +381,7 @@ export class AuditLogState {
 }
 
 /** The filter fields of a list input. */
-const to_audit_log_filter = (input: AuditLogListInput | undefined): AuditLogFilter | undefined => {
+const to_audit_log_filter = (input: AuditLogFindInput | undefined): AuditLogFilter | undefined => {
 	if (!input) return undefined;
 	const { event_type, outcome, account_id } = input;
 	return { event_type, outcome, account_id };

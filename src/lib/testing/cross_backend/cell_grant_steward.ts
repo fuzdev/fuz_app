@@ -26,13 +26,13 @@ import { describe, assert } from 'vitest';
 import { CellCreateOutput } from '../../auth/cell_action_specs.ts';
 import {
 	CellGrantCreateOutput,
-	CellGrantListOutput,
+	CellGrantFindOutput,
 	CellGrantRevokeOutput,
 	ERROR_CELL_GRANT_NOT_FOUND
 } from '../../auth/cell_grant_action_specs.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
-import { list_audit_events } from './audit_cross_helpers.ts';
+import { find_audit_events } from './audit_cross_helpers.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import {
 	SPINE_PARTICIPANT_ROLE,
@@ -109,7 +109,7 @@ export const describe_cell_grant_steward_cross_tests = (
 		return { owner, cell_id: created.cell.id, grant_id: granted.grant.id };
 	};
 
-	const list_grant_ids = async (
+	const find_grant_ids = async (
 		fixture: Fixture,
 		owner: { create_session_headers: () => Record<string, string> },
 		cell_id: string
@@ -118,12 +118,12 @@ export const describe_cell_grant_steward_cross_tests = (
 			await cross_rpc_call(
 				fixture.transport,
 				rpc_path,
-				'cell_grant_list',
+				'cell_grant_find',
 				{ cell_id },
 				owner.create_session_headers()
 			),
-			CellGrantListOutput
-		).items.map((g) => g.id);
+			CellGrantFindOutput
+		).rows.map((g) => g.id);
 
 	const revoke = (
 		fixture: Fixture,
@@ -150,9 +150,9 @@ export const describe_cell_grant_steward_cross_tests = (
 				CellGrantRevokeOutput
 			);
 			assert.deepStrictEqual(revoked, { ok: true, still_admitted: false });
-			assert.notInclude(await list_grant_ids(fixture, owner, cell_id), grant_id);
+			assert.notInclude(await find_grant_ids(fixture, owner, cell_id), grant_id);
 
-			const events = await list_audit_events(
+			const events = await find_audit_events(
 				fixture,
 				{ event_type: 'cell_grant_revoke' },
 				rpc_path
@@ -173,7 +173,7 @@ export const describe_cell_grant_steward_cross_tests = (
 			const refused = await revoke(fixture, outsider, grant_id);
 			assert.strictEqual(refused.status, 404);
 			assert.strictEqual(error_reason(refused), ERROR_CELL_GRANT_NOT_FOUND);
-			assert.include(await list_grant_ids(fixture, owner, cell_id), grant_id);
+			assert.include(await find_grant_ids(fixture, owner, cell_id), grant_id);
 		});
 
 		test_if(enabled, 'a scopeless role grant never reaches the hook', async () => {
@@ -187,7 +187,7 @@ export const describe_cell_grant_steward_cross_tests = (
 			const refused = await revoke(fixture, caller, grant_id);
 			assert.strictEqual(refused.status, 404);
 			assert.strictEqual(error_reason(refused), ERROR_CELL_GRANT_NOT_FOUND);
-			assert.include(await list_grant_ids(fixture, owner, cell_id), grant_id);
+			assert.include(await find_grant_ids(fixture, owner, cell_id), grant_id);
 		});
 	});
 };

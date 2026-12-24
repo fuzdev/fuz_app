@@ -40,8 +40,8 @@ const rpc_account_verify_spec: RequestResponseActionSpec = {
 	description: 'Verify the session.'
 };
 
-const rpc_admin_list_spec: RequestResponseActionSpec = {
-	method: 'admin_account_list',
+const rpc_admin_find_spec: RequestResponseActionSpec = {
+	method: 'admin_account_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required', roles: ['admin'] },
@@ -104,7 +104,7 @@ const build_valid_surface = (): AppSurface =>
 		rpc_endpoints: [
 			{
 				path: '/api/rpc',
-				actions: [rpc_action(rpc_account_verify_spec), rpc_action(rpc_admin_list_spec)]
+				actions: [rpc_action(rpc_account_verify_spec), rpc_action(rpc_admin_find_spec)]
 			}
 		],
 		ws_endpoints: [

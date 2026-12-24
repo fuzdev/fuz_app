@@ -18,7 +18,7 @@ import {
 	cell_delete_action_spec,
 	cell_update_action_spec,
 	cell_get_action_spec,
-	cell_list_action_spec,
+	cell_find_action_spec,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_KIND_IN_DATA,
@@ -246,9 +246,9 @@ describe_db('cell create authorizer + kind invariants', (get_db) => {
 			await create_cell(app, { data: {}, headers: h }); // typeless (kind = null)
 			// The filter accepts '' (no min-length) and matches nothing, so TS and
 			// Rust agree — Rust never imposed the min-length the TS filter used to.
-			const res = await call(app, cell_list_action_spec, { kind: '' }, h);
+			const res = await call(app, cell_find_action_spec, { kind: '' }, h);
 			assert.ok(res.ok, JSON.stringify(res));
-			assert.strictEqual(res.result.items.length, 0, 'empty kind matches no cells');
+			assert.strictEqual(res.result.rows.length, 0, 'empty kind matches no cells');
 		});
 	});
 

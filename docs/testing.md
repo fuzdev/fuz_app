@@ -581,7 +581,7 @@ describe_standard_admin_integration_tests({
 		session_cookie_name: my_session_cookie_name,
 		create_route_specs: create_my_route_specs,
 		// the keeper holds ROLE_KEEPER and ROLE_ADMIN by default, so the
-		// admin-gated RPC methods (admin_account_list, etc.) accept it
+		// admin-gated RPC methods (admin_account_find, etc.) accept it
 		rpc_endpoints: build_rpc_endpoint_specs
 	}),
 	roles: my_roles, // RoleRegistry from create_role_registry() — distinct from extra_keeper_roles
@@ -1366,7 +1366,7 @@ options, each with its rules in its TSDoc there:
   ```ts
   exclude_cases: {
   	cell_crud: {
-  		'cell CRUD parity > owner lifecycle: create → get → update → delete → list':
+  		'cell CRUD parity > owner lifecycle: create → get → update → delete → find':
   			'our create policy refuses a non-admin root cell'
   	}
   }
@@ -1488,7 +1488,7 @@ with a `reset_state` closure that clears its own domain state. The closure
 runs before the auth wipe, so a domain table with a restricting FK to `actor`
 or `account` empties first; it can't see the fresh keeper.
 
-A suite that reads audit rows goes through `list_audit_events`
+A suite that reads audit rows goes through `find_audit_events`
 (`testing/cross_backend/audit_cross_helpers.ts`): it calls the
 `_testing_drain_effects` barrier (refusing any answer but exactly
 `{ok: true}`), lists, and parses each row's `metadata` against its event
@@ -1585,8 +1585,8 @@ rules):
 
 ```ts
 {
-  name: 'non-admin → admin_account_list → 403',
-  request: {method: 'admin_account_list', as: 'fresh_non_admin'},
+  name: 'non-admin → admin_account_find → 403',
+  request: {method: 'admin_account_find', as: 'fresh_non_admin'},
   expect: {status: 403, error_reason: ERROR_INSUFFICIENT_PERMISSIONS},
   note: 'admin-gated RPC method rejects an authenticated non-admin',
 }

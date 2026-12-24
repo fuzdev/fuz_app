@@ -1,10 +1,10 @@
 /**
  * Tests for the cell wire schemas — the length cap on the wire `kind`, on
- * `cell_create` and on the `cell_list` filter, and the verdicts and issues of
+ * `cell_create` and on the `cell_find` filter, and the verdicts and issues of
  * the spots with a form of their own: the grant principal's `tagged_union`, the item
- * position's pipe, and `cell_list`'s omitted input; the grant principal's
+ * position's pipe, and `cell_find`'s omitted input; the grant principal's
  * `RoleName`; and that every cell
- * input is strict and `cell_list`'s paging bounds hold.
+ * input is strict and `cell_find`'s paging bounds hold.
  *
  * @module
  */
@@ -17,15 +17,15 @@ import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.t
 import {
 	CellCreateInput,
 	CellGetInput,
-	CellListInput,
+	CellFindInput,
 	all_cell_action_specs
 } from '#lib/auth/cell_action_specs.ts';
 import { CELL_KIND_LENGTH_MAX } from '#lib/auth/cell_json_schema.ts';
 import { CellGrantCreateInput } from '#lib/auth/cell_grant_action_specs.ts';
 import {
-	CELL_AUDIT_LIST_LIMIT_MAX,
-	CellAuditListInput,
-	cell_audit_list_action_spec
+	CELL_AUDIT_FIND_LIMIT_MAX,
+	CellAuditFindInput,
+	cell_audit_find_action_spec
 } from '#lib/auth/cell_audit_action_specs.ts';
 import { CellItemPosition } from '#lib/auth/cell_item_action_specs.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
@@ -52,11 +52,11 @@ describe('cell kind length cap', () => {
 		);
 	});
 
-	test('CellListInput admits a kind filter at the cap and refuses one past it', () => {
-		assert.ok(is(CellListInput, { kind: 'a'.repeat(CELL_KIND_LENGTH_MAX) }));
-		assert.ok(!is(CellListInput, { kind: 'a'.repeat(CELL_KIND_LENGTH_MAX + 1) }));
+	test('CellFindInput admits a kind filter at the cap and refuses one past it', () => {
+		assert.ok(is(CellFindInput, { kind: 'a'.repeat(CELL_KIND_LENGTH_MAX) }));
+		assert.ok(!is(CellFindInput, { kind: 'a'.repeat(CELL_KIND_LENGTH_MAX + 1) }));
 		// the empty filter is admitted: it matches nothing
-		assert.ok(is(CellListInput, { kind: '' }));
+		assert.ok(is(CellFindInput, { kind: '' }));
 	});
 });
 
@@ -164,14 +164,14 @@ describe('CellItemPosition', () => {
 	});
 });
 
-describe('CellListInput omitted', () => {
+describe('CellFindInput omitted', () => {
 	test('reads as a fresh empty object, and null is refused', () => {
-		const a = parse(CellListInput, undefined);
-		const b = parse(CellListInput, undefined);
+		const a = parse(CellFindInput, undefined);
+		const b = parse(CellFindInput, undefined);
 		assert.ok(a.ok && b.ok);
 		assert.deepStrictEqual(a.value, {});
 		assert.notStrictEqual(a.value, b.value, 'each parse makes its own');
-		assert.ok(!is(CellListInput, null));
+		assert.ok(!is(CellFindInput, null));
 	});
 });
 
@@ -182,19 +182,19 @@ describe('cell inputs', () => {
 		cell_get: { id: ID },
 		cell_update: { cell_id: ID },
 		cell_delete: { cell_id: ID },
-		cell_list: { limit: 1, cursor: `v1.cell_cd.1.${ID}` },
-		cell_clone: { source_id: ID },
+		cell_find: { limit: 1, cursor: `v1.cell_cd.1.${ID}` },
+		cell_clone: { original_id: ID },
 		cell_grant_create: { cell_id: ID, level: 'viewer', principal: { kind: 'actor', actor_id: ID } },
 		cell_grant_revoke: { grant_id: ID },
-		cell_grant_list: { cell_id: ID },
+		cell_grant_find: { cell_id: ID },
 		cell_field_set: { source_id: ID, name: 'cover', target_id: ID },
 		cell_field_remove: { source_id: ID, name: 'cover' },
-		cell_field_list: { source_id: ID },
+		cell_field_find: { source_id: ID },
 		cell_item_insert: { list_id: ID, item_id: ID, position: 'a0' },
 		cell_item_move: { list_id: ID, position: 'a0', new_position: 'a1' },
 		cell_item_remove: { list_id: ID, position: 'a0' },
-		cell_item_list: { list_id: ID },
-		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 }
+		cell_item_find: { list_id: ID },
+		cell_audit_find: { cell_id: ID, seq_before: 1, limit: 1 }
 	};
 
 	for (const spec of all_cell_action_specs) {
@@ -205,16 +205,16 @@ describe('cell inputs', () => {
 		});
 	}
 
-	test('CellAuditListInput holds its paging bounds', () => {
+	test('CellAuditFindInput holds its paging bounds', () => {
 		const ok = (extra: Record<string, unknown>) =>
-			is(CellAuditListInput, { cell_id: ID, ...extra });
+			is(CellAuditFindInput, { cell_id: ID, ...extra });
 		assert.ok(ok({}));
 		assert.ok(ok({ limit: 1 }));
-		assert.ok(ok({ limit: CELL_AUDIT_LIST_LIMIT_MAX }));
+		assert.ok(ok({ limit: CELL_AUDIT_FIND_LIMIT_MAX }));
 		assert.ok(ok({ seq_before: 1 }));
 		assert.ok(ok({ seq_before: Number.MAX_SAFE_INTEGER }));
 		assert.ok(!ok({ limit: 0 }));
-		assert.ok(!ok({ limit: CELL_AUDIT_LIST_LIMIT_MAX + 1 }));
+		assert.ok(!ok({ limit: CELL_AUDIT_FIND_LIMIT_MAX + 1 }));
 		assert.ok(!ok({ limit: 1.5 }));
 		assert.ok(!ok({ limit: null }), 'optional, not nullable');
 		assert.ok(!ok({ seq_before: 0 }));
@@ -226,23 +226,23 @@ describe('cell inputs', () => {
 		assert.ok(!ok({ offset: 0 }), 'unknown key');
 	});
 
-	test('cell_audit_list is rate-classed per account', () => {
-		assert.strictEqual(cell_audit_list_action_spec.rate_limit, 'account');
+	test('cell_audit_find is rate-classed per account', () => {
+		assert.strictEqual(cell_audit_find_action_spec.rate_limit, 'account');
 	});
 
-	test('CellListInput holds its paging bounds and the cursor grammar', () => {
-		assert.ok(is(CellListInput, { limit: 1 }));
-		assert.ok(is(CellListInput, { cursor: null }), 'a null cursor is the first page');
+	test('CellFindInput holds its paging bounds and the cursor grammar', () => {
+		assert.ok(is(CellFindInput, { limit: 1 }));
+		assert.ok(is(CellFindInput, { cursor: null }), 'a null cursor is the first page');
 		for (const tag of ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua']) {
-			assert.ok(is(CellListInput, { cursor: `v1.${tag}.0.${ID}` }), tag);
+			assert.ok(is(CellFindInput, { cursor: `v1.${tag}.0.${ID}` }), tag);
 		}
 		assert.ok(
-			is(CellListInput, { cursor: `v1.cell_ud.253402300799999999.${ID}` }),
+			is(CellFindInput, { cursor: `v1.cell_ud.253402300799999999.${ID}` }),
 			'the longest cursor, at the top of the range'
 		);
-		assert.ok(!is(CellListInput, { limit: 0 }));
-		assert.ok(!is(CellListInput, { limit: 1.5 }));
-		assert.ok(!is(CellListInput, { offset: 0 }), 'offset is gone');
+		assert.ok(!is(CellFindInput, { limit: 0 }));
+		assert.ok(!is(CellFindInput, { limit: 1.5 }));
+		assert.ok(!is(CellFindInput, { offset: 0 }), 'offset is gone');
 		for (const cursor of [
 			`v1.1.${ID}`,
 			`v1.cd.1.${ID}`,
@@ -254,7 +254,7 @@ describe('cell inputs', () => {
 			`v1.cell_cd.1.${'ab'.repeat(32)}`,
 			1
 		]) {
-			assert.ok(!is(CellListInput, { cursor }), String(cursor));
+			assert.ok(!is(CellFindInput, { cursor }), String(cursor));
 		}
 	});
 });

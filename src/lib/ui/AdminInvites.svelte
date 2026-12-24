@@ -125,7 +125,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 	{#if admin_invites.pages.list.loading}
 		<p class="text_50">{texts.admin_loading_invites()}</p>
 	{:else}
-		<Datatable {columns} rows={admin_invites.pages.items} row_key={(row) => row.id} height="400px">
+		<Datatable {columns} rows={admin_invites.pages.rows} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'claimed_at'}
 					{#if row.claimed_at}

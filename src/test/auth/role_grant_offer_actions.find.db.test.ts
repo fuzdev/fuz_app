@@ -1,5 +1,5 @@
 /**
- * Integration tests for `role_grant_offer_list`.
+ * Integration tests for `role_grant_offer_find`.
  *
  * Covers self-inbox listing, admin cross-account inspection, non-admin
  * cross-account denial, empty inbox shape, and `expires_at` asc
@@ -18,7 +18,7 @@ import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import {
 	role_grant_offer_create_action_spec,
 	role_grant_offer_history_action_spec,
-	role_grant_offer_list_action_spec
+	role_grant_offer_find_action_spec
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { query_role_grant_offer_create } from '#lib/auth/role_grant_offer_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
@@ -26,11 +26,11 @@ import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
 import { RPC_PATH, offer_test_app_options } from './role_grant_offer_test_helpers.ts';
 
-describe_db('role_grant_offer_actions.list', (get_db) => {
-	describe('role_grant_offer_list', () => {
+describe_db('role_grant_offer_actions.find', (get_db) => {
+	describe('role_grant_offer_find', () => {
 		test('caller lists own inbox', async () => {
 			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
-			const recipient = await test_app.create_account({ username: 'list_recipient' });
+			const recipient = await test_app.create_account({ username: 'find_recipient' });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -42,7 +42,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: {},
 				headers: recipient.create_session_headers()
 			});
@@ -52,15 +52,15 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 			assert.strictEqual(res.result.offers[0]!.to_account_id, recipient.account.id);
 		});
 
-		test('non-admin cross-account list is forbidden', async () => {
+		test('non-admin cross-account find is forbidden', async () => {
 			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
-			const other = await test_app.create_account({ username: 'list_other_recipient' });
-			const caller = await test_app.create_account({ username: 'list_other_caller' });
+			const other = await test_app.create_account({ username: 'find_other_recipient' });
+			const caller = await test_app.create_account({ username: 'find_other_caller' });
 
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: { account_id: other.account.id },
 				headers: caller.create_session_headers()
 			});
@@ -71,7 +71,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 
 		test('admin can list another account with account_id param', async () => {
 			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
-			const target = await test_app.create_account({ username: 'admin_list_target' });
+			const target = await test_app.create_account({ username: 'admin_find_target' });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -83,7 +83,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: { account_id: target.account.id },
 				headers: test_app.create_session_headers()
 			});
@@ -94,7 +94,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 
 		test('a non-admin listing their own inbox and history by uppercased id is self', async () => {
 			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
-			const recipient = await test_app.create_account({ username: 'list_upper_recipient' });
+			const recipient = await test_app.create_account({ username: 'find_upper_recipient' });
 			await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
@@ -108,7 +108,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 			const listed = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: { account_id },
 				headers: recipient.create_session_headers()
 			});
@@ -125,14 +125,14 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 		});
 	});
 
-	describe('list edge cases', () => {
+	describe('find edge cases', () => {
 		test('empty inbox returns {offers: []}', async () => {
 			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
-			const recipient = await test_app.create_account({ username: 'list_empty_recipient' });
+			const recipient = await test_app.create_account({ username: 'find_empty_recipient' });
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: {},
 				headers: recipient.create_session_headers()
 			});
@@ -141,13 +141,13 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 			assert.deepStrictEqual(res.result, { offers: [] });
 		});
 
-		test('list orders by expires_at asc', async () => {
+		test('find orders by expires_at asc', async () => {
 			const test_app = await create_test_app({ ...offer_test_app_options, db: get_db() });
 			const grantor_b = await test_app.create_account({
-				username: 'list_order_grantor_b',
+				username: 'find_order_grantor_b',
 				roles: [ROLE_ADMIN]
 			});
-			const recipient = await test_app.create_account({ username: 'list_order_recipient' });
+			const recipient = await test_app.create_account({ username: 'find_order_recipient' });
 			// Insert two offers directly with controlled expires_at so ordering is deterministic.
 			const db = get_db();
 			const day_ms = 24 * 60 * 60 * 1000;
@@ -172,7 +172,7 @@ describe_db('role_grant_offer_actions.list', (get_db) => {
 			const res = await rpc_call_for_spec({
 				app: test_app.app,
 				path: RPC_PATH,
-				spec: role_grant_offer_list_action_spec,
+				spec: role_grant_offer_find_action_spec,
 				params: {},
 				headers: recipient.create_session_headers()
 			});

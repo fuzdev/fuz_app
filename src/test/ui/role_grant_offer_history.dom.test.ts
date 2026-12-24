@@ -45,7 +45,7 @@ const OFFERS = [
 const read_directions = async (current_actor_id: string | null): Promise<Array<string>> => {
 	const state = new RoleGrantOffersState({
 		rpc: create_stub_api<RoleGrantOffersRpc>({
-			list: async () => ({ offers: [] }),
+			find: async () => ({ offers: [] }),
 			history: async () => ({ offers: OFFERS })
 		}),
 		account_id: () => null,

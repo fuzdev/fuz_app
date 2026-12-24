@@ -40,7 +40,7 @@ is its `@component` comment. The rest:
 
 ### Shared pieces
 
-- `ui/async_slot.svelte.ts`, `ui/keyed_async_slot.svelte.ts`, `ui/list_pager.svelte.ts` — §State primitives.
+- `ui/async_slot.svelte.ts`, `ui/keyed_async_slot.svelte.ts`, `ui/find_pager.svelte.ts` — §State primitives.
 - `ui/request_error.ts` — why a request failed, as data, and its wording: `to_request_error`, `format_request_error`, and `ThrownRequestError`, which a slot over a REST call throws for a failed response.
 - `ui/fuz_app_texts.ts` — every text the components show: `FUZ_APP_TEXT_SET`, `fuz_app_texts_context`.
 - `ui/ui_fetch.ts` — `ui_fetch`, for a REST call to the app's own API with the session cookie.
@@ -53,7 +53,7 @@ is its `@component` comment. The rest:
 A state class over RPC holds a slot for each operation, by composition: an
 `AsyncSlot` for a fetch or a single write, a `KeyedAsyncSlot` for a write that
 runs per row, so that rows don't abort each other and each shows its own error,
-and a `ListPager` for a keyset-paged list. `AuthState` holds none. Rules the
+and a `FindPager` for a keyset-paged find. `AuthState` holds none. Rules the
 others share:
 
 - **The payload lives on the class**, in `$state.raw` fields that are replaced and never mutated. A slot's `data` is for a result that belongs to the one operation, such as the offer in `AdminAccountsState.grant`.

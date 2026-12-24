@@ -39,16 +39,16 @@ import {
 } from '#lib/auth/audit_log_schema.ts';
 import { AppSettingsJson, AppSettingsWithUsernameJson } from '#lib/auth/app_settings_schema.ts';
 import {
-	ADMIN_ACCOUNT_LIST_LIMIT_MAX,
-	AUDIT_LOG_LIST_LIMIT_MAX,
+	ADMIN_ACCOUNT_FIND_LIMIT_MAX,
+	AUDIT_LOG_FIND_LIMIT_MAX,
 	AccountDeleteInput,
 	AccountDeleteOutput,
 	AccountPurgeInput,
 	AccountPurgeOutput,
 	AccountUndeleteInput,
 	AccountUndeleteOutput,
-	AdminAccountListInput,
-	AdminSessionListInput,
+	AdminAccountFindInput,
+	AdminSessionFindInput,
 	AdminSessionRevokeAllInput,
 	AdminSessionRevokeAllOutput,
 	AdminTokenRevokeAllInput,
@@ -57,13 +57,13 @@ import {
 	AppSettingsGetOutput,
 	AppSettingsUpdateInput,
 	AppSettingsUpdateOutput,
-	AuditLogListInput,
+	AuditLogFindInput,
 	AuditLogRoleGrantHistoryInput,
 	INVITE_TARGET_REQUIRED_MESSAGE,
 	InviteCreateInput,
 	InviteDeleteInput,
 	InviteDeleteOutput,
-	InviteListInput,
+	InviteFindInput,
 	all_admin_action_specs
 } from '#lib/auth/admin_action_specs.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
@@ -86,27 +86,27 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 		[{ email: 'user@example.com' }, { username: 'alice' }, { email: 'a@b.c', acting: ID }]
 	],
 	[
-		'AdminAccountListInput',
-		AdminAccountListInput,
-		[undefined, {}, { limit: ADMIN_ACCOUNT_LIST_LIMIT_MAX, offset: 0, include_deleted: true }]
+		'AdminAccountFindInput',
+		AdminAccountFindInput,
+		[undefined, {}, { limit: ADMIN_ACCOUNT_FIND_LIMIT_MAX, offset: 0, include_deleted: true }]
 	],
 	[
-		'AuditLogListInput',
-		AuditLogListInput,
+		'AuditLogFindInput',
+		AuditLogFindInput,
 		[
 			{},
 			{
 				event_type: 'app.thing/created-v2',
 				outcome: 'failure',
 				account_id: ID,
-				limit: AUDIT_LOG_LIST_LIMIT_MAX,
+				limit: AUDIT_LOG_FIND_LIMIT_MAX,
 				since_seq: Number.MAX_SAFE_INTEGER
 			}
 		]
 	],
 	['AuditLogRoleGrantHistoryInput', AuditLogRoleGrantHistoryInput, [{}, { limit: 1, offset: 3 }]],
-	['AdminSessionListInput', AdminSessionListInput, [undefined, {}, { acting: ID }]],
-	['InviteListInput', InviteListInput, [{}]],
+	['AdminSessionFindInput', AdminSessionFindInput, [undefined, {}, { acting: ID }]],
+	['InviteFindInput', InviteFindInput, [{}]],
 	['AppSettingsGetInput', AppSettingsGetInput, [{}]],
 	['AdminSessionRevokeAllInput', AdminSessionRevokeAllInput, [{ account_id: ID }]],
 	['AdminTokenRevokeAllInput', AdminTokenRevokeAllInput, [{ account_id: ID }]],
@@ -150,11 +150,11 @@ describe('the admin schemas', () => {
 
 	test('an omitted defaulted input reads as a fresh {}', () => {
 		for (const schema of [
-			AdminAccountListInput,
-			AdminSessionListInput,
-			AuditLogListInput,
+			AdminAccountFindInput,
+			AdminSessionFindInput,
+			AuditLogFindInput,
 			AuditLogRoleGrantHistoryInput,
-			InviteListInput,
+			InviteFindInput,
 			AccountDeleteInput,
 			AppSettingsGetInput
 		]) {
@@ -168,10 +168,10 @@ describe('the admin schemas', () => {
 
 	test('the safe range bounds offset and since_seq', () => {
 		for (const value of [Number.MAX_SAFE_INTEGER + 1, 2 ** 53 + 2, 1e16]) {
-			assert.ok(!parse(AdminAccountListInput, { offset: value }).ok, String(value));
-			assert.ok(!parse(AuditLogListInput, { since_seq: value }).ok, String(value));
+			assert.ok(!parse(AdminAccountFindInput, { offset: value }).ok, String(value));
+			assert.ok(!parse(AuditLogFindInput, { since_seq: value }).ok, String(value));
 		}
-		assert.ok(parse(AuditLogListInput, { since_seq: Number.MAX_SAFE_INTEGER }).ok);
+		assert.ok(parse(AuditLogFindInput, { since_seq: Number.MAX_SAFE_INTEGER }).ok);
 	});
 });
 
@@ -217,14 +217,14 @@ describe('the declared differences, pinned', () => {
 			shape_of(InviteCreateInput, { username: '1'.repeat(USERNAME_LENGTH_MAX + 1) }),
 			[['max_length', ['username'], `length <= ${USERNAME_LENGTH_MAX}`]]
 		);
-		assert.isNull(issues_of(AuditLogListInput, { event_type: 'a'.repeat(NAME_LENGTH_MAX) }));
+		assert.isNull(issues_of(AuditLogFindInput, { event_type: 'a'.repeat(NAME_LENGTH_MAX) }));
 		const long_off = '1'.repeat(NAME_LENGTH_MAX + 1);
 		assert.deepStrictEqual(
-			issues_of(AuditLogListInput, { event_type: long_off })?.map((i) => [i.kind, i.message]),
+			issues_of(AuditLogFindInput, { event_type: long_off })?.map((i) => [i.kind, i.message]),
 			[['max_length', `event_type: ${AUDIT_EVENT_TYPE_NAME_LENGTH_MESSAGE}`]]
 		);
 		assert.deepStrictEqual(
-			issues_of(AuditLogListInput, { event_type: '1login' })?.map((i) => [i.kind, i.message]),
+			issues_of(AuditLogFindInput, { event_type: '1login' })?.map((i) => [i.kind, i.message]),
 			[['regex', `event_type: ${AUDIT_EVENT_TYPE_NAME_PATTERN_MESSAGE}`]]
 		);
 	});
@@ -279,13 +279,13 @@ describe('the declared differences, pinned', () => {
 	});
 
 	test("one bound issue: a limit past the safe range gets its bound's issue alone", () => {
-		assert.isNull(issues_of(AdminAccountListInput, { limit: ADMIN_ACCOUNT_LIST_LIMIT_MAX }));
+		assert.isNull(issues_of(AdminAccountFindInput, { limit: ADMIN_ACCOUNT_FIND_LIMIT_MAX }));
 		for (const limit of [Number.MAX_SAFE_INTEGER + 1, 1e308]) {
-			assert.deepStrictEqual(shape_of(AdminAccountListInput, { limit }), [
-				['max_value', ['limit'], `<= ${ADMIN_ACCOUNT_LIST_LIMIT_MAX}`]
+			assert.deepStrictEqual(shape_of(AdminAccountFindInput, { limit }), [
+				['max_value', ['limit'], `<= ${ADMIN_ACCOUNT_FIND_LIMIT_MAX}`]
 			]);
-			assert.deepStrictEqual(shape_of(AuditLogListInput, { limit }), [
-				['max_value', ['limit'], `<= ${AUDIT_LOG_LIST_LIMIT_MAX}`]
+			assert.deepStrictEqual(shape_of(AuditLogFindInput, { limit }), [
+				['max_value', ['limit'], `<= ${AUDIT_LOG_FIND_LIMIT_MAX}`]
 			]);
 		}
 	});

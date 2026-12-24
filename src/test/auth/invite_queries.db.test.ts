@@ -11,7 +11,7 @@ import {
 	query_create_invite,
 	query_invite_find_unclaimed_match_for_update,
 	query_invite_claim_unscoped,
-	query_invite_list_all_with_usernames,
+	query_invite_find_all_with_usernames,
 	query_invite_delete_unclaimed,
 	query_invite_delete_unclaimed_by_creators,
 	InviteDuplicateError,
@@ -19,16 +19,16 @@ import {
 } from '#lib/auth/invite_queries.ts';
 import { query_create_account_with_actor } from '#lib/auth/account_queries.ts';
 import type { QueryDeps } from '#lib/db/query_deps.ts';
-import { parse_list_page_cursor } from '#lib/db/list_page.ts';
-import { INVITE_LIST_CURSOR_GRAMMAR, type Invite } from '#lib/auth/invite_schema.ts';
+import { parse_find_page_cursor } from '#lib/db/find_page.ts';
+import { INVITE_FIND_CURSOR_GRAMMAR, type Invite } from '#lib/auth/invite_schema.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import { soft_delete_test_actor } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../db_fixture.ts';
 
 /** Every invite, on one page as large as a page goes. */
-const list_invites = async (deps: QueryDeps) =>
-	(await query_invite_list_all_with_usernames(deps, 200, null)).items;
+const find_invites = async (deps: QueryDeps) =>
+	(await query_invite_find_all_with_usernames(deps, 200, null)).rows;
 
 /**
  * Wraps `query_invite_find_unclaimed_match_for_update` in a transaction
@@ -126,7 +126,7 @@ describe_db(
 					query_create_invite(deps, { username: 'refused_invitee', created_by })
 				);
 				assert.instanceOf(err, InviteIssuerNotActiveError);
-				assert.strictEqual((await list_invites(deps)).length, 0);
+				assert.strictEqual((await find_invites(deps)).length, 0);
 			};
 
 			test('refuses an actor that does not exist', async () => {
@@ -325,7 +325,7 @@ describe_db(
 				const result = await query_invite_claim_unscoped(deps, invite.id, account.id);
 				assert.strictEqual(result, true);
 
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				const claimed = all.find((i) => i.id === invite.id);
 				assert.ok(claimed);
 				assert.strictEqual(claimed.claimed_by, account.id);
@@ -351,7 +351,7 @@ describe_db(
 				assert.strictEqual(await query_invite_claim_unscoped(deps, invite.id, first.id), true);
 				assert.strictEqual(await query_invite_claim_unscoped(deps, invite.id, second.id), false);
 				// verify original claimer is preserved
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				const claimed = all.find((i) => i.id === invite.id);
 				assert.ok(claimed);
 				assert.strictEqual(claimed.claimed_by, first.id, 'original claimer should be preserved');
@@ -405,7 +405,7 @@ describe_db(
 					'query layer claims unconditionally — scope is the caller’s responsibility'
 				);
 
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				const row = all.find((i) => i.id === invite.id);
 				assert.ok(row);
 				assert.strictEqual(
@@ -432,10 +432,10 @@ describe_db(
 			});
 		});
 
-		describe('list_all_with_usernames', () => {
+		describe('find_all_with_usernames', () => {
 			test('returns empty array when no invites', async () => {
 				const deps = { db: get_db() };
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				assert.strictEqual(all.length, 0);
 			});
 
@@ -444,7 +444,7 @@ describe_db(
 				const created_by = await create_issuer(deps);
 				await query_create_invite(deps, { email: 'first@example.com', created_by });
 				await query_create_invite(deps, { email: 'second@example.com', created_by });
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				assert.strictEqual(all.length, 2);
 				const emails = new Set(all.map((i) => i.email));
 				assert.ok(emails.has('first@example.com'));
@@ -462,7 +462,7 @@ describe_db(
 				});
 				const deleted = await query_invite_delete_unclaimed(deps, invite.id);
 				assert.strictEqual(deleted, true);
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				assert.strictEqual(all.length, 0);
 			});
 
@@ -491,7 +491,7 @@ describe_db(
 				const deleted = await query_invite_delete_unclaimed(deps, invite.id);
 				assert.strictEqual(deleted, false);
 				// invite still exists
-				const all = await list_invites(deps);
+				const all = await find_invites(deps);
 				assert.strictEqual(all.length, 1);
 			});
 		});
@@ -528,7 +528,7 @@ describe_db(
 
 				const deleted = await query_invite_delete_unclaimed_by_creators(deps, [issuer.actor.id]);
 				assert.deepStrictEqual(deleted, [open.id]);
-				const remaining = (await list_invites(deps)).map((i) => i.id).sort();
+				const remaining = (await find_invites(deps)).map((i) => i.id).sort();
 				assert.deepStrictEqual(remaining, [claimed.id, others.id].sort());
 			});
 
@@ -537,7 +537,7 @@ describe_db(
 				const created_by = await create_issuer(deps);
 				await query_create_invite(deps, { username: 'invitee_kept', created_by });
 				assert.deepStrictEqual(await query_invite_delete_unclaimed_by_creators(deps, []), []);
-				assert.strictEqual((await list_invites(deps)).length, 1);
+				assert.strictEqual((await find_invites(deps)).length, 1);
 			});
 		});
 
@@ -599,7 +599,7 @@ describe_db(
 			});
 		});
 
-		describe('list paging', () => {
+		describe('find paging', () => {
 			test('a walk over invites that share a created_at visits each once, by id', async () => {
 				const db = get_db();
 				const deps = { db };
@@ -620,11 +620,11 @@ describe_db(
 						const after =
 							cursor === null
 								? null
-								: (parse_list_page_cursor(cursor, INVITE_LIST_CURSOR_GRAMMAR)?.position ?? null);
+								: (parse_find_page_cursor(cursor, INVITE_FIND_CURSOR_GRAMMAR)?.position ?? null);
 						assert.ok(cursor === null || after, 'a minted cursor parses');
-						const page = await query_invite_list_all_with_usernames(deps, limit, after);
-						assert.ok(page.items.length <= limit);
-						seen.push(...page.items.map((i) => i.id));
+						const page = await query_invite_find_all_with_usernames(deps, limit, after);
+						assert.ok(page.rows.length <= limit);
+						seen.push(...page.rows.map((i) => i.id));
 						cursor = page.next_cursor;
 						if (cursor === null) break;
 					}

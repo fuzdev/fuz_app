@@ -7,28 +7,28 @@
  *
  * - **shape refusals with a reason** — `kind` inside `data` on create
  *   (`cell_kind_in_data`), `cell_get` naming neither `id` nor `path`
- *   (`cell_get_requires_id_or_path`), and `cell_field_list` /
- *   `cell_item_list` naming neither or both of their endpoints (the
+ *   (`cell_get_requires_id_or_path`), and `cell_field_find` /
+ *   `cell_item_find` naming neither or both of their endpoints (the
  *   `*_requires_*` reasons). Each is `invalid_params` (400) carrying the reason
  *   the spec module declares for it.
  * - **grant miss** — revoking a grant id that names no grant is 404
  *   `cell_grant_not_found`, for an admin and a non-admin alike.
- * - **`cell_list` pagination bounds** — `limit` below 1, past
- *   `CELL_LIST_LIMIT_MAX`, or non-integer is `invalid_params` (400); `limit`
+ * - **`cell_find` pagination bounds** — `limit` below 1, past
+ *   `CELL_FIND_LIMIT_MAX`, or non-integer is `invalid_params` (400); `limit`
  *   at the max is admitted; `offset` is no field. A cursor off the grammar
- *   (another list's, an untagged one, micros past the range, a non-string) is `cursor_invalid` at the
+ *   (another find's, an untagged one, micros past the range, a non-string) is `cursor_invalid` at the
  *   schema, and a well-formed one naming another order is `cursor_invalid` in
  *   the handler; one naming the request's order, or `null`, is served. A
  *   malformed cursor beside another faulting field answers no reason: the
  *   other field faults first on both spines.
  * - **`ids` is never paged** — `limit` beside `ids` is
- *   `cell_list_ids_unpaged`, ahead of the anonymous `created_by` refusal and
+ *   `cell_find_ids_unpaged`, ahead of the anonymous `created_by` refusal and
  *   behind the schema's (a bad `limit`, a malformed cursor).
  * - **schema refusals come first** — a bad page refuses ahead of the
- *   handler's reasoned checks: anonymous `cell_list` naming `created_by` with
- *   `limit: 0`, and a relation list with a bad endpoint pair and `limit: 0`,
+ *   handler's reasoned checks: anonymous `cell_find` naming `created_by` with
+ *   `limit: 0`, and a relation find with a bad endpoint pair and `limit: 0`,
  *   are the reason-less 400 the schema step answers, not the handler's reason
- *   (pinned across spines by the differential); so is anonymous `cell_list`
+ *   (pinned across spines by the differential); so is anonymous `cell_find`
  *   naming a `shared_with` other than `'me'`, and an `order_by` /
  *   `order_direction` outside its enum is refused rather than defaulted.
  * - **closed input values** — a grant principal's `role` off the name
@@ -38,18 +38,18 @@
  *   actor principal naming no actor on no cell is the cell's 404: the manage
  *   gate answers before the live-actor check.
  * - **prototype keys** — an own `__proto__` key in cell `data` or a
- *   clone patch, at any depth, or at the top of `cell_list`'s params, is the
+ *   clone patch, at any depth, or at the top of `cell_find`'s params, is the
  *   dispatcher's `params_proto_key` refusal (400), ahead of every schema.
- * - **relation list cursors** — `cell_item_list` and `cell_field_list` take
- *   either direction's cursor at the schema and refuse another list's, an
+ * - **relation find cursors** — `cell_item_find` and `cell_field_find` take
+ *   either direction's cursor at the schema and refuse another find's, an
  *   untagged one, a key off its grammar, micros past the range, or a
  *   non-string (`cursor_invalid`); a cursor of the other direction is refused
  *   by the handler after its endpoint check, before the view gate; one of the
  *   request's direction, or `null`, reaches the gate. `with_cells` is a
- *   boolean, and beside a `limit` past `CELL_LIST_LIMIT_MAX` it is refused
- *   (`cell_relation_list_with_cells_limit`) after the endpoint check, before
+ *   boolean, and beside a `limit` past `CELL_FIND_LIMIT_MAX` it is refused
+ *   (`cell_relation_find_with_cells_limit`) after the endpoint check, before
  *   the view gate.
- * - **`cell_grant_list` pages** — `limit` out of range is refused, a cursor
+ * - **`cell_grant_find` pages** — `limit` out of range is refused, a cursor
  *   off the `grant_ca` grammar is `cursor_invalid`, both ahead of the manage
  *   gate.
  * - **integral spellings** — `limit` reads `5.0`, `1e1` and `-0` as
@@ -65,19 +65,19 @@
  */
 
 import {
-	CELL_LIST_LIMIT_MAX,
+	CELL_FIND_LIMIT_MAX,
 	ERROR_CELL_GET_REQUIRES_ID_OR_PATH,
-	ERROR_CELL_LIST_IDS_UNPAGED,
+	ERROR_CELL_FIND_IDS_UNPAGED,
 	ERROR_CELL_KIND_IN_DATA,
 	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
-import { ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET } from '#lib/auth/cell_field_action_specs.ts';
+import { ERROR_CELL_FIELD_FIND_REQUIRES_SOURCE_OR_TARGET } from '#lib/auth/cell_field_action_specs.ts';
 import {
-	CELL_GRANT_LIST_LIMIT_MAX,
+	CELL_GRANT_FIND_LIMIT_MAX,
 	ERROR_CELL_GRANT_NOT_FOUND
 } from '#lib/auth/cell_grant_action_specs.ts';
-import { ERROR_CELL_ITEM_LIST_REQUIRES_LIST_OR_ITEM } from '#lib/auth/cell_item_action_specs.ts';
-import { ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT } from '#lib/auth/cell_relation_list_limit.ts';
+import { ERROR_CELL_ITEM_FIND_REQUIRES_LIST_OR_ITEM } from '#lib/auth/cell_item_action_specs.ts';
+import { ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT } from '#lib/auth/cell_relation_find_limit.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import {
 	ERROR_AUTHENTICATION_REQUIRED,
@@ -112,9 +112,9 @@ const shape_cases: Array<ConformanceCase> = [
 			['both', { source_id: NIL_UUID, target_id: NIL_UUID }]
 		] as const
 	).map(([label, params]): ConformanceCase => ({
-		name: `keeper → cell_field_list naming ${label} endpoint → 400 cell_field_list_requires_source_or_target`,
-		request: { method: 'cell_field_list', as: 'keeper', params },
-		expect: { status: 400, error_reason: ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET },
+		name: `keeper → cell_field_find naming ${label} endpoint → 400 cell_field_find_requires_source_or_target`,
+		request: { method: 'cell_field_find', as: 'keeper', params },
+		expect: { status: 400, error_reason: ERROR_CELL_FIELD_FIND_REQUIRES_SOURCE_OR_TARGET },
 		note: 'auth/cell_field_action_specs.ts — exactly one of `source_id` / `target_id`'
 	})),
 	...(
@@ -123,9 +123,9 @@ const shape_cases: Array<ConformanceCase> = [
 			['both', { list_id: NIL_UUID, item_id: NIL_UUID }]
 		] as const
 	).map(([label, params]): ConformanceCase => ({
-		name: `keeper → cell_item_list naming ${label} endpoint → 400 cell_item_list_requires_list_or_item`,
-		request: { method: 'cell_item_list', as: 'keeper', params },
-		expect: { status: 400, error_reason: ERROR_CELL_ITEM_LIST_REQUIRES_LIST_OR_ITEM },
+		name: `keeper → cell_item_find naming ${label} endpoint → 400 cell_item_find_requires_list_or_item`,
+		request: { method: 'cell_item_find', as: 'keeper', params },
+		expect: { status: 400, error_reason: ERROR_CELL_ITEM_FIND_REQUIRES_LIST_OR_ITEM },
 		note: 'auth/cell_item_action_specs.ts — exactly one of `list_id` / `item_id`'
 	}))
 ];
@@ -140,52 +140,52 @@ const grant_cases: Array<ConformanceCase> = (['keeper', 'fresh_non_admin'] as co
 );
 
 const pagination_note =
-	'auth/cell_action_specs.ts `CellListInput` — `limit` is bounded to [1, `CELL_LIST_LIMIT_MAX`], so an out-of-range page is refused, not clamped';
+	'auth/cell_action_specs.ts `CellFindInput` — `limit` is bounded to [1, `CELL_FIND_LIMIT_MAX`], so an out-of-range page is refused, not clamped';
 
 const cursor_note =
-	'auth/cell_action_specs.ts `CellListCursor` — a `v1` cursor naming the list and its order (`cell_list_order_tag`); one off the grammar (another list’s included) is refused at the schema, one naming another order by the handler, both `cursor_invalid`';
+	'auth/cell_action_specs.ts `CellFindCursor` — a `v1` cursor naming the find and its order (`cell_find_order_tag`); one off the grammar (another find’s included) is refused at the schema, one naming another order by the handler, both `cursor_invalid`';
 
 const ids_unpaged_note =
-	'auth/cell_action_specs.ts `ERROR_CELL_LIST_IDS_UNPAGED` — an `ids` batch is never paged, so a page field beside it is refused';
+	'auth/cell_action_specs.ts `ERROR_CELL_FIND_IDS_UNPAGED` — an `ids` batch is never paged, so a page field beside it is refused';
 
 const refused_page = (label: string, params: Record<string, unknown>): ConformanceCase => ({
-	name: `keeper → cell_list ${label} → 400`,
-	request: { method: 'cell_list', as: 'keeper', params },
+	name: `keeper → cell_find ${label} → 400`,
+	request: { method: 'cell_find', as: 'keeper', params },
 	expect: { status: 400, error_reason: null },
 	note: pagination_note
 });
 
 const pagination_cases: Array<ConformanceCase> = [
 	refused_page('{limit: 0}', { limit: 0 }),
-	refused_page('{limit: max + 1}', { limit: CELL_LIST_LIMIT_MAX + 1 }),
+	refused_page('{limit: max + 1}', { limit: CELL_FIND_LIMIT_MAX + 1 }),
 	refused_page('{limit: 1.5}', { limit: 1.5 }),
 	refused_page('{offset: 0} (no field)', { offset: 0 }),
 	{
-		name: 'keeper → cell_list {limit: max} → 200',
-		request: { method: 'cell_list', as: 'keeper', params: { limit: CELL_LIST_LIMIT_MAX } },
+		name: 'keeper → cell_find {limit: max} → 200',
+		request: { method: 'cell_find', as: 'keeper', params: { limit: CELL_FIND_LIMIT_MAX } },
 		expect: { status: 200 },
 		note: `${pagination_note}; the max itself is a valid page`
 	},
 	...(
 		[
 			['an untagged cursor', `v1.1.${NIL_UUID}`],
-			['a cursor naming an order with no list', `v1.cd.1.${NIL_UUID}`],
-			['a cursor naming no order of the list', `v1.cell_xx.1.${NIL_UUID}`],
-			["invite_list's cursor", `v1.invite_cd.1.${NIL_UUID}`],
-			["admin_session_list's cursor", `v1.session_cd.1.${'ab'.repeat(32)}`],
+			['a cursor naming an order with no find', `v1.cd.1.${NIL_UUID}`],
+			['a cursor naming no order of the find', `v1.cell_xx.1.${NIL_UUID}`],
+			["invite_find's cursor", `v1.invite_cd.1.${NIL_UUID}`],
+			["admin_session_find's cursor", `v1.session_cd.1.${'ab'.repeat(32)}`],
 			['a cursor past the micros range', `v1.cell_cd.253402300800000000.${NIL_UUID}`],
 			['a numeric cursor', 7]
 		] as const
 	).map(([label, cursor]): ConformanceCase => ({
-		name: `keeper → cell_list with ${label} → 400 cursor_invalid`,
-		request: { method: 'cell_list', as: 'keeper', params: { cursor } },
+		name: `keeper → cell_find with ${label} → 400 cursor_invalid`,
+		request: { method: 'cell_find', as: 'keeper', params: { cursor } },
 		expect: { status: 400, error_reason: ERROR_CURSOR_INVALID },
 		note: cursor_note
 	})),
 	{
-		name: 'keeper → cell_list with a created_at desc cursor under asc → 400 cursor_invalid',
+		name: 'keeper → cell_find with a created_at desc cursor under asc → 400 cursor_invalid',
 		request: {
-			method: 'cell_list',
+			method: 'cell_find',
 			as: 'keeper',
 			params: { cursor: `v1.cell_cd.1.${NIL_UUID}`, order_direction: 'asc' }
 		},
@@ -193,9 +193,9 @@ const pagination_cases: Array<ConformanceCase> = [
 		note: cursor_note
 	},
 	{
-		name: 'anonymous → cell_list with an updated_at cursor under the default order → 400 cursor_invalid',
+		name: 'anonymous → cell_find with an updated_at cursor under the default order → 400 cursor_invalid',
 		request: {
-			method: 'cell_list',
+			method: 'cell_find',
 			as: 'anonymous',
 			params: { cursor: `v1.cell_ud.1.${NIL_UUID}` }
 		},
@@ -220,31 +220,31 @@ const pagination_cases: Array<ConformanceCase> = [
 			['a null cursor', { cursor: null }]
 		] as const
 	).map(([label, params]): ConformanceCase => ({
-		name: `keeper → cell_list with ${label} → 200`,
-		request: { method: 'cell_list', as: 'keeper', params },
+		name: `keeper → cell_find with ${label} → 200`,
+		request: { method: 'cell_find', as: 'keeper', params },
 		expect: { status: 200 },
 		note: cursor_note
 	})),
 	{
-		name: 'keeper → cell_list {ids, limit} → 400 cell_list_ids_unpaged',
-		request: { method: 'cell_list', as: 'keeper', params: { ids: [NIL_UUID], limit: 1 } },
-		expect: { status: 400, error_reason: ERROR_CELL_LIST_IDS_UNPAGED },
+		name: 'keeper → cell_find {ids, limit} → 400 cell_find_ids_unpaged',
+		request: { method: 'cell_find', as: 'keeper', params: { ids: [NIL_UUID], limit: 1 } },
+		expect: { status: 400, error_reason: ERROR_CELL_FIND_IDS_UNPAGED },
 		note: ids_unpaged_note
 	},
 	{
-		name: 'anonymous → cell_list {ids, order_by, created_by} → 400 cell_list_ids_unpaged',
+		name: 'anonymous → cell_find {ids, order_by, created_by} → 400 cell_find_ids_unpaged',
 		request: {
-			method: 'cell_list',
+			method: 'cell_find',
 			as: 'anonymous',
 			params: { ids: [NIL_UUID], order_by: 'created_at', created_by: NIL_UUID }
 		},
-		expect: { status: 400, error_reason: ERROR_CELL_LIST_IDS_UNPAGED },
+		expect: { status: 400, error_reason: ERROR_CELL_FIND_IDS_UNPAGED },
 		note: `${ids_unpaged_note}, ahead of the anonymous created_by refusal`
 	},
 	{
-		name: 'keeper → cell_list {ids, cursor: malformed} → 400 cursor_invalid',
+		name: 'keeper → cell_find {ids, cursor: malformed} → 400 cursor_invalid',
 		request: {
-			method: 'cell_list',
+			method: 'cell_find',
 			as: 'keeper',
 			params: { ids: [NIL_UUID], cursor: `v1.1.${NIL_UUID}` }
 		},
@@ -260,9 +260,9 @@ const pagination_cases: Array<ConformanceCase> = [
 			['acting', { acting: 'nope' }]
 		] as const
 	).map(([key, params]): ConformanceCase => ({
-		name: `keeper → cell_list {${key}: bad, cursor: malformed} → 400`,
+		name: `keeper → cell_find {${key}: bad, cursor: malformed} → 400`,
 		request: {
-			method: 'cell_list',
+			method: 'cell_find',
 			as: 'keeper',
 			params: { ...params, cursor: 'x' }
 		},
@@ -276,38 +276,38 @@ const schema_first_note =
 
 const schema_first_cases: Array<ConformanceCase> = [
 	{
-		name: 'anonymous → cell_list {created_by: NIL, limit: 0} → 400',
-		request: { method: 'cell_list', as: 'anonymous', params: { created_by: NIL_UUID, limit: 0 } },
+		name: 'anonymous → cell_find {created_by: NIL, limit: 0} → 400',
+		request: { method: 'cell_find', as: 'anonymous', params: { created_by: NIL_UUID, limit: 0 } },
 		expect: { status: 400, error_reason: null },
-		note: `${pagination_note}; ${schema_first_note} (not cell_list_created_by_requires_auth)`
+		note: `${pagination_note}; ${schema_first_note} (not cell_find_created_by_requires_auth)`
 	},
 	{
-		name: "anonymous → cell_list {shared_with: 'bogus'} → 400",
-		request: { method: 'cell_list', as: 'anonymous', params: { shared_with: 'bogus' } },
+		name: "anonymous → cell_find {shared_with: 'bogus'} → 400",
+		request: { method: 'cell_find', as: 'anonymous', params: { shared_with: 'bogus' } },
 		expect: { status: 400, error_reason: null },
-		note: `auth/cell_action_specs.ts \`CellListInput\` — \`shared_with\` is \`literal('me')\`; ${schema_first_note} (not cell_list_shared_with_requires_auth)`
+		note: `auth/cell_action_specs.ts \`CellFindInput\` — \`shared_with\` is \`literal('me')\`; ${schema_first_note} (not cell_find_shared_with_requires_auth)`
 	},
 	...(['order_by', 'order_direction'] as const).map((key): ConformanceCase => ({
-		name: `keeper → cell_list {${key}: 'bogus'} → 400`,
-		request: { method: 'cell_list', as: 'keeper', params: { [key]: 'bogus' } },
+		name: `keeper → cell_find {${key}: 'bogus'} → 400`,
+		request: { method: 'cell_find', as: 'keeper', params: { [key]: 'bogus' } },
 		expect: { status: 400, error_reason: null },
-		note: `auth/cell_action_specs.ts \`CellListInput\` — \`${key}\` is a \`literals\`, so another value is refused, not defaulted`
+		note: `auth/cell_action_specs.ts \`CellFindInput\` — \`${key}\` is a \`literals\`, so another value is refused, not defaulted`
 	})),
 	{
-		name: 'keeper → cell_field_list naming neither endpoint, {limit: 0} → 400',
-		request: { method: 'cell_field_list', as: 'keeper', params: { limit: 0 } },
+		name: 'keeper → cell_field_find naming neither endpoint, {limit: 0} → 400',
+		request: { method: 'cell_field_find', as: 'keeper', params: { limit: 0 } },
 		expect: { status: 400, error_reason: null },
-		note: `auth/cell_relation_list_limit.ts — ${schema_first_note}`
+		note: `auth/cell_relation_find_limit.ts — ${schema_first_note}`
 	},
 	{
-		name: 'keeper → cell_item_list naming both endpoints, {limit: 0} → 400',
+		name: 'keeper → cell_item_find naming both endpoints, {limit: 0} → 400',
 		request: {
-			method: 'cell_item_list',
+			method: 'cell_item_find',
 			as: 'keeper',
 			params: { list_id: NIL_UUID, item_id: NIL_UUID, limit: 0 }
 		},
 		expect: { status: 400, error_reason: null },
-		note: `auth/cell_relation_list_limit.ts — ${schema_first_note}`
+		note: `auth/cell_relation_find_limit.ts — ${schema_first_note}`
 	}
 ];
 
@@ -417,11 +417,11 @@ const proto_cases: Array<ConformanceCase> = [
 		'with with_data_patch.__proto__',
 		'cell_clone',
 		'keeper',
-		`{"source_id":"${NIL_UUID}","with_data_patch":{"__proto__":{"x":1}}}`
+		`{"original_id":"${NIL_UUID}","with_data_patch":{"__proto__":{"x":1}}}`
 	),
-	proto_case('with a top-level __proto__', 'cell_list', 'anonymous', '{"__proto__":{}}'),
-	proto_case('with a top-level __proto__', 'cell_list', 'anonymous', '{"__proto__":{}}', 'GET'),
-	proto_case('with a top-level __proto__', 'cell_list', 'keeper', '{"__proto__":{}}', 'GET')
+	proto_case('with a top-level __proto__', 'cell_find', 'anonymous', '{"__proto__":{}}'),
+	proto_case('with a top-level __proto__', 'cell_find', 'anonymous', '{"__proto__":{}}', 'GET'),
+	proto_case('with a top-level __proto__', 'cell_find', 'keeper', '{"__proto__":{}}', 'GET')
 ];
 
 const integral_note =
@@ -442,70 +442,70 @@ const spelled_case = (
 });
 
 const integral_cases: Array<ConformanceCase> = [
-	spelled_case('anonymous', 'cell_list', '{"limit":5.0}', { status: 200 }),
-	spelled_case('anonymous', 'cell_list', '{"limit":5.0}', { status: 200 }, 'GET'),
-	spelled_case('keeper', 'cell_list', '{"limit":1e1}', { status: 200 }),
-	spelled_case('keeper', 'cell_list', '{"limit":-0}', { status: 400, error_reason: null }),
-	spelled_case('keeper', 'cell_list', '{"limit":5.5}', { status: 400, error_reason: null }),
+	spelled_case('anonymous', 'cell_find', '{"limit":5.0}', { status: 200 }),
+	spelled_case('anonymous', 'cell_find', '{"limit":5.0}', { status: 200 }, 'GET'),
+	spelled_case('keeper', 'cell_find', '{"limit":1e1}', { status: 200 }),
+	spelled_case('keeper', 'cell_find', '{"limit":-0}', { status: 400, error_reason: null }),
+	spelled_case('keeper', 'cell_find', '{"limit":5.5}', { status: 400, error_reason: null }),
 	// JS-canonical fractions serde_json's default float parse rounds onto an
 	// integer: TS refuses, Rust admits unless `float_roundtrip` is on
-	spelled_case('keeper', 'cell_list', '{"limit":0.9999999999999999}', {
+	spelled_case('keeper', 'cell_find', '{"limit":0.9999999999999999}', {
 		status: 400,
 		error_reason: null
 	}),
 	// a NIL endpoint names no cell, so an admitted page answers the miss — a
 	// refused limit would be the 400 ahead of it
-	spelled_case('keeper', 'cell_item_list', `{"list_id":"${NIL_UUID}","limit":5.0}`, {
+	spelled_case('keeper', 'cell_item_find', `{"list_id":"${NIL_UUID}","limit":5.0}`, {
 		status: 404,
 		error_reason: ERROR_CELL_NOT_FOUND
 	}),
-	spelled_case('keeper', 'cell_item_list', `{"list_id":"${NIL_UUID}","limit":5.5}`, {
+	spelled_case('keeper', 'cell_item_find', `{"list_id":"${NIL_UUID}","limit":5.5}`, {
 		status: 400,
 		error_reason: null
 	}),
-	spelled_case('keeper', 'cell_field_list', `{"source_id":"${NIL_UUID}","limit":5.0}`, {
+	spelled_case('keeper', 'cell_field_find', `{"source_id":"${NIL_UUID}","limit":5.0}`, {
 		status: 404,
 		error_reason: ERROR_CELL_NOT_FOUND
 	}),
-	spelled_case('keeper', 'cell_field_list', `{"source_id":"${NIL_UUID}","limit":5.5}`, {
+	spelled_case('keeper', 'cell_field_find', `{"source_id":"${NIL_UUID}","limit":5.5}`, {
 		status: 400,
 		error_reason: null
 	})
 ];
 
 const relation_cursor_note =
-	'auth/cell_item_action_specs.ts `CellItemListCursor` / auth/cell_field_action_specs.ts `CellFieldListCursor` — either direction’s `v1` cursor (`item_pa` forward, `item_ca` reverse; `field_na`, `field_ca`); one off both grammars is refused at the schema, one of the other direction by the handler after its endpoint check, both `cursor_invalid`';
+	'auth/cell_item_action_specs.ts `CellItemFindCursor` / auth/cell_field_action_specs.ts `CellFieldFindCursor` — either direction’s `v1` cursor (`item_pa` forward, `item_ca` reverse; `field_na`, `field_ca`); one off both grammars is refused at the schema, one of the other direction by the handler after its endpoint check, both `cursor_invalid`';
 
-/** Each relation list, its forward and reverse endpoint keys, and a cursor of each direction. */
-const RELATION_LISTS = [
+/** Each relation find, its forward and reverse endpoint keys, and a cursor of each direction. */
+const RELATION_FINDS = [
 	{
-		method: 'cell_item_list',
+		method: 'cell_item_find',
 		forward: 'list_id',
 		reverse: 'item_id',
 		forward_cursor: 'v1.item_pa.Zz09',
 		reverse_cursor: `v1.item_ca.1.${NIL_UUID}.a0`,
 		other_cursor: 'v1.field_na.tags',
-		endpoint_reason: ERROR_CELL_ITEM_LIST_REQUIRES_LIST_OR_ITEM
+		endpoint_reason: ERROR_CELL_ITEM_FIND_REQUIRES_LIST_OR_ITEM
 	},
 	{
-		method: 'cell_field_list',
+		method: 'cell_field_find',
 		forward: 'source_id',
 		reverse: 'target_id',
 		forward_cursor: 'v1.field_na.cover_image',
 		reverse_cursor: `v1.field_ca.1.${NIL_UUID}.tags`,
 		other_cursor: 'v1.item_pa.a0',
-		endpoint_reason: ERROR_CELL_FIELD_LIST_REQUIRES_SOURCE_OR_TARGET
+		endpoint_reason: ERROR_CELL_FIELD_FIND_REQUIRES_SOURCE_OR_TARGET
 	}
 ] as const;
 
 const with_cells_limit_note =
-	'auth/cell_relation_list_limit.ts `ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT` — `with_cells` answers one `cell_list` batch at most, so a `limit` past `CELL_LIST_LIMIT_MAX` beside it is refused';
+	'auth/cell_relation_find_limit.ts `ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT` — `with_cells` answers one `cell_find` batch at most, so a `limit` past `CELL_FIND_LIMIT_MAX` beside it is refused';
 
-const relation_cursor_cases: Array<ConformanceCase> = RELATION_LISTS.flatMap((l) => [
+const relation_cursor_cases: Array<ConformanceCase> = RELATION_FINDS.flatMap((l) => [
 	...(
 		[
 			['another verb’s cursor', l.other_cursor],
-			['cell_list’s cursor', `v1.cell_cd.1.${NIL_UUID}`],
+			['cell_find’s cursor', `v1.cell_cd.1.${NIL_UUID}`],
 			['an untagged cursor', 'v1.a0'],
 			['a key with a dot', `${l.forward_cursor}.b`],
 			[
@@ -571,7 +571,7 @@ const relation_cursor_cases: Array<ConformanceCase> = RELATION_LISTS.flatMap((l)
 			params: { [l.forward]: NIL_UUID, with_cells: 'yes' }
 		},
 		expect: { status: 400 },
-		note: 'auth/cell_relation_list_limit.ts `CellRelationListWithCells` — a boolean'
+		note: 'auth/cell_relation_find_limit.ts `CellRelationFindWithCells` — a boolean'
 	},
 	...(
 		[
@@ -579,25 +579,25 @@ const relation_cursor_cases: Array<ConformanceCase> = RELATION_LISTS.flatMap((l)
 			['reverse', l.reverse]
 		] as const
 	).map(([direction, key]): ConformanceCase => ({
-		name: `anonymous → ${l.method} ${direction} {with_cells: true, limit: cell_list max + 1} → 400 ${ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT}`,
+		name: `anonymous → ${l.method} ${direction} {with_cells: true, limit: cell_find max + 1} → 400 ${ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT}`,
 		request: {
 			method: l.method,
 			as: 'anonymous',
-			params: { [key]: NIL_UUID, with_cells: true, limit: CELL_LIST_LIMIT_MAX + 1 }
+			params: { [key]: NIL_UUID, with_cells: true, limit: CELL_FIND_LIMIT_MAX + 1 }
 		},
-		expect: { status: 400, error_reason: ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT },
+		expect: { status: 400, error_reason: ERROR_CELL_RELATION_FIND_WITH_CELLS_LIMIT },
 		note: `${with_cells_limit_note}; refused before the endpoint's view gate`
 	})),
 	...(
 		[
 			[
-				'{with_cells: true, limit: cell_list max}',
-				{ with_cells: true, limit: CELL_LIST_LIMIT_MAX }
+				'{with_cells: true, limit: cell_find max}',
+				{ with_cells: true, limit: CELL_FIND_LIMIT_MAX }
 			],
-			['{limit: cell_list max + 1}', { limit: CELL_LIST_LIMIT_MAX + 1 }],
+			['{limit: cell_find max + 1}', { limit: CELL_FIND_LIMIT_MAX + 1 }],
 			[
-				'{with_cells: false, limit: cell_list max + 1}',
-				{ with_cells: false, limit: CELL_LIST_LIMIT_MAX + 1 }
+				'{with_cells: false, limit: cell_find max + 1}',
+				{ with_cells: false, limit: CELL_FIND_LIMIT_MAX + 1 }
 			]
 		] as const
 	).map(([label, params]): ConformanceCase => ({
@@ -607,26 +607,26 @@ const relation_cursor_cases: Array<ConformanceCase> = RELATION_LISTS.flatMap((l)
 		note: `${with_cells_limit_note}; inside it, or without cells, the page reaches the view gate`
 	})),
 	{
-		name: `keeper → ${l.method} naming neither endpoint {with_cells: true, limit: cell_list max + 1} → 400 ${l.endpoint_reason}`,
+		name: `keeper → ${l.method} naming neither endpoint {with_cells: true, limit: cell_find max + 1} → 400 ${l.endpoint_reason}`,
 		request: {
 			method: l.method,
 			as: 'keeper',
-			params: { with_cells: true, limit: CELL_LIST_LIMIT_MAX + 1 }
+			params: { with_cells: true, limit: CELL_FIND_LIMIT_MAX + 1 }
 		},
 		expect: { status: 400, error_reason: l.endpoint_reason },
 		note: `${with_cells_limit_note}; the endpoint check runs first`
 	}
 ]);
 
-const grant_list_note =
-	'auth/cell_grant_action_specs.ts `CellGrantListInput` — `limit` in [1, `CELL_GRANT_LIST_LIMIT_MAX`], a `grant_ca` cursor (`CELL_GRANT_LIST_CURSOR_GRAMMAR`), both checked ahead of the manage gate';
+const grant_find_note =
+	'auth/cell_grant_action_specs.ts `CellGrantFindInput` — `limit` in [1, `CELL_GRANT_FIND_LIMIT_MAX`], a `grant_ca` cursor (`CELL_GRANT_FIND_CURSOR_GRAMMAR`), both checked ahead of the manage gate';
 
-const grant_list_cases: Array<ConformanceCase> = [
+const grant_find_cases: Array<ConformanceCase> = [
 	...(
 		[
 			['{limit: 0}', { limit: 0 }, undefined],
-			['{limit: max + 1}', { limit: CELL_GRANT_LIST_LIMIT_MAX + 1 }, undefined],
-			['cell_list’s cursor', { cursor: `v1.cell_cd.1.${NIL_UUID}` }, ERROR_CURSOR_INVALID],
+			['{limit: max + 1}', { limit: CELL_GRANT_FIND_LIMIT_MAX + 1 }, undefined],
+			['cell_find’s cursor', { cursor: `v1.cell_cd.1.${NIL_UUID}` }, ERROR_CURSOR_INVALID],
 			['a reverse item cursor', { cursor: `v1.item_ca.1.${NIL_UUID}.a0` }, ERROR_CURSOR_INVALID],
 			[
 				'a cursor past the micros range',
@@ -635,29 +635,29 @@ const grant_list_cases: Array<ConformanceCase> = [
 			]
 		] as const
 	).map(([label, params, reason]): ConformanceCase => ({
-		name: `keeper → cell_grant_list ${label} → 400${reason ? ` ${reason}` : ''}`,
+		name: `keeper → cell_grant_find ${label} → 400${reason ? ` ${reason}` : ''}`,
 		request: {
-			method: 'cell_grant_list',
+			method: 'cell_grant_find',
 			as: 'keeper',
 			params: { cell_id: NIL_UUID, ...params }
 		},
 		expect: reason ? { status: 400, error_reason: reason } : { status: 400 },
-		note: grant_list_note
+		note: grant_find_note
 	})),
 	...(
 		[
-			['its own cursor', { cursor: `v1.grant_ca.1.${NIL_UUID}`, limit: CELL_GRANT_LIST_LIMIT_MAX }],
+			['its own cursor', { cursor: `v1.grant_ca.1.${NIL_UUID}`, limit: CELL_GRANT_FIND_LIMIT_MAX }],
 			['a null cursor', { cursor: null }]
 		] as const
 	).map(([label, params]): ConformanceCase => ({
-		name: `keeper → cell_grant_list with ${label} on a missing cell → 404 cell_not_found`,
+		name: `keeper → cell_grant_find with ${label} on a missing cell → 404 cell_not_found`,
 		request: {
-			method: 'cell_grant_list',
+			method: 'cell_grant_find',
 			as: 'keeper',
 			params: { cell_id: NIL_UUID, ...params }
 		},
 		expect: { status: 404, error_reason: ERROR_CELL_NOT_FOUND },
-		note: `${grant_list_note}; a well-formed page reaches the gate`
+		note: `${grant_find_note}; a well-formed page reaches the gate`
 	}))
 ];
 
@@ -670,5 +670,5 @@ export const conformance_cell_cases: ReadonlyArray<ConformanceCase> = [
 	...proto_cases,
 	...integral_cases,
 	...relation_cursor_cases,
-	...grant_list_cases
+	...grant_find_cases
 ];

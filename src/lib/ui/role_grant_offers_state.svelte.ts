@@ -1,7 +1,7 @@
 /**
  * Reactive state for the consentful-role-grants offer flow.
  *
- * One offer cache, keyed by id, is seeded by the RPC list and history actions
+ * One offer cache, keyed by id, is seeded by the RPC find and history actions
  * and kept live by the role-grant-offer WebSocket notifications. `incoming`,
  * `outgoing`, and `history` are views derived from it.
  *
@@ -37,8 +37,8 @@ import {
 	type RoleGrantOfferDeclineOutput,
 	type RoleGrantOfferHistoryInput,
 	type RoleGrantOfferHistoryOutput,
-	type RoleGrantOfferListInput,
-	type RoleGrantOfferListOutput,
+	type RoleGrantOfferFindInput,
+	type RoleGrantOfferFindOutput,
 	type RoleGrantOfferRetractInput,
 	type RoleGrantOfferRetractOutput
 } from '../auth/role_grant_offer_action_specs.ts';
@@ -79,7 +79,7 @@ export const role_grant_offers_state_context = create_context<RoleGrantOffersSta
  * `create_rpc_client` Proxy.
  */
 export interface RoleGrantOffersRpc {
-	list: (params?: RoleGrantOfferListInput) => Promise<RoleGrantOfferListOutput>;
+	find: (params?: RoleGrantOfferFindInput) => Promise<RoleGrantOfferFindOutput>;
 	history: (params?: RoleGrantOfferHistoryInput) => Promise<RoleGrantOfferHistoryOutput>;
 	create: (params: RoleGrantOfferCreateInput) => Promise<RoleGrantOfferCreateOutput>;
 	accept: (params: RoleGrantOfferAcceptInput) => Promise<RoleGrantOfferAcceptOutput>;
@@ -215,7 +215,7 @@ export class RoleGrantOffersState {
 	async fetch(): Promise<void> {
 		await this.list.run(async () => {
 			const reset_count = this.#reset_count;
-			const { offers } = await this.#rpc.list();
+			const { offers } = await this.#rpc.find();
 			if (reset_count !== this.#reset_count) return;
 			this.#merge_offers(offers);
 		});

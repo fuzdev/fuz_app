@@ -20,7 +20,7 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import {
 	query_role_grant_offer_decline,
 	query_role_grant_offer_retract,
-	query_role_grant_offer_list,
+	query_role_grant_offer_find,
 	query_role_grant_offer_history_for_account,
 	query_role_grant_offer_sweep_expired,
 	query_accept_offer,
@@ -30,7 +30,7 @@ import {
 	RoleGrantOfferExpiredError,
 	query_revoke_role_grant
 } from '#lib/auth/role_grant_offer_queries.ts';
-import { query_audit_log, query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log, query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../db_fixture.ts';
@@ -71,7 +71,7 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		assert.notStrictEqual(offer_a.id, offer_b.id);
 		assert.strictEqual(offer_a.from_actor_id, grantor_a.actor_id);
 		assert.strictEqual(offer_b.from_actor_id, grantor_b.actor_id);
-		const list = await query_role_grant_offer_list(deps, recipient.account_id);
+		const list = await query_role_grant_offer_find(deps, recipient.account_id);
 		assert.strictEqual(list.length, 2);
 	});
 
@@ -235,7 +235,7 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		}
 
 		// list is now empty for the recipient — all three offers terminal.
-		const list = await query_role_grant_offer_list(deps, recipient.account_id);
+		const list = await query_role_grant_offer_find(deps, recipient.account_id);
 		assert.strictEqual(list.length, 0);
 
 		// attempting to accept a superseded sibling throws already-terminal.
@@ -497,7 +497,7 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		// Audit chain: role_grant_offer_accept(A) → role_grant_create(source_offer_id=A)
 		// → role_grant_offer_supersede(B, reason sibling_accepted, cause_id=A)
 		// → role_grant_revoke.
-		const events = await query_audit_log_list(deps, { account_id: recipient.account_id });
+		const events = await query_audit_log_find(deps, { account_id: recipient.account_id });
 		const by_type = new Map<string, typeof events>();
 		for (const e of events) {
 			const list = by_type.get(e.event_type) ?? [];

@@ -51,7 +51,7 @@ const sessions = [
 ];
 
 const make_rpc = (overrides: Partial<AccountSessionsRpc> = {}): AccountSessionsRpc => ({
-	list: vi.fn(async () => ({ sessions })),
+	find: vi.fn(async () => ({ sessions })),
 	revoke: vi.fn(async () => ({ ok: true as const, revoked: true })),
 	revoke_all: vi.fn(async () => ({ ok: true as const, count: 2 })),
 	...overrides

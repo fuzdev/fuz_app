@@ -23,7 +23,7 @@ import { ERROR_INVITE_NOT_FOUND } from '#lib/http/error_schemas.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
 import {
 	assert_audit_metadata_fields,
-	list_audit_events
+	find_audit_events
 } from '#lib/testing/cross_backend/audit_cross_helpers.ts';
 import type { RpcPathCrossSuiteOptions } from '#lib/testing/cross_backend/setup.ts';
 import { SPINE_RPC_PATH } from '#lib/testing/cross_backend/spine_surface_constants.ts';
@@ -58,7 +58,7 @@ export const describe_invite_audit_tests = (options: InviteAuditTestOptions): vo
 				['invite_create', { invite_id, email: null, username: 'invitee_audited' }],
 				['invite_delete', { invite_id }]
 			] as const) {
-				const rows = (await list_audit_events(fixture, { event_type }, rpc_path)).filter(
+				const rows = (await find_audit_events(fixture, { event_type }, rpc_path)).filter(
 					(e) => (e.metadata as { invite_id?: unknown } | null)?.invite_id === invite_id
 				);
 				assert.strictEqual(rows.length, 1, `one ${event_type} row`);
@@ -85,7 +85,7 @@ export const describe_invite_audit_tests = (options: InviteAuditTestOptions): vo
 			assert.strictEqual(res.status, 404);
 			assert.deepStrictEqual(res.error.data, { reason: ERROR_INVITE_NOT_FOUND });
 
-			const rows = await list_audit_events(
+			const rows = await find_audit_events(
 				fixture,
 				{ event_type: 'invite_delete', outcome: 'failure' },
 				rpc_path

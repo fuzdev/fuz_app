@@ -1,5 +1,5 @@
 /**
- * The `cell_audit_list` spec: a cell's audit timeline, the events whose metadata
+ * The `cell_audit_find` spec: a cell's audit timeline, the events whose metadata
  * names the cell, newest first. A `cell_item_move` names only the list, so it isn't
  * on the item's timeline.
  *
@@ -45,13 +45,13 @@ export const CellAuditEventJson = object({
 });
 export type CellAuditEventJson = Infer<typeof CellAuditEventJson>;
 
-/** The page size `cell_audit_list` returns when the input gives no `limit`. */
-export const CELL_AUDIT_LIST_LIMIT_DEFAULT = 50;
+/** The page size `cell_audit_find` returns when the input gives no `limit`. */
+export const CELL_AUDIT_FIND_LIMIT_DEFAULT = 50;
 
-/** The largest `limit` `cell_audit_list` accepts. */
-export const CELL_AUDIT_LIST_LIMIT_MAX = 200;
+/** The largest `limit` `cell_audit_find` accepts. */
+export const CELL_AUDIT_FIND_LIMIT_MAX = 200;
 
-export const CellAuditListInput = object({
+export const CellAuditFindInput = object({
 	cell_id: meta(Uuid, {
 		id_access: { kind: 'admin', gate: 'field' },
 		description: 'Cell whose audit trail to fetch.'
@@ -60,32 +60,32 @@ export const CellAuditListInput = object({
 		description:
 			'Exclusive cursor: return only events with `seq` below this. Page on with the last event of the previous page.'
 	}),
-	limit: meta(optional(pipe(number, integer, min_value(1), max_value(CELL_AUDIT_LIST_LIMIT_MAX))), {
-		description: `Max events to return (default ${CELL_AUDIT_LIST_LIMIT_DEFAULT}, max ${CELL_AUDIT_LIST_LIMIT_MAX}).`
+	limit: meta(optional(pipe(number, integer, min_value(1), max_value(CELL_AUDIT_FIND_LIMIT_MAX))), {
+		description: `Max events to return (default ${CELL_AUDIT_FIND_LIMIT_DEFAULT}, max ${CELL_AUDIT_FIND_LIMIT_MAX}).`
 	}),
 	acting: ActingActor
 });
-export type CellAuditListInput = Infer<typeof CellAuditListInput>;
+export type CellAuditFindInput = Infer<typeof CellAuditFindInput>;
 
-export const CellAuditListOutput = object({
+export const CellAuditFindOutput = object({
 	events: array(CellAuditEventJson)
 });
-export type CellAuditListOutput = Infer<typeof CellAuditListOutput>;
+export type CellAuditFindOutput = Infer<typeof CellAuditFindOutput>;
 
-export const cell_audit_list_action_spec = {
-	method: 'cell_audit_list',
+export const cell_audit_find_action_spec = {
+	method: 'cell_audit_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'required' },
 	side_effects: false,
-	input: CellAuditListInput,
-	output: CellAuditListOutput,
+	input: CellAuditFindInput,
+	output: CellAuditFindOutput,
 	async: true,
 	// a read, but one caller can page through the whole history
 	rate_limit: 'account',
 	description:
-		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `list_id`, `item_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
+		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `original_id`, `list_id`, `item_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
 } satisfies RequestResponseActionSpec;
 
 /** Registry export to compose into `all_cell_action_specs`. */
-export const all_cell_audit_action_specs = [cell_audit_list_action_spec] as const;
+export const all_cell_audit_action_specs = [cell_audit_find_action_spec] as const;

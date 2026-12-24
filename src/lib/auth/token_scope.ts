@@ -114,7 +114,7 @@ export const token_scope_methods = (methods: Array<string>): TokenScope => ({
  *
  * Duplicate method names collapse into one, first occurrence kept: the set is
  * what the scope admits, and the Rust spine stores a set, so both count the
- * same methods (the `account_token_list` label reads `N methods`).
+ * same methods (the `account_token_find` label reads `N methods`).
  */
 export const token_scope_from_input = (input: TokenScopeInput): TokenScope =>
 	input.kind === 'full' ? token_scope_full() : token_scope_methods([...new Set(input.methods)]);
@@ -198,7 +198,7 @@ export const token_scope_denied_body = (
 });
 
 /**
- * The label `account_token_list` shows for a scope: `full`,
+ * The label `account_token_find` shows for a scope: `full`,
  * `full (grandfathered)`, or `N methods`.
  */
 export const token_scope_label = (scope: TokenScope): string => {

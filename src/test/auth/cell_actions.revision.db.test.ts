@@ -231,7 +231,7 @@ describe_db('cell revision', (get_db) => {
 			const cloned = await call(
 				app,
 				cell_clone_action_spec,
-				{ source_id: cell.id },
+				{ original_id: cell.id },
 				app.create_session_headers()
 			);
 			assert.ok(cloned.ok, JSON.stringify(cloned));

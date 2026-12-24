@@ -2,11 +2,11 @@
  * Focused authz coverage for the `cell_grant_*` verbs.
  *
  * Grant management is manage-tier only (admin / owner). Editor-grant
- * holders may edit a cell's content + relations but cannot create, list,
+ * holders may edit a cell's content + relations but cannot create, find,
  * or revoke its grants — they get the IDOR-mask 404, same as a plain
  * viewer. Covers:
  *
- * - editor-grant holders denied on grant create / list / revoke.
+ * - editor-grant holders denied on grant create / find / revoke.
  * - owner / admin can create (viewer + editor), list, and revoke.
  * - self-revoke ("leave shared cell") works for one's own actor-grant and
  *   reports `still_admitted: false` when no other path remains.
@@ -42,7 +42,7 @@ import {
 import {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec,
-	cell_grant_list_action_spec,
+	cell_grant_find_action_spec,
 	ERROR_CELL_GRANT_NOT_AUTHORIZED,
 	ERROR_CELL_GRANT_NOT_FOUND,
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
@@ -84,7 +84,7 @@ const grant_actor = (
 
 describe_db('cell_grant_actions authz', (get_db) => {
 	describe('grant management is manage-tier only', () => {
-		test('editor-grant holder cannot create, list, or revoke grants', async () => {
+		test('editor-grant holder cannot create, find, or revoke grants', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'g_owner' });
 			const editor = await app.create_account({ username: 'g_editor' });
@@ -109,7 +109,7 @@ describe_db('cell_grant_actions authz', (get_db) => {
 			// Editor tries to list grants → 404.
 			const list = await call(
 				app,
-				cell_grant_list_action_spec,
+				cell_grant_find_action_spec,
 				{ cell_id: id },
 				editor.create_session_headers()
 			);
@@ -146,12 +146,12 @@ describe_db('cell_grant_actions authz', (get_db) => {
 
 			const list = await call(
 				app,
-				cell_grant_list_action_spec,
+				cell_grant_find_action_spec,
 				{ cell_id: id },
 				owner.create_session_headers()
 			);
 			assert.ok(list.ok, JSON.stringify(list));
-			assert.strictEqual(list.result.items.length, 2);
+			assert.strictEqual(list.result.rows.length, 2);
 
 			const revoke = await call(
 				app,
@@ -177,12 +177,12 @@ describe_db('cell_grant_actions authz', (get_db) => {
 			assert.ok(g.ok, JSON.stringify(g));
 			const list = await call(
 				app,
-				cell_grant_list_action_spec,
+				cell_grant_find_action_spec,
 				{ cell_id: id },
 				admin.create_session_headers()
 			);
 			assert.ok(list.ok, JSON.stringify(list));
-			assert.strictEqual(list.result.items.length, 1);
+			assert.strictEqual(list.result.rows.length, 1);
 		});
 	});
 

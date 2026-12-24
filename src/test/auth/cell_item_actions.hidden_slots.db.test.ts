@@ -1,6 +1,6 @@
 /**
  * Slot verbs over a hidden child — `cell_item_move` reaches exactly the
- * slots the forward `cell_item_list` shows the caller.
+ * slots the forward `cell_item_find` shows the caller.
  *
  * An editor of a parent owns its lists, not the children they name. A slot
  * whose child the caller can't view (or whose child is tombstoned) answers a
@@ -21,7 +21,7 @@ import {
 	cell_item_insert_action_spec,
 	cell_item_move_action_spec,
 	cell_item_remove_action_spec,
-	cell_item_list_action_spec,
+	cell_item_find_action_spec,
 	type CellItemPosition
 } from '#lib/auth/cell_item_action_specs.ts';
 import {
@@ -30,7 +30,7 @@ import {
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
-import { query_audit_log_list } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -141,12 +141,12 @@ const move = (
 const slots = async (w: HiddenSlotWorld): Promise<Array<[string, string]>> => {
 	const listed = await call(
 		w.app,
-		cell_item_list_action_spec,
+		cell_item_find_action_spec,
 		{ list_id: w.parent },
 		w.app.create_session_headers()
 	);
 	assert.ok(listed.ok, JSON.stringify(listed));
-	return listed.result.items.map((i) => [i.position, i.item_id]);
+	return listed.result.rows.map((i) => [i.position, i.item_id]);
 };
 
 /** The refusal an empty slot answers. */
@@ -174,7 +174,7 @@ describe_db('cell_item_move over a hidden child slot', (get_db) => {
 		assert.strictEqual(empty_free.status, 404);
 
 		assert.deepStrictEqual(await slots(w), before, 'a refused move changed a slot');
-		const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_item_move' });
+		const audit = await query_audit_log_find({ db: get_db() }, { event_type: 'cell_item_move' });
 		assert.strictEqual(audit.length, 0, 'a refused move wrote an audit row');
 	});
 

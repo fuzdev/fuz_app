@@ -296,7 +296,7 @@ export const describe_cell_ref_admission_cross_tests = (
 
 				// Shallow: the root row carries the source's ref.
 				const shallow = expect_output(
-					await cross_rpc_call(t, rpc_path, 'cell_clone', { source_id: source }, bob_headers),
+					await cross_rpc_call(t, rpc_path, 'cell_clone', { original_id: source }, bob_headers),
 					CellCloneOutput
 				);
 				assert.deepStrictEqual(shallow.cell.refs, [cover]);
@@ -309,7 +309,7 @@ export const describe_cell_ref_admission_cross_tests = (
 						t,
 						rpc_path,
 						'cell_clone',
-						{ source_id: source, deep: true },
+						{ original_id: source, deep: true },
 						bob_headers
 					),
 					CellCloneOutput
@@ -339,7 +339,7 @@ export const describe_cell_ref_admission_cross_tests = (
 						t,
 						rpc_path,
 						'cell_clone',
-						{ source_id: source, deep: true, with_data_patch: { extra: UNSTORED_HASH } },
+						{ original_id: source, deep: true, with_data_patch: { extra: UNSTORED_HASH } },
 						bob_headers
 					),
 					'deep clone with an unheld patch ref'
@@ -351,7 +351,7 @@ export const describe_cell_ref_admission_cross_tests = (
 						t,
 						rpc_path,
 						'cell_clone',
-						{ source_id: source, with_data_patch: { extra: attachment } },
+						{ original_id: source, with_data_patch: { extra: attachment } },
 						bob_headers
 					),
 					'clone moving a child ref onto the root'
@@ -447,7 +447,7 @@ export const describe_cell_ref_admission_cross_tests = (
 					t,
 					rpc_path,
 					'cell_clone',
-					{ source_id: cell_id },
+					{ original_id: cell_id },
 					bob_headers
 				);
 				assert.strictEqual(error_reason(clone), 'cell_not_found');
@@ -569,7 +569,7 @@ export const describe_cell_ref_admission_cross_tests = (
 					t,
 					rpc_path,
 					'cell_clone',
-					{ source_id: hidden, with_data_patch: { extra: UNSTORED_HASH } },
+					{ original_id: hidden, with_data_patch: { extra: UNSTORED_HASH } },
 					bob_headers
 				);
 				assert.strictEqual(error_reason(clone), 'cell_not_found', 'clone of a hidden source');

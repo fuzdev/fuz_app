@@ -126,8 +126,8 @@ test('the keeper and each created account carry their API token row id and scope
 
 // --- create_test_app: top-level `rpc_endpoints` option (15g) ---------------
 
-const widget_list_spec: RequestResponseActionSpec = {
-	method: 'widget_list',
+const widget_find_spec: RequestResponseActionSpec = {
+	method: 'widget_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'none', actor: 'none' },
@@ -139,7 +139,7 @@ const widget_list_spec: RequestResponseActionSpec = {
 };
 
 const widget_actions: Array<RpcAction> = [
-	{ spec: widget_list_spec, handler: () => ({ items: ['a'] }) }
+	{ spec: widget_find_spec, handler: () => ({ items: ['a'] }) }
 ];
 
 test('create_test_app forwards top-level rpc_endpoints to create_app_server', async () => {

@@ -29,14 +29,14 @@ import { is, is_schema, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.
 import { ClientApiTokenJson } from '#lib/auth/account_schema.ts';
 import {
 	API_TOKEN_NAME_LENGTH_MAX,
-	SessionListInput,
+	SessionFindInput,
 	SessionRevokeAllInput,
 	SessionRevokeAllOutput,
 	SessionRevokeOutput,
 	TokenCreateInput,
 	TokenCreateOutput,
-	TokenListInput,
-	TokenListOutput,
+	TokenFindInput,
+	TokenFindOutput,
 	VerifyInput
 } from '#lib/auth/account_action_specs.ts';
 import { API_TOKEN_ID_REGEX, ApiTokenId } from '#lib/auth/api_token.ts';
@@ -114,13 +114,13 @@ const declared = (
 
 const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 	['VerifyInput', VerifyInput, [undefined]],
-	['SessionListInput', SessionListInput, [undefined]],
+	['SessionFindInput', SessionFindInput, [undefined]],
 	['SessionRevokeAllInput', SessionRevokeAllInput, [undefined]],
-	['TokenListInput', TokenListInput, [undefined]],
+	['TokenFindInput', TokenFindInput, [undefined]],
 	['SessionRevokeOutput', SessionRevokeOutput, [{ ok: true, revoked: false }]],
 	['SessionRevokeAllOutput', SessionRevokeAllOutput, [{ ok: true, count: 0 }]],
 	['ClientApiTokenJson', ClientApiTokenJson, [client_token]],
-	['TokenListOutput', TokenListOutput, [{ tokens: [] }, { tokens: [client_token] }]],
+	['TokenFindOutput', TokenFindOutput, [{ tokens: [] }, { tokens: [client_token] }]],
 	[
 		'TokenCreateInput',
 		TokenCreateInput,
@@ -234,7 +234,7 @@ describe('the declared tightenings, pinned', () => {
 			['regex', ['id'], String(API_TOKEN_ID_REGEX)]
 		]);
 		assert.deepStrictEqual(
-			shape_of(TokenListOutput, { tokens: [{ ...client_token, created_at: 'x' }] }),
+			shape_of(TokenFindOutput, { tokens: [{ ...client_token, created_at: 'x' }] }),
 			[['iso_datetime', ['tokens', 0, 'created_at'], 'iso_datetime']]
 		);
 	});

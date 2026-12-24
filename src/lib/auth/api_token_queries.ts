@@ -225,7 +225,7 @@ export const query_revoke_api_token_for_account = async (
  * Every API token of an account, newest first, without its `token_hash`. Expired tokens
  * are included.
  */
-export const query_api_token_list_for_account = async (
+export const query_api_token_find_for_account = async (
 	deps: QueryDeps,
 	account_id: string
 ): Promise<Array<Omit<ApiToken, 'token_hash'>>> => {

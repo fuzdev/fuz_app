@@ -21,11 +21,11 @@ import {
 	type CellCaller
 } from './cell_access_sql.ts';
 import {
-	list_page_natural_order_sql,
-	list_page_key_micros_sql,
-	list_page_natural_after_sql,
-	type ListPagePosition
-} from './list_page.ts';
+	find_page_natural_order_sql,
+	find_page_key_micros_sql,
+	find_page_natural_after_sql,
+	type FindPagePosition
+} from './find_page.ts';
 
 export interface CellFieldRow {
 	source_id: Uuid;
@@ -102,7 +102,7 @@ export const query_cell_field_remove = async (
  * @param options.limit - omitted, every field
  * @param options.name_after - reads only the names after this one
  */
-export const query_cell_field_list_for_source = async (
+export const query_cell_field_find_for_source = async (
 	deps: QueryDeps,
 	caller: CellCaller,
 	source_id: Uuid,
@@ -137,15 +137,15 @@ export interface CellFieldEdgeRow extends CellFieldRow {
  * @param options.limit - omitted, every field
  * @param options.after - reads only the fields after this one: its `page_micros` and source id, and its name
  */
-export const query_cell_field_list_for_target = async (
+export const query_cell_field_find_for_target = async (
 	deps: QueryDeps,
 	caller: CellCaller,
 	target_id: Uuid,
-	options?: { limit?: number; after?: { edge: ListPagePosition; name: string } }
+	options?: { limit?: number; after?: { edge: FindPagePosition; name: string } }
 ): Promise<Array<CellFieldEdgeRow>> => {
 	const after = options?.after;
 	const after_sql = after
-		? `AND ${list_page_natural_after_sql(
+		? `AND ${find_page_natural_after_sql(
 				{ created_at: 'f.created_at', id: 'f.source_id', key: 'f.name' },
 				{ micros: 7, id: 8, key: 9 },
 				'asc'
@@ -154,14 +154,14 @@ export const query_cell_field_list_for_target = async (
 	return deps.db.query<CellFieldEdgeRow>(
 		`WITH ${caller_role_grants_cte('$5', '$6')}
 		 SELECT ${qualify_columns(CELL_FIELD_COLUMNS, 'f', cell_field_expr('f'))},
-		   ${list_page_key_micros_sql('f.created_at')} AS page_micros
+		   ${find_page_key_micros_sql('f.created_at')} AS page_micros
 		 FROM cell_field f
 		 JOIN cell s ON s.id = f.source_id
 		 WHERE f.target_id = $1
 		   AND s.deleted_at IS NULL
 		   AND ${can_view_cell_sql('s', { is_admin: '$3', actor_id: '$4' })}
 		   ${after_sql}
-		 ORDER BY ${list_page_natural_order_sql('f.created_at', 'f.source_id', 'f.name', 'asc')}
+		 ORDER BY ${find_page_natural_order_sql('f.created_at', 'f.source_id', 'f.name', 'asc')}
 		 LIMIT $2`,
 		[
 			target_id,

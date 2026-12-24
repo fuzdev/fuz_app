@@ -262,13 +262,13 @@ describe_db('cell ref admission', (get_db) => {
 			headers: alice_headers
 		});
 
-		assert.ok((await call(app, cell_clone_action_spec, { source_id: source }, bob_headers)).ok);
+		assert.ok((await call(app, cell_clone_action_spec, { original_id: source }, bob_headers)).ok);
 		assert.deepEqual(await refs_created_by(db, bob.actor.id), [[cover]]);
 
 		const deep = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: source, deep: true },
+			{ original_id: source, deep: true },
 			bob_headers
 		);
 		assert.ok(deep.ok, JSON.stringify(deep));
@@ -281,14 +281,14 @@ describe_db('cell ref admission', (get_db) => {
 		const patched = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: source, deep: true, with_data_patch: { extra: UNSTORED_HASH } },
+			{ original_id: source, deep: true, with_data_patch: { extra: UNSTORED_HASH } },
 			bob_headers
 		);
 		assert.strictEqual(error_reason(patched), ERROR_CELL_REF_NOT_HELD);
 		const moved = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: source, with_data_patch: { extra: attachment } },
+			{ original_id: source, with_data_patch: { extra: attachment } },
 			bob_headers
 		);
 		assert.strictEqual(error_reason(moved), ERROR_CELL_REF_NOT_HELD);
@@ -354,7 +354,7 @@ describe_db('cell ref admission', (get_db) => {
 		const clone = await call(
 			app,
 			cell_clone_action_spec,
-			{ source_id: hidden, with_data_patch: { extra: UNSTORED_HASH } },
+			{ original_id: hidden, with_data_patch: { extra: UNSTORED_HASH } },
 			bob_headers
 		);
 		assert.strictEqual(error_reason(clone), ERROR_CELL_NOT_FOUND);

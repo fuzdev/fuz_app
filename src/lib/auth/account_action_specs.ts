@@ -42,13 +42,13 @@ import { ApiTokenId } from './api_token.ts';
 export const VerifyInput = fuz_void;
 export type VerifyInput = Infer<typeof VerifyInput>;
 
-export const SessionListInput = fuz_void;
-export type SessionListInput = Infer<typeof SessionListInput>;
+export const SessionFindInput = fuz_void;
+export type SessionFindInput = Infer<typeof SessionFindInput>;
 
-export const SessionListOutput = object({
+export const SessionFindOutput = object({
 	sessions: array(AuthSessionJson)
 });
-export type SessionListOutput = Infer<typeof SessionListOutput>;
+export type SessionFindOutput = Infer<typeof SessionFindOutput>;
 
 export const SessionRevokeInput = object({
 	session_id: meta(SessionId, {
@@ -134,13 +134,13 @@ export const TokenCreateOutput = object({
 });
 export type TokenCreateOutput = Infer<typeof TokenCreateOutput>;
 
-export const TokenListInput = fuz_void;
-export type TokenListInput = Infer<typeof TokenListInput>;
+export const TokenFindInput = fuz_void;
+export type TokenFindInput = Infer<typeof TokenFindInput>;
 
-export const TokenListOutput = object({
+export const TokenFindOutput = object({
 	tokens: array(ClientApiTokenJson)
 });
-export type TokenListOutput = Infer<typeof TokenListOutput>;
+export type TokenFindOutput = Infer<typeof TokenFindOutput>;
 
 export const TokenRevokeInput = object({
 	token_id: meta(ApiTokenId, {
@@ -171,14 +171,14 @@ export const account_verify_action_spec = {
 	description: 'Verify the current session and echo the caller account.'
 } satisfies RequestResponseActionSpec;
 
-export const account_session_list_action_spec = {
-	method: 'account_session_list',
+export const account_session_find_action_spec = {
+	method: 'account_session_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none' },
 	side_effects: false,
-	input: SessionListInput,
-	output: SessionListOutput,
+	input: SessionFindInput,
+	output: SessionFindOutput,
 	async: true,
 	description: 'List auth sessions for the current account.'
 } satisfies RequestResponseActionSpec;
@@ -234,14 +234,14 @@ export const account_token_create_action_spec = {
 	rate_limit: 'account'
 } satisfies RequestResponseActionSpec;
 
-export const account_token_list_action_spec = {
-	method: 'account_token_list',
+export const account_token_find_action_spec = {
+	method: 'account_token_find',
 	kind: 'request_response',
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none' },
 	side_effects: false,
-	input: TokenListInput,
-	output: TokenListOutput,
+	input: TokenFindInput,
+	output: TokenFindOutput,
 	async: true,
 	description: 'List API tokens for the current account. Hashes are never returned.'
 } satisfies RequestResponseActionSpec;
@@ -263,10 +263,10 @@ export const account_token_revoke_action_spec = {
 /** The self-service account action specs, for codegen and frontend registries. */
 export const all_account_action_specs: Array<RequestResponseActionSpec> = [
 	account_verify_action_spec,
-	account_session_list_action_spec,
+	account_session_find_action_spec,
 	account_session_revoke_action_spec,
 	account_session_revoke_all_action_spec,
 	account_token_create_action_spec,
-	account_token_list_action_spec,
+	account_token_find_action_spec,
 	account_token_revoke_action_spec
 ];

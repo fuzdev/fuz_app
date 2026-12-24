@@ -869,9 +869,9 @@ const actions: Array<RpcAction> = [
 		}
 	},
 	{
-		spec: thing_list_action, // side_effects: false → available via GET
+		spec: thing_find_action, // side_effects: false → available via GET
 		handler: async (_input, ctx) => {
-			return { items: await list_things(ctx.db) };
+			return { items: await find_things(ctx.db) };
 		}
 	}
 ];
@@ -1241,7 +1241,7 @@ const api = /* the throwing typed client, `api` from create_frontend_rpc_client 
 const role_grant_offers = new RoleGrantOffersState({
 	rpc: {
 		// each method takes its action's input and returns its output
-		list: (params) => api.role_grant_offer_list(params),
+		find: (params) => api.role_grant_offer_find(params),
 		history: (params) => api.role_grant_offer_history(params),
 		create: (params) => api.role_grant_offer_create(params),
 		accept: (params) => api.role_grant_offer_accept(params),
@@ -1460,33 +1460,33 @@ const cell_rpc_actions = create_all_cell_actions(
 they expose. Compose those factories individually only for a deliberately
 partial surface.
 
-- Core — `cell_create`, `cell_get`, `cell_update`, `cell_delete`, `cell_list`, `cell_clone`
-- Grants — `cell_grant_create`, `cell_grant_revoke`, `cell_grant_list`
-- Fields — `cell_field_set`, `cell_field_remove`, `cell_field_list`
-- Items — `cell_item_insert`, `cell_item_move`, `cell_item_remove`, `cell_item_list`
-- Audit — `cell_audit_list`
+- Core — `cell_create`, `cell_get`, `cell_update`, `cell_delete`, `cell_find`, `cell_clone`
+- Grants — `cell_grant_create`, `cell_grant_revoke`, `cell_grant_find`
+- Fields — `cell_field_set`, `cell_field_remove`, `cell_field_find`
+- Items — `cell_item_insert`, `cell_item_move`, `cell_item_remove`, `cell_item_find`
+- Audit — `cell_audit_find`
 
 For typed-client codegen, the matching specs are aggregated as
 `all_cell_action_specs` in `@fuzdev/fuz_app/auth/cell_action_specs.ts`.
 
-`cell_list` answers a keyset page, `{items, next_cursor}` (`db/list_page.ts`):
+`cell_find` answers a keyset page, `{rows, next_cursor}` (`db/find_page.ts`):
 pass the previous `next_cursor` back as `cursor` under the same `order_by` /
-`order_direction`. A cursor names its list and order (`v1.cell_cd.…`), so one
-from another order, or from another list such as `invite_list`, is refused
+`order_direction`. A cursor names its find and order (`v1.cell_cd.…`), so one
+from another order, or from another find such as `invite_find`, is refused
 (`cursor_invalid`). `order_by: 'updated_at'` reads a cell's creation until its
 first edit. An `ids` batch is never paged — it answers every live cell named
-that the caller may view, up to `CELL_LIST_LIMIT_MAX`, with `next_cursor:
+that the caller may view, up to `CELL_FIND_LIMIT_MAX`, with `next_cursor:
 null` — so `limit`, `cursor` and the order fields beside it are refused.
 
-`cell_item_list`, `cell_field_list` and `cell_grant_list` answer keyset pages
-the same way. A relation list pages either direction: forward in its key's
+`cell_item_find`, `cell_field_find` and `cell_grant_find` answer keyset pages
+the same way. A relation find pages either direction: forward in its key's
 order, compared bytewise (`v1.item_pa.<position>`, `v1.field_na.<name>`), and
 reverse oldest edge first (`v1.item_ca.<micros>.<list_id>.<position>`,
 `v1.field_ca.<micros>.<source_id>.<name>`, since an edge has no id of its
 own); a cursor of the other direction is refused. A page holds only edges
 whose far end the caller may view, and `with_cells: true` adds the far
 ends' `cells`, each once, less any deleted or hidden since the edges were
-read, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
+read, so a collection reads in one call (with `limit` at most `CELL_FIND_LIMIT_MAX`).
 `cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and items
 the caller may view; `fields_truncated` / `items_truncated` say more such
 edges exist, and a hidden edge neither takes a slot nor counts.
@@ -1528,14 +1528,14 @@ cell, highest first: `manage` (admin or owner, not delegable), `edit` (an
 `editor` grant on an owned cell), `view` (`public`, or a `viewer`+ grant; an
 `editor` grant on a system cell gives view), else `none`. A gate reads the
 level in one statement on the request context, `query_cell_for_caller(deps, auth, id)`
-(with the cell) or `query_cell_access_for_caller`; the list queries filter by the same view
+(with the cell) or `query_cell_access_for_caller`; the find queries filter by the same view
 predicate, with a `CellCaller` from `cell_caller_from_auth`. Reads are IDOR-masking: a miss and an
 unauthorized read both answer `cell_not_found`, and relation reads filter
 targets by visibility, so hidden children can't be enumerated through edges.
 `path` writes are admin-only and changing `visibility` needs the manage tier — both
 answer `403`, not the masking `404`. `cell_delete` needs the manage tier too,
 and refuses with the masking `404`: an `editor` grant edits a cell but never
-deletes it. A cell's audit timeline (`cell_audit_list`) is no level's: only a
+deletes it. A cell's audit timeline (`cell_audit_find`) is no level's: only a
 global `admin` reads it, and everyone else, the owner included, gets the
 masking `404`.
 
