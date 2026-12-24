@@ -254,9 +254,9 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	#heartbeat_timer: ReturnType<typeof setInterval> | null = null;
 	/** Whether a heartbeat request is awaiting its response — at most one is outstanding. */
 	#heartbeat_in_flight = false;
-	/** Epoch ms of the last outgoing send, reset on open — the heartbeat activity baseline. */
+	/** `performance.now()` at the last outgoing send, reset on open. */
 	#heartbeat_send_mark: number | null = null;
-	/** Epoch ms of the last incoming message, reset on open — the heartbeat activity baseline. */
+	/** `performance.now()` at the last incoming message, reset on open. */
 	#heartbeat_receive_mark: number | null = null;
 
 	ws: WebSocket | null = $state.raw(null);
@@ -560,9 +560,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		try {
 			this.ws.send(JSON.stringify(data));
 			this.last_send_error = null;
-			const now = Date.now();
-			this.#heartbeat_send_mark = now;
-			this.last_send_time = now;
+			this.#heartbeat_send_mark = performance.now();
+			this.last_send_time = Date.now();
 			return true;
 		} catch (error) {
 			this.#log?.error('[socket] send failed:', error);
@@ -803,7 +802,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	#start_heartbeat(): void {
 		this.#cancel_heartbeat();
 		if (!this.#heartbeat_enabled) return;
-		const now = Date.now();
+		const now = performance.now();
 		this.#heartbeat_send_mark = now;
 		this.#heartbeat_receive_mark = now;
 		// `HEARTBEAT_RECEIVE_TIMEOUT_MIN_FACTOR` assumes a check at half the interval
@@ -822,13 +821,12 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		// a socket already closing (the server's close frame in, its close
 		// event not yet) is neither the client's to close nor to ping
 		if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-		const now = Date.now();
+		const now = performance.now();
 		const last_receive = this.#heartbeat_receive_mark ?? now;
-		if (now - last_receive >= this.#heartbeat_receive_timeout) {
+		const silence = Math.round(now - last_receive);
+		if (silence >= this.#heartbeat_receive_timeout) {
 			this.#log?.info(
-				`[socket] receive timeout (${now - last_receive}ms) — closing ${
-					WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT
-				}`
+				`[socket] receive timeout (${silence}ms) — closing ${WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT}`
 			);
 			try {
 				this.#self_closed.add(this.ws);
@@ -1083,9 +1081,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	};
 
 	#handle_message = (event: MessageEvent): void => {
-		const now = Date.now();
-		this.#heartbeat_receive_mark = now;
-		this.last_receive_time = now;
+		this.#heartbeat_receive_mark = performance.now();
+		this.last_receive_time = Date.now();
 
 		// Intercept JSON-RPC responses for pending `request()` calls. Parse
 		// defensively — if the frame isn't valid JSON or isn't a response, fall

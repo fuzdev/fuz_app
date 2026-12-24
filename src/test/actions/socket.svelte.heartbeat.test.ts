@@ -8,6 +8,7 @@
  */
 
 import { describe, test, assert, vi, beforeEach, afterEach } from 'vitest';
+import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 vi.mock('esm-env', () => ({ BROWSER: true, DEV: true, NODE: true }));
 
@@ -195,6 +196,72 @@ describe('client heartbeat', () => {
 		vi.advanceTimersByTime(250);
 
 		assert.strictEqual(ws.close_code, WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT);
+	});
+
+	test('a wall clock step forward does not close a live socket', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL, {
+			heartbeat: { interval: 100, receive_timeout: 10_000 }
+		});
+		client.connect();
+		last_ws().fire_open();
+
+		vi.setSystemTime(Date.now() + 3_600_000);
+		vi.advanceTimersByTime(100);
+
+		assert.isNull(last_ws().close_code);
+	});
+
+	test('a wall clock step back does not hold heartbeats off', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL, {
+			heartbeat: { interval: 100, receive_timeout: 10_000 }
+		});
+		client.connect();
+		last_ws().fire_open();
+
+		vi.setSystemTime(Date.now() - 3_600_000);
+		vi.advanceTimersByTime(100);
+
+		const methods = last_ws().sent.map((f) => JSON.parse(f).method);
+		assert.deepStrictEqual(methods, [heartbeat_action_spec.method]);
+	});
+
+	test('silence after a message closes on time past a wall clock step back', () => {
+		vi.useFakeTimers();
+		const client = new FrontendWebsocketClient(TEST_URL, {
+			heartbeat: { interval: 100, receive_timeout: 1_000 }
+		});
+		client.connect();
+		last_ws().fire_open();
+		last_ws().fire_message('{"jsonrpc":"2.0","method":"note","params":{}}');
+
+		vi.setSystemTime(Date.now() - 3_600_000);
+		vi.advanceTimersByTime(1_000);
+
+		assert.strictEqual(last_ws().close_code, WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT);
+	});
+
+	test('the receive timeout logs its silence in whole milliseconds', () => {
+		vi.useFakeTimers();
+		const log = new Logger('test', { level: 'off' });
+		const info = vi.spyOn(log, 'info');
+		const client = new FrontendWebsocketClient(TEST_URL, {
+			heartbeat: { interval: 100, receive_timeout: 200 },
+			log
+		});
+		client.connect();
+		last_ws().fire_open();
+		// the fake clock reads whole milliseconds, a real one fractions of them
+		const now = vi.spyOn(performance, 'now').mockReturnValueOnce(performance.now() + 0.4);
+		last_ws().fire_message('{"jsonrpc":"2.0","method":"note","params":{}}');
+		now.mockRestore();
+
+		vi.advanceTimersByTime(300);
+
+		assert.deepStrictEqual(info.mock.calls, [
+			[`[socket] receive timeout (200ms) — closing ${WS_CLOSE_CLIENT_HEARTBEAT_TIMEOUT}`]
+		]);
 	});
 
 	test('receive_timeout below the floor is clamped up to 2 × interval', () => {
