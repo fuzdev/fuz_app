@@ -210,9 +210,10 @@ auth core. They share the migration-namespace and `QueryDeps` machinery but
 are not part of the standard server — a consumer registers their namespaces
 and mounts their surfaces explicitly.
 
-**Cells** (`db/cell_*`, `auth/cell_*`, namespace `fuz_cell`) — the universal
-mutable data primitive. A `cell` row carries identity, a `jsonb data` body,
-ownership (`created_by`/`updated_by`), `visibility`, an optional global
+**Cells** (`db/cell_*`, `auth/cell_*`, namespace `fuz_cell`) — document cells:
+mutable JSON rows with an owner, a visibility and grants. A `cell` row carries
+identity, a `jsonb data` body, an owner (`created_by`), a last-editor stamp
+(`updated_by`), `visibility`, an optional global
 `path`, an optional write-once `kind` (the capability/identity axis a
 creation authorizer gates on — a top-level column, not a `data` field), and
 fact refs derived from `data` (string values that are exactly a fact hash).

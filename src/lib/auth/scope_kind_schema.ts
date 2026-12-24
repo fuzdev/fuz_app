@@ -65,7 +65,7 @@ export type ScopeKindName = Infer<typeof ScopeKindName>;
 
 /**
  * Whether a scope of a kind exists — a live row of whatever the kind names (a
- * classroom, a space cell). The grant verbs call it for a scoped
+ * classroom). The grant verbs call it for a scoped
  * `role_grant_offer_create` and `role_grant_assign` (after the caller's
  * `authorize` admits it, under the scope lock shared), and the offer re-check
  * calls it for a pending scoped offer at accept and at its grantor's next

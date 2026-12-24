@@ -1405,8 +1405,8 @@ The per-domain contexts keep each component's test stub narrow.
 
 ## Cell data layer
 
-The **cell** is a universal data primitive — a `jsonb` content row with
-identity, ownership, soft-delete, an optional global `path`, and fact refs
+A row of the `cell` table is a **document cell**: a mutable `jsonb` row with an
+owner, a visibility, grants, soft-delete, an optional global `path`, and fact refs
 derived from `data` (string values that are exactly a fact hash). Cell-to-cell
 relationships live in two sibling tables: `cell_field` (named, one target per name — the
 JSON-object shape) and `cell_member` (ordered, fractional-indexed, multiset —
@@ -1500,7 +1500,7 @@ factories' deps, each a TSDoc'd type (`authorize_create` is required,
   `data`; it accepts or throws, never rewrites. Omitted, payloads pass
   unchecked.
 - `authorize_create` (`CellCreateAuthorize`) — a parent-aware gate asked on
-  `cell_create`, for roots and contributions alike, and for each cell
+  `cell_create`, for roots and children alike, and for each cell
   `cell_clone` writes: handed the new cell's kind and `data`, the parent's id
   and kind, and the governing root's id, it allows or denies (403
   `cell_create_forbidden`). `undefined`, create is open.

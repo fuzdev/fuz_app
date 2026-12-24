@@ -1609,8 +1609,8 @@ validation on both spines, counted in UTF-16 code units (`bounded_string`,
 | `admin`     | Bootstrap, or web (by admin)                            | App-level: users, role_grants, audit, config          |
 | App-defined | Web (by admin, a consumer `authorize`, or self-service) | App-specific (`teacher`, `approved`, etc.)            |
 
-**Role grants vs flags**: Every capability comes from a revocable role_grant
-with an optional expiry and a `granted_by` field. No role_grant = no capability (safe by default).
+**Role grants vs flags**: Every role is held through a revocable role_grant
+with an optional expiry and a `granted_by` field. No role_grant = no role (safe by default).
 
 **Grant authority enforcement**: The admin-grant-path gate
 (`RoleSpec.grant_paths` includes `'admin'`) is checked server-side on every
@@ -1913,9 +1913,9 @@ What no id field carries:
   cell `cell_clone` writes. With none mounted, creation is open. An edit asks
   no authorizer.
 
-**Deleting a root leaves its contributions.** `cell_delete` takes one cell, and the
-view rule never asks whether a contribution's root is live. Under a deleted root
-a contribution keeps its visibility, its grants and its owner, so a public one is
+**Deleting a root leaves the cells under it.** `cell_delete` takes one cell, and the
+view rule never asks whether a cell's root is live. Under a deleted root
+a cell keeps its visibility, its grants and its owner, so a public one is
 still listed and read. Nothing more can be created there; its owner or a global `admin` can delete
 it.
 
@@ -2217,8 +2217,10 @@ content-addressed, identical bytes from different owners **deduplicate to one
 **cell→fact edge** (this owner references these bytes from this cell), never on
 the anonymous, owner-less hash.
 
-**Facts carry no ACL; sharing is cell sharing.** A fact is readable by exactly
-the callers who can view some cell that references it. To share a fact, share
+**Facts carry no ACL; sharing is cell sharing.** Through the cell route, a fact
+is readable by the callers who can view a cell that references it; the bare-hash
+route gives a global admin any fact. An app that serves facts through a route of its
+own decides who reads them. To share a fact through a cell, share
 a cell that refs it — public visibility, an actor grant, or a role-scoped
 grant; to share one file, put it in a cell of its own. There is no per-fact
 permission to set, and none is planned.
@@ -2240,8 +2242,8 @@ validator and the create authorizer (`auth/cell_ref_admission.ts`).
   doesn't already carry; a clone checks each row against its source's refs,
   so only refs a `with_data_patch` adds need possession. A clone made public
   republishes nothing its viewer couldn't already download and upload again.
-- **Global admins are not gated** — their reach already spans every cell. A
-  scoped `admin` grant is gated.
+- **Global admins are not gated**: one may reference, and so read, any stored
+  fact. A scoped `admin` grant is gated.
 - **Holding is per actor**, and cascades with the actor and the fact.
 - **A system put holds nothing**: seeded facts are referenced by cells an
   admin or a trusted writer outside the cell verbs creates. A schema without
@@ -2306,12 +2308,9 @@ the general mask").
 GET /api/facts/:hash    # admin only
 ```
 
-An admin's reach already spans every cell, so serving by bare hash grants an
-admin no escalation — the union concern that makes bare-hash reads a cross-owner
-leak for non-admins is vacuous for an admin. Non-admin callers are refused
-before the handler. The handler additionally re-checks the admin role as
-fail-closed defense-in-depth. Confidential non-admin reads always go through the
-cell-scoped route; no fact is world-readable by hash.
+It serves any stored fact, including one no cell references. Non-admin callers
+are refused before the handler. The handler additionally re-checks the admin
+role as fail-closed defense-in-depth. No fact is world-readable by hash.
 
 **External-fact paths are re-validated and bound to the hash.** External
 (filesystem-backed) facts are served by an `X-Accel-Redirect` into nginx's

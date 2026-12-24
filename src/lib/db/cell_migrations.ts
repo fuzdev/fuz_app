@@ -40,8 +40,8 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	// (`cell_visibility_check`) naming the two states, so another state is a
 	// constraint edit rather than an enum type to alter.
 	//
-	// `path` is one global namespace, with no tenant or hub scoping: unique
-	// across live rows via `idx_cell_path_unique`.
+	// `path` is one global namespace: unique across live rows via
+	// `idx_cell_path_unique`.
 	//
 	// `refs` is the fact hashes in `data`, written by application code with it
 	// (`derive_cell_refs`).

@@ -21,23 +21,24 @@ Actors are the universal interface for everything that acts — humans, AI agent
 personas. Cell ownership, SAES actions, and audit trails all reference actor_id.
 The account is just the auth boundary (credentials, sessions, password hashes).
 
-An account may host one or more actors. The schema supports multi-actor accounts
-end-to-end — bootstrap and signup create a single actor by default; additional
-actors can be created via consumer flows for personas / AI agents. The
+An account may host one or more actors, for personas and AI agents. Bootstrap and
+signup each create one. No production action creates another yet, though a
+consumer can with `query_create_actor`. The
 dispatcher's authorization phase resolves the acting actor per-request via the
 optional `acting?: ActingActor` field on action / route inputs (omit on
 single-actor accounts; supply on multi-actor).
 
 ### Why role_grants, not flags
 
-The system uses role_grants instead of flags like `is_admin`. Every capability comes from a
+The system uses role_grants instead of flags like `is_admin`. Every role is held through a
 revocable role_grant with an optional expiry and a `granted_by` field tracking who granted it.
 
-- No role_grant = no capability (safe by default)
+- No role_grant = no role (safe by default)
 - Role grants are tangible UI objects users can see and manage
-- `granted_by` provides provenance for every capability
+- `granted_by` names who granted a role, and is null when no actor did, as at bootstrap
 - Time-bounded role_grants reduce blast radius of mistakes
-- Revocation is explicit and auditable
+- Revocation is explicit and auditable. No action revokes the keeper's `keeper` and
+  `admin` grants, or the last admin's `admin`
 
 ## The Keep
 
@@ -62,8 +63,9 @@ in a DB table; a `role` input is held to the `RoleName` grammar. Builtins
 (`keeper`, `admin`) are fixed; consumers extend with app-defined roles at
 server init — names of lowercase letters and underscores, no leading, trailing
 or consecutive underscores, at most 64 characters (`RoleName`). Intentionally
-coarse — fine-grained access (per-cell, per-resource) is application logic
-checking cell relationships, not the role_grant system.
+coarse. Access to a cell is the cell layer's rule: a global admin, its owner,
+its visibility, and grants to an actor or to a role. Other resources are the
+app's to check.
 
 ## Bootstrap
 
@@ -149,8 +151,8 @@ The choices that most affect consumers:
 5. **Username immutable, case-insensitive unique** — username is identity (logs, URLs,
    mental models). Stored lowercase, the form `Username` canonicalizes every
    new name to, held there by the `account_username_lowercase` CHECK, and a
-   `LOWER()` unique index prevents case-variant duplicates. Display name can
-   change freely
+   `LOWER()` unique index prevents case-variant duplicates. An actor's `name`
+   starts as the username, and nothing renames one yet
 6. **Password hashing: Argon2id** with OWASP-recommended parameters
 7. **Token/session hashing: blake3** — fast, tokens are high-entropy
 

@@ -65,10 +65,10 @@ export const grant_scope_exists = async (
 };
 
 /**
- * A scope kind whose scopes are cells of one `kind` — a forum's spaces, a
- * cord's cords. A scope exists while its cell is live (not soft-deleted) and
- * of that kind (`query_cell_live_of_kind`), so another kind's cell id is no
- * scope of it. Twin of the Rust `fuz_cell::cell_scope::CellScopeExists`.
+ * A scope kind whose scopes are cells of one `kind`. A scope exists while its
+ * cell is live (not soft-deleted) and of that kind (`query_cell_live_of_kind`),
+ * so another kind's cell id is no scope of it. Twin of the Rust
+ * `fuz_cell::cell_scope::CellScopeExists`.
  *
  * Its `cell_kind` makes the `cell_delete` action a scope teardown: the delete's
  * transaction also revokes every unrevoked grant at the cell and supersedes every

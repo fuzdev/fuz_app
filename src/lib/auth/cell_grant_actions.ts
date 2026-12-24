@@ -99,8 +99,8 @@ export interface CellGrantCreateAuthorizeInput {
  * refuses with 403 `ERROR_CELL_GRANT_NOT_AUTHORIZED`, writing neither the grant nor an
  * audit row. Twin of the Rust `CellGrantCreateAuthorize` trait.
  *
- * A consumer narrows sharing with it (say, role-shaped grants only to roles of the
- * cell's own space). It can't widen it: every caller it sees already manages the cell,
+ * A consumer narrows sharing with it (say, role-shaped grants only at a scope the caller
+ * holds a role at). It can't widen it: every caller it sees already manages the cell,
  * and the principal is a registered role or a live actor. It runs before the check that
  * the principal isn't the owner.
  *

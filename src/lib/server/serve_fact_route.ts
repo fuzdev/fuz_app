@@ -293,11 +293,11 @@ export const create_serve_cell_fact_route_spec = (
 /**
  * Build the admin-only bare-hash `GET /api/facts/:hash` `RouteSpec`.
  *
- * An admin's reach already spans every cell, so serving by bare hash grants no
- * escalation. An anonymous caller is refused with 401, and a scope-narrowed API
- * token or an actor that isn't a global admin with 403, before the handler. An
- * account with several actors picks one with `?acting=`, and gets a 400 without
- * it. A missing fact is a 404.
+ * It serves any stored fact, including one no cell references. An anonymous
+ * caller is refused with 401, and a scope-narrowed API token or an actor that
+ * isn't a global admin with 403, before the handler. An account with several
+ * actors picks one with `?acting=`, and gets a 400 without it. A missing fact is
+ * a 404.
  */
 export const create_serve_fact_route_spec = (
 	options: CreateServeFactRouteSpecOptions
