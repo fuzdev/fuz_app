@@ -11,7 +11,8 @@
  * - `fact_ref` — declared dependency edges (source fact → target fact).
  *   `target_hash` is intentionally **not** a foreign key: in federation a
  *   reference may target a fact stored on another instance.
- * - `memo` — `(fn_id, input_hash) → output_hash` for memoized computations.
+ * - `memo` — `(fn_id, input_hash) → output_hash` for memoized computations. Reserved:
+ *   no query reads or writes it yet.
  * - `fact_holder` — which actors hold which facts: one row per `(actor, fact)`
  *   the actor has put, the possession record cell ref admission reads.
  *

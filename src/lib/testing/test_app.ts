@@ -131,9 +131,12 @@ export interface TestApp {
 	app: Hono;
 	backend: TestAppServer;
 	/**
-	 * The assembled `AppServer`. Its `close` resolves the `ShutdownDrainGivenUp`
-	 * report where `cleanup` throws, and the close when the test finishes then
-	 * doesn't fail the test for it.
+	 * The assembled `AppServer`. Read what `create_app_server` built here, such as
+	 * `require_audit_sse(test_app.server)` or `test_app.server.ws_endpoints[path]`,
+	 * rather than capture it in a `create_route_specs` closure.
+	 *
+	 * Its `close` resolves the `ShutdownDrainGivenUp` report where `cleanup` throws, and
+	 * the close when the test finishes then doesn't fail the test for it.
 	 */
 	server: AppServer;
 	surface_spec: AppSurfaceSpec;

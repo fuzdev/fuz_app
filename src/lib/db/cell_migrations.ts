@@ -12,6 +12,9 @@
  * They keep their id after that actor is purged, and a purge and a write to them never wait on
  * each other.
  *
+ * `cell` and `cell_grant` reference the auth schema's `actor` table, so the namespace
+ * runs after `fuz_auth`.
+ *
  * The SQL is `db/cell_migrations/full_cell_schema.sql`. The Rust `fuz_cell` migration of the
  * same name runs the same text, so change both copies (`docs/migrations.md` §The SQL files).
  *

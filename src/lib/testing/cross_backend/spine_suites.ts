@@ -589,8 +589,9 @@ export interface SpineCrossSuitesOptions {
 	 * surface (cell verbs, opt-in resolvers, `_testing_*` backdoors). Given,
 	 * `rpc_adversarial` sends those bad envelopes and params too, and they join the mounted
 	 * surface `rpc_endpoints` describes. Left out, a `SURFACE_GATED_SPINE_SUITES` suite whose
-	 * method isn't in `rpc_endpoints` skips itself, and the skip fails nothing. The whole live
-	 * mount is a fine value: a declared method still runs once, from the declared surface.
+	 * method isn't in `rpc_endpoints` skips itself, and the id-access census and the id seeding
+	 * don't check the methods missing there. Neither fails anything. The whole live mount is a
+	 * fine value: a declared method still runs once, from the declared surface.
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
 	/**

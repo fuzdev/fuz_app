@@ -1,683 +1,217 @@
 # auth/
 
-> Auth domain: identity, crypto, schema + migrations, queries, middleware, routes,
-> RPC actions, cleanup.
+> Auth domain: credentials, identity, schema and migrations, queries,
+> middleware, routes, RPC actions, the cell verbs, cleanup.
 
-For design rationale and threat model: ../../../docs/identity.md and
-../../../docs/security.md. For server assembly and middleware ordering:
-../../../docs/architecture.md and the root ../../../CLAUDE.md. For migration
-runner contract + operator recipes: ../../../docs/migrations.md. For
-workspace-wide DI vocabulary: Skill(fuz-stack) `dependency-injection.md`.
+An index. What a symbol does is its TSDoc, and a module's rules are its module
+comment. The rest:
 
-**CLAUDE.md is a map; TSDoc is the detail.** Per-symbol semantics
-(parameters, error shapes, invariants, timing contracts) live on TSDoc next
-to the code. This file orients you across the modules and documents the
-cross-cutting invariants that don't fit on any single symbol.
+- ../../../docs/identity.md — why accounts, actors and role grants are separate.
+- ../../../docs/security.md — what each protection promises, and its limits. Read its section before changing one.
+- ../../../CLAUDE.md §Middleware Ordering, §AppDeps Vocabulary, §Action Registries.
+- ../../../docs/architecture.md §Session System, §Query Modules, and ../../../docs/migrations.md.
+- `src/lib/db/CLAUDE.md` for the cell tables, queries and access rule, `src/lib/actions/CLAUDE.md` for the dispatcher and connection closes, `src/lib/http/CLAUDE.md` for routes.
 
-## AppDeps split
-
-The categories are root ../../../CLAUDE.md §AppDeps Vocabulary. What auth adds:
-
-- **Action caps** — `ActionFactoryDeps` (`auth/deps.ts`), the `{log, audit}` shape action factories take; `RouteFactoryDeps` / `AppDeps` satisfy it structurally. The factories whose handlers end credentials or revoke global role grants (`create_account_actions`, `create_admin_actions`, `create_role_grant_offer_actions`, `create_self_service_role_actions`, and the standard bundle) take `RevokingActionFactoryDeps` — `ActionFactoryDeps` plus a required `connection_closer` (`actions/CLAUDE.md` §Connection closer). The pure-read actor factories (`actor_lookup` / `actor_search`) take only `{log}`.
-- **Runtime state** — `bootstrap_status` and `DaemonTokenState` are inline refs, never deps or options. `DaemonTokenState.keeper_account_id` is resolved by `create_app_server` at assembly when null, and set by the bootstrap route after its commit (and by `_testing_reset`); the daemon leg never re-reads it.
+Most modules have a twin in the Rust spine (crates `fuz_auth` and
+`fuz_cell_actions`) over the same database and wire. A change to SQL, a lock,
+an error code, an audit row or a credential's format is made on both sides.
 
 ## Module map
 
-### Crypto primitives (pure, I/O-free)
+### Credentials
 
-- `auth/keyring.ts` — `Keyring`; `create_keyring` validates and is the one way to build one.
-- `auth/session_cookie.ts` — the signed session cookie, named by a bare `session_cookie_name` (`SESSION_COOKIE_NAME`, `__Host-fuz_session`, the default), as on the Rust spine; `create_app_server` refuses a name without `HOST_COOKIE_PREFIX` (`__Host-`), so no other host can set or shadow it: `parse_session_from_cookies` reads it off the `Cookie` lines as `SessionCookieRead` — `absent`, `invalid` (a present cookie that fails to verify, the empty value included) or `valid` with its token and signed expiry; no refresh, the lifetime is an absolute cap signed at mint — and the `Set-Cookie` writers for a route's result (`sign_session_cookie` over a minted token, `format_session_clear_cookie`). The attributes are fixed (`SESSION_COOKIE_ATTRIBUTES`, no option weakens them), and the writers throw on a name or value outside RFC 6265's grammar. The strings and names match the Rust spine's byte for byte.
-- `auth/credential_headers.ts` — the grammar of the three credential headers as pure readers over header lines (`read_session_cookie_value`, `read_bearer_token`, `read_daemon_token`; an `Authorization` or `X-Daemon-Token` sent twice is discarded). Hono-free; twin of the Rust `fuz_auth::credential_headers`, both held to `testing/cross_backend/credential_conformance.json`.
-- `auth/password.ts` — `Password` (creation and change) vs `PasswordProvided` (login and verify): split so tightening creation rules never locks out an existing account. Both carry `sensitivity: 'secret'`.
-- `auth/password_argon2.ts` — `argon2_password_deps` (Argon2id at OWASP parameters, its work behind a bounded `WorkGate` whose refusal is a 503, a stored hash off those parameters refused); `verify_dummy` equalizes timing on an account-lookup miss. Rules: ../../../docs/security.md §Password Hashing.
-- `auth/api_token.ts` — the API token format: the `secret_fuz_token_` prefix exists for secret scanning; the public id (`ApiTokenId`, `to_api_token_id`) is derived from the token; storage is the blake3 hash; the raw token is returned once. `is_api_token_shaped` is the precheck that keeps a malformed bearer from costing a query.
-- `auth/daemon_token.ts` — `DaemonToken`, its shape precheck, `DAEMON_TOKEN_HEADER`, `DaemonTokenState`.
-- `auth/bootstrap_account.ts` — `bootstrap_account`, the one-shot keeper bootstrap: one transaction holds the `bootstrap_lock`, the account and grants, the session and its cookie line, the success row, and last the token burn — a failed burn (`BootstrapTokenBurnError`) rolls everything back and answers `token_file_undeletable`. `read_bootstrap_token` is the read it and `is_bootstrap_available` share. Its success (`BootstrapAccountSuccess`, internal) is the Rust `BootstrapSuccess`: the session token, the account and actor, and the signed `Set-Cookie` line.
-- `auth/bootstrap_token_store.ts` — `BootstrapTokenStore`, the one seam to the token file. Its read refuses a file with a second hard link, which would outlive the burn under the other name. Twin of the Rust trait.
+- `auth/credential_headers.ts` — the one reader of each credential header (`read_session_cookie_value`, `read_bearer_token`, `read_daemon_token`). Never read those headers another way: `src/test/request_reads_census.test.ts` fails, and the two spines would accept different requests.
+- `auth/session_cookie.ts` — the signed cookie: `parse_session_from_cookies`, `sign_session_cookie`, `format_session_clear_cookie`. `auth/keyring.ts` holds the signing keys (`create_keyring`).
+- `auth/api_token.ts` — the token's format, hash and public id (`generate_api_token`, `to_api_token_id`). `auth/token_scope.ts` narrows a token to named methods (`TokenScope`), `auth/token_lifetime.ts` bounds it in time.
+- `auth/daemon_token.ts` — the keeper's loopback token (`DaemonTokenState`).
+- `auth/password.ts` — `Password` where one is created or changed, `PasswordProvided` where one is checked. `auth/password_argon2.ts` is the hashing (`argon2_password_deps`).
+- `auth/resolved_auth.ts` — `ResolvedAuth`, the credential a request resolved to, and `recheck_admission` for a connection that outlives its request. `auth/credential_deadline.ts` is when such a connection has to close.
+- `auth/bootstrap_account.ts` — `bootstrap_account`, the one-shot first account. `auth/bootstrap_token_store.ts` is its only access to the token file.
+- `auth/account_rate_keys.ts`, `auth/fail_floor.ts` — the keys of the per-account failure limiter, and the least time a denial takes (`start_fail_floor`).
 
-### Schemas and types
+### Schemas and registries
 
-Convention — `*_schema.ts` holds a domain's `@fuzdev/fuz_schema` schemas;
-the tables' DDL is the migrations' SQL files (§Migrations). Every wire shape in auth is a fuz_schema
-schema, its timestamps `Timestamp`s, its usernames `UsernameCanonical` on
-output.
-
-- `auth/account_schema.ts` — `Account` (the row less `password_hash`), `AccountRow` (`{id, username}`, the context account), `AccountWithPasswordHash` (the login lookup's row), `SessionAccount`, `Actor`, `RoleGrant`, `AuthSession`, `ApiToken` and their client-safe `*Json` shapes; `SessionId` (the blake3 session hash, branded); the grant predicates `is_role_grant_active` and `has_global_role` (the client-side bare-list form of `has_scoped_role(_, role, null)`).
-- `auth/name_schema.ts` — the one name grammar the auth vocabularies share (runs of lowercase letters joined by single underscores, capped at `NAME_LENGTH_MAX`) and `create_name_schema(label)`, so each domain keeps its own label in messages. Twin of the Rust `fuz_auth::is_valid_name`.
-- `auth/role_schema.ts` — `RoleName`, `RoleSpec` (with `revoked_with`, the role an admin's revoke of a global grant cascades from), the builtins (`ROLE_KEEPER`, `ROLE_ADMIN`, `is_builtin_role`), `create_role_registry`, and the lookups (`role_has_grant_path`, `list_roles_with_grant_path`, `list_roles_revoked_with`).
-- `auth/scope_kind_schema.ts`, `auth/credential_type_schema.ts`, `auth/grant_path_schema.ts` — the other open name registries (§Open-registry composition) and their builtins. A `scope_kind` is copied into the row and its audit metadata; the grammar keeps out the partial unique indexes' `'GLOBAL'` token. Each scope kind carries a required `exists` resolver, which the grant verbs run (`auth/grant_scope.ts`).
-- `auth/token_lifetime.ts` — `TokenLifetimeInput` (`eternal` or `ttl`), required on `account_token_create`: no default, so a request without one is refused.
-- `auth/token_scope.ts` — per-credential authority narrowing on `api_token.scope`: `TokenScope` / `TokenScopeInput`, `parse_stored_token_scope` (fail-closed, byte-capped at mint and read as on the Rust spine), and the `<section>:<id>` capability vocabulary (`rpc:<method>`, `surface:<name>`). A consumer names its own surface, with no registration (../../../docs/security.md §Token scoping).
-- `auth/audit_log_schema.ts` — `AUDIT_EVENT_TYPES` (the builtins; read the frozen constant, not a copy), `AuditEventTypeName`, `audit_metadata_schemas`, `AuditLogEvent` (its `actor_id` / `target_actor_id` TSDoc has the rules by event), `create_audit_log_config`, `role_grant_audit_metadata` (the one shape of a `role_grant_create` / `role_grant_revoke` row's metadata, twin of the Rust spine's), the revocation scopes (§Audit emitter), and the wire rows. The table's `seq BIGSERIAL` is for cursor-based gap fill (`create_db` parses int8 so `seq` reads as a number).
-- `auth/invite_schema.ts`, `auth/app_settings_schema.ts` (a single-row table, `CHECK (id = 1)`) — rows and wire shapes.
-- `auth/role_grant_offer_schema.ts` — `RoleGrantOffer`, `RoleGrantOfferJson`, `to_role_grant_offer_json`.
-- `auth/role_grant_offer_sql.ts` — `ROLE_GRANT_OFFER_SCOPE_SENTINEL_UUID` / `ROLE_GRANT_OFFER_SCOPE_KIND_GLOBAL_TOKEN` (what the partial unique indexes read a null scope as, so an `ON CONFLICT` target names them), `ROLE_GRANT_OFFER_COLUMNS` and the shared `ROLE_GRANT_OFFER_WITH_GRANTOR_SELECT` CTE tail (homed here, not with the queries, because `role_grant_queries.ts` writes offer rows too and must not import the offer queries).
-- `auth/role_grant_sql.ts` — the liveness predicates grant and offer queries share (`role_grant_active_sql`, `role_grant_live_sql` for a grant whose actor and account are live too, `offer_pending_predicate`), twins of the Rust spine's.
-- `auth/role_grant_offer_notifications.ts` — the offer-lifecycle WS notification specs and their post-commit send helpers (§WS notifications).
+- `auth/account_schema.ts` — accounts, actors, role grants, sessions, API tokens, as rows and as wire shapes (`*Json`), and the client-side grant predicates (`has_global_role`).
+- `auth/role_schema.ts` — `RoleSpec` and `create_role_registry`, which checks roles against the other open registries: `auth/scope_kind_schema.ts`, `auth/grant_path_schema.ts`, `auth/credential_type_schema.ts`. `auth/name_schema.ts` is the name grammar they share.
+- `auth/grant_scope.ts` — the scope rules every grant verb holds, whatever a consumer's `authorize` says. `create_cell_scope_kind` declares a scope kind whose scopes are cells, which makes `cell_delete` its teardown.
+- `auth/audit_log_schema.ts` — the audit event types, their metadata schemas and what each revokes, and `create_audit_log_config` for a consumer's own events. Which ids a row carries is on `AuditLogEvent`.
+- `auth/role_grant_offer_schema.ts`, `auth/invite_schema.ts`, `auth/app_settings_schema.ts` — one table each.
+- `auth/migrations.ts` — the `fuz_auth` chain, frozen and append-only. Adding an entry: ../../../docs/migrations.md §The SQL files.
+- `auth/deps.ts` — `AppDeps`, `RouteFactoryDeps`, `ActionFactoryDeps`, and `RevokingActionFactoryDeps` for a factory whose handlers end credentials or global role grants.
 
 ### Queries
 
-All take `deps: QueryDeps = {db}` first. Module direction:
-`role_grant_offer_queries.ts` imports `role_grant_queries.ts`, never the
-reverse; `query_revoke_role_grant` lives with the offer queries (as in the
-Rust twin) because it takes the offer locks and both supersedes. Every
-read projects through its table's `*_COLUMNS` const (../../../docs/architecture.md
-§Query Modules), pinned to the live schema by
-`src/test/db/column_projections.db.test.ts`.
+- `auth/account_queries.ts` — accounts and actors, and the locks on an account's row (§Row locks).
+- `auth/session_queries.ts` — sessions, minted only through `create_capped_session`. `auth/api_token_queries.ts` — API tokens.
+- `auth/role_grant_queries.ts` — role grants, and the scope locks. `auth/role_grant_offer_queries.ts` — offers, and `query_revoke_role_grant`, which is there because a revoke also ends offers. The offer module imports the grant module, never the reverse. SQL both need goes in `auth/role_grant_sql.ts` (liveness predicates) or `auth/role_grant_offer_sql.ts`.
+- `auth/audit_log_queries.ts` — reads and retention.
+- `auth/invite_queries.ts`, `auth/app_settings_queries.ts`, `auth/actor_lookup_queries.ts`, `auth/actor_search_queries.ts`.
 
-- `auth/account_queries.ts` — account CRUD (only `query_account_with_password_hash`, the login lookup, returns the hash here; `/password` reads it through its session, `query_session_live_password_hash`; `query_account_by_id` projects `id, username`, `query_account_summary` the `SessionAccount` that `/status` and `account_verify` answer), actor resolution, password update with a verify-write race guard, the admin listing, and the account-row locks (§Row locks).
-- `auth/actor_lookup_queries.ts` / `auth/actor_search_queries.ts` — batched id → label and prefix search; active actors of active accounts only.
-- `auth/role_grant_queries.ts` — idempotent create, scope-aware lookups, `query_role_grant_revoke_for_scope` (parent-scope cascade), `query_role_grant_lock_active` (the pre-commit reconfirm's lock: the named grants `FOR SHARE`, those still standing).
-- `auth/role_grant_offer_queries.ts` — the offer lifecycle, atomic `query_accept_offer` with sibling supersede, `query_revoke_role_grant` (supersedes the revokee's incoming siblings and each offer its actor made that fails the re-check, an `OfferGrantorCheck`), `query_actor_authority_context`, the offer-row lockers, and the `RoleGrantOffer*Error` classes.
-- `auth/session_queries.ts` — server-side sessions (blake3-hashed). `create_capped_session` is the one session minter (row, cap evictions, the raw token the caller signs with `sign_session_cookie`; Hono-free; twin of the Rust one). No touch or renewal: `expires_at` is an absolute cap on the database clock. The cap and the expiry sweep return the ids they remove, so the caller closes their connections after the commit.
-- `auth/api_token_queries.ts` — `query_validate_api_token` (records nothing, refuses an unreadable stored scope) and the separate usage touch the bearer leg runs only once the account is found live; `query_api_token_live_account`, the no-touch re-check sharing the validate query's liveness predicate; the token cap.
-- `auth/invite_queries.ts`, `auth/app_settings_queries.ts`.
-- `auth/audit_log_queries.ts` — `query_audit_log` (the insert), the list and history reads, the retention delete (`query_audit_log_delete_expired`, one batch of one outcome), and the drift counters.
+Rules they share:
 
-`_unscoped` (`query_session_revoke_by_hash_unscoped`, logout only;
-`query_invite_claim_unscoped`) is the safety signal: the SQL checks row
-state, the caller owns scoping. Signup scopes the invite claim with
-`query_invite_find_unclaimed_match_for_update` in the same transaction.
-
-### Audit emitter
-
-`auth/audit_emitter.ts` defines `AuditEmitter`, the capability on
-`AppDeps.audit`, built once by the consumer's `audit_factory` over
-`create_audit_emitter`. Its module doc owns the rules ("Where a row is
-written", "When listeners hear about a row"); in short:
-
-- `emit` is async — always `await` it. A **success** row is written in the
-  transaction of the change it reports; a refused
-  INSERT fails the change, and with no transaction open `emit` throws. A
-  **failure** row is a fail-open pool write that survives the rollback.
-- Listeners hear a failure row when it is written and a success row only
-  after its transaction commits — never on a rollback. The revocation guard
-  and the audit stream act on success rows, so announcing one early would
-  close connections for a revocation that might not land.
-- `emit_role_grant_target` lifts the actor/account/ip boilerplate for
-  role-grant-shape rows; `emit_pool` is for code with no request (never a
-  success row paired with a mutation); `notify` announces rows a query wrote
-  in its own transaction; `drain_inflight` is what `AppServer.close` and
-  `_testing_drain_effects` wait on.
-- `create_app_server` registers the audit-stream listener and the one
-  revocation guard through `add_listener`, and removes them on a failed
-  assembly or `AppServer.close` — the emitter outlives any one server.
-- The drift counters (metadata validation, unknown event type, failed pool
-  write, success row outside a transaction) are process-wide and fail-open;
-  `install_audit_drift_guard` holds them at zero per test.
-
-**Revocation scopes** — `audit_event_revocation_scopes`
-(`auth/audit_log_schema.ts`) declares, per builtin event type, what a
-successful row invalidates (`none` / `session` / `token` / `account` /
-`role`), read by `to_revocation_scope` and dispatched on by
-`create_revocation_guard`. Typed over `AuditEventType`, so a new builtin
-does not compile until it declares its scope. Twin of the Rust
-`AUDIT_EVENT_SPECS` `revocation_scope` column.
+- **Project through the table's `*_COLUMNS`**, never a star (`db/sql_columns.ts`). A new column goes in the const, and a new table in `src/test/db/column_projections.ts`, or `column_projections.db.test.ts` beside it fails.
+- **A wire timestamp has second precision.** Read one through `iso8601_timestamp_column`, and make one in TS with `to_iso8601_seconds`. `Timestamp` admits milliseconds, so the schema doesn't catch a raw one.
+- **`_unscoped` in a name** means the SQL doesn't check the owner, and the caller has to.
 
 ### Routes
 
-- `auth/account_routes.ts` — `POST /login`, `/logout`, `/password`, `GET /status`. Rules on `create_account_route_specs`; the close-after-commit split is below.
-- `auth/bootstrap_routes.ts` — `POST /bootstrap`, `is_bootstrap_available` (the boot report), the `BootstrapStatus` ref. A success sets the daemon-token keeper (`daemon_token_state`) after its commit. The lock-race loser answers with no audit row.
-- `auth/signup_routes.ts` — `POST /signup`, open or invite-gated; the success row last in its transaction, an unclassified failure a `signup` failure row with reason `internal_error`, except a 503 from the hash.
-- `auth/audit_log_routes.ts` — the optional `GET /audit/stream` (SSE); list and history are RPC. Admission is two-phase (register pending, re-read the credential and role grants, admit), so a revocation racing the request opens no stream.
-- `auth/auth_guard_resolver.ts` — `fuz_auth_guard_resolver`, injected into `apply_route_specs` so `http/` stays auth-agnostic; the one site every route spec passes, so it also refuses a malformed `required_scope` and one on an unrestricted route. Its `before_commit`, on a route with `auth.actor !== 'none'`, is the role snapshot reconfirm.
+- `auth/account_routes.ts` — login, logout, password change, status. `auth/signup_routes.ts`, `auth/bootstrap_routes.ts`, and `auth/audit_log_routes.ts`, the optional audit stream.
+- `auth/auth_guard_resolver.ts` — `fuz_auth_guard_resolver`, what turns a route's `auth` into guards, injected so that `http/` knows nothing of auth.
 
-**Handler-free route shapes.** Each cookie- or SSE-coupled route module has a
-sibling `*_route_schema.ts` holding its I/O schemas and route _shapes_
-(`Omit<RouteSpec, 'handler'>`). The live factory attaches the handler; a
-cross-process surface builder attaches a stub. One source for the live route
-and the attack surface, and a Rust-only cross-process suite imports the
-shapes without the handlers and what they import. Shared limits (`DEFAULT_MAX_SESSIONS` /
-`_TOKENS`) live in `account_route_schema.ts` for the same reason.
+Only what sets a cookie or streams is REST, plus `GET /status`. Anything else is
+an RPC action.
 
-**`POST /login` timing floor.** Login 401s are floored (`start_fail_floor`,
-`auth/fail_floor.ts`, shared with signup's 403 / 409; twin of the Rust
-`fuz_auth::timing`) so found-wrong-password and not-found converge, unless the
-work outruns the floor; 429 stays fast by design. A disabled floor is announced
-once per module instance.
-
-**`POST /login` success budget.** `login_success_rate_limiter` (required on
-`AccountRouteOptions`; `default_login_success_rate_limit`) is keyed by the
-resolved account's id: a slot is reserved after the failure buckets and before
-the verify, recorded only once a session is minted, and released on every
-other path, so a wrong password never charges it. A full bucket answers the
-plain 429 with `Retry-After` — no fail floor, no audit row — even to a right
-password. Nothing resets it; the failure bucket still resets on success. It
-bounds the sessions and `login` audit rows one credential can mint.
-
-**The per-account failure limiter's key spaces** (`auth/account_rate_keys.ts`):
-a login's resolved account, a missed login's submitted identifier, and
-`POST /password`, each its own prefix, so a username's spent login bucket
-never blocks its owner's password change (../../../docs/security.md §Account
-lockout).
-
-**`POST /password` revokes everything** — every session and API token —
-then clears the cookie. Session-only (../../../docs/security.md
-§Credential-channel gating).
-
-**The routes close what they revoke, after the commit.** `/logout` closes
-the one session it ends (the account's other sessions and tokens stay
-valid) through the route transaction's post-commit queue
-(`queue_connection_close`). `/login` (the sessions its cap evicts) and
-`/password` (the account) open their own transaction around just their
-writes and close straight after it commits
-(`close_connections_after_commit`), so a later throw can't drop a close a
-committed revocation owes.
-
-Of the auth surface only `/login`, `/logout`, `/password`, `/status`,
-`/signup`, `/bootstrap` and the optional `/audit/stream` are REST;
-everything else is under §RPC action surfaces.
+**A route's shape lives apart from its handler**, in `auth/*_route_schema.ts`
+with its schemas and the limits a test needs, so a suite against a Rust binary
+can build the surface without loading the query layer. The live factory attaches
+the handler (`attach_route_handler`), a surface builder a stub. A route module
+imports nothing from `hono` and builds no `Response`
+(`src/test/route_modules_hono_free.test.ts`).
 
 ### Middleware
 
-The credential legs, their order, the chain reset, the origin carve-outs and
-the assembly asserts (`assert_endpoint_in_auth_scope`,
-`assert_credential_routes_in_auth_scope`, `assert_middleware_stack_mounted`)
-are root ../../../CLAUDE.md §Middleware Ordering — its origin-verification
-and credential-leg layers (daemon token, session parsing, request context,
-bearer auth) and the `transform_middleware` paragraph. The modules:
+The order of the layers, and why, is ../../../CLAUDE.md §Middleware Ordering.
 
-- `auth/middleware.ts` — `create_auth_middleware_specs(deps, options)`, the stack `create_app_server` mounts at `AUTH_MIDDLEWARE_PATH` (the origin check at `'*'`), and the assembly asserts above.
-- `auth/session_middleware.ts` — the session leg's cookie read and the clear of a present, invalid cookie. A route sets or clears the cookie only on its success result (`route_ok(value, {set_cookie})` with `sign_session_cookie` / `format_session_clear_cookie`); nothing writes a cookie on the context but the middleware's clear.
-- `auth/request_context.ts` — `RequestContext` (a union: the account-only `RequestAccountContext`, which holds no role grants, or the actor-bound `RequestActorContext`), `resolve_acting_actor`, `apply_authorization_phase`, the predicates (`has_scoped_role`, `has_any_scoped_role` — builtin-role checks read the **global** grant, `scope_id` null), the guards (`require_auth`, `require_role`, `require_credential_types`, `require_token_scope`), `get_public_account` (the account a `reads_credential` route outside the RPC endpoint may read — `null` for a scope-narrowed token), `RequestContextForAuth`, the narrowing a route's `route.auth` and an action's `ctx.auth` share, and the pre-commit role snapshot reconfirm (`confirm_role_grants_active`) with its refusal, `role_revoked_refusal` (403 `role_revoked`, what a handler's own re-read throws too; ../../../docs/security.md §Authorization).
-- `auth/role_snapshot_refused.ts` — `create_role_snapshot_refusal_recorder`, the `role_snapshot_refused` audit row a role snapshot refusal leaves (one failure row on the pool).
-- `auth/resolved_auth.ts` — `ResolvedAuth`, the resolved credential as one union on `credential_type`, carrying the account row the leg read — `AccountRow`, `{id, username}`, so no handler holds the hash (the authorization phase builds on it rather than reading again). `revalidate_resolved_auth` is the no-touch re-read a long-lived connection (WS, the audit stream) runs between registering pending and admitting.
-- `auth/credential_deadline.ts` — when a resolved credential stops authenticating, which an open WebSocket or audit stream closes at (expiry writes nothing a revocation listener hears). Survives host suspend and `setTimeout`'s ceiling; rules in its TSDoc.
-- `auth/bearer_auth.ts` — the soft-fail bearer leg; a request with any `Origin` or `Referer` line discards the token.
-- `auth/daemon_token_middleware.ts` — the daemon token **consumer** only: a request it doesn't authenticate passes through, and a database error throws. The producer (`generate_daemon_token`, `write_daemon_token`, `create_daemon_token_file`) is in `testing/daemon_token_file.ts` behind the dev-env guard — no production assembly mints daemon tokens, as on the Rust spine.
+- `auth/middleware.ts` — `create_auth_middleware_specs`, the stack, and what assembly refuses: an endpoint outside `/api/*` (`assert_endpoint_in_auth_scope`), a route there that reads or mints a credential (`assert_credential_routes_in_auth_scope`), an origin carve-out that reaches inside it (`assert_origin_carve_outs_valid`), a transform that disturbs the stack (`assert_middleware_stack_mounted`).
+- `auth/daemon_token_middleware.ts`, `auth/session_middleware.ts`, `auth/bearer_auth.ts` — the credential legs. The session leg's lookup is in `auth/request_context.ts`.
+- `auth/request_context.ts` — the authorization phase (`apply_authorization_phase`), role checks (`has_scoped_role`), the guards (`require_role`), and the pre-commit role reconfirm (`confirm_role_grants_active`). `auth/role_snapshot_refused.ts` records that reconfirm's refusal.
 
-### Cell layer
-
-The cell content primitive's wire schemas, RPC handlers, and authz live
-here; the schema and queries live in `db/` (`db/CLAUDE.md` §Cell layer). The
-handler semantics are `auth/cell_actions.ts`'s module TSDoc; the model for
-consumers is ../../../docs/usage.md §Cell data layer, and the security
-properties are
-../../../docs/security.md §Authorization.
-
-Rules a caller would miss:
-
-- **Generic only** — no app vocabulary on the wire. Per-kind shape is the
-  consumer's `validate_data(kind, data)` on `CellActionDeps`, which accepts or
-  throws and never rewrites.
-- **`kind` is not in `data`** — it is the top-level, write-once `cell.kind`
-  column; a stray `kind` in `data` is refused (`ERROR_CELL_KIND_IN_DATA`).
-  `parent_id` / `root_id` / `revision` are likewise
-  top-level and never on the update patch.
-- **Consumer callbacks only read.** `authorize_create`,
-  `authorize_grant_create`, `authorize_grant_revoke` (and the offer
-  `authorize`) take the request `ctx` last; `ctx.db` is the request
-  transaction.
-- **A clone is no side door**: it runs `authorize_create` for every cell it
-  writes as a parentless create. It is bounded over what the caller may view
-  (`ERROR_CELL_CLONE_TOO_LARGE`).
-- **Every miss and denial on a gated read is a 404**, so a private cell's
-  existence doesn't leak.
-- **Slot verbs answer by slot.** `cell_member_move` reaches only the slots
-  the forward `cell_member_list` shows the caller — the view check and the
-  member cell's liveness sit in the move's one `UPDATE`, so a slot holding a hidden
-  or tombstoned member cell answers as an empty one, even onto a taken position.
-  Occupancy alone is the editor's to see: `cell_member_remove` /
-  `cell_field_remove` answer `removed: true` on a hidden edge, and a hidden
-  occupant still refuses `cell_member_position_taken`.
-- **A content write moves the revision under the row lock.** A content write
-  (`cell_update` with `data` or `path`, a field or member write on the cell)
-  gates the caller on edit on an unlocked read, so a refused caller takes no
-  lock, then locks the cell's row and reads the caller's level again under it
-  (`lock_editable_cell`), then moves `revision` by one. Every later check of
-  the write reads that locked row and level, and a link's far end (a field's
-  target, a member cell) is checked for view after the lock
-  (`require_link_end_viewable`). Lock order: the cell
-  row, then relation rows. A grant change decides who may change the cell's
-  grants on an unlocked read, so a caller without that authority takes no
-  lock, then share-locks the same row before the
-  grant row (`lock_cell_for_grant_change`) and reads manage again under it,
-  so a revoke or a downgrade that answered is never followed by a write it
-  should have refused; `cell_delete` takes the row after its scope
-  lock and before a scope's teardown (§Row locks).
-
-Modules:
-
-- `auth/cell_data_schema.ts` — `CellData`, the base a per-kind schema spreads.
-- `auth/cell_json_schema.ts` — `CellJson` and the schemas it is built from (`CellVisibility`, `CellPath`, `CellRevision`), a leaf module so the relation specs answer cells (`with_cells`) without a cycle.
-- `auth/cell_action_specs.ts` — the generic verb specs (`cell_create / get / update / delete / list / clone`), and `all_cell_action_specs`, which spreads the grant, field, member and audit registries in so codegen sees one cell namespace.
-- `auth/cell_grant_action_specs.ts` / `cell_field_action_specs.ts` / `cell_member_action_specs.ts` / `cell_audit_action_specs.ts` — the relation, ACL and audit-timeline specs.
-- The cell rules are SQL (`db/cell_access_sql.ts`; `cell_caller_from_auth` there is the `CellCaller` a request binds). Every per-cell gate reads the caller's level in one statement on the request context, `query_cell_for_caller` (with the row) or `query_cell_access_for_caller` (the level alone, for a gate that doesn't need the row), and asks the level through `cell_access_edits` when it gates on edit; there is no in-memory form of the rules. Manage (global admin or the `created_by` actor) is not a grant level and not delegable; "admin" is always the **global** grant.
-- `auth/cell_create_authorize.ts` — `CellCreateAuthorize` (the `authorize_create` seam, asked on every create and each cell a clone writes), its input and verdict.
-- `auth/cell_relation_list_limit.ts` and the caller-scoped relation reads (`db/cell_field_queries.ts`, `db/cell_member_queries.ts`) — strict relation-read visibility: every relation read, `cell_get`'s bundle included, drops edges whose far endpoint the caller can't view before its limit, so `*_truncated` and a page's `next_cursor` speak only of edges the caller may view.
-- `auth/cell_actions.ts` — `create_cell_actions(deps, {roles})`, the CRUD and clone handlers; `cell_delete` of a cell-backed scope tears it down.
-- `auth/cell_action_helpers.ts` — the shared load-and-404-mask gates (`require_viewable_cell` / `_manageable_`, each one `query_cell_for_caller` returning `{cell, access}`), `lock_editable_cell` (every content write's edit gate: the level alone, `query_cell_access_for_caller`, then the lock, then the level again), `require_link_end_viewable` (a link's far end, the level alone, after the lock), `lock_cell_for_grant_change` (the grant verbs' share lock, then the level), `bump_cell_revision` and `emit_cell_audit`; twins of the Rust `fuz_cell_actions` helpers.
-- `auth/cell_ref_admission.ts` — `require_new_refs_held`: a write by anyone but a global admin introducing a fact ref its actor holds no `fact_holder` row for is 403 `forbidden`, reason `cell_ref_not_held`. Twin of the Rust `cell_ref_admission`.
-- `auth/cell_grant_actions.ts` / `cell_field_actions.ts` / `cell_member_actions.ts` / `cell_audit_actions.ts` — the relation, ACL and audit handlers.
-- `auth/all_cell_actions.ts` — `create_all_cell_actions(deps, {roles})`, the handler twin of `all_cell_action_specs`. Reach for it whenever a backend mounts the full cell layer, so an HTTP-RPC mount and a WS mount can't diverge.
-- `auth/cell_audit_events.ts` (and the `cell_*audit_metadata.ts` modules) — `cell_audit_events`, the cell event types' metadata map; consumers spread it into `extra_events`. The cell events are consumer-registered extras, not builtins (§Audit event extensibility).
-
-## Cross-cutting invariants
+## Rules across modules
 
 ### Two-phase identity
 
-**Authentication runs in middleware** (daemon token / session / bearer) and
-sets one `ResolvedAuth` (`RESOLVED_AUTH_KEY`) on a valid credential.
-Account-only — never loads actor or role_grants.
+The two phases are the module comment of `auth/request_context.ts`: middleware
+names an account, and the authorization phase picks the actor. What follows for
+a handler:
 
-**Authorization runs before input validation**, per route and per action
-(`http/CLAUDE.md` §Validation pipeline for the full phase order). When
-`auth.actor` isn't `'none'`, the authorization phase resolves the acting actor
-and builds an actor-bound `RequestContext` (account-only when the actor is
-`'optional'`, the account has several, and none is named); a malformed selector
-reads as omitted (it only ever picks among actors the account owns, and
-validation rejects it a step later). Account-grain routes run with
-`RequestContext.actor: null` and no role grants (role grants need an acting
-actor, so the type admits none), so a multi-actor account can log out without
-picking a persona.
+- **A requirement that depends on the input is the handler's to check**, since auth runs before the input is parsed. Refuse with the dispatcher's own error, as `account_delete` does with `credential_type_required_error` when an account deletes itself.
+- **Outside RPC, read an optional caller through `get_public_account`**, never off the credential, or a scope-narrowed token gets full answers. `src/test/auth/token_scope_surface_census.test.ts` fails on a new module that reads a credential until you add it there, with what it does about the scope.
 
-`apply_authorization_phase` is pure data — it returns `AuthorizationResult`
-and each transport binds a failure to its wire shape. The one 500 is
-`no_actors_on_account` (a live account with no active actor). It builds on
-the credential leg's account row: an account removed after that read runs an
-account-grain handler on the row, while an actor-grain one finds no actor and
-answers the dead credential's 401, as on the Rust spine.
-
-**Production-middleware invariant.** The credential legs' one identity output is
-`RESOLVED_AUTH_KEY` (session parsing also hands the verified cookie on under
-`SESSION_TOKEN_KEY` / `SESSION_COOKIE_EXPIRES_AT_KEY`). The route pipeline's
-authorization phase writes the actor-bound context to `REQUEST_CONTEXT_KEY`,
-which `require_role` reads. Test harnesses pre-set `REQUEST_CONTEXT_KEY` and set
-`TEST_CONTEXT_PRESET_KEY` to the `TEST_CONTEXT_PRESET` symbol to skip DB-backed
-resolution (`has_test_context_preset`; any other value is unset).
-
-**The session token key is fixed** (`SESSION_TOKEN_KEY`): the session
-middleware takes only the cookie's name, no context key, so it and the leg
-cannot disagree.
-
-### Row locks
-
-One class order in every transaction — accounts, then offers, then grants and
-actors — and id order within a class, behind a scope's advisory lock where one
-is taken (`query_scope_lock_exclusive` for a teardown and for `cell_delete`,
-since a cell may be a scope; `query_scope_lock_shared` for the scoped writes,
-before any row, unless the transaction created the scope itself). A cell's
-row comes before what hangs off it: a cell write's `FOR NO KEY UPDATE`
-before its relation rows, a cell grant change's `FOR SHARE` after the
-grantee's account row and before the grant row, and `cell_delete`'s after
-its scope lock and before the teardown's offer and grant rows. A mint, a
-password change, a grant revoke, an offer's create or accept, and a removal
-of an account take its row first (two mints of one account take turns
-there, so the caps hold) — a
-delete and a purge after their last-admin guard, which an admin target's row
-is locked within, then the guards again; the multi-row writes the rule set
-lists lock their rows in one id-ordered statement before writing; the
-pre-commit role snapshot reconfirm takes the request's grants `FOR SHARE` last, after every lock its
-handler took.
-Each lock's strength and reason is on its query's TSDoc; the rule set:
-../../../docs/security.md §Row Locks. `lock_pins.cross.test.ts` pins them on
-both spines (../../test/CLAUDE.md).
-
-### Wire timestamp shape
-
-The spine's own wire timestamps are second-precision UTC, the shape both spines
-emit (`timestamp.ts`); the table browser (`http/db_routes.ts`) sends a row as the
-driver returns it. The spine's queries get the shape from the SQL projection
-(`iso8601_timestamp_column`, `db/sql_columns.ts`, which also owns the one
-rule it costs: an `ORDER BY` in a projected SELECT qualifies its column);
-stamps minted in TS use `to_iso8601_seconds`. `Timestamp` also admits
-milliseconds, so the shape is pinned behaviorally by
-`assert_iso8601_seconds` (`testing/cross_backend/wire_shapes.ts`) on both
-backends.
-
-### Open-registry composition
-
-Four open name registries — `RoleName`, `ScopeKindName`,
-`CredentialTypeName`, `GrantPathName` — share one factory shape
-(construction-time grammar, duplicate and builtin-collision checks,
-`ReadonlyMap` output) and one name grammar (`auth/name_schema.ts`), and
-compose into `create_role_registry` for cross-axis validation:
-
-```
-create_credential_type_registry()
-create_scope_kind_registry()        → create_role_registry(roles, options) → role_specs
-create_grant_path_registry()
-```
-
-`role_specs` drives the defaults: `admin_actions.grantable_roles` (roles with
-the `admin` grant path) and the self-service eligible set (roles with
-`self_service`). `AuditEventTypeName` is a fifth open registry that composes
-differently — `create_audit_log_config({extra_events})` into the emitter.
-
-### Audit `target_*_id` rules
-
-**`target_actor_id` is set when the event subject is bound to a specific
-actor**; `target_account_id` names the account it targets (its TSDoc says
-when it is null). The rules by event are in the `AuditLogEvent.actor_id` /
-`target_actor_id` TSDoc.
-The pattern across emit sites:
-
-- **Role-grant-shape events** populate both targets — the grantee actor is
-  the subject whoever initiated (a refused assign that names no actor leaves
-  `target_actor_id` null). Use `audit.emit_role_grant_target`.
-- **Offer-shape events** populate `target_actor_id` only when the offer was
-  actor-targeted (`role_grant_offer.to_actor_id` set; accept and decline
-  always name one).
-- **Account-shape events** (login, logout, signup, bootstrap, password
-  change, session/token revoke, app_settings_update) stay account-grain on
-  `target_actor_id`. `actor_id` is null except on signup and bootstrap, which
-  name the actor they create.
-- **Invite events** carry the acting `actor_id` and no target. A delete of a
-  missing invite writes a failure row with `attempted_invite_id`.
-- **Account removal** writes the account event plus one per actor
-  (`actor_delete` / `_purge` / `_undelete`, `target_actor_id` the actor), each
-  snapshotting the identity into metadata, since `audit_log` ids carry no FK.
-
-A connection close keyed on an audit row follows the row's revocation scope:
-`account` and `role` key on `target_account_id ?? account_id`, `session` and
-`token` on the row's metadata (`actions/CLAUDE.md` §Revocation guard).
-
-### Audit event extensibility
-
-Consumers extend the closed `AUDIT_EVENT_TYPES` via
-`create_audit_log_config({extra_events})` — a fuz_schema metadata schema or
-`null` per type; a collision with a builtin, an off-grammar name, or a value
-that is no schema throws at construction. The DB column is `TEXT NOT NULL`,
-and the read side (`AuditLogEvent.event_type`, the wire row, the
-`audit_log_list` filter) is the widened `AuditEventTypeName`, so consumer
-rows round-trip like builtins. The write side (`AuditLogInput<T>`,
-`AuditMetadataMap`) stays closed so a builtin's metadata narrows by its
-type. An unknown type or a metadata mismatch is logged and counted, and the
-row written anyway; a failed pool write logs the lost row with its secret
-fields masked.
-
-`role_grant_offer_supersede` carries `reason` (`sibling_accepted` /
-`role_grant_revoked` / `scope_destroyed` / `account_deleted`) and `cause_id`,
-the row that triggered it. `scope_destroyed` is an audit reason only (a
-scope teardown writes it — a consumer's cascade, or `cell_delete` of a
-cell-backed scope); the WS notification's set omits it.
+**Production-middleware invariant.** The credential legs write the identity to
+`RESOLVED_AUTH_KEY` and never set a context on `REQUEST_CONTEXT_KEY`, which is
+the authorization phase's. A test that presets a context also sets
+`TEST_CONTEXT_PRESET_KEY` to the `TEST_CONTEXT_PRESET` symbol, or the phase
+resolves over it (`true` reads as unset).
 
 ### Keeper auth shape
 
-Keeper is not a dedicated guard — it's a composable `RouteAuth` shape:
+Keeper has no guard of its own. It is a `RouteAuth`:
 `{account: 'required', actor: 'required', roles: ['keeper'], credential_types: ['daemon_token']}`.
-The channel gate (`require_credential_types`, 403
-`ERROR_CREDENTIAL_TYPE_REQUIRED`) runs pre-authorization and the role gate
-(`require_role`, 403 `ERROR_INSUFFICIENT_PERMISSIONS`) post-authorization,
-so a non-daemon credential is refused before the route resolves an actor
-for it. The same scope-aware check runs for actions in
-`actions/perform_action.ts` (both dispatchers) and in the admin bypasses of
-`auth/role_grant_offer_actions.ts`.
+Declare both: the role alone would admit the keeper's browser session. The
+credential type is checked before the role on routes and actions alike.
 
-### Migrations
+### Ending a credential
 
-`auth/migrations.ts` — a frozen, append-only chain (`full_auth_schema`
-first) under the reserved namespace `'fuz_auth'` (`AUTH_MIGRATION_NS`), each
-entry twinned on the Rust spine by name and SQL text. Each entry's SQL is
-`auth/migrations/<name>.sql`, imported through the generated
-`auth/auth_migration_sql.ts` (../../../docs/migrations.md §The SQL files). The reserved names are
-`reserved_migration_namespaces` in `db/migrate.ts`, a consumer namespace under
-one refused as `namespace-reserved`; that refusal, the runner contract, and the
-operator recipes are ../../../docs/migrations.md.
+Revoking a credential does nothing to a connection it already opened, so a
+handler that ends a session, a token or a global role grant closes those
+connections, a cap's evictions included. Close with `queue_connection_close`,
+whose comment says when to use `close_connections_after_commit`.
+../../../docs/security.md §Closing on Revocation has which verb closes what.
+
+When a user's verb takes the id of a session or a token, close only if the
+revoke hit. A close on a miss would let anyone close another account's
+connections by naming its session or token.
+
+### Audit emitter
+
+A handler writes its audit rows through `deps.audit` (`auth/audit_emitter.ts`),
+whose module comment has where a row is written and when listeners hear it. The
+rows of an accept (`query_accept_offer`) and of the offer sweep
+(`auth/cleanup.ts`) are written with `query_audit_log` instead, and announced
+with `notify` after the commit.
+
+- **Always `await deps.audit.emit(ctx, …)`.** A success row is written in the transaction of the change it reports, and throws when none is open, so an action that audits a success needs `side_effects: true`, and a route `transaction: true` or a transaction of its own.
+- **A failure row survives the rollback**, so write it before you throw.
+
+To add a builtin event type, extend `AUDIT_EVENT_TYPES` and follow the type
+errors: a metadata schema, and a revocation scope. A type that revokes also goes
+in the table of `src/test/actions/connection_closer.revocation_guard.test.ts`.
+Every new type goes in the covered set of `testing/audit_completeness.ts`, or in
+its excluded set with a reason: no type error asks for it, and consumers run
+that suite. Then the Rust `AUDIT_EVENT_SPECS`, and the list in
+../../../docs/security.md §Audit Logging. The column is plain text, so it takes
+no migration.
+
+### Row locks
+
+Every transaction takes its locks in one order. Read
+../../../docs/security.md §Row Locks before adding a lock or a multi-row write.
+`src/test/cross_backend/lock_pins.cross.test.ts` pins the locks on both spines,
+and runs only in the cross-backend projects.
 
 ## RPC action surfaces
 
-Each registry splits across `*_action_specs.ts` (schemas, specs, registry —
-what client codegen imports, without the handlers' query-layer deps) and
-`*_actions.ts` (`create_*_actions(deps, options)`). The spec modules carry
-each action's input, output, auth and `error_reasons`; the handler modules'
-TSDoc carries their semantics. This section keeps what spans actions.
+Each registry is a pair: `auth/*_action_specs.ts` with the schemas and specs,
+which client codegen imports, and `auth/*_actions.ts` with the handlers.
 
-- `create_admin_actions` — `all_admin_action_specs` — bundled in `create_standard_rpc_actions` (which requires its `login_account_rate_limiter`).
-- `create_role_grant_offer_actions` — `all_role_grant_offer_action_specs` — bundled.
-- `create_account_actions` — `all_account_action_specs` — bundled.
-- `create_self_service_role_actions` — `all_self_service_role_action_specs` — not bundled (`eligible_roles` is app-specific).
-- `create_actor_lookup_actions` — `all_actor_lookup_action_specs` — not bundled (opt-in id → label resolver).
-- `create_actor_search_actions` — `all_actor_search_action_specs` — not bundled (opt-in prefix-search picker).
+- **admin** (`create_admin_actions`) — accounts and their credentials, the audit log, invites, app settings. Account removal is here too, under `account_delete`, `account_purge` and `account_undelete`, though a user may delete their own account.
+- **role_grant_offer** (`create_role_grant_offer_actions`) — offering a role and answering an offer, and the admin's revoke and assign.
+- **account** (`create_account_actions`) — a user's own sessions and tokens, and `account_verify`, the credential probe.
+- **self_service_role** (`create_self_service_role_actions`) — a user turns an eligible role on or off. Opt-in.
+- **actor_lookup**, **actor_search** — ids to names, and names by prefix. Opt-in. What a row may give away is the module comment of `auth/actor_lookup_action_specs.ts`: read it before adding a field.
+- **cell** — §Cell layer. Opt-in.
 
-`auth/all_action_spec_registries.ts` exposes
-`all_fuz_auth_action_spec_registries` for registry-wide invariant tests — not
-a mounting surface.
+A new registry is added by hand to `auth/all_action_spec_registries.ts` (all but
+the cell one), or every test that walks that list skips it.
 
-### Authorization patterns
+To add an action, write the spec and add it to its registry's `all_*` list,
+then bind the handler with `rpc_action`. What the checks then ask for:
 
-- **Spec-level enforcement.** Admin specs declare
-  `auth: {account: 'required', actor: 'required', roles: ['admin']}`, checked
-  per spec, so mixed-auth factories compose (`role_grant_revoke` is
-  admin-gated beside non-admin offer siblings).
-- **Input-dependent elevation.** `role_grant_offer_list` / `_history` (GET
-  addressable, `side_effects: false`) admit any caller to its own inbox; the
-  handler requires admin when `account_id` names another account — auth runs
-  before input parsing, so the spec can't say it. `account_delete`'s self
-  path is session-only the same way.
-- **Account-grain self-service.** `account_*` specs declare
-  `actor: 'none'`, with no `acting` on the input; IDOR is the account-scoped
-  queries.
-- **Credential-channel gating** — which specs and routes are session-only,
-  and why (`/logout` for forensic fidelity; `/audit/stream` because a
-  long-lived admin feed is not handed to a channel the deployment never
-  chose): ../../../docs/security.md §Credential-channel gating. The
-  self-service credential-lifecycle and password events record
-  `credential_type` in their metadata.
-- **Rate limits.** Admin specs, the spam-prone surfaces and the session and
-  token revokes and offer decline / retract declare `rate_limit: 'account'`,
-  which records every invocation it admits, whatever its outcome
-  (`default_action_account_rate_limit`, keyed per account). The cell writes
-  (`cell_update`, `cell_delete`, grants, fields, members) declare `'mutation'`,
-  a per-account budget of its own (`default_action_mutation_rate_limit`).
-  `cell_audit_list` is a read but declares `'account'` too: it pages
-  (`seq_before`, `limit` up to `CELL_AUDIT_LIST_LIMIT_MAX`), so one caller
-  can walk a cell's whole history.
+- **A decision on the credential gate.** `src/test/auth/all_action_spec_registries.credential_gate.test.ts` lists every mutation of the registries in that module as gated, with its reason, or not. A verb that mints a credential or moves the caller's own authority is session-only, and is listed in ../../../docs/security.md §Credential-channel gating too.
+- **An `id_access` on each id in the input** (`id_access.ts`), and a `rate_limit` on a mutation and on anything callable without an account: `'mutation'` for a write to an existing cell, `'account'` for any other mutation, `'ip'` for a read open to anonymous callers. The admin lists and `cell_audit_list` take `'account'` too, since one caller can page through a whole table or history with them.
+- **The committed surface**, for every registry but the cell one: `gro gen`, and a row by hand in `src/test/surface_access.test.ts` (`src/test/CLAUDE.md` §Surface snapshots).
+- **Cross-backend coverage**: a row in `src/test/cross_backend/spine_method_coverage.ts`, and the same method on the Rust spine, which the parity project compares.
 
-### Admin actions
+### Role grants and offers
 
-`create_admin_actions(deps, options)` in `auth/admin_actions.ts`.
+- **`role_grant_offer_create` never grants**, not even for an admin: the recipient has to accept. A test that needs a grant drives both with `role_grant_offer_and_accept` (`testing/role_grant_helpers.ts`), or writes the row with `create_test_role_grant_direct` (`testing/db_entities.ts`). The admin's path without consent is `role_grant_assign`.
+- **Revoke one grant with `query_revoke_role_grant`, and a scope's with `query_role_grant_revoke_for_scope`.** Both also end offers, and the caller writes the audit rows: `emit_supersede_audits` for the offers a revoke ended, `emit_scope_teardown_audits` for the whole teardown.
+- **A refusal's `reason` is declared in the spec's `error_reasons`.** `src/test/auth/role_grant_offer_actions.error_reasons.test.ts` compares the two by scanning the handler module's source, so throw it in the handler or in a `const` helper of that module, declared above the first handler.
 
-- **`account_delete` / `account_purge` / `account_undelete` carry `account_*`
-  names**, not `admin_`: privilege lives in the auth spec, so soft delete
-  stays self-service. They sit in the admin factory because their actor-grain
-  shape and queries match it. `account_undelete` is admin-only — a tombstoned
-  account can't authenticate, so there is no self path.
-- **Account removal** (delete and purge alike) supersedes every pending offer
-  the account made and every one made to it (`account_deleted`, audited and
-  notified), deletes the unclaimed invites it issued, revokes its sessions and
-  tokens, and writes the account row plus one per actor. Delete keeps the role
-  grants, inert; purge is the keeper-only cascading delete with
-  `confirm: true`, taking the purge advisory lock first
-  (`query_account_purge_advisory_lock`) and running its guards again under
-  its row lock (`query_account_lock_for_purge`), and its cascade leaves the
-  provenance stamps (`granted_by`, `revoked_by`, `source_offer_id`, the
-  actor's) naming the purged ids. The target guards (never a keeper account,
-  never the last active admin) and what an undelete restores are
-  ../../../docs/security.md §Authorization.
-- **Failure rows on a miss.** `admin_session_revoke_all`,
-  `admin_token_revoke_all`, `account_lockout_clear`, account delete / purge and
-  `invite_delete` write
-  a failure row on a missing target, the probed id in metadata
-  (`attempted_account_id`, `attempted_invite_id`).
-- **Closure state.** `grantable_roles` is derived once from
-  `options.roles?.role_specs ?? builtin_role_specs`. App settings are read and
-  written in the database; signup reads `open_signup` fresh per request, so
-  there is no shared in-memory ref.
-- **`account_lockout_clear`** clears the target's login and password-change
-  failure buckets (`auth/account_rate_keys.ts`) after the commit, through the
-  `login_account_rate_limiter` option the factory requires (the one the account
-  routes charge); a miss writes a failure row, as the revoke-alls do.
-- **Closes.** The revoke-alls and the account removals queue a close of the
-  target account's connections (`queue_connection_close`), after the commit;
-  failure outcomes queue none.
+### WS notifications
 
-### Role-grant-offer actions
-
-`create_role_grant_offer_actions(deps, options?)` in
-`auth/role_grant_offer_actions.ts`; the authorization rules per action are
-its module TSDoc, the threat model ../../../docs/security.md §Authorization
-(builtin roles global-only, consentful grants, the supersede cascade).
-
-> **Hazard — `role_grant_offer_create` does not auto-accept**, admin or not.
-> It returns `{offer}`; acceptance is a separate `role_grant_offer_accept`.
-> A test that needs a grant drives offer + accept (`testing/admin_integration.ts`
-> `offer_and_accept`) or skips the consent path with
-> `create_test_role_grant_direct` (`testing/db_entities.ts`).
-
-- **Default `authorize`: the caller holds a _global_ `admin` grant**
-  (`admin_offer_authorize`). No holder-propagation — holding a role confers
-  no power to offer it. A consumer needing scope-aware delegation (a teacher
-  offering within their classroom) supplies `authorize`
-  (`RoleGrantOfferCreateAuthorize`), which also gates `role_grant_assign`. It
-  runs after the admin-grant-path gate and only ever sees app roles or a
-  global admin's unscoped builtin offer — the builtin rules are decided first.
-- **An offer carries its grantor's authority.** `create_offer_grantor_check`
-  re-runs the offer rules against the grantor's current grants
-  (`query_actor_authority_context`), with `reauthorize` (default `authorize`)
-  deciding app roles: the accept refuses an offer that fails it
-  (`role_grant_offer_not_authorized`, audited, left pending), and every
-  revoke through `query_revoke_role_grant` supersedes the revokee's outgoing
-  offers that fail it. A mounting
-  that writes offers off the create verb gives a `reauthorize` admitting
-  them; the self-service mount takes the same `authorize` / `reauthorize`.
-- **Scope rules the spine holds, whatever `authorize` decides**
-  (`auth/grant_scope.ts`): a scoped grant or offer names a kind its role lists
-  in `RoleSpec.applicable_scope_kinds` (a role listing none is global-only)
-  — refused 400
-  `role_grant_scope_kind_not_applicable` before the callback — and a scope
-  its kind's `ScopeKindMeta.exists` admits, checked after `authorize` under
-  the scope lock (404 `role_grant_scope_not_found`), so a refused caller
-  learns nothing of the scope. `OfferGrantorCheck` re-checks both at accept
-  and at the grantor's next revoke; a resolver that throws aborts the revoke.
-  A cell-backed kind registers `create_cell_scope_kind(cell_kind)`, which
-  makes `cell_delete` its teardown (`cell_kind_is_scope`): the grants at the
-  cell revoked and its offers superseded, `scope_destroyed`, with the rows
-  `emit_scope_teardown_audits` writes.
-- **`role_grant_revoke` keys on `actor_id`**, not `account_id`: grants are
-  actor-scoped, and deriving the actor collapses under multi-actor accounts.
-  A revoke supersedes the revokee's incoming siblings and each offer its
-  actor made that fails the re-check (`query_revoke_role_grant`, shared with
-  the self-service disable). An
-  admin's revoke of a global grant also revokes the actor's grants of every
-  role declared `revoked_with` its role, each its own audited revoke. A global grant's revoke queues a role-gated close of the
-  revokee's connections; a scoped revoke closes nothing, since a role gate
-  admits on global grants alone.
-- **`role_grant_assign`** is the global-admin-only consent-free path; it
-  sends no WS notification.
-- **Authority and scope refusals** of create, accept, revoke and assign are
-  audited as failure rows. An assign refused for its recipient writes none,
-  where an offer-create does. An accept or decline by the wrong actor writes
-  none. The admin-role denial on
-  `role_grant_revoke` (pre-IDOR) writes none, as an auth-guard refusal
-  doesn't. Supersede rows go through `emit_supersede_audits`, shared by both
-  revokes and account removal, as in the Rust twin.
-- `error_reasons` drift is pinned per module by
-  ../../test/auth/role_grant_offer_actions.error_reasons.test.ts.
-
-#### WS notifications
-
-Post-commit via `emit_after_commit` (`http/CLAUDE.md` §Pending Effects),
-through `ctx.notification_sender` (`actions/CLAUDE.md` §Notification
-sender):
-
-- Create — `role_grant_offer_received` → recipient.
-- Retract — `role_grant_offer_retracted` → recipient.
-- Accept — `role_grant_offer_accepted` → grantor; `_supersede` per sibling → its grantor (the caller's answer lists the siblings).
-- Decline — `role_grant_offer_declined` → grantor.
-- Revoke (`role_grant_revoke`) — `role_grant_revoked` → revokee + `_supersede` per superseded offer (the revokee's incoming siblings and its own outgoing offers), each to its grantor and its recipient.
-- Delete / purge (`account_delete`, `account_purge`) — `_supersede` (`account_deleted`) per superseded offer to the live party: the recipient of each offer the account made, the grantor of each offer made to it. The removed account hears nothing (its sockets close).
-- Self-service disable — `_supersede` per superseded offer, each to its grantor and its recipient, as the admin revoke (the caller's answer lists no offers).
-
-`queue_supersede_notifications` sends in the cascade's row order
-(`created_at, id`), grantor before recipient; `SupersedeAudience` names the
-`cause_id` each party gets (a recipient never learns its grantor's account
-id). The specs are `auth/role_grant_offer_notifications.ts`'s handler-less
-`remote_notification` actions: `to_ws_actions` lists them on a WS endpoint
-holding `role_grant_offer_create`, and a request naming one is answered
-`method_not_found`. The revokee's method is `role_grant_revoked`, never the
-admin action's `role_grant_revoke`, and its payload omits who revoked.
-Each spec is `<method>_action_spec`, like every spec, and
-`role_grant_offer_notification_action_specs` lists them for a frontend
-registry or a codegen source row; `role_grant_offer_notification_event_specs` holds
-them as `EventSpec`s for a consumer broadcasting them over SSE of its own.
-
-### Account actions — self-service
-
-`create_account_actions(deps, options?)` in `auth/account_actions.ts`
-(session and token list / revoke / revoke-all, token create, and
-`account_verify`).
-
-- **`account_verify` is the credential probe** on both spines, callable by a
-  narrowed token that names it. There is no REST probe; `GET /status`
-  answers a narrowed token as anonymous.
-- **`account_token_create` is default-deny at mint**: `scope` and `lifetime`
-  are both required. The token cap (`max_tokens`, `DEFAULT_MAX_TOKENS`,
-  `null` disables) evicts the oldest others, never the token just minted
-  (`query_api_token_enforce_limit`'s `keep_id`), closing each evicted
-  token's connections.
-- **Each revoking handler queues its close** (one session, one token, or the
-  account) after the commit. A failure outcome (`revoked: false`) queues
-  none, so an attacker-guessable id can't target another user's
-  connections — the same reason the revocation guard acts only on success
-  rows.
+`auth/role_grant_offer_notifications.ts` tells the other party of an offer or a
+revoke over their open sockets. Its module comment lists each notification and
+who gets it, and the payloads are its `*Params` schemas. Send with
+`queue_offer_notification` or `queue_supersede_notifications`, which wait for
+the commit. The revokee's notification is `role_grant_revoked`, one letter from
+the admin's action `role_grant_revoke`.
 
 ### Standard RPC bundle
 
-`create_standard_rpc_actions(deps, options)` (`auth/standard_rpc_actions.ts`)
-spreads the admin, role-grant-offer and account factories into one
-`Array<RpcAction>`; the frontend mirror is `all_standard_action_specs`
-(`auth/standard_action_specs.ts`). Option routing: `roles` → admin and
-role-grant-offer; `default_ttl_ms`, `authorize` and `reauthorize` →
-role-grant-offer; `login_account_rate_limiter` (required) → admin;
-`max_tokens` → account.
-`deps.connection_closer` reaches all three.
+`create_standard_rpc_actions` (`auth/standard_rpc_actions.ts`) is the admin,
+role-grant-offer and account actions, and `all_standard_action_specs`
+(`auth/standard_action_specs.ts`) their specs. An action added to one of those
+registries reaches every consumer of the bundle, so an opt-in one gets a
+registry of its own. Mounting it, over HTTP and WebSocket:
+../../../docs/usage.md §Server Assembly.
 
-Mount it through `create_app_server`'s `rpc_endpoints` factory form
-`(ctx) => Array<RpcEndpointSpec>` so the handlers get `ctx.deps`; over
-WebSocket, the same list goes in `ws_endpoints` (root ../../../CLAUDE.md
-§Action Registries).
+## Cell layer
 
-Bundling the account actions is deliberate: the admin integration suite
-exercises `account_token_create` / `_revoke` for cross-account isolation, so
-a consumer mounting admin without account hits `method_not_found`.
+The cell verbs. Tables, queries and the access rule are in `db/`
+(`src/lib/db/CLAUDE.md` §Cell layer), and the consumer's guide is
+../../../docs/usage.md §Cell data layer. Who may call each verb, and the rules
+the verbs share, are the module comments of the handler modules.
 
-### Self-service role toggle
+- `auth/cell_actions.ts` — create, get, update, delete, list, clone. Specs in `auth/cell_action_specs.ts`, whose `all_cell_action_specs` holds the other modules' specs too.
+- `auth/cell_grant_actions.ts`, `auth/cell_field_actions.ts`, `auth/cell_member_actions.ts`, `auth/cell_audit_actions.ts` — sharing, named edges, ordered edges, the audit timeline. Each has its `_action_specs.ts`.
+- `auth/all_cell_actions.ts` — `create_all_cell_actions`. Mount this, not the factories, so that HTTP and WebSocket serve the same verbs.
+- `auth/cell_action_helpers.ts` — the gates and locks every handler goes through. Start here for a new verb.
+- `auth/cell_create_authorize.ts`, `auth/cell_ref_admission.ts` — who may create what, and which fact refs a write may introduce.
+- `auth/cell_data_schema.ts`, `auth/cell_json_schema.ts`, `auth/cell_relation_list_limit.ts` — the base of a kind's `data`, the wire row, the relation lists' page inputs.
+- `auth/cell_audit_events.ts` — `cell_audit_events`, the metadata schemas of the `auth/cell_*audit_metadata.ts` modules. The cell events are not builtin: a consumer spreads this into `create_audit_log_config`'s `extra_events`, and a new one is added here.
 
-`create_self_service_role_actions(deps, {roles, eligible_roles?, authorize?, reauthorize?})` —
-`self_service_role_set({role, enabled})`, idempotent both ways, audited with
-`self_service: true`. An admin's revoke sticks: the enable refuses
-`role_self_service_revoked` (with a `role_grant_create` failure row) while
-an admin's revoke of the account's global grant stands
-(`query_account_global_role_revoke_stands`). Eligibility defaults to roles with the `self_service`
-grant path; a builtin or off-grammar name in `eligible_roles` throws at
-construction, since self-toggling a builtin would hand any account
-instance-wide authority. A disable revokes through `query_revoke_role_grant`,
-so it supersedes what the admin revoke does and queues the same role-gated
-close. The method is static (`role` is input) so codegen's
-`satisfies RequestResponseActionSpec` holds.
+Rules for a cell handler:
 
-### Actor lookup / actor search
-
-Two opt-in, account-grain, rate-limited pure reads for surfaces that stamp
-actor ids (bylines, grantor labels, pickers): `create_actor_lookup_actions`
-(`actor_lookup({ids})`, batched) and `create_actor_search_actions`
-(`actor_search({query, scope_ids?, limit?})`, prefix). A non-admin search
-reaches only scopes its account holds an active grant on (`ActorSearchReach`,
-checked in the search's statement), which `scope_ids` narrows. The entry shape
-deliberately omits `account_id`, email, credentials, timestamps and role
-state, and LIKE wildcards in the query are escaped so `%`-inputs can't widen
-a call. Caps and limits are on the spec modules.
+- **Never decide access in TS.** The rule is SQL (`db/cell_access_sql.ts`), and a gate reads the caller's level through the helpers. What each verb needs of each id is a table in ../../../docs/security.md §Authorization, and `src/test/auth/cell_action_specs.verb_table.test.ts` holds the specs' `id_access` to it.
+- **Don't add a 403 where the caller can't view the cell**: a miss and a denial are the same 404.
+- **A content write to an existing cell starts with `lock_editable_cell`**, and moves the revision with `bump_cell_revision` unless its query does. A grant change locks with `lock_cell_for_grant_change`.
+- **A verb that writes `data` runs `validate_data` and the fact-ref gate**, and one that creates cells `authorize_create` too, for each cell, as `cell_clone` does.
 
 ## Cleanup
 
-`auth/cleanup.ts`, twin of the Rust `fuz_auth::auth_cleanup`:
-`run_auth_cleanup(deps, {audit_retention})` (one pass — the session sweep,
-which closes the swept sessions' connections, then the offer-expiry sweep,
-which audits no expiry twice, then the audit retention sweep,
-`cleanup_expired_audit_log`) and `start_auth_cleanup` (scheduled on
-`start_periodic`, `periodic.ts`). The retention sweep deletes each outcome's
-rows past its own `AuditRetention` days (`default_audit_retention`: failures
-90, successes 365; each at most `AUDIT_RETENTION_MAX_DAYS`, checked on every
-entry path), cut off by the database clock, oldest first in batches of
-`AUDIT_RETENTION_BATCH_SIZE` and at most `AUDIT_RETENTION_MAX_BATCHES_PER_PASS`
-per outcome per pass, writing no audit row; the `(outcome, created_at)` index
-(`audit_log_retention_index`) serves it.
-`create_app_server`'s `auth_cleanup` is required, an `AuthCleanupSchedule`
-(`{every_ms, audit_retention}` or `'off'`, twin of the Rust
-`fuz_auth::AuthCleanupSchedule`);
-`AppServer.close` waits for a pass in progress within its drain bound and
-counts one still running at the bound (`ShutdownDrainGivenUp.upkeep`). Run it
-in the process that holds the connections, never from another process
-against a live server's database. The rules are the module TSDoc and `periodic.ts`'s (whose `stop()` differs
-from the Rust shutdown); wiring is ../../../docs/usage.md §Auth cleanup.
+`auth/cleanup.ts` sweeps expired sessions (and closes their connections through
+`AuthCleanupDeps.connection_closer`), expired offers and old audit rows.
+`create_app_server` schedules it from its required `auth_cleanup` option. Its
+module comment has the rules, first that it runs in the process that holds the
+connections. Wiring: ../../../docs/usage.md §Auth cleanup.

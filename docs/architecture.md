@@ -276,11 +276,9 @@ mapper-fed. A mapper (`to_*_json`) keeps a leftover column off the wire, but
 it does nothing for the dropped-column direction — a `SELECT *` on `actor`
 would still hydrate a dropped `deleted_at` as `undefined` — which is why
 "mapper-fed" earns no exemption. `satisfies ReadonlyArray<keyof Row>` on a
-const makes a column the row type doesn't know a compile error. The
-per-subsystem inventories live in `src/lib/auth/CLAUDE.md` and the
-named-projections paragraph of `src/lib/db/CLAUDE.md`; the
-placement rule (a const lives in its table's query module, or in its `*_sql.ts`
-when two query modules would import each other for it) is documented on `db/sql_columns.ts`.
+const makes a column the row type doesn't know a compile error. The placement rule
+(a const lives in its table's query module, or in its `*_sql.ts` when two query
+modules would import each other for it) is documented on `db/sql_columns.ts`.
 fuz_app pins the whole set with one registry test,
 `src/test/db/column_projections.db.test.ts`, which also forces every public
 table to carry a const or a reasoned exemption. Every const twins a Rust
@@ -435,8 +433,8 @@ route's shape, what each middleware layer on the route declares, and the
 route's own `errors` — nothing replaces anything. Its readers share that one
 map (the surface, the DEV error check, `assert_response_matches_spec`, error
 coverage, the adversarial suites), so an error a route answers that its map
-doesn't declare fails each of them; a 500 `internal_error` and a 503
-`service_unavailable` are answerable on any route without being declared. Run
+doesn't declare is left off the surface, logged by the DEV check, and fails the
+suites that see it; a 500 `internal_error` and a 503 `service_unavailable` are answerable on any route without being declared. Run
 against the Rust spine over the cross-process round trip, this is REST
 error-code parity between the spines. The derivation, layer by layer, is
 `src/lib/http/CLAUDE.md` §The route error map.
@@ -617,12 +615,13 @@ already in flight that survive the transaction's rollback (failure audit rows,
 the api-token usage touch), and deferred `post_commit_effects`, thunks queued
 through `emit_after_commit` that run only if the transaction commits (WS
 notifications, a success audit row's listener fan-out). Their contract, the
-rollback discard and the flush are documented in one place:
+rollback discard and the flush are the module comment of
+`http/pending_effects.ts`; what goes on which queue is
 `src/lib/http/CLAUDE.md` §Pending Effects. Where an audit row is written — a
 success row in its change's transaction, a failure row on the pool — is
 `src/lib/auth/CLAUDE.md` §Audit emitter.
 
 ## AsyncSlot and KeyedAsyncSlot
 
-The async-operation primitives every UI state class composes:
+The async-operation primitives the UI's RPC state classes compose:
 `src/lib/ui/CLAUDE.md` §State primitives and the modules' TSDoc.

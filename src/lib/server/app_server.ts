@@ -1409,7 +1409,7 @@ const assemble_app_server = async (
 			log.error('create_app_server: closing live connections on shutdown failed:', error);
 		}
 		// then the work still in flight, up to the bound. The Rust drain differs for a
-		// WS message (`http/CLAUDE.md` §Pending Effects)
+		// WS message (`RequestTracker`)
 		request_tracker.close();
 		const given_up = await drain_effects_on_shutdown(
 			request_tracker,

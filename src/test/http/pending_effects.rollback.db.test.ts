@@ -17,8 +17,8 @@
  *
  * This is the Rust→TS convergence of the `fuz_actions`
  * `post_commit_effects_clear_discards_without_running` contract: the Rust spine
- * discards on rollback; this brings the TS twin to parity. See
- * `src/lib/http/CLAUDE.md` §Pending Effects.
+ * discards on rollback; this brings the TS twin to parity. See the module
+ * comment of `http/pending_effects.ts`.
  *
  * @module
  */

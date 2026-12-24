@@ -3,10 +3,9 @@
 NOTE: AI-generated
 
 **Scope**: how to wire fuz_app's test infrastructure into a consumer project —
-what to wire, in which file, and what to do when a check fires. For the
-exported helper catalog (every module, helper and option), see
-../src/lib/testing/CLAUDE.md. For fuz_app's own internal test conventions,
-see ../src/test/CLAUDE.md. For error schema details, see ./architecture.md.
+what to wire, in which file, and what to do when a check fires. For the map of
+the testing modules, see ../src/lib/testing/CLAUDE.md. For fuz_app's own
+internal test conventions, see ../src/test/CLAUDE.md. For error schema details, see ./architecture.md.
 
 ## Overview
 
@@ -952,9 +951,9 @@ describe_middleware_gate_tests(suite_options);
 
 ## Test Helpers
 
-Every exported suite and helper, with its module and options, is in
-../src/lib/testing/CLAUDE.md, whose headings are the index; each option's
-rules are in its TSDoc.
+The exported modules, with the suites and helpers to start from, are in
+../src/lib/testing/CLAUDE.md. What each one does, and its options, are in its
+TSDoc.
 
 ### Action spec registry invariants
 
@@ -1064,9 +1063,11 @@ with the skip tagged as gated, naming the flags the backend lacks); each
 runner skips the rest. A case with an option-derived part passes it as
 `requires`' residue; a plain boolean is for an option-derived predicate
 alone. What each flag means is its TSDoc in
-`testing/cross_backend/capabilities.ts`; the flag table (kind, family
-defaults, in-process value) is in
-../src/lib/testing/CLAUDE.md §Fixture protocol + capabilities. To keep a skip
+`testing/cross_backend/capabilities.ts`, whose module comment says who states
+each kind. The family defaults are `ts_default_capabilities` and
+`rust_default_capabilities`
+(`testing/cross_backend/default_backend_configs.ts`), and the in-process
+values `in_process_capabilities`. To keep a skip
 from passing unnoticed, call
 `check_declared_skips(expected_skips, {expected_capability_skips, capabilities})`
 (`testing/cross_backend/declared_skips.ts`) in a `describe`: its closing test
@@ -1528,7 +1529,7 @@ leaves a message just over the limit to the per-message check. `close` must
 end live WebSockets, as `AppServer.close` does, and resolve its
 `ShutdownDrainGivenUp` report: a report that gave up on anything, or a close
 that throws, exits the binary `1`, and the cross-backend teardown fails a
-backend that exits anything but `0`. The runtime mechanics are in
+backend that exits anything but `0`. The rules such a binary follows are in
 ../src/lib/testing/CLAUDE.md §Building a TS test-server binary. A
 runtime-specific capability (spawning child processes for a terminal
 surface) is injected at the spawn entry, which knows its runtime, rather than

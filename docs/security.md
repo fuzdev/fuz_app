@@ -2069,7 +2069,7 @@ mask, not a role-registry or actor probe. A consumer's
 widen it; `authorize_grant_revoke` is
 asked only of a caller who is neither the manager nor the self-revoker, and
 only for a role-shaped grant with a `scope_id`, and its refusal keeps the 404
-mask. The per-verb rules are `src/lib/auth/CLAUDE.md` §Cell layer.
+mask. The per-verb rules are the module comments of `auth/cell_actions.ts` and `auth/cell_grant_actions.ts`.
 
 **Actor-search scope gate**: an **unbounded global `actor_search` is
 admin-only** (a global `admin` grant on any of the caller's actors). Anyone else
@@ -2205,7 +2205,7 @@ logged and can't corrupt the committed response or starve its siblings. Sends
 carry no delivery receipt, so a flow that needs durable delivery persists the
 event and hydrates on reconnect; payloads are bounded at the schema layer
 (`ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX`, `ROLE_GRANT_REVOKED_REASON_LENGTH_MAX`).
-The queue's contract: `src/lib/http/CLAUDE.md` §Pending Effects.
+The queue's contract: the module comment of `http/pending_effects.ts`.
 
 ## Fact Access Control
 

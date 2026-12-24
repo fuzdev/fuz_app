@@ -63,7 +63,7 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		assert.strictEqual(accept_event.event_type, 'role_grant_offer_accept');
 		assert.strictEqual(grant_event.event_type, 'role_grant_create');
 		// Both target columns populated on accept (the in-tx pair) — see
-		// `auth/CLAUDE.md` audit_log_schema rule.
+		// `AuditLogEvent.target_actor_id`.
 		assert.strictEqual(accept_event.target_account_id, recipient.account_id);
 		assert.strictEqual(accept_event.target_actor_id, recipient.actor_id);
 		assert.strictEqual(grant_event.target_account_id, recipient.account_id);

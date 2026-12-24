@@ -400,6 +400,11 @@ export const flush_request_effects = async (
  * held the same way whichever transport accepted it. Its `drain_inflight` /
  * `inflight_count` match `AuditEmitter`'s, the other set the shutdown drain
  * waits on.
+ *
+ * The Rust spine drains a WebSocket differently at shutdown. A message's handler still
+ * running before its first commit is dropped and rolls back, where here it runs to
+ * completion and its reply is refused. It also waits for each socket's close to be
+ * written, where here the hold ends once the open is done.
  */
 export interface RequestTracker {
 	/**

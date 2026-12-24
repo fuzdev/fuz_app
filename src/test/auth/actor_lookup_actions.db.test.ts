@@ -117,8 +117,8 @@ describe_db('actor_lookup_actions', (get_db) => {
 		// proves the WIRE PROJECTION drops them — not that they happened to be
 		// null. `account_id` / `email` / timestamps / role state are deliberately
 		// omitted for control-plane separation
-		// (auth/CLAUDE.md §Actor lookup / actor search; security.md §Authorization
-		// "Actor-search scope gate").
+		// (the module comment of `auth/actor_lookup_action_specs.ts`; security.md
+		// §Authorization "Actor-search scope gate").
 		await db.query(`UPDATE account SET email = $1 WHERE id = $2`, [
 			'target_fields@example.com',
 			target.account.id

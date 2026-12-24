@@ -471,8 +471,8 @@ export const perform_action = async (
  *
  * **Twin difference:** the Rust dispatcher answers a handler's `Err` as it is,
  * so a Rust handler that returns `internal_error` after its cancel answers
- * `internal_error`, logged at error where it was built
- * (`src/lib/actions/CLAUDE.md` §Single JSON-RPC 2.0 endpoint).
+ * `internal_error`, logged at error where it was built. To bail on a cancel, it
+ * returns `request_cancelled` itself.
  */
 const thrown_error_result = (
 	err: unknown,

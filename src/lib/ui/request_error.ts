@@ -199,6 +199,9 @@ export const to_request_error = (e: unknown): RequestError => {
  * body's `retry_after`, any other a `response` with its body's `error` code
  * and `message` when it has them (a body that isn't JSON leaves the status).
  *
+ * To fail a slot's `run` with it, throw it in a `ThrownRequestError`: thrown as it
+ * is, it reads as `unexpected`.
+ *
  * @param response - the non-ok response; its body is read
  */
 export const to_request_error_from_response = async (response: Response): Promise<RequestError> => {

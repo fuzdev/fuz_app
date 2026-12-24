@@ -18,8 +18,8 @@
  * - Matches `reason: ERROR_*` anywhere in the slab — comment and
  *   string-literal occurrences count as throws.
  *
- * If admin / account registries adopt `error_reasons`, lift this into a
- * shared helper rather than copy-pasting.
+ * Only this registry is checked. The room and presence specs declare
+ * `error_reasons` too: to check them, lift this into a shared helper.
  */
 
 import { readFileSync } from 'node:fs';

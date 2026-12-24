@@ -969,8 +969,8 @@ send fires only after the commit and never for a rolled-back change
 (`src/lib/http/CLAUDE.md` §Pending Effects). The role-grant-offer actions
 send their lifecycle notifications this way; when an endpoint's RPC list
 holds them, `to_ws_actions` lists the notifications on the endpoint as
-`remote_notification` methods. Their payloads are
-`src/lib/auth/CLAUDE.md` §WS notifications.
+`remote_notification` methods. Their payloads are the
+`*Params` schemas of `auth/role_grant_offer_notifications.ts`.
 
 ### Server→client requests
 
@@ -1554,9 +1554,8 @@ The generic store interface lives in `@fuzdev/fuz_util/fact_store.ts`
 `delete`). fuz_app ships `PgFactStore` (implementing `HeldFactStore` —
 `FactStore` with puts that take a required `holder`,
 `HeldFactPutOptions`), plus the HTTP serving plumbing; facts are **opt-in** — a
-consumer wires them at backend assembly. The store's rules are
-`src/lib/db/CLAUDE.md` §Fact layer; serving's are ./security.md §Fact Access
-Control.
+consumer wires them at backend assembly. The store's rules are the TSDoc of
+`db/fact_store.ts`; serving's are ./security.md §Fact Access Control.
 
 ### Migration
 

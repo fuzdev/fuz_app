@@ -14,7 +14,8 @@
  *
  * Not caught: a reference inside a ternary, a template literal, or an index
  * access (`rows[0].error`). Flagged though legitimate: handing the object to a
- * child's prop (`error={slot.error}`); alias it with `{@const}` first.
+ * child's prop (`error={slot.error}`); alias it
+ * first with a `{@const}` whose name doesn't end in `error`.
  *
  * @module
  */

@@ -28,7 +28,8 @@ import '../assert_dev_env.ts';
  *   lines as a real request and asserting `authenticates` and
  *   `clears_session_cookie`
  *
- * The file is edited by hand, never generated.
+ * The file is edited by hand, never generated. Write a control character or a byte past
+ * ASCII as an escape (`\u0085`), since some don't show in a diff.
  *
  * @module
  */

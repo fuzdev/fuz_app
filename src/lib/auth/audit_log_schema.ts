@@ -465,8 +465,8 @@ export const audit_metadata_schemas = Object.freeze({
 	// columns carry no FK). `delete` = soft (reversible tombstone), `purge` =
 	// hard (irreversible cascading removal). Known fields are optional so the
 	// same schema validates the success snapshot and the failure shapes:
-	// `reason`, with `attempted_account_id` when the account was not found. See
-	// `auth/CLAUDE.md` §Admin actions.
+	// `reason`, with `attempted_account_id` when the account was not found
+	// (`auth/admin_actions.ts` writes them).
 	account_delete: loose_object({
 		username: meta(optional(string), { description: 'Username at soft-delete time.' }),
 		email: meta(optional(nullable(string)), {
