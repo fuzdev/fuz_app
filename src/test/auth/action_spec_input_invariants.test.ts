@@ -5,13 +5,12 @@
  *
  * Iterates `all_fuz_auth_action_spec_registries` (auth-domain registries),
  * the cell registries (`all_cell_action_specs` spreads the relation verbs;
- * opt-in, outside the auth-domain list), plus
+ * opt-in, outside the auth-domain list), the room and presence verbs
+ * (`all_room_action_specs`, `all_presence_action_specs`), plus
  * `protocol_action_specs` (transport-level — excluded from the
  * auth-domain registry-of-registries). A new auth-domain bundle picked
- * up via the registry list is covered automatically; a new cell or
- * transport-level wire bundle must be spread here explicitly.
- * `all_room_action_specs` and `all_presence_action_specs` are outside the
- * auth-domain list too, and nothing here walks them.
+ * up via the registry list is covered automatically; any other bundle
+ * must be spread here explicitly.
  *
  * @module
  */
@@ -19,7 +18,9 @@
 import { assert, test } from 'vitest';
 
 import { all_fuz_auth_action_spec_registries } from '#lib/auth/all_action_spec_registries.ts';
+import { all_presence_action_specs } from '#lib/actions/presence_action_specs.ts';
 import { protocol_action_specs } from '#lib/actions/protocol.ts';
+import { all_room_action_specs } from '#lib/actions/room_action_specs.ts';
 import { is_empty_input_handler_guarded } from '#lib/schema_meta.ts';
 import { all_cell_action_specs } from '#lib/auth/cell_action_specs.ts';
 import { describe_action_spec_invariants } from '#lib/testing/action_spec_invariants.ts';
@@ -27,6 +28,8 @@ import { describe_action_spec_invariants } from '#lib/testing/action_spec_invari
 const all_specs = [
 	...all_fuz_auth_action_spec_registries.flatMap((r) => r.specs),
 	...all_cell_action_specs,
+	...all_room_action_specs,
+	...all_presence_action_specs,
 	...protocol_action_specs
 ];
 
