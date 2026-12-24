@@ -1,5 +1,284 @@
 # @fuzdev/fuz_app
 
+## 0.212.0
+
+### Minor Changes
+
+- break: a revoked role closes the SSE streams whose route was gated on it. An `SseRegistry` stream carries `required_roles`, closed by the new `close_by_role` and required by `subscribe_pending` (`[]` for none); `create_sse_connection_closer` takes only the registry, and the `role` of `audit_log_sse` and `create_audit_log_sse` and `AuditLogSse.required_role` are gone. Set the role on the route (`AuditLogRouteOptions.required_role`), and have your own role-gated SSE route pass `required_roles` when it subscribes ([8d39e9f](https://github.com/fuzdev/fuz_app/commit/8d39e9f))
+- break: a set but blank `FUZ_TEST_POSTGRES_URL` is an error naming the variable, where the PostgreSQL leg was skipped or run on pglet ([71e739b](https://github.com/fuzdev/fuz_app/commit/71e739b))
+  
+  - `create_pg_factory` and `open_test_database` throw on a blank `postgres_url`; to migrate, unset the variable or give it a URL
+  - `to_test_postgres_url` (`testing/db.ts`) is the check, for a test that reads the variable itself
+- break: a list cell holds items: `cell_member` is `cell_item`, in the database, on the wire and in the exports ([a2726a5](https://github.com/fuzdev/fuz_app/commit/a2726a5))
+  
+  - the table is `cell_item(list_id, position, item_id, created_at)`, its reverse-lookup index `idx_cell_item_item`, its constraints PostgreSQL's default names for the new table
+  - the verbs: `cell_member_insert`, `cell_member_move`, `cell_member_remove` and `cell_member_list` are `cell_item_insert`, `cell_item_move`, `cell_item_remove` and `cell_item_find`
+  - the wire: `cell_item_insert` and `cell_item_find` take `item_id` in place of `member_id`; an item is `{list_id, position, item_id, created_at}` (`CellItemJson`); `cell_item_insert` and `cell_item_move` answer `{item}`, not `{member}`; `cell_get` answers `items` and `items_truncated`, not `members` and `members_truncated`; `cell_item_find` answers `{rows, next_cursor, cells?}`
+  - the refusal reasons: `cell_member_position_taken` is `cell_item_position_taken`, and `cell_member_list_requires_list_or_member` is `cell_item_find_requires_list_or_item`
+  - the cursors: `v1.member_pa.<position>` and `v1.member_ca.<micros>.<list_id>.<position>` are `v1.item_pa.…` and `v1.item_ca.…`; one minted before the upgrade is refused at params validation
+  - the audit log: the events are `cell_item_insert`, `cell_item_move` and `cell_item_remove`, the insert's and the remove's metadata names `item_id` in place of `member_id`, and `cell_clone`'s `member_count` is `item_count` and its `source_id` is `original_id`. The hand step rewrites the stored rows
+  - the exports: `auth/cell_member_action_specs.ts`, `auth/cell_member_actions.ts`, `auth/cell_member_audit_metadata.ts` and `db/cell_member_queries.ts` are `auth/cell_item_action_specs.ts`, `auth/cell_item_actions.ts`, `auth/cell_item_audit_metadata.ts` and `db/cell_item_queries.ts`, and every name in them follows: `CellMember*` is `CellItem*`, `CELL_MEMBER_*` is `CELL_ITEM_*`, `query_cell_member_*` is `query_cell_item_*`, and `query_cell_member_list_for_member` is `query_cell_item_list_for_item`
+  - an API token whose scope lists a `cell_member_*` method no longer admits that verb under its new name: mint a new token
+  - not every use fails a typecheck: search for `cell_member` and `member_id` in table lists, `switch` cases on audit events and texts keyed by a reason, and regenerate a committed `expected_schema.json` or surface snapshot
+  - the `full_cell_schema` migration's body changed in place, and migrations are tracked by name, so a database that already ran it keeps `cell_member` until migrated, and `cell_get`, `cell_clone` and the item verbs fail on it. Re-create it, or bring it to the new shape by hand with the server stopped, in one transaction. The step refuses, changing nothing, a database not in the shape it reads:
+  
+    ```sql
+    BEGIN;
+  
+    -- Refuse, rolling back, unless the database is in the shape this step reads.
+    DO $$
+    BEGIN
+      IF to_regclass('public.cell_member') IS NULL THEN
+        RAISE EXCEPTION 'no cell_member table: this database is not in the shape this step reads';
+      END IF;
+      IF to_regclass('public.cell_item') IS NOT NULL THEN
+        RAISE EXCEPTION 'cell_item already exists';
+      END IF;
+      IF EXISTS (SELECT 1 FROM audit_log
+          WHERE event_type IN ('cell_member_insert', 'cell_member_move', 'cell_member_remove', 'cell_clone')
+            AND metadata IS NOT NULL AND jsonb_typeof(metadata) <> 'object') THEN
+        RAISE EXCEPTION 'an audit row to rewrite has metadata that is not an object';
+      END IF;
+    END
+    $$;
+  
+    -- cell_member is cell_item(list_id, position, item_id, created_at)
+    ALTER TABLE cell_member RENAME TO cell_item;
+    ALTER TABLE cell_item RENAME COLUMN member_id TO item_id;
+    ALTER TABLE cell_item RENAME CONSTRAINT cell_member_pkey TO cell_item_pkey;
+    ALTER TABLE cell_item RENAME CONSTRAINT cell_member_list_id_fkey TO cell_item_list_id_fkey;
+    ALTER TABLE cell_item RENAME CONSTRAINT cell_member_member_id_fkey TO cell_item_item_id_fkey;
+    ALTER INDEX idx_cell_member_member RENAME TO idx_cell_item_item;
+    -- PostgreSQL 18 names its NOT NULL constraints; earlier versions keep none to rename
+    DO $$
+    DECLARE
+      pair text[];
+    BEGIN
+      FOREACH pair SLICE 1 IN ARRAY ARRAY[
+        ['cell_member_list_id_not_null', 'cell_item_list_id_not_null'],
+        ['cell_member_position_not_null', 'cell_item_position_not_null'],
+        ['cell_member_member_id_not_null', 'cell_item_item_id_not_null'],
+        ['cell_member_created_at_not_null', 'cell_item_created_at_not_null']
+      ] LOOP
+        IF EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'cell_item'::regclass AND conname = pair[1]) THEN
+          EXECUTE format('ALTER TABLE cell_item RENAME CONSTRAINT %I TO %I', pair[1], pair[2]);
+        END IF;
+      END LOOP;
+    END
+    $$;
+  
+    -- stored audit rows: metadata keys first, while the old event names still select the rows
+    UPDATE audit_log
+    SET metadata = (metadata - 'member_id') || jsonb_build_object('item_id', metadata -> 'member_id')
+    WHERE event_type IN ('cell_member_insert', 'cell_member_move', 'cell_member_remove')
+      AND metadata ? 'member_id';
+    UPDATE audit_log
+    SET metadata = (metadata - 'member_count') || jsonb_build_object('item_count', metadata -> 'member_count')
+    WHERE event_type = 'cell_clone' AND metadata ? 'member_count';
+    UPDATE audit_log
+    SET metadata = (metadata - 'source_id') || jsonb_build_object('original_id', metadata -> 'source_id')
+    WHERE event_type = 'cell_clone' AND metadata ? 'source_id';
+    UPDATE audit_log
+    SET event_type = CASE event_type
+        WHEN 'cell_member_insert' THEN 'cell_item_insert'
+        WHEN 'cell_member_move' THEN 'cell_item_move'
+        WHEN 'cell_member_remove' THEN 'cell_item_remove'
+      END
+    WHERE event_type IN ('cell_member_insert', 'cell_member_move', 'cell_member_remove');
+  
+    -- the tracker's checksum column, which the runner adds at boot from 0.210.0 on
+    ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS checksum TEXT;
+    -- the cell entry's row moves from the text this step reads (or none recorded) to the
+    -- text it brings the tables to, each the BLAKE3 of full_cell_schema.sql
+    DO $$
+    DECLARE
+      updated bigint;
+    BEGIN
+      UPDATE schema_version
+      SET checksum = 'af1349b66780f28c486d51d99eda4d49148f35e56c9a2eaef2ad456e6ae34ddc'
+      WHERE namespace = 'fuz_cell' AND name = 'full_cell_schema'
+        AND (checksum IS NULL OR checksum = 'fdfc6d6bac1c6f4663df495cf920397ba0de005d6e6b2244b0137a098c222e83');
+      GET DIAGNOSTICS updated = ROW_COUNT;
+      IF updated <> 1 THEN
+        RAISE EXCEPTION 'expected one fuz_cell/full_cell_schema tracker row at the text this step reads, found %', updated;
+      END IF;
+    END
+    $$;
+  
+    COMMIT;
+    ```
+- break: a verb that answers many things ends in `_find`, and a page answers `rows` ([8c7c0c2](https://github.com/fuzdev/fuz_app/commit/8c7c0c2))
+  
+  "List" is left to a cell that holds items, so `list_id` stays, and `items` means a list's items alone.
+  
+  - the verbs: every `X_list` is `X_find`: `account_session_find`, `account_token_find`, `admin_account_find`, `admin_session_find`, `audit_log_find`, `cell_audit_find`, `cell_field_find`, `cell_find`, `cell_grant_find`, `cell_item_find`, `invite_find` and `role_grant_offer_find`
+  - the wire: a page is `{rows, next_cursor}`, not `{items, next_cursor}`, from `admin_session_find`, `cell_field_find`, `cell_find`, `cell_grant_find`, `cell_item_find` and `invite_find`. An answer that names its contents (`{accounts}`, `{events}`, `{offers}`, `{sessions}`, `{tokens}`) and the cursors are unchanged
+  - the wire: `cell_clone` takes `original_id`, not `source_id`, and its audit metadata names it so. The `cell_item` hand step rewrites the stored rows
+  - the refusal reasons: `cell_list_created_by_requires_auth`, `cell_list_shared_with_requires_auth` and `cell_list_ids_unpaged` are `cell_find_…`, `cell_field_list_requires_source_or_target` is `cell_field_find_requires_source_or_target`, and `cell_relation_list_with_cells_limit` is `cell_relation_find_with_cells_limit`. The error texts that quote a verb follow
+  - the exports: every name built from such a verb follows it: `CellListInput` is `CellFindInput`, `CELL_LIST_LIMIT_MAX` is `CELL_FIND_LIMIT_MAX`, `cell_list_action_spec` is `cell_find_action_spec`, `query_cell_list` is `query_cell_find`, `query_session_list_for_account` is `query_session_find_for_account`
+  - the modules: `auth/cell_relation_list_limit.ts`, `db/list_page.ts`, `testing/cross_backend/list_paging_census.ts` and `ui/list_pager.svelte.ts` are `auth/cell_relation_find_limit.ts`, `db/find_page.ts`, `testing/cross_backend/find_paging_census.ts` and `ui/find_pager.svelte.ts`, and their names follow: `ListPage` is `FindPage`, `to_list_page` is `to_find_page`, `ListPager` is `FindPager`, `SPINE_LIST_PAGING` is `SPINE_FIND_PAGING`. `FindPage` and `FindPager` hold `rows`, not `items`
+  - the UI's rpc adapters: `list` is `find` on `AccountSessionsRpc`, `AdminInvitesRpc`, `AuditLogRpc` and `RoleGrantOffersRpc`, and `list_accounts` and `list_sessions` are `find_accounts` and `find_sessions` on `AdminAccountsRpc`
+  - the UI's state classes: the slot of the read that fills one is `load`, not `list`, on `AccountSessionsState`, `AdminAccountsState`, `AppSettingsState`, `AuditLogState`, `FindPager`, `RoleGrantOffersState` and `TableState`, and `RoleGrantOffersState.list_history` is `load_history`
+  - the testing helper `list_audit_events` is `find_audit_events`
+  - the paging census covers a verb ending in `_find`, so a consumer's own `_list` verb is no longer checked: rename it, or its entry is reported stale
+  - an API token whose scope lists a renamed method no longer admits that verb under its new name: mint a new token
+- break: a `trusted_proxies` entry with a port, brackets or a zone, or a range of IPv4-mapped IPv6 addresses, is refused at startup, where it was accepted and matched no proxy; to migrate, write a bare IP or an IPv4 range. The error for an invalid CIDR network names the entry ([44ed489](https://github.com/fuzdev/fuz_app/commit/44ed489))
+- break: `create_pg_pool`, and so `create_db` and `create_app_backend`, refuses a database URL that sets `options` ([882875c](https://github.com/fuzdev/fuz_app/commit/882875c))
+  
+  - the pool's session timeouts overrode any that `options` set, with no word of it
+  - to migrate, move other settings, such as `search_path`, to the role or database; timeouts are `create_pg_pool`'s `session_timeouts`, and `create_db` and `create_app_backend` always use the defaults
+- break: remove the unused `Subscriber` type from `realtime/sse_registry.ts` ([8d39e9f](https://github.com/fuzdev/fuz_app/commit/8d39e9f))
+- break: a `route_fail` whose definition derives `Content-Length` or a header of `ROUTE_RAW_REFUSED_HEADERS`, such as `Set-Cookie`, answers 500; to migrate, drop that header from the definition's `headers` ([cfa46fb](https://github.com/fuzdev/fuz_app/commit/cfa46fb))
+- break: `SseRegistry` and `create_audit_log_sse` throw for a `max_per_scope` that is not `null` or a positive integer; to migrate, pass `null` where you passed `Infinity` for no cap. `0` threw at the first subscriber with a `scope`, and `NaN` turned the cap off ([b7c16a9](https://github.com/fuzdev/fuz_app/commit/b7c16a9))
+- break: `FrontendWebsocketTransport` throws for a `max_message_bytes` that is not `null` or a safe integer 0 or more, where `NaN` turned its size check off; to migrate, pass `null` where you passed `Infinity` for no check ([c81ee6f](https://github.com/fuzdev/fuz_app/commit/c81ee6f))
+
+### Patch Changes
+
+- fix: an `account_delete` of an already deleted account is refused before it writes, so an `account_undelete` committing meanwhile can't let it delete the last admin ([ebcf242](https://github.com/fuzdev/fuz_app/commit/ebcf242))
+- fix: read a route's `acting` only from the `query` or `input` that declares it, not from an undeclared key in the other ([1618056](https://github.com/fuzdev/fuz_app/commit/1618056))
+- fix: answer `internal_error`, and log it, when an action's handler returns a value JSON drops, such as a function, where the response was a 200 with no `result` ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: answer `admin_account_find` the default page for a `limit` of `null`, where it listed every account ([e3760b9](https://github.com/fuzdev/fuz_app/commit/e3760b9))
+- fix: Enter submits the invite form of `AdminInvites`, where it did nothing, its fields are `readonly` rather than `disabled` while creating, and the form stays pending through the list reload, where a second submit sent the invite again ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: no longer fail `describe_adversarial_auth` with "No test found in suite" when every role passes every role route ([b1237ee](https://github.com/fuzdev/fuz_app/commit/b1237ee))
+- fix: fill `:name{re}` params in the params cases of `describe_adversarial_input`, and use its `param_values` there ([7338195](https://github.com/fuzdev/fuz_app/commit/7338195))
+- fix: `AppSettingsState.fetch` drops an answer an update overtook, where it put the old settings back ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: read `UV_THREADPOOL_SIZE` as libuv does when sizing the Argon2 gate, so a value such as `0` or `2abc` leaves password work fewer permits ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: `describe_adversarial_auth` no longer fails a route whose handler answers a 404 with no `error` body as "route not registered" ([3ed052c](https://github.com/fuzdev/fuz_app/commit/3ed052c))
+- fix: `describe_audit_completeness_tests` checks the outcome of the login events it reads, so a failed login recorded as a success fails it, and a successful one recorded as a failure ([64eb254](https://github.com/fuzdev/fuz_app/commit/64eb254))
+- fix: write an audit row whose event type is named like an inherited object property, such as `constructor`, when no metadata schema is registered for it ([fc1742f](https://github.com/fuzdev/fuz_app/commit/fc1742f))
+- fix: a cleanup from `AuditLogState.subscribe` does nothing after a later `subscribe`, where it closed the newer stream ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: the in-process auth test apps (`create_test_app_from_specs`, `create_auth_test_apps`) match routes on the percent-encoded path, as `create_app_server` does ([64eb254](https://github.com/fuzdev/fuz_app/commit/64eb254))
+- fix: `AuthState.verifying` stays true until the last overlapping check, login, bootstrap, or signup settles, where the first to settle cleared it ([66b10d5](https://github.com/fuzdev/fuz_app/commit/66b10d5))
+- fix: a spawned backend's log check sees a panic from current Rust, which prints the thread's id after its name ([e96e23a](https://github.com/fuzdev/fuz_app/commit/e96e23a))
+- fix: cap the `timeout_ms` of `probe_backend` at the longest timer delay, where a longer one read a live backend as down ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: `baseline` says `<beyond end>`, not `undefined`, when the supplied names run past the namespace's migrations ([778321f](https://github.com/fuzdev/fuz_app/commit/778321f))
+- fix: send an `Origin` on a REST conformance row, so `bearer_browser` has its token discarded in-process too ([9d7935c](https://github.com/fuzdev/fuz_app/commit/9d7935c))
+- fix: refuse a header value of only whitespace, as an empty one is, in `route_raw`, a definition's derived headers and `RouteSpec.response_headers` ([cfa46fb](https://github.com/fuzdev/fuz_app/commit/cfa46fb))
+- fix: a `create_broadcast_api` method logs an error its input schema throws, instead of throwing it to the caller ([fae9d1c](https://github.com/fuzdev/fuz_app/commit/fae9d1c))
+- fix: `create_capped_session` caps the account at `DEFAULT_MAX_SESSIONS` when `max_sessions` is omitted, which evicted nothing; `null` still turns the cap off ([c99a4d7](https://github.com/fuzdev/fuz_app/commit/c99a4d7))
+- fix: `resolve_cargo_binary_path` finds a binary built under Cargo's `test` profile in `debug/` and one under `bench` in `release/`, where Cargo writes them ([35d86a3](https://github.com/fuzdev/fuz_app/commit/35d86a3))
+- fix: a `cell_delete` that waited on a `path` change audits the cell's new `path`, not the one it had before the wait ([a3a9d28](https://github.com/fuzdev/fuz_app/commit/a3a9d28))
+- fix: `CellFieldRemoveAuditMetadata` requires `target_id`, which every `cell_field_remove` event carries ([d8523e9](https://github.com/fuzdev/fuz_app/commit/d8523e9))
+- fix: `describe_cell_relations_cross_tests` skips its case that deletes accounts on a backend whose `capabilities.account_lifecycle` is `false`, where it ran and failed ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: treat a `path` of `undefined` as absent when `cell_update`'s handler is called in process, where it cleared the cell's path for an admin and was refused from anyone else ([fabd24a](https://github.com/fuzdev/fuz_app/commit/fabd24a))
+- fix: the conformance principal `invalid_daemon` sends no `Origin` in-process, as its `suppress_default_origin` says ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: throw from `create_db` when a `file://` database cannot be opened, where it resolved and the failure came from the first query, or ended the process when none was waiting ([dc39f45](https://github.com/fuzdev/fuz_app/commit/dc39f45))
+- fix: leave the URL out of the errors `create_db` throws for a Postgres URL that does not parse and for a URL with no scheme ([dc39f45](https://github.com/fuzdev/fuz_app/commit/dc39f45))
+- fix: send `account_verify` in the credential-header robustness suite, so a garbage token that authenticates fails it ([9d7935c](https://github.com/fuzdev/fuz_app/commit/9d7935c))
+- fix: the teardown `create_cross_backend_global_setup` returns reports a failed backend teardown and a failed database close together, where the close's error replaced the teardown's ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: `cross_rpc_call` throws on a JSON array reply, as it does on any other reply that is no JSON object ([06ff5a6](https://github.com/fuzdev/fuz_app/commit/06ff5a6))
+- fix: check the keys a `keyed_record` lists, in outputs and errors, in `describe_data_exposure_tests`, `assert_output_schemas_no_sensitive_fields` and `assert_non_admin_schemas_no_admin_fields` ([b1237ee](https://github.com/fuzdev/fuz_app/commit/b1237ee))
+- fix: hold a route that admits another credential type beside `daemon_token`, and isn't gated to admin or keeper roles, to the admin-only field checks in `testing/data_exposure.ts` ([b1237ee](https://github.com/fuzdev/fuz_app/commit/b1237ee))
+- fix: `Datatable` takes an array or object `class`, which it rendered as text (`a,b`, `[object Object]`) ([a143831](https://github.com/fuzdev/fuz_app/commit/a143831))
+- fix: a cancelled pointer ends a `Datatable` column resize, where the column kept following the pointer ([a143831](https://github.com/fuzdev/fuz_app/commit/a143831))
+- fix: `Db.with_checkout_timeout` called on a `Db` it returned gives one with the new bound, where it kept the first ([dc39f45](https://github.com/fuzdev/fuz_app/commit/dc39f45))
+- fix: cap the pool's checkout timeouts, `db_checkout_timeout_ms` and `db_audit_checkout_timeout_ms`, at the longest timer delay, where a longer one failed a checkout after 1 ms ([2e7653d](https://github.com/fuzdev/fuz_app/commit/2e7653d))
+- fix: answer the db browser's row delete 404 `row_not_found` for an id that is no date, or a date the calendar doesn't have, where it was a 500; a timestamp's bad time zone still answers 500 ([fc0bb8b](https://github.com/fuzdev/fuz_app/commit/fc0bb8b))
+- fix: run the db routes' row `DELETE` under `DB_ADMIN_STATEMENT_TIMEOUT_MS` when its spec is remounted with `transaction: false` ([78d16c8](https://github.com/fuzdev/fuz_app/commit/78d16c8))
+- fix: `query_db_status` quotes a table name that holds a double quote ([1d1f56f](https://github.com/fuzdev/fuz_app/commit/1d1f56f))
+- fix: `check_declared_skips` fails an undeclared skip whose test path is an inherited member's name, such as `constructor` ([06ff5a6](https://github.com/fuzdev/fuz_app/commit/06ff5a6))
+- fix: a `describe_db` suite can name an invariant twice in `include_db_invariants`, and a name every object inherits, such as `toString`, is refused there ([64eb254](https://github.com/fuzdev/fuz_app/commit/64eb254))
+- fix: the cross-backend differential compares a `__proto__` key in a response body or a database JSON value, which it dropped, and a key named like an inherited member (`constructor`) reads as missing on the side without it ([06ff5a6](https://github.com/fuzdev/fuz_app/commit/06ff5a6))
+- fix: `ActionDispatcher.receive` answers a bare string or number with `id: null`, where it echoed the value as the id ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: `ActionDispatcher.receive` answers `invalid_request` to a request whose `id` is not a string or number, such as `null`, instead of dispatching it ([204676e](https://github.com/fuzdev/fuz_app/commit/204676e))
+- fix: `display_db_url` reads the last of a repeated `user`, `host` or `port` query parameter, as node-postgres does, where it named the first, and keeps the leading `%` of the database name that an encoded socket host becomes when `host=` replaces it ([2e7653d](https://github.com/fuzdev/fuz_app/commit/2e7653d))
+- fix: `display_db_url` hides a URL with an unencoded `@` after its host and port, where part of a password holding an unencoded `/`, `?` or `#` was printed as the host, port or database name. A URL whose database name holds an `@` is hidden too. An `@` in a query parameter such as `user` can be written as `%40` to have the URL shown ([1d1f56f](https://github.com/fuzdev/fuz_app/commit/1d1f56f))
+- fix: `update_env_content` keeps the comment after a single-quoted value that ends in a backslash, and a line separator inside a comment no longer cuts the comment there or leaves the quotes on the value `parse_dotenv` reads; when other text follows a value's closing quote, no part of the old value is kept as a comment ([62e91e9](https://github.com/fuzdev/fuz_app/commit/62e91e9))
+- fix: cap the `timeout_ms` of `drain_effects_on_shutdown` at the longest timer delay, where a longer one gave up after 1 ms ([80d4f01](https://github.com/fuzdev/fuz_app/commit/80d4f01))
+- fix: the surface reads an env entry's `optional` and `has_default` from a parse without the entry, as `load_env` does with an unset variable ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: a `HEAD` response recorded by `ErrorCoverageCollector` covers its `GET` route's errors ([64eb254](https://github.com/fuzdev/fuz_app/commit/64eb254))
+- fix: `assert_no_error_info_leakage` passes an `undefined` value, such as an absent `error.data`, where it threw a `TypeError` ([318011d](https://github.com/fuzdev/fuz_app/commit/318011d))
+- fix: serve a fact stored with a blank `content_type`, or one a header can't carry, as `application/octet-stream` instead of answering 500; a type with a newline at either end, which was served without it, now gets `application/octet-stream` too ([80d4f01](https://github.com/fuzdev/fuz_app/commit/80d4f01))
+- fix: `PgFactStore.put_stream` refuses a body when `max_bytes` is `NaN`, which let one of any size through ([4fadb11](https://github.com/fuzdev/fuz_app/commit/4fadb11))
+- fix: throw `FactStorageFullError` when the disk is too full to create the fact store's temp directory ([dc39f45](https://github.com/fuzdev/fuz_app/commit/dc39f45))
+- fix: `generate_frontend_action_handlers` emits an empty interface when no spec has a frontend phase, where it emitted a lone `;` ([204676e](https://github.com/fuzdev/fuz_app/commit/204676e))
+- fix: `generate_valid_body` generates an empty object for a `keyed_record` field, and no longer overflows the stack on a recursive optional field when the schema accepts the object without its optional fields ([fbe0cf2](https://github.com/fuzdev/fuz_app/commit/fbe0cf2))
+- fix: refuse a header value or `set_cookie` line holding a control character other than a tab before the route commits, since Node throws on writing one, in `route_ok`, `route_raw`, a definition's derived headers and `RouteSpec.response_headers`, and strip the whitespace around a header value, a line break included, as a `Headers` does ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: `ImportBuilder` keeps a module's other imports, a second namespace included, beside a namespace import of it ([204676e](https://github.com/fuzdev/fuz_app/commit/204676e))
+- fix: read a response's `Content-Type` in any case in `is_json_response`, so the dev checks and test helpers don't take `Application/JSON` for non-JSON ([b045b94](https://github.com/fuzdev/fuz_app/commit/b045b94))
+- fix: `safe_parse_dropping_unknown_keys` no longer fails a payload with several hundred unknown keys under a `keyed_record`, as it already didn't under a `record` ([ecffdd4](https://github.com/fuzdev/fuz_app/commit/ecffdd4))
+- fix: release the stream of a route that returns one after the request was already answered, such as by a timeout ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: `with_legible_setup_failure` reports a setup failure whose thrown value or cause JSON has no form for: a cycle or a bigint, where it threw the `JSON.stringify` error in its place, and a function or symbol, where it printed an empty line ([b73e7a7](https://github.com/fuzdev/fuz_app/commit/b73e7a7))
+- fix: `with_legible_setup_failure` reports a setup that rejects with `undefined` as `undefined`, where its message ended at the colon ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: `with_live_backend` leaves a later backend's handle in its `LiveBackend` when the body of a timed-out test settles late, so `teardown_live_backend` still reaches that backend ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: start the `POST /login` failure floor before the account lookup, so the lookup's time counts toward it ([61e7afe](https://github.com/fuzdev/fuz_app/commit/61e7afe))
+- fix: `describe_login_security_cross_tests` takes a `max_sessions` its burst of correct logins can't fill when `concurrent_transactions` is `false`, where it threw for a case it skips ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: `is_loopback_bind_host` refuses a `127.` host that is no IPv4 address, such as `127.999.1.1` ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: `merge_frontend_action_handlers` keeps the handlers of a method named like an `Object.prototype` member, such as `constructor`, where it dropped them and wrote them onto that shared built-in member ([fa43fe2](https://github.com/fuzdev/fuz_app/commit/fa43fe2))
+- fix: dispose the `action_method_rate_limits` limiters already built when a later entry's options throw at assembly ([015645c](https://github.com/fuzdev/fuz_app/commit/015645c))
+- fix: `create_mock_dir` answers a `write` to the handle itself with `'exists'`, and throws the `kind` a gro handle does for a `write` whose path ends in `/`, `/.` or `/..`, and for a `rename` with a missing parent or onto the directory that holds the file ([2e7653d](https://github.com/fuzdev/fuz_app/commit/2e7653d))
+- fix: in `create_mock_runtime`, a write or a file's rename onto a directory throws `EISDIR` (`ENOTEMPTY` for a rename onto the directory that holds the file), `mkdir` throws `EEXIST` over a file and `ENOTDIR` beneath one, a recursive `mkdir` keeps a relative path relative, text reads keep a BOM, and changing the bytes that were written or read no longer changes the stored file ([2e7653d](https://github.com/fuzdev/fuz_app/commit/2e7653d))
+- fix: in `create_mock_runtime`, a write or a rename replaces a file whether it was stored as text or bytes, a rename onto itself keeps the file, a rename of a missing path leaves the target's mode, link count, and owner alone, `mode` applies only when `write_text_file` creates the file, and `exclusive` refuses a directory's path ([51d9bdb](https://github.com/fuzdev/fuz_app/commit/51d9bdb))
+- fix: `MockWebSocket.close` leaves a closing or closed socket as it is, and a listener added while an event is dispatched waits for the next one, as in a browser ([473a702](https://github.com/fuzdev/fuz_app/commit/473a702))
+- fix: refuse a `remote_notification` whose `input` is `literal(null)` at registration, since every receipt of one failed to parse; use `s.void` ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: `to_field_json_schema` keeps the default of a nullable field, so `generate_valid_string_param` tries it ([64eb254](https://github.com/fuzdev/fuz_app/commit/64eb254))
+- fix: `RoleGrantOffersState.reset` keeps the cache clear of an RPC still in flight, whose late answer refilled it ([90356ba](https://github.com/fuzdev/fuz_app/commit/90356ba))
+- fix: send no `Origin` in-process from `describe_origin_cross_tests`' absent-`Origin` case ([339ab28](https://github.com/fuzdev/fuz_app/commit/339ab28))
+- fix: the DEV output check logs an error the route's output schema throws, instead of answering a 500 for work that has committed ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: `FrontendWebsocketTransport` hands a `peer/ping` whose `id` is not a string or number, such as `null`, to `receive` instead of answering it ([c81ee6f](https://github.com/fuzdev/fuz_app/commit/c81ee6f))
+- fix: cap a server→client request's `timeout_ms` at the longest timer delay, where a longer one timed out after 1 ms ([79ad955](https://github.com/fuzdev/fuz_app/commit/79ad955))
+- fix: send `Cache-Control: no-store` on `GET /api/account/status` and the db browser's three `GET` routes, refusals included, as the RPC `GET` does ([86b91f7](https://github.com/fuzdev/fuz_app/commit/86b91f7))
+  
+  - `describe_query_shape_cross_tests` now checks it on the status route, so a Rust backend needs a spine that sends it
+- fix: make `PeriodicTask.stop` wait for the pass in progress when that pass calls it before its first `await` ([1c98344](https://github.com/fuzdev/fuz_app/commit/1c98344))
+- fix: the `db/postgres_url.ts` helpers leave the URL, which may hold a password, out of the error they throw when it does not parse ([1d1f56f](https://github.com/fuzdev/fuz_app/commit/1d1f56f))
+- fix: cap the wait `RoomClient` and `PresenceClient` take from a `rate_limited` refusal's `retry_after` at the longest timer delay, where a longer one retried at once ([c7fe72e](https://github.com/fuzdev/fuz_app/commit/c7fe72e))
+- fix: make `RateLimiter.reserve` wait when `max_wait_ms` is past the longest timer delay, and make `RateLimiter.record` answer the same `retry_after` as `check` when it refuses, in-flight attempts included ([1c98344](https://github.com/fuzdev/fuz_app/commit/1c98344))
+- fix: `connect_raw_ws` rejects when the server closes the connection before a whole upgrade response, where it never settled ([7f186a5](https://github.com/fuzdev/fuz_app/commit/7f186a5))
+- fix: `redact_database_url` replaces an `sslpassword` query parameter with `REDACTED`, and returns `(not a URL; hidden)` for a URL with a fragment or an unencoded `@` after its host and port. An `@` in the database name or a query parameter can be written as `%40` to have the URL shown ([2e7653d](https://github.com/fuzdev/fuz_app/commit/2e7653d))
+- fix: `format_relative_time` reads `1y ago` from 360 to 364 days, where it read `0y ago` ([90356ba](https://github.com/fuzdev/fuz_app/commit/90356ba))
+- fix: `RoomState.join` never answers a `null` seat after an unseen close, nor a `join` made in a listener with the answer of the join before it ([da94c83](https://github.com/fuzdev/fuz_app/commit/da94c83))
+- fix: `RoomState` tells room messages in `seq` order when its watch ends while the join is in flight ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: `RoomState` keeps the member events past an answer's `seq` when the seat or watch it had ends before that answer, and a watching client hears its own state set once ([da94c83](https://github.com/fuzdev/fuz_app/commit/da94c83))
+- fix: keep a definition's code as the body's `error` when the fields given to `route_fail` hold an `error` of their own ([b045b94](https://github.com/fuzdev/fuz_app/commit/b045b94))
+- fix: keep a login's new session cookie, and the other headers a route's answer sets, behind a middleware that reads `c.res`, such as Hono's `cors()` ([cfa46fb](https://github.com/fuzdev/fuz_app/commit/cfa46fb))
+- fix: read a route param pattern with a `{n}` quantifier before a `/`, such as `:x{[0-9]{2}/b}`, as one segment in `split_route_template` and `compile_route_path`, as Hono does ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: `describe_rpc_adversarial_cross_tests` no longer fails with `No test found in suite` when `live_rpc_endpoints` adds only `_testing_*` or skipped methods ([2bafec8](https://github.com/fuzdev/fuz_app/commit/2bafec8))
+- fix: `describe_rpc_attack_surface_tests` sends a method's `input_overrides` entry in its role and keeper cases too, holds a method that admits the daemon token to refusing only the credential types its gate leaves out, and registers no empty `describe` for an endpoint that gives a group no case ([473a702](https://github.com/fuzdev/fuz_app/commit/473a702))
+- fix: `RtcPeer` sets `ice_connection_state` to `closed` on `close`, leaves a slot's `remote_tracks` entry `null` when the offer's media section is of another kind, and doesn't send the empty candidate that ends an ICE generation ([62e91e9](https://github.com/fuzdev/fuz_app/commit/62e91e9))
+- fix: `query_schema_snapshot` and `diff_schema_snapshots` handle a table, column, sequence or enum named `constructor` or `toString` ([fbe0cf2](https://github.com/fuzdev/fuz_app/commit/fbe0cf2))
+- fix: `query_public_columns` and `check_schema_drift` read a table named like an `Object.prototype` member, such as `constructor` ([1d1f56f](https://github.com/fuzdev/fuz_app/commit/1d1f56f))
+- fix: `query_schema_snapshot` keeps the constraints of a table whose name needs quotes, such as `user` ([fbe0cf2](https://github.com/fuzdev/fuz_app/commit/fbe0cf2))
+- fix: `ActionDispatcher.receive` logs an error thrown by a `send_response` handler, where it answered the request and dropped the error ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: `assert_sensitive_routes_rate_limited` checks every route against a pattern with the `g` flag, where it could skip one ([4d4c429](https://github.com/fuzdev/fuz_app/commit/4d4c429))
+- fix: cap the `timeout_ms` of `create_session_recheck` at the longest timer delay, where a longer one could abort the recheck almost at once ([66b10d5](https://github.com/fuzdev/fuz_app/commit/66b10d5))
+- fix: `AccountSessionsState.submit_revoke_all` aborts a `fetch` in flight, whose late answer refilled the emptied list ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: cap `shutdown_drain_timeout_ms` at the longest timer delay, where a longer one made `AppServer.close` give up after 1 ms ([015645c](https://github.com/fuzdev/fuz_app/commit/015645c))
+- fix: a signup whose settings load finds the database unavailable writes its `internal_error` failure row ([60851e1](https://github.com/fuzdev/fuz_app/commit/60851e1))
+- fix: `FrontendWebsocketClient.request` on a connected client with the queue on rejects params that do not serialize with `internal_error` at once, where it queued them and left the promise unsettled ([c81ee6f](https://github.com/fuzdev/fuz_app/commit/c81ee6f))
+- fix: `SocketTab.request` on a closing socket rejects with `service_unavailable`, as on a closed one, where it threw a plain `Error` ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: `spawn_backend` rejects when the backend exits after its health check passes and before its daemon token is read ([aefa096](https://github.com/fuzdev/fuz_app/commit/aefa096))
+- fix: `spawn_backend` names the backend and closes its log file when Node refuses the spawn at once, such as for an argument that is too long ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: `SseRegistry.admit` returns `false`, and `subscribe` closes its stream, when a close listener of a stream the cap evicts closes the new registration or the registry ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: `SseStream.send` logs an error for a value with no JSON text, such as `undefined`, and sends nothing, where it sent `data: undefined` ([b7c16a9](https://github.com/fuzdev/fuz_app/commit/b7c16a9))
+- fix: the error of `describe_sse_route_tests` for a stream left open names the method it called, `account_session_revoke_all` ([64eb254](https://github.com/fuzdev/fuz_app/commit/64eb254))
+- fix: `SurfaceExplorer` renders repeated WebSocket origins and roles, and events that share a method, where it threw `each_key_duplicate` ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: `SurfaceExplorer` renders middleware layers that share a name, where it threw `each_key_duplicate` ([a143831](https://github.com/fuzdev/fuz_app/commit/a143831))
+- fix: `describe_spine_cross_suites` fails an `expected_skips` entry for a suite that skips itself because the mounted surface lacks its method, as stale, where it passed silently ([e31f2d1](https://github.com/fuzdev/fuz_app/commit/e31f2d1))
+- fix: `TableState.delete_row` lowers `total` once when a refetch answers during the delete, where it counted the row out twice ([12ad706](https://github.com/fuzdev/fuz_app/commit/12ad706))
+- fix: `TableState.fetch` clears the previous table's rows when the table changes and drops a superseded answer, and `delete_row` updates only the table it deleted from ([b21d15a](https://github.com/fuzdev/fuz_app/commit/b21d15a))
+- fix: close the database `create_test_app_server` created when its `audit_factory` throws, and migrate the `migration_namespaces` each call passes, where one sharing a name with an earlier call's got that call's tables ([7338195](https://github.com/fuzdev/fuz_app/commit/7338195))
+- fix: list the actors `create_test_extra_actor` seeds in insert order on PGlite, whose clock can repeat a value, and name an absent table in `assert_columns_match_live` when it is called like an `Object.prototype` member ([d4da7fb](https://github.com/fuzdev/fuz_app/commit/d4da7fb))
+- fix: `TestingGate.wait` keeps waiting when the request that woke it is released before it answers, instead of answering `0` ([5758d5d](https://github.com/fuzdev/fuz_app/commit/5758d5d))
+- fix: `start_testing_server` binds the host `[::1]`, which it accepted and Node then failed to resolve ([9849f68](https://github.com/fuzdev/fuz_app/commit/9849f68))
+- fix: `start_testing_server` logs a valid URL for the host `::1`, with brackets ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+- fix: the Node testing server's shutdown closes a kept-alive connection once its last response is done, instead of waiting out its keep-alive ([9849f68](https://github.com/fuzdev/fuz_app/commit/9849f68))
+- fix: keep the reason as the body's `error` when a thrown JSON-RPC error's `data` holds an `error` of its own ([cfa46fb](https://github.com/fuzdev/fuz_app/commit/cfa46fb))
+- fix: a superseded answer no longer overwrites the newer one in `AppSettingsState.fetch`, `AppSettingsState.update_open_signup`, and `AuditLogState.fetch_role_grant_history` ([66b10d5](https://github.com/fuzdev/fuz_app/commit/66b10d5))
+- fix: `AdminAccountsState.fetch` and `AccountSessionsState.fetch` drop a superseded answer, where one landing late replaced the newer list ([a143831](https://github.com/fuzdev/fuz_app/commit/a143831))
+- fix: answer `result: null` when an action's handler returns `undefined`, where the response had no `result` and clients did not accept it ([79ad955](https://github.com/fuzdev/fuz_app/commit/79ad955))
+- fix: in DEV, `create_validated_broadcaster` logs an error a `params` schema throws and still broadcasts, instead of throwing it to the caller ([b7c16a9](https://github.com/fuzdev/fuz_app/commit/b7c16a9))
+- fix: `with_database_name` keeps a `%` in the database name ([1d1f56f](https://github.com/fuzdev/fuz_app/commit/1d1f56f))
+- fix: `FrontendWebsocketClient` measures its heartbeat on the monotonic clock, so a step of the wall clock no longer closes a live socket or holds heartbeats off ([6b3f4f9](https://github.com/fuzdev/fuz_app/commit/6b3f4f9))
+- fix: `FrontendWebsocketClient.set_reconnect` measures the time a reconnect has waited on the monotonic clock, so a step of the wall clock no longer moves it later or leaves a shorter delay unapplied ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: `create_ws_test_harness`'s `on_request` answers a request started in `on_socket_open`, where the reply was dropped, and a reply that settles after the socket closed no longer rejects unhandled ([4d4c429](https://github.com/fuzdev/fuz_app/commit/4d4c429))
+- fix: `register_action_ws` and a `ws_endpoints` entry refuse a `max_message_bytes` that is not a safe integer 0 or more, where `NaN` turned the message cap off ([8e97d7a](https://github.com/fuzdev/fuz_app/commit/8e97d7a))
+- fix: the server measures a WebSocket's receive silence on the monotonic clock, so a step of the wall clock no longer closes live sockets with `WS_CLOSE_SERVER_HEARTBEAT_TIMEOUT` or keeps silent ones open ([925f46f](https://github.com/fuzdev/fuz_app/commit/925f46f))
+- fix: `FrontendWebsocketTransport.send` answers `internal_error` for a message that does not serialize, where it rejected ([92c2277](https://github.com/fuzdev/fuz_app/commit/92c2277))
+- fix: a WebSocket whose client took the bytes a write deadline covers is no longer dropped as stalled when it took them in the last milliseconds before `WS_WRITE_STALL_TIMEOUT`, or because the frame header of a later frame still in the socket's buffer was counted against it; on Node's `ws`, a client that reads nothing is no longer kept past the deadline ([925f46f](https://github.com/fuzdev/fuz_app/commit/925f46f))
+- fix: `xfail_matches` takes a frozen `RegExp`, and no longer moves the `lastIndex` of a `g` or `y` one ([e7af8bd](https://github.com/fuzdev/fuz_app/commit/e7af8bd))
+
 ## 0.211.0
 
 ### Minor Changes
