@@ -36,7 +36,13 @@ const create_specs = (transaction: boolean): Array<RouteSpec> =>
 		{
 			db_type: 'postgres',
 			db_name: 'test',
-			browsable_tables: ['browse_test', 'int_pk_test', 'fk_test_parent', 'fk_test_child']
+			browsable_tables: [
+				'browse_test',
+				'int_pk_test',
+				'date_pk_test',
+				'fk_test_parent',
+				'fk_test_child'
+			]
 		}
 	).map((spec) => (spec.method === 'DELETE' ? { ...spec, transaction } : spec));
 
@@ -50,13 +56,17 @@ const describe_pg = create_describe_postgres_only([]);
 describe_pg('db_routes row DELETE refusals on Postgres', (get_db) => {
 	beforeEach(async () => {
 		const db = get_db();
-		await db.query('DROP TABLE IF EXISTS fk_test_child, fk_test_parent, int_pk_test, browse_test');
+		await db.query(
+			'DROP TABLE IF EXISTS fk_test_child, fk_test_parent, int_pk_test, date_pk_test, browse_test'
+		);
 		await db.query(`CREATE TABLE browse_test (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			label TEXT NOT NULL
 		)`);
 		await db.query(`CREATE TABLE int_pk_test (id BIGINT PRIMARY KEY, label TEXT)`);
 		await db.query(`INSERT INTO int_pk_test (id, label) VALUES (7, 'kept')`);
+		await db.query(`CREATE TABLE date_pk_test (id DATE PRIMARY KEY, label TEXT)`);
+		await db.query(`INSERT INTO date_pk_test (id, label) VALUES ('2026-01-02', 'kept')`);
 		audit.calls.length = 0;
 	});
 
@@ -72,6 +82,9 @@ describe_pg('db_routes row DELETE refusals on Postgres', (get_db) => {
 				// 22P02 and 22003 against a bigint PK
 				'/tables/int_pk_test/rows/not-a-number',
 				'/tables/int_pk_test/rows/99999999999999999999',
+				// 22007 and 22008 against a date PK
+				'/tables/date_pk_test/rows/not-a-date',
+				'/tables/date_pk_test/rows/2026-13-45',
 				// 22021 — a NUL byte, whatever the PK type
 				'/tables/browse_test/rows/%00abc'
 			]) {
@@ -81,6 +94,7 @@ describe_pg('db_routes row DELETE refusals on Postgres', (get_db) => {
 			}
 			assert.strictEqual(await count_rows(db, 'browse_test'), 1);
 			assert.strictEqual(await count_rows(db, 'int_pk_test'), 1);
+			assert.strictEqual(await count_rows(db, 'date_pk_test'), 1);
 			assert.strictEqual(audit.calls.length, 0, 'a refusal emits nothing');
 		});
 

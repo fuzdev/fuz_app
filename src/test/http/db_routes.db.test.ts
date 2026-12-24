@@ -75,7 +75,9 @@ const TEST_BROWSABLE: ReadonlyArray<string> = [
 	'consumer_ledger',
 	'fk_test_parent',
 	'fk_test_child',
-	'int_pk_test'
+	'int_pk_test',
+	'date_pk_test',
+	'timestamptz_pk_test'
 ];
 
 /** Create db route specs with the suite defaults, overridable per test. */
@@ -103,7 +105,7 @@ beforeEach(async () => {
 	// clean up scratch tables from prior runs (isolate: false shares state)
 	await db.query('DROP TABLE IF EXISTS fk_test_child, fk_test_parent CASCADE');
 	await db.query(
-		'DROP TABLE IF EXISTS composite_pk_test, consumer_ledger, bytea_test, int_pk_test CASCADE'
+		'DROP TABLE IF EXISTS composite_pk_test, consumer_ledger, bytea_test, int_pk_test, date_pk_test, timestamptz_pk_test CASCADE'
 	);
 	await db.query('DROP TABLE IF EXISTS browse_test CASCADE');
 	await db.query('TRUNCATE audit_log, api_token, auth_session, role_grant, actor, account CASCADE');
@@ -709,6 +711,36 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 		);
 		assert.strictEqual(parseInt(remaining[0]!.count, 10), 1);
 	});
+
+	for (const { type, kept } of [
+		{ type: 'DATE', kept: '2026-01-02' },
+		{ type: 'TIMESTAMPTZ', kept: '2026-01-02T03:04:05Z' }
+	]) {
+		test(`uncoercible ids against a ${type} primary key are 404s, not type errors`, async () => {
+			const table = `${type.toLowerCase()}_pk_test`;
+			await db.query(`CREATE TABLE ${table} (id ${type} PRIMARY KEY, label TEXT)`);
+			await db.query(`INSERT INTO ${table} (id, label) VALUES ('${kept}', 'kept')`);
+			const app = create_test_app(create_specs());
+			for (const [id, code] of [
+				// 22007 invalid_datetime_format — not a date at all (pglet answers
+				// 22P02 for a timestamp)
+				['not-a-date', '22007'],
+				// 22008 datetime_field_overflow — a date the calendar doesn't have
+				['2026-13-45', '22008']
+			] as const) {
+				const res = await app.request(`/tables/${table}/rows/${id}`, { method: 'DELETE' });
+				assert.strictEqual(res.status, 404, code);
+				assert.deepStrictEqual(await res.json(), { error: 'row_not_found' }, code);
+			}
+			const remaining = await db.query<{ count: string }>(`SELECT COUNT(*) as count FROM ${table}`);
+			assert.strictEqual(parseInt(remaining[0]!.count, 10), 1);
+			// the control: a date the row holds still deletes it
+			const deleted = await app.request(`/tables/${table}/rows/${encodeURIComponent(kept)}`, {
+				method: 'DELETE'
+			});
+			assert.strictEqual(deleted.status, 200);
+		});
+	}
 
 	test('a NUL byte in the id is a 404, not a 500 — whatever the PK type', async () => {
 		await db.query(`INSERT INTO browse_test (label) VALUES ('kept')`);

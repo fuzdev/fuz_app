@@ -604,14 +604,21 @@ export const create_db_route_specs = (
 					} catch (err) {
 						const code = pg_error_code(err);
 						// 22P02 invalid_text_representation / 22003 numeric_value_out_of_range
-						// / 22021 character_not_in_repertoire: the id cannot be coerced
-						// to the PK column's type — or cannot even be a text value (a
-						// NUL byte, rejected by the server encoding whatever the PK
+						// / 22007 invalid_datetime_format / 22008 datetime_field_overflow
+						// (a malformed date or timestamp, and one the calendar doesn't
+						// have) / 22021 character_not_in_repertoire: the id cannot be
+						// coerced to the PK column's type — or cannot even be a text value
+						// (a NUL byte, rejected by the server encoding whatever the PK
 						// type) — so no row can match; answer with the same masked 404
 						// as a typed miss.
-						// TODO: other codes answer 500, such as a malformed date or
-						// timestamp (22007, 22008) or bad `bytea` hex (22023)
-						const uncoercible = code === '22P02' || code === '22003' || code === '22021';
+						// A trigger on the table that raises one of these itself reads the same.
+						// TODO: other codes answer 500, such as bad `bytea` hex (22023)
+						const uncoercible =
+							code === '22P02' ||
+							code === '22003' ||
+							code === '22007' ||
+							code === '22008' ||
+							code === '22021';
 						// 23503 foreign_key_violation / 23001 restrict_violation — the
 						// same referencing-row refusal. Which one depends on the
 						// constraint: `ON DELETE RESTRICT` raises 23001 on PG 18, PGlite
