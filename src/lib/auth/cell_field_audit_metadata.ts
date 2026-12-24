@@ -21,9 +21,8 @@ export const CellFieldSetAuditMetadata = loose_object({
 export type CellFieldSetAuditMetadata = Infer<typeof CellFieldSetAuditMetadata>;
 
 /**
- * Metadata envelope for `cell_field_remove`. `target_id` is the removed
- * edge's target; the event is written only when a field was removed, always with
- * its target.
+ * Metadata of `cell_field_remove`, written only when a field was removed.
+ * `target_id` is the removed edge's target.
  */
 export const CellFieldRemoveAuditMetadata = loose_object({
 	source_id: Uuid,
