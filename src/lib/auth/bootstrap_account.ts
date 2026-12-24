@@ -33,7 +33,6 @@ import type { BootstrapTokenStore } from './bootstrap_token_store.ts';
 import type { Keyring } from './keyring.ts';
 import { sign_session_cookie } from './session_cookie.ts';
 import { create_capped_session } from './session_queries.ts';
-import { DEFAULT_MAX_SESSIONS } from './account_route_schema.ts';
 
 /** Input for the bootstrap account creation. */
 export interface BootstrapAccountInput {
@@ -254,8 +253,7 @@ export const bootstrap_account = async (
 			// creation, not of the login route.
 			const { token: session_token } = await create_capped_session({
 				deps: tx_ctx,
-				account_id: account.id,
-				max_sessions: DEFAULT_MAX_SESSIONS
+				account_id: account.id
 			});
 			// signed here, as login and signup sign theirs: a line the formatter
 			// refuses rolls the bootstrap back with the token unburned

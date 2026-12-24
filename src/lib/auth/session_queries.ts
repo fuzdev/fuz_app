@@ -28,6 +28,7 @@ import {
 	type AuthSession,
 	type SessionId
 } from './account_schema.ts';
+import { DEFAULT_MAX_SESSIONS } from './account_route_schema.ts';
 import { EXPIRES_IN_MS_SQL } from './credential_deadline.ts';
 
 /** The session lifetime in whole seconds, which the insert's interval spells. */
@@ -343,7 +344,11 @@ export interface CreateCappedSessionOptions {
 	/** The transaction that locked or created the account (`create_capped_session`). */
 	deps: QueryDeps;
 	account_id: string;
-	/** The most sessions the account keeps, the new one included. `null` or omitted evicts nothing. */
+	/**
+	 * The most sessions the account keeps, the new one included. `null` evicts nothing.
+	 *
+	 * @default DEFAULT_MAX_SESSIONS
+	 */
 	max_sessions?: number | null;
 }
 
@@ -356,17 +361,17 @@ export interface CappedSession {
 }
 
 /**
- * Mint a session: generate a token, insert its hashed row, and enforce the account's cap
- * when given one. Sign the token into a `Set-Cookie` line (`sign_session_cookie`) and
- * return it on the route's success, so the cookie is sent only once the transaction has
- * committed.
+ * Mint a session: generate a token, insert its hashed row, and enforce the account's cap,
+ * unless `max_sessions` is `null`. Sign the token into a `Set-Cookie` line
+ * (`sign_session_cookie`) and return it on the route's success, so the cookie is sent only
+ * once the transaction has committed.
  *
  * For an account that already exists, first take its row lock in the same transaction
  * (`query_account_lock_verified`), and refuse on `false`. That orders the mint against a
  * password change or a delete, and makes the account's mints take turns, which the cap
  * rests on.
  *
- * With a cap, close the evicted sessions' connections once the transaction commits
+ * Close the evicted sessions' connections once the transaction commits
  * (`queue_connection_close` with a `session` target): the eviction deletes only their rows.
  *
  * Twin of the Rust `fuz_auth::create_capped_session`.
@@ -374,13 +379,13 @@ export interface CappedSession {
 export const create_capped_session = async (
 	options: CreateCappedSessionOptions
 ): Promise<CappedSession> => {
-	const { deps, account_id, max_sessions } = options;
+	const { deps, account_id, max_sessions = DEFAULT_MAX_SESSIONS } = options;
 	const session_token = generate_session_token();
 	const token_hash = hash_session_token(session_token);
 	await query_create_session(deps, token_hash, account_id);
 
 	const evicted =
-		max_sessions != null
+		max_sessions !== null
 			? await query_session_enforce_limit(deps, account_id, token_hash, max_sessions)
 			: [];
 

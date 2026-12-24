@@ -10,6 +10,7 @@
 import { assert, test } from 'vitest';
 import { Hono } from 'hono';
 
+import { DEFAULT_MAX_SESSIONS } from '#lib/auth/account_route_schema.ts';
 import type { Keyring } from '#lib/auth/keyring.ts';
 import { parse_session_from_cookies, sign_session_cookie } from '#lib/auth/session_cookie.ts';
 import { get_header_lines } from '#lib/http/header_lines.ts';
@@ -124,16 +125,28 @@ describe_db('create_capped_session', (get_db) => {
 		);
 	});
 
+	test('an omitted max_sessions caps at DEFAULT_MAX_SESSIONS', async () => {
+		const db = get_db();
+		const { account } = await create_test_account_with_actor(db, { username: 'default_cap' });
+
+		for (let i = 0; i < DEFAULT_MAX_SESSIONS + 1; i++) {
+			await create_capped_session({ deps: { db }, account_id: account.id });
+		}
+
+		const sessions = await query_session_list_for_account({ db }, account.id);
+		assert.strictEqual(sessions.length, DEFAULT_MAX_SESSIONS);
+	});
+
 	test('max_sessions: null does not enforce a cap', async () => {
 		const db = get_db();
 		const keyring = create_test_keyring(TEST_KEY);
 		const { account } = await create_test_account_with_actor(db, { username: 'no_cap' });
 
-		for (let i = 0; i < 5; i++) {
+		for (let i = 0; i < DEFAULT_MAX_SESSIONS + 1; i++) {
 			await fire_create_session({ keyring, db, account_id: account.id, max_sessions: null });
 		}
 
 		const sessions = await query_session_list_for_account({ db }, account.id);
-		assert.strictEqual(sessions.length, 5);
+		assert.strictEqual(sessions.length, DEFAULT_MAX_SESSIONS + 1);
 	});
 });
