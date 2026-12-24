@@ -42,6 +42,12 @@ import { create_test_context } from './entities.ts';
 import { InboundBytesBudget } from '../http/inbound_budget.ts';
 
 /**
+ * The header on the answer to a request no route matched, which tells it from a
+ * handler's own 404. `testing/attack_surface.ts` reads it by a copy of this name.
+ */
+const ROUTE_NOT_REGISTERED_HEADER = 'x-fuz-test-route-not-registered';
+
+/**
  * Create a Hono app over route specs, each request carrying `auth_ctx` as its
  * auth, or none. A request's pending and post-commit effects are flushed before
  * its response returns, as in `create_test_app`.
@@ -79,6 +85,7 @@ export const create_test_app_from_specs = (
 			await flush_request_effects(pending_effects, post_commit_effects, log);
 		}
 	});
+	app.notFound((c) => c.text('404 Not Found', 404, { [ROUTE_NOT_REGISTERED_HEADER]: '1' }));
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, db, {
 		// preset request contexts skip the reconfirm, so nothing to record
 		record_role_snapshot_refusal: null,

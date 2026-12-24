@@ -53,6 +53,12 @@ import {
 // --- Adversarial test runner ---
 
 /**
+ * What the apps of `create_auth_test_apps` set on the answer to a request no
+ * route matched, a copy of the name in `testing/auth_apps.ts`.
+ */
+const ROUTE_NOT_REGISTERED_HEADER = 'x-fuz-test-route-not-registered';
+
+/**
  * The route specs by `'METHOD /path'`, so a generated request can reach a
  * route's `params` schema and fill its path with values the route accepts.
  */
@@ -251,14 +257,11 @@ export const describe_adversarial_auth = (options: AdversarialTestOptions): void
 					assert.notStrictEqual(res.status, 401, 'should not be 401 (auth rejected)');
 					assert.notStrictEqual(res.status, 403, 'should not be 403 (role rejected)');
 					assert.notStrictEqual(res.status, 415, 'should not be 415 (content type refused)');
-					// only reject router-level 404 (route not registered), Hono's plain text
-					if (res.status === 404) {
-						const body = await res
-							.clone()
-							.json()
-							.catch(() => null);
-						assert.ok(body?.error, `route not registered: ${route.method} ${route.path}`);
-					}
+					// a 404 is the handler's to answer, with a body or without, unless no route matched
+					assert.ok(
+						!res.headers.has(ROUTE_NOT_REGISTERED_HEADER),
+						`route not registered: ${route.method} ${route.path}`
+					);
 					const spec = spec_lookup.get(format_route_key(route))!;
 					await assert_error_response_declared(
 						get_route_error_map(route_error_maps, spec),
