@@ -67,7 +67,7 @@ export interface BackendCapabilities {
 	readonly cell_crud: boolean;
 	/**
 	 * The cell verbs beyond plain CRUD (`cell_grant_*`, `cell_field_*`,
-	 * `cell_member_*`, `cell_clone`, `cell_audit_list`) are mounted on the
+	 * `cell_item_*`, `cell_clone`, `cell_audit_list`) are mounted on the
 	 * backend's RPC path. A backend mounting only plain CRUD states
 	 * `cell_crud: true, cell_relations: false`.
 	 */

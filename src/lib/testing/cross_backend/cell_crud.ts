@@ -8,7 +8,7 @@ import '../assert_dev_env.ts';
  * cell created first. The generic `describe_rpc_round_trip_tests` can't thread
  * one, so the cell verbs stay off the declared surface
  * (`create_spine_surface_spec`), and this suite and
- * `describe_cell_relations_cross_tests` (grant, field, member, clone, audit)
+ * `describe_cell_relations_cross_tests` (grant, field, item, clone, audit)
  * drive them instead.
  *
  * The order of refusals is part of the contract: a caller who can't edit a cell
@@ -155,9 +155,9 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOption
 				);
 				assert.strictEqual(got.cell.id, cell_id);
 				assert.deepStrictEqual(got.fields, []);
-				assert.deepStrictEqual(got.members, []);
+				assert.deepStrictEqual(got.items, []);
 				assert.strictEqual(got.fields_truncated, false);
-				assert.strictEqual(got.members_truncated, false);
+				assert.strictEqual(got.items_truncated, false);
 				assert.strictEqual(got.can_edit, true);
 				assert.strictEqual(got.can_grant, true); // owner is manage-tier
 				assert_iso8601_seconds(got.cell.created_at, 'cell_get.created_at');

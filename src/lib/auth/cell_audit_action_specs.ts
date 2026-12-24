@@ -1,7 +1,7 @@
 /**
  * The `cell_audit_list` spec: a cell's audit timeline, the events whose metadata
- * names the cell, newest first. A `cell_member_move` names only the list, so it isn't
- * on the member's timeline.
+ * names the cell, newest first. A `cell_item_move` names only the list, so it isn't
+ * on the item's timeline.
  *
  * The output carries no cursor. Page on with the last event's `seq` as `seq_before`:
  * a page shorter than `limit` is the last. A walk is not a snapshot: a row whose
@@ -84,7 +84,7 @@ export const cell_audit_list_action_spec = {
 	// a read, but one caller can page through the whole history
 	rate_limit: 'account',
 	description:
-		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `list_id`, `member_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
+		'List a page of the audit events referencing the cell on any of `cell_id`, `source_id`, `list_id`, `item_id`, `target_id`, or `new_id` metadata keys, newest first; `seq_before` pages back. Global admin only — the timeline reveals who touched the cell, so everyone else, the owner of the cell included, gets the 404 a missing id gets. An admin gets that 404 for a missing or deleted cell.'
 } satisfies RequestResponseActionSpec;
 
 /** Registry export to compose into `all_cell_action_specs`. */

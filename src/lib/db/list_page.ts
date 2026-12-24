@@ -71,7 +71,7 @@ export type ListPageIdKind = 'uuid' | 'hash';
 
 /**
  * The natural key a cursor ends in, for a list keyed by it: `'position'`, a
- * cell member's fractional-index position (`[0-9A-Za-z]`, 1 to
+ * cell item's fractional-index position (`[0-9A-Za-z]`, 1 to
  * `FRACTIONAL_INDEX_LENGTH_MAX` characters, compared bytewise), or `'name'`,
  * a cell field's name (`[a-z][a-z0-9_]{0,63}`, the `CELL_FIELD_NAME_REGEX`
  * grammar). Neither admits the cursor's `.` separator, so the key is carried

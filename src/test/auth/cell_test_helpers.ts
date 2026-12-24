@@ -2,7 +2,7 @@
  * Shared scaffolding for the `cell_*` RPC integration suites.
  *
  * Provides a `create_test_app` wrapper that mounts the full cell RPC surface
- * (cell / grant / field / member / audit) on `/api/rpc` and threads
+ * (cell / grant / field / item / audit) on `/api/rpc` and threads
  * `cell_audit_events` through the audit factory so the cell mutation events
  * validate, and the call-site primitives (`call`, `create_cell`;
  * `error_reason` is in ./rpc_test_helpers.ts). The four-driver `describe_db`
@@ -35,9 +35,9 @@ import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
 import { cell_create_action_spec, type CellCreateInput } from '#lib/auth/cell_action_specs.ts';
 import { type CellPath, type CellVisibility } from '#lib/auth/cell_json_schema.ts';
 import {
-	cell_member_insert_action_spec,
-	type CellMemberPosition
-} from '#lib/auth/cell_member_action_specs.ts';
+	cell_item_insert_action_spec,
+	type CellItemPosition
+} from '#lib/auth/cell_item_action_specs.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import { create_test_app, type TestApp } from '#lib/testing/test_app.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
@@ -169,8 +169,8 @@ export const call = <TSpec extends RequestResponseActionSpec>(
 
 /**
  * Create a cell via the public RPC and return its id. Asserts the create
- * succeeded. `items`, when given, are attached as its members at
- * evenly-spaced fractional-index positions (the list created first).
+ * succeeded. `items`, when given, are inserted into it at evenly-spaced
+ * fractional-index positions (the list created first).
  */
 export const create_cell = async (
 	test_app: TestApp,
@@ -197,17 +197,17 @@ export const create_cell = async (
 		for (let i = 0; i < params.items.length; i++) {
 			const insert_res = await call(
 				test_app,
-				cell_member_insert_action_spec,
+				cell_item_insert_action_spec,
 				{
 					list_id: id,
-					member_id: params.items[i]!,
-					position: positions[i]! as CellMemberPosition
+					item_id: params.items[i]!,
+					position: positions[i]! as CellItemPosition
 				},
 				headers
 			);
 			assert.ok(
 				insert_res.ok,
-				`cell_member_insert failed: ${insert_res.ok ? '' : JSON.stringify(insert_res.error)}`
+				`cell_item_insert failed: ${insert_res.ok ? '' : JSON.stringify(insert_res.error)}`
 			);
 		}
 	}

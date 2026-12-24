@@ -375,7 +375,7 @@ backdoor, or a mounted method. One in parentheses gates only some of its cases.
 | `cell_grant_role` | a cell grant made to a role | `cell_relations` |
 | `cell_grant_steward` | a scope's steward revoking a grant bound to it | `cell_relations` + `cell_gated_create` |
 | `cell_ref_admission` | a non-admin's cell taking a fact ref only when its actor holds the fact | `fact_serving` (`cell_relations`) |
-| `cell_relations` | the grant, field, member, clone and audit verbs | `cell_relations` (`account_lifecycle`) |
+| `cell_relations` | the grant, field, item, clone and audit verbs | `cell_relations` (`account_lifecycle`) |
 | `cell_rules` | the cell access rules, asked across verbs | `cell_relations` (`cell_crud`, `account_lifecycle`) |
 | `cookie_attributes` | the session cookie's attributes on login and logout | — |
 | `credential_conformance` | how the backend reads the credential headers, by its own report | `_testing_credential_read` |

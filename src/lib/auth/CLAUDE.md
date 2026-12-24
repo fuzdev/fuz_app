@@ -194,7 +194,7 @@ The cell verbs. Tables, queries and the access rule are in `db/`
 the verbs share, are the module comments of the handler modules.
 
 - `auth/cell_actions.ts` — create, get, update, delete, list, clone. Specs in `auth/cell_action_specs.ts`, whose `all_cell_action_specs` holds the other modules' specs too.
-- `auth/cell_grant_actions.ts`, `auth/cell_field_actions.ts`, `auth/cell_member_actions.ts`, `auth/cell_audit_actions.ts` — sharing, named edges, ordered edges, the audit timeline. Each has its `_action_specs.ts`.
+- `auth/cell_grant_actions.ts`, `auth/cell_field_actions.ts`, `auth/cell_item_actions.ts`, `auth/cell_audit_actions.ts` — sharing, named edges, ordered edges, the audit timeline. Each has its `_action_specs.ts`.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions`. Mount this, not the factories, so that HTTP and WebSocket serve the same verbs.
 - `auth/cell_action_helpers.ts` — the gates and locks every handler goes through. Start here for a new verb.
 - `auth/cell_create_authorize.ts`, `auth/cell_ref_admission.ts` — who may create what, and which fact refs a write may introduce.

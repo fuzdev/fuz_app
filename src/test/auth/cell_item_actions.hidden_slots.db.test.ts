@@ -1,14 +1,14 @@
 /**
- * Slot verbs over a hidden child — `cell_member_move` reaches exactly the
- * slots the forward `cell_member_list` shows the caller.
+ * Slot verbs over a hidden child — `cell_item_move` reaches exactly the
+ * slots the forward `cell_item_list` shows the caller.
  *
  * An editor of a parent owns its lists, not the children they name. A slot
  * whose child the caller can't view (or whose child is tombstoned) answers a
- * move exactly as an empty slot does — the 404 `cell_member` — including when
+ * move exactly as an empty slot does — the 404 `cell_item` — including when
  * moved onto a taken position, since the view check sits in the move's one
  * statement. The accepted occupancy answers are pinned too: deleting a hidden
  * edge answers `removed: true`, and a hidden occupant refuses
- * `cell_member_position_taken`.
+ * `cell_item_position_taken`.
  *
  * @module
  */
@@ -18,12 +18,12 @@ import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts
 
 import { cell_delete_action_spec } from '#lib/auth/cell_action_specs.ts';
 import {
-	cell_member_insert_action_spec,
-	cell_member_move_action_spec,
-	cell_member_remove_action_spec,
-	cell_member_list_action_spec,
-	type CellMemberPosition
-} from '#lib/auth/cell_member_action_specs.ts';
+	cell_item_insert_action_spec,
+	cell_item_move_action_spec,
+	cell_item_remove_action_spec,
+	cell_item_list_action_spec,
+	type CellItemPosition
+} from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_field_set_action_spec,
 	cell_field_remove_action_spec,
@@ -49,19 +49,19 @@ interface HiddenSlotWorld {
 	hidden: Uuid;
 	visible: Uuid;
 	/** `visible`'s slot. */
-	pos_visible: CellMemberPosition;
+	pos_visible: CellItemPosition;
 	/** `hidden`'s slot. */
-	pos_hidden: CellMemberPosition;
+	pos_hidden: CellItemPosition;
 	/** A slot nothing occupies. */
-	pos_empty: CellMemberPosition;
+	pos_empty: CellItemPosition;
 	/** A free destination. */
-	pos_free: CellMemberPosition;
+	pos_free: CellItemPosition;
 }
 
 /**
  * Parent `P` owned by an owner; `editor` and `insider` hold editor grants on
  * `P`. `insider` links its own private child `hidden` into `P`, beside a
- * public child `visible`, as a member and a field.
+ * public child `visible`, as an item and a field.
  */
 const create_hidden_slot_world = async (get_db: () => Db): Promise<HiddenSlotWorld> => {
 	const app = await create_cell_test_app(get_db);
@@ -95,15 +95,15 @@ const create_hidden_slot_world = async (get_db: () => Db): Promise<HiddenSlotWor
 		null,
 		null,
 		4
-	) as Array<CellMemberPosition>;
-	for (const [member_id, position] of [
+	) as Array<CellItemPosition>;
+	for (const [item_id, position] of [
 		[visible, pos_visible!],
 		[hidden, pos_hidden!]
 	] as const) {
 		const ins = await call(
 			app,
-			cell_member_insert_action_spec,
-			{ list_id: parent, member_id, position },
+			cell_item_insert_action_spec,
+			{ list_id: parent, item_id, position },
 			insider_h
 		);
 		assert.ok(ins.ok, JSON.stringify(ins));
@@ -131,32 +131,32 @@ const create_hidden_slot_world = async (get_db: () => Db): Promise<HiddenSlotWor
 
 const move = (
 	w: HiddenSlotWorld,
-	position: CellMemberPosition,
-	new_position: CellMemberPosition,
+	position: CellItemPosition,
+	new_position: CellItemPosition,
 	headers: Record<string, string>
 ) =>
-	call(w.app, cell_member_move_action_spec, { list_id: w.parent, position, new_position }, headers);
+	call(w.app, cell_item_move_action_spec, { list_id: w.parent, position, new_position }, headers);
 
 /** Every slot of `parent`, as the keeper (a global admin) lists it. */
 const slots = async (w: HiddenSlotWorld): Promise<Array<[string, string]>> => {
 	const listed = await call(
 		w.app,
-		cell_member_list_action_spec,
+		cell_item_list_action_spec,
 		{ list_id: w.parent },
 		w.app.create_session_headers()
 	);
 	assert.ok(listed.ok, JSON.stringify(listed));
-	return listed.result.items.map((i) => [i.position, i.member_id]);
+	return listed.result.items.map((i) => [i.position, i.item_id]);
 };
 
 /** The refusal an empty slot answers. */
 const EMPTY_SLOT_ERROR = {
 	code: JSONRPC_ERROR_CODES.not_found,
-	message: 'cell_member not found',
+	message: 'cell_item not found',
 	data: { reason: 'cell_not_found' }
 };
 
-describe_db('cell_member_move over a hidden child slot', (get_db) => {
+describe_db('cell_item_move over a hidden child slot', (get_db) => {
 	test('a hidden-child slot answers a move exactly as an empty slot, onto a free or a taken position', async () => {
 		const w = await create_hidden_slot_world(get_db);
 		const editor_h = w.editor.create_session_headers();
@@ -174,7 +174,7 @@ describe_db('cell_member_move over a hidden child slot', (get_db) => {
 		assert.strictEqual(empty_free.status, 404);
 
 		assert.deepStrictEqual(await slots(w), before, 'a refused move changed a slot');
-		const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_member_move' });
+		const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_item_move' });
 		assert.strictEqual(audit.length, 0, 'a refused move wrote an audit row');
 	});
 
@@ -203,17 +203,17 @@ describe_db('cell_member_move over a hidden child slot', (get_db) => {
 		const w = await create_hidden_slot_world(get_db);
 		const moved = await move(w, w.pos_hidden, w.pos_free, w.insider.create_session_headers());
 		assert.ok(moved.ok, JSON.stringify(moved));
-		assert.strictEqual(moved.result.member.member_id, w.hidden);
-		assert.strictEqual(moved.result.member.position, w.pos_free);
+		assert.strictEqual(moved.result.item.item_id, w.hidden);
+		assert.strictEqual(moved.result.item.position, w.pos_free);
 
 		const back = await move(w, w.pos_free, w.pos_hidden, w.app.create_session_headers());
 		assert.ok(back.ok, JSON.stringify(back));
-		assert.strictEqual(back.result.member.member_id, w.hidden);
+		assert.strictEqual(back.result.item.item_id, w.hidden);
 
 		// a viewable child onto the hidden child's taken slot is still a collision
 		const taken = await move(w, w.pos_visible, w.pos_hidden, w.insider.create_session_headers());
 		assert.ok(!taken.ok);
-		assert.strictEqual(error_reason(taken), 'cell_member_position_taken');
+		assert.strictEqual(error_reason(taken), 'cell_item_position_taken');
 	});
 
 	test('accepted: a hidden occupant refuses position_taken, and a hidden edge deletes', async () => {
@@ -222,11 +222,11 @@ describe_db('cell_member_move over a hidden child slot', (get_db) => {
 
 		const taken = await move(w, w.pos_visible, w.pos_hidden, editor_h);
 		assert.ok(!taken.ok, 'a move onto a hidden occupant succeeded');
-		assert.strictEqual(error_reason(taken), 'cell_member_position_taken');
+		assert.strictEqual(error_reason(taken), 'cell_item_position_taken');
 
 		const item_del = await call(
 			w.app,
-			cell_member_remove_action_spec,
+			cell_item_remove_action_spec,
 			{ list_id: w.parent, position: w.pos_hidden },
 			editor_h
 		);

@@ -1,7 +1,7 @@
 /**
  * Shared in-process wiring for the cell cross-backend parity legs.
  *
- * Mounts the **full** cell RPC surface (CRUD + grant + field + member + audit)
+ * Mounts the **full** cell RPC surface (CRUD + grant + field + item + audit)
  * on the spine RPC path — matching what the TS spine binary and the Rust
  * `testing_spine_stub` mount — and threads `cell_audit_events` through the
  * audit factory so the cell handlers' `deps.audit.emit(...)` calls validate

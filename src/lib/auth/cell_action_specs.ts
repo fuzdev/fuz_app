@@ -47,13 +47,13 @@ import {
 	CellFieldJson
 } from './cell_field_action_specs.ts';
 import {
-	all_cell_member_action_specs,
-	cell_member_insert_action_spec,
-	cell_member_move_action_spec,
-	cell_member_remove_action_spec,
-	cell_member_list_action_spec,
-	CellMemberJson
-} from './cell_member_action_specs.ts';
+	all_cell_item_action_specs,
+	cell_item_insert_action_spec,
+	cell_item_move_action_spec,
+	cell_item_remove_action_spec,
+	cell_item_list_action_spec,
+	CellItemJson
+} from './cell_item_action_specs.ts';
 import {
 	all_cell_audit_action_specs,
 	cell_audit_list_action_spec
@@ -64,7 +64,7 @@ import { CELL_KIND_LENGTH_MAX, CellJson, CellPath, CellVisibility } from './cell
 // Re-exported so the codegen's `cell_specs.*` qualifier resolves them
 // under the single cell-layer namespace. `cell_action_specs.ts` is the
 // registry/aggregator module for the cell layer; the grant / field /
-// member specs live in their own files for source-file separation but
+// item specs live in their own files for source-file separation but
 // ride the same namespace.
 export {
 	cell_grant_create_action_spec,
@@ -73,10 +73,10 @@ export {
 };
 export { cell_field_set_action_spec, cell_field_remove_action_spec, cell_field_list_action_spec };
 export {
-	cell_member_insert_action_spec,
-	cell_member_move_action_spec,
-	cell_member_remove_action_spec,
-	cell_member_list_action_spec
+	cell_item_insert_action_spec,
+	cell_item_move_action_spec,
+	cell_item_remove_action_spec,
+	cell_item_list_action_spec
 };
 export { cell_audit_list_action_spec };
 
@@ -85,8 +85,8 @@ export { cell_audit_list_action_spec };
 /**
  * Error reason — no live cell has the id or path, or the caller lacks the access the
  * verb needs. A viewer gets it on an edit verb, as a stranger does. `cell_create`
- * also answers it when the parent's root is deleted, and `cell_member_move` for a
- * slot that shows the caller no member.
+ * also answers it when the parent's root is deleted, and `cell_item_move` for a
+ * slot that shows the caller no item.
  */
 export const ERROR_CELL_NOT_FOUND = 'cell_not_found' as const;
 
@@ -147,9 +147,9 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
 /**
  * Error reason — `cell_clone` would copy more than one call may. A **400**.
  *
- * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or members, or
+ * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, or
  * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included. Only what
- * the caller may view is counted, so the answer says nothing of hidden members.
+ * the caller may view is counted, so the answer says nothing of hidden items.
  */
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
@@ -203,17 +203,17 @@ export const CellListCursor = list_page_cursor_schema(CELL_LIST_CURSOR_GRAMMAR);
 export type CellListCursor = Infer<typeof CellListCursor>;
 
 /**
- * The most `fields`, and the most `members`, that `cell_get` bundles, counting
+ * The most `fields`, and the most `items`, that `cell_get` bundles, counting
  * the edges the caller may view (`CellGetOutput`).
  *
- * Also the most fields, and the most members, one `cell_clone` copies; past it
+ * Also the most fields, and the most items, one `cell_clone` copies; past it
  * the clone is `ERROR_CELL_CLONE_TOO_LARGE`.
  */
 export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
 
 /**
  * Bound on the `data` one `cell_clone` writes: the new root's, its patch
- * merged, and in a deep clone each member cell, in bytes of jsonb text.
+ * merged, and in a deep clone each item cell, in bytes of jsonb text.
  *
  * The default request body limit (`DEFAULT_BODY_LIMIT_BYTES`), so a clone, which
  * spends the same budget as a create, can't write many times what a create can,
@@ -275,13 +275,13 @@ export const CellGetInput = meta(
 export type CellGetInput = Infer<typeof CellGetInput>;
 
 /**
- * Output for `cell_get`, with the cell's relations (`fields` and `members`)
- * bundled so the common "show this cell with its members" flow needs one
+ * Output for `cell_get`, with the cell's relations (`fields` and `items`)
+ * bundled so the common "show this cell with its items" flow needs one
  * round-trip. Only edges whose far end the caller may view are read, up to
  * `CELL_RELATIONS_BUNDLE_LIMIT` of each, so a hidden edge neither takes a slot nor
  * counts: `*_truncated` means more edges the caller may view. The bundle has no
  * cursor, so a client reads a truncated relation from its first page, with
- * `cell_field_list` or `cell_member_list`.
+ * `cell_field_list` or `cell_item_list`.
  *
  * `can_grant` is whether the caller manages the cell (admin / owner), which an
  * editor-grant holder with `can_edit` doesn't.
@@ -290,8 +290,8 @@ export const CellGetOutput = object({
 	cell: CellJson,
 	fields: array(CellFieldJson),
 	fields_truncated: boolean,
-	members: array(CellMemberJson),
-	members_truncated: boolean,
+	items: array(CellItemJson),
+	items_truncated: boolean,
 	can_edit: boolean,
 	can_grant: boolean
 });
@@ -442,15 +442,15 @@ export type CellListOutput = Infer<typeof CellListOutput>;
  * a public cell is public at once. It has no parent and no `path`.
  *
  * The clone gets the source's fields, pointing at the same targets, and its
- * members: the same cells, or copies of them when `deep`. A copy keeps its
- * original's `kind` and `visibility`, but none of the original's fields or members.
+ * items: the same cells, or copies of them when `deep`. A copy keeps its
+ * original's `kind` and `visibility`, but none of the original's fields or items.
  * Edges to cells the caller can't view are left out, with nothing saying so. The
  * source is recorded only in the `cell_clone` audit row's `source_id`.
  */
 export const CellCloneInput = object({
 	source_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell to clone.' }),
 	deep: meta(optional(boolean), {
-		description: 'Recurse into `members[]` (depth=1 — clones direct members only). Default false.'
+		description: 'Recurse into `items[]` (depth=1 — clones direct items only). Default false.'
 	}),
 	// bounded in the handler, merged: `CELL_CLONE_DATA_BYTES_MAX`
 	with_data_patch: meta(optional(CellData), {
@@ -553,7 +553,7 @@ export const cell_clone_action_spec = {
 /**
  * All cell-layer action specs — composed by app registries. Bundles the
  * generic verbs (this module) with the `cell_grant_*`, `cell_field_*`,
- * `cell_member_*`, and `cell_audit_list` specs so codegen + UI clients see a
+ * `cell_item_*`, and `cell_audit_list` specs so codegen + UI clients see a
  * single cell namespace.
  */
 export const all_cell_action_specs = [
@@ -565,6 +565,6 @@ export const all_cell_action_specs = [
 	cell_clone_action_spec,
 	...all_cell_grant_action_specs,
 	...all_cell_field_action_specs,
-	...all_cell_member_action_specs,
+	...all_cell_item_action_specs,
 	...all_cell_audit_action_specs
 ] as const;

@@ -91,7 +91,7 @@ cells. The verbs, the wire schemas and the gates are in `auth/`
 - `db/cell_access_sql.ts` — who may view, edit and manage a cell, as SQL (`can_view_cell_sql`, `cell_access_sql`), and `CellCaller`, the caller the rules bind.
 - `db/cell_queries.ts` — the `cell` table: the gates' read (`query_cell_for_caller`), the list (`query_cell_list`), the row locks, the writes, and `derive_cell_refs`.
 - `db/cell_grant_queries.ts` — who a cell is shared with.
-- `db/cell_field_queries.ts`, `db/cell_member_queries.ts` — named edges, and the ordered members of a list.
+- `db/cell_field_queries.ts`, `db/cell_item_queries.ts` — named edges, and the ordered items of a list.
 - `db/cell_audit_queries.ts` — a cell's audit timeline, found by the metadata keys that name a cell (`CELL_AUDIT_METADATA_KEYS`).
 
 Traps:

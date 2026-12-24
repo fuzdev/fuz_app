@@ -11,7 +11,7 @@ import '../assert_dev_env.ts';
  *
  * - the `_testing_*` daemon-token backdoors: `create_testing_actions`, and the
  *   ones appended here;
- * - the cell verbs (CRUD, grants, fields, members, audit);
+ * - the cell verbs (CRUD, grants, fields, items, audit);
  * - the opt-in `actor_lookup`, `actor_search` and `self_service_role_set`;
  * - `peer/ping`.
  *

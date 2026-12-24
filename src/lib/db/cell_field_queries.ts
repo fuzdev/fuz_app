@@ -1,7 +1,7 @@
 /**
  * Queries on `cell_field`: named edges from one cell to another, a row for each
  * `(source_id, name) → target_id`. A source has one target per name. For several,
- * point the name at a cell and list them as its members (`db/cell_member_queries.ts`).
+ * point the name at a cell and list them as its items (`db/cell_item_queries.ts`).
  *
  * No query checks that a cell whose id it takes is live, or that the caller has access to
  * it: gate each first. No write moves the source's `revision`: lock the source before the write

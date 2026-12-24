@@ -1,6 +1,6 @@
 /**
  * The cell wire row, `CellJson`, and the schemas it is built from — a leaf
- * module, so the relation specs (`cell_member_action_specs.ts`,
+ * module, so the relation specs (`cell_item_action_specs.ts`,
  * `cell_field_action_specs.ts`), which `cell_action_specs.ts` aggregates, can
  * answer cells without a module cycle.
  *
@@ -64,13 +64,13 @@ export const CellRevision = pipe(number, safe_integer, min_value(0), max_value(C
 export type CellRevision = Infer<typeof CellRevision>;
 
 /**
- * A cell on the wire. Its fields and members aren't on it: `cell_get` bundles them
+ * A cell on the wire. Its fields and items aren't on it: `cell_get` bundles them
  * (`CellGetOutput`), and the relation lists page them.
  *
  * `updated_by` is `null` to a caller below edit on the cell, and `grant_count` to one
  * below manage (`to_cell_json`).
  *
- * `updated_by` and `updated_at` move on a `cell_update`, and not on a field or member
+ * `updated_by` and `updated_at` move on a `cell_update`, and not on a field or item
  * write, which moves `revision` alone.
  */
 export const CellJson = object({
@@ -96,7 +96,7 @@ export const CellJson = object({
 	}),
 	revision: meta(CellRevision, {
 		description:
-			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, a member write under it); visibility and grant writes leave it.'
+			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it); visibility and grant writes leave it.'
 	}),
 	created_by: nullable(Uuid),
 	updated_by: meta(nullable(Uuid), {

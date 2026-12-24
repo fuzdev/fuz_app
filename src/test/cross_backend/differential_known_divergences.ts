@@ -55,7 +55,7 @@ export const differential_known_divergences: ReadonlyArray<KnownDivergence> = [
 		'cell_grant_list',
 		'cell_list',
 		'cell_field_list',
-		'cell_member_list'
+		'cell_item_list'
 	])
 ];
 

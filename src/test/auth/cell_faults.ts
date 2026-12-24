@@ -109,7 +109,7 @@ const EQUIVALENT_OWNER_ACTOR_GUARD =
 	'with no actor bound the owner test reads `created_by = NULL`, which is NULL, never true, for every cell, a system cell included';
 const CQ = 'db/cell_queries.ts';
 const GQ = 'db/cell_grant_queries.ts';
-const MQ = 'db/cell_member_queries.ts';
+const MQ = 'db/cell_item_queries.ts';
 const FQ = 'db/cell_field_queries.ts';
 const CA = 'auth/cell_actions.ts';
 const GA = 'auth/cell_grant_actions.ts';
@@ -529,16 +529,16 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
-		name: 'sql_member_forward_tombstone_dropped',
+		name: 'sql_item_forward_tombstone_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: MQ,
-		find: `WHERE m.list_id = $1\n\t\t   AND c.deleted_at IS NULL\n`,
-		replace: `WHERE m.list_id = $1\n`,
+		find: `WHERE i.list_id = $1\n\t\t   AND c.deleted_at IS NULL\n`,
+		replace: `WHERE i.list_id = $1\n`,
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
 	single({
-		name: 'sql_member_reverse_tombstone_dropped',
+		name: 'sql_item_reverse_tombstone_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: MQ,
@@ -631,7 +631,7 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: `WHERE \${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}`
 	}),
 	single({
-		name: 'sql_member_move_view_dropped',
+		name: 'sql_item_move_view_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: MQ,
@@ -640,16 +640,16 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		killed_by: [RELATIONS_PARITY]
 	}),
 	single({
-		name: 'sql_member_forward_view_dropped',
+		name: 'sql_item_forward_view_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: MQ,
-		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR m.position > $3)`,
-		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR m.position > $3)`,
+		find: `AND \${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })}\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
+		replace: `AND (\${can_view_cell_sql('c', { is_admin: '$4', actor_id: '$5' })} OR TRUE)\n\t\t   AND ($3::text IS NULL OR i.position > $3)`,
 		killed_by: [RELATIONS_PARITY]
 	}),
 	single({
-		name: 'sql_member_reverse_view_dropped',
+		name: 'sql_item_reverse_view_dropped',
 		form: 'sql',
 		direction: 'too_much',
 		file: MQ,

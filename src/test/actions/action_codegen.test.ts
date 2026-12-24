@@ -39,7 +39,7 @@ import {
 } from '#lib/actions/action_codegen.ts';
 import { cell_get_action_spec, cell_list_action_spec } from '#lib/auth/cell_action_specs.ts';
 import { cell_field_list_action_spec } from '#lib/auth/cell_field_action_specs.ts';
-import { cell_member_list_action_spec } from '#lib/auth/cell_member_action_specs.ts';
+import { cell_item_list_action_spec } from '#lib/auth/cell_item_action_specs.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { protocol_action_specs } from '#lib/actions/protocol.ts';
 import * as room_specs_module from '#lib/actions/room_action_specs.ts';
@@ -310,7 +310,7 @@ describe('FrontendActionsApi method signature', () => {
 		for (const spec of [
 			cell_get_action_spec,
 			cell_field_list_action_spec,
-			cell_member_list_action_spec
+			cell_item_list_action_spec
 		]) {
 			assert.ok(is(spec.input, {}), `${spec.method}: precondition`);
 			const sig = api_signature(spec, new ImportBuilder());

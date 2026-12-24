@@ -163,7 +163,7 @@ export interface IdSeeder {
 	 *
 	 * An array is one params per arm, and each field is tested in the first arm
 	 * naming it. Use arms when the input takes exactly one of its masked fields
-	 * (`cell_member_list`'s list or member), or when its masked fields jointly
+	 * (`cell_item_list`'s list or item), or when its masked fields jointly
 	 * narrow a result (`cell_list`'s filters): beside the owner's other filters, a
 	 * foreign id answers empty whatever the mask does.
 	 */
@@ -1178,7 +1178,7 @@ const SEEDED_CHILD_KIND = 'seeded';
 
 /**
  * A fresh account owning a private root cell with a private child, the child
- * a member of the root and its `link` field, and a viewer grant on the root to
+ * an item of the root and its `link` field, and a viewer grant on the root to
  * the keeper's actor. On a backend serving facts (`fact_serving`) the child's
  * `data` names a fact the owner holds, put through `_testing_put_fact`, so
  * `rows.fact_ref` is a ref `cell_list` filters by. The root has no kind, so
@@ -1200,9 +1200,9 @@ const cell_world: IdWorldSeeder = async (fixture, context) => {
 		kind: SEEDED_CHILD_KIND,
 		parent_id: root.id
 	});
-	await id_seed_call(fixture, context, owner, 'cell_member_insert', {
+	await id_seed_call(fixture, context, owner, 'cell_item_insert', {
 		list_id: root.id,
-		member_id: child.id,
+		item_id: child.id,
 		position: 'a0'
 	});
 	await id_seed_call(fixture, context, owner, 'cell_field_set', {
@@ -1388,20 +1388,20 @@ export const SPINE_ID_SEEDERS: Readonly<Record<string, IdSeeder>> = {
 		params: (w) => [{ source_id: w.rows.root_id }, { target_id: w.rows.child_id }],
 		levels: { source_id: ROOT_AND_LINK, target_id: CHILD_AND_LINK }
 	},
-	cell_member_insert: cell((r) => ({ list_id: r.root_id, member_id: r.child_id, position: 'a1' }), {
+	cell_item_insert: cell((r) => ({ list_id: r.root_id, item_id: r.child_id, position: 'a1' }), {
 		list_id: ROOT,
-		member_id: CHILD
+		item_id: CHILD
 	}),
 	// the move reaches only the slots the forward list shows, so the caller at
 	// the level views the child its slot holds too
-	cell_member_move: cell((r) => ({ list_id: r.root_id, position: 'a0', new_position: 'a2' }), {
+	cell_item_move: cell((r) => ({ list_id: r.root_id, position: 'a0', new_position: 'a2' }), {
 		list_id: ROOT_AND_LINK
 	}),
-	cell_member_remove: cell((r) => ({ list_id: r.root_id, position: 'a0' }), { list_id: ROOT }),
-	cell_member_list: {
+	cell_item_remove: cell((r) => ({ list_id: r.root_id, position: 'a0' }), { list_id: ROOT }),
+	cell_item_list: {
 		world: cell_world,
-		params: (w) => [{ list_id: w.rows.root_id }, { member_id: w.rows.child_id }],
-		levels: { list_id: ROOT_AND_LINK, member_id: CHILD_AND_LINK }
+		params: (w) => [{ list_id: w.rows.root_id }, { item_id: w.rows.child_id }],
+		levels: { list_id: ROOT_AND_LINK, item_id: CHILD_AND_LINK }
 	},
 	actor_search: {
 		world: actor_search_world,

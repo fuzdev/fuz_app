@@ -26,10 +26,7 @@ import {
 	ERROR_CELL_GRANT_NOT_FOUND
 } from '../../auth/cell_grant_action_specs.ts';
 import { CellFieldListOutput, CellFieldSetOutput } from '../../auth/cell_field_action_specs.ts';
-import {
-	CellMemberInsertOutput,
-	CellMemberListOutput
-} from '../../auth/cell_member_action_specs.ts';
+import { CellItemInsertOutput, CellItemListOutput } from '../../auth/cell_item_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { requires, test_if } from './capabilities.ts';
 import { CELL_EDITOR_ROLE, CELL_ROLE_HOLDER_USERNAME } from './cell_grant_role.ts';
@@ -148,16 +145,15 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 			(f) => ('source_id' in params ? f.target_id : f.source_id)
 		);
 
-	/** The far ends of the members `cell_member_list` answers `h` with `params`. */
+	/** The far ends of the items `cell_item_list` answers `h` with `params`. */
 	const item_ends = async (
 		fixture: Fixture,
 		h: Headers,
-		params: { list_id: string } | { member_id: string }
+		params: { list_id: string } | { item_id: string }
 	): Promise<Array<string>> =>
-		expect_output(
-			await call(fixture, 'cell_member_list', params, h),
-			CellMemberListOutput
-		).items.map((i) => ('list_id' in params ? i.member_id : i.list_id));
+		expect_output(await call(fixture, 'cell_item_list', params, h), CellItemListOutput).items.map(
+			(i) => ('list_id' in params ? i.item_id : i.list_id)
+		);
 
 	describe('cell rules (parity)', () => {
 		test_if(
@@ -209,20 +205,20 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 					expect_output(
 						await call(
 							fixture,
-							'cell_member_insert',
-							{ list_id: parent.id, member_id: cell.id, position },
+							'cell_item_insert',
+							{ list_id: parent.id, item_id: cell.id, position },
 							owner_h
 						),
-						CellMemberInsertOutput
+						CellItemInsertOutput
 					);
 					expect_output(
 						await call(
 							fixture,
-							'cell_member_insert',
-							{ list_id: cell.id, member_id: far.id, position: first },
+							'cell_item_insert',
+							{ list_id: cell.id, item_id: far.id, position: first },
 							owner_h
 						),
-						CellMemberInsertOutput
+						CellItemInsertOutput
 					);
 				}
 
@@ -242,8 +238,8 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 						['cell_list ids', await list_ids(fixture, h, { ids })],
 						['cell_field_list forward', await field_ends(fixture, h, { source_id: parent.id })],
 						['cell_field_list reverse', await field_ends(fixture, h, { target_id: far.id })],
-						['cell_member_list forward', await item_ends(fixture, h, { list_id: parent.id })],
-						['cell_member_list reverse', await item_ends(fixture, h, { member_id: far.id })]
+						['cell_item_list forward', await item_ends(fixture, h, { list_id: parent.id })],
+						['cell_item_list reverse', await item_ends(fixture, h, { item_id: far.id })]
 					];
 					if (shared) {
 						forms.push(['shared_with', await list_ids(fixture, h, { shared_with: 'me' })]);

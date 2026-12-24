@@ -10,14 +10,14 @@
  *   (`ERROR_CELL_KIND_IN_DATA` — kind is the immutable top-level column).
  * - 404 IDOR mask when the source is unviewable.
  * - audit `cell_clone` envelope (`source_id` / `new_id` / `deep` /
- *   `member_count`) — no skipped-member count, so the source's hidden-member
+ *   `item_count`) — no skipped-item count, so the source's hidden-item
  *   count can't leak to the cloner via the clone's audit trail.
  * - bounds: 400 `ERROR_CELL_CLONE_TOO_LARGE` past the edge limit (shallow and
  *   deep) and past the bytes written (the patched root and, deep, each
- *   member cell), counting viewable edges alone.
- * - REGRESSION (strict-visibility edge copy): clone must NOT copy member / field
+ *   item cell), counting viewable edges alone.
+ * - REGRESSION (strict-visibility edge copy): clone must NOT copy item / field
  *   edges whose target the caller can't view — verified by inspecting the
- *   raw `cell_member` / `cell_field` rows on the clone.
+ *   raw `cell_item` / `cell_field` rows on the clone.
  *
  * @module
  */
@@ -35,9 +35,9 @@ import {
 	type CellCloneInput
 } from '#lib/auth/cell_action_specs.ts';
 import {
-	cell_member_insert_action_spec,
-	type CellMemberPosition
-} from '#lib/auth/cell_member_action_specs.ts';
+	cell_item_insert_action_spec,
+	type CellItemPosition
+} from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_field_set_action_spec,
 	type CellFieldName
@@ -66,8 +66,8 @@ const wire_children = async (
 	] as const) {
 		const r = await call(
 			app,
-			cell_member_insert_action_spec,
-			{ list_id, member_id: child, position: pos as CellMemberPosition },
+			cell_item_insert_action_spec,
+			{ list_id, item_id: child, position: pos as CellItemPosition },
 			headers
 		);
 		assert.ok(r.ok, JSON.stringify(r));
@@ -86,20 +86,20 @@ const wire_children = async (
 	}
 };
 
-/** Raw child ids on a clone's `cell_member` rows (bypasses the visibility filter on relation reads). */
-const raw_item_children = (db: Db, list_id: Uuid): Promise<Array<{ member_id: Uuid }>> =>
-	db.query(`SELECT member_id FROM cell_member WHERE list_id = $1`, [list_id]);
+/** Raw child ids on a clone's `cell_item` rows (bypasses the visibility filter on relation reads). */
+const raw_item_children = (db: Db, list_id: Uuid): Promise<Array<{ item_id: Uuid }>> =>
+	db.query(`SELECT item_id FROM cell_item WHERE list_id = $1`, [list_id]);
 
 /** Raw field targets on a clone's `cell_field` rows. */
 const raw_field_targets = (db: Db, source_id: Uuid): Promise<Array<{ target_id: Uuid }>> =>
 	db.query(`SELECT target_id FROM cell_field WHERE source_id = $1`, [source_id]);
 
-/** Put `member_id` at `count` positions under `list_id`, past the RPC budget. */
-const seed_items = (db: Db, list_id: Uuid, member_id: Uuid, count: number): Promise<unknown> =>
+/** Put `item_id` at `count` positions under `list_id`, past the RPC budget. */
+const seed_items = (db: Db, list_id: Uuid, item_id: Uuid, count: number): Promise<unknown> =>
 	db.query(
-		`INSERT INTO cell_member (list_id, position, member_id)
+		`INSERT INTO cell_item (list_id, position, item_id)
 		 SELECT $1, 'a' || lpad(n::text, 6, '0') || '1', $2 FROM generate_series(1, $3::int) AS n`,
-		[list_id, member_id, count]
+		[list_id, item_id, count]
 	);
 
 /** Point `count` fields of `source_id` at `target_id`. */
@@ -152,7 +152,7 @@ describe_db('cell_clone', (get_db) => {
 			// Shallow shares the child edge (same target id).
 			const rows = await raw_item_children(get_db(), clone.id);
 			assert.deepStrictEqual(
-				rows.map((r) => r.member_id),
+				rows.map((r) => r.item_id),
 				[child]
 			);
 		});
@@ -265,13 +265,13 @@ describe_db('cell_clone', (get_db) => {
 			// The cloned item points at a NEW cell (not the original child).
 			const rows = await raw_item_children(get_db(), res.result.cell.id);
 			assert.strictEqual(rows.length, 1);
-			assert.notStrictEqual(rows[0]!.member_id, child);
+			assert.notStrictEqual(rows[0]!.item_id, child);
 
 			// The new child is owned by the cloner and carries the kid's data.
 			const got = await call(
 				app,
 				cell_get_action_spec,
-				{ id: rows[0]!.member_id },
+				{ id: rows[0]!.item_id },
 				owner.create_session_headers()
 			);
 			assert.ok(got.ok, JSON.stringify(got));
@@ -328,7 +328,7 @@ describe_db('cell_clone', (get_db) => {
 		};
 
 		test.each([false, true])(
-			'members: the limit clones, one more refuses (deep %s)',
+			'items: the limit clones, one more refuses (deep %s)',
 			async (deep) => {
 				const { child, source, clone } = await setup({ label: 'kid' }, 'public');
 				await seed_items(get_db(), source, child, CELL_RELATIONS_BUNDLE_LIMIT);
@@ -338,7 +338,7 @@ describe_db('cell_clone', (get_db) => {
 				assert.strictEqual(copied.length, CELL_RELATIONS_BUNDLE_LIMIT);
 
 				await get_db().query(
-					`INSERT INTO cell_member (list_id, position, member_id) VALUES ($1, 'b1', $2)`,
+					`INSERT INTO cell_item (list_id, position, item_id) VALUES ($1, 'b1', $2)`,
 					[source, child]
 				);
 				const before = await count_cells(get_db());
@@ -367,7 +367,7 @@ describe_db('cell_clone', (get_db) => {
 			// the root and the children share one total: each half fits alone
 			assert_too_large(await clone(true, { more: heavy.parts }));
 			await get_db().query(
-				`INSERT INTO cell_member (list_id, position, member_id) VALUES ($1, 'b1', $2)`,
+				`INSERT INTO cell_item (list_id, position, item_id) VALUES ($1, 'b1', $2)`,
 				[source, child]
 			);
 			const before = await count_cells(get_db());
@@ -430,7 +430,7 @@ describe_db('cell_clone', (get_db) => {
 	});
 
 	describe('strict-visibility edge copy (regression)', () => {
-		test('shallow clone skips member + field edges to unviewable cells', async () => {
+		test('shallow clone skips item + field edges to unviewable cells', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'cl_vis_owner' });
 			const cloner = await app.create_account({ username: 'cl_vis_cloner' });
@@ -468,7 +468,7 @@ describe_db('cell_clone', (get_db) => {
 			// invisible to a visibility-filtered read either way).
 			const items = await raw_item_children(get_db(), clone_id);
 			assert.deepStrictEqual(
-				items.map((r) => r.member_id),
+				items.map((r) => r.item_id),
 				[pub_child]
 			);
 			const fields = await raw_field_targets(get_db(), clone_id);
@@ -481,9 +481,9 @@ describe_db('cell_clone', (get_db) => {
 			// in the audit envelope, so the source's hidden-child count can't
 			// leak to the cloner (who owns and can audit the clone).
 			const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_clone' });
-			const meta = audit[0]!.metadata as { new_id: Uuid; skipped_member_count?: number };
+			const meta = audit[0]!.metadata as { new_id: Uuid; skipped_item_count?: number };
 			assert.strictEqual(meta.new_id, clone_id);
-			assert.strictEqual(meta.skipped_member_count, undefined);
+			assert.strictEqual(meta.skipped_item_count, undefined);
 		});
 
 		test('deep clone silently skips unviewable children (no count leak)', async () => {
@@ -524,14 +524,14 @@ describe_db('cell_clone', (get_db) => {
 			const audit = await query_audit_log_list({ db: get_db() }, { event_type: 'cell_clone' });
 			const meta = audit[0]!.metadata as {
 				deep: boolean;
-				member_count: number;
-				skipped_member_count?: number;
+				item_count: number;
+				skipped_item_count?: number;
 			};
 			assert.strictEqual(meta.deep, true);
-			assert.strictEqual(meta.member_count, 1);
+			assert.strictEqual(meta.item_count, 1);
 			// No skipped-child count surfaced — the hidden child's existence
 			// must not leak to the cloner via the clone's audit trail.
-			assert.strictEqual(meta.skipped_member_count, undefined);
+			assert.strictEqual(meta.skipped_item_count, undefined);
 		});
 	});
 });

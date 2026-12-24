@@ -24,7 +24,7 @@ import { has_reason } from './rate_limit_census.ts';
  *
  * - `cursor` — the keyset page shape (`db/list_page.ts`): `{limit?, cursor?}`
  *   to `{items, next_cursor}` under a tagged cursor, over a row's sort key and
- *   id or a natural key (a member `position`, a field `name`). The one shape a
+ *   id or a natural key (an item `position`, a field `name`). The one shape a
  *   growing list converts to.
  * - `offset` — `limit` / `offset`, to convert: a row inserted or deleted
  *   between fetches shifts the next page, and an offset costs its depth.
@@ -76,7 +76,7 @@ export const SPINE_LIST_PAGING: Readonly<Record<string, ListPagingEntry>> = {
 	cell_audit_list: { shape: 'natural_key', reason: 'a keyset on the event seq (seq_before)' },
 	cell_field_list: { shape: 'cursor', tags: ['field_na', 'field_ca'] },
 	cell_grant_list: { shape: 'cursor', tags: ['grant_ca'] },
-	cell_member_list: { shape: 'cursor', tags: ['member_pa', 'member_ca'] },
+	cell_item_list: { shape: 'cursor', tags: ['item_pa', 'item_ca'] },
 	cell_list: { shape: 'cursor', tags: ['cell_cd', 'cell_ca', 'cell_ud', 'cell_ua'] },
 	invite_list: { shape: 'cursor', tags: ['invite_cd'] },
 	role_grant_offer_list: {

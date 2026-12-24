@@ -1,5 +1,5 @@
 /**
- * Reverse relation-list 2-layer authz — `cell_member_list({member_id})` and
+ * Reverse relation-list 2-layer authz — `cell_item_list({item_id})` and
  * `cell_field_list({target_id})`.
  *
  * The reverse direction enumerates the parents/sources that point at a
@@ -14,7 +14,7 @@
 
 import { describe, test, assert } from 'vitest';
 
-import { cell_member_list_action_spec } from '#lib/auth/cell_member_action_specs.ts';
+import { cell_item_list_action_spec } from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_field_set_action_spec,
 	cell_field_list_action_spec,
@@ -38,7 +38,7 @@ const grant_viewer = (app: TestApp, granter: TestAccount, cell_id: Uuid, actor_i
 	);
 
 describe_db('cell relation reverse authz', (get_db) => {
-	describe('reverse cell_member_list({member_id})', () => {
+	describe('reverse cell_item_list({item_id})', () => {
 		test('anonymous sees only public parents of a public child', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_owner' });
@@ -59,7 +59,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 			// A private parent of the same child — must NOT surface to anon.
 			await create_cell(app, { kind: 'collection', data: {}, items: [child], headers: h });
 
-			const res = await call(app, cell_member_list_action_spec, { member_id: child });
+			const res = await call(app, cell_item_list_action_spec, { item_id: child });
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
 				res.result.items.map((i) => i.list_id),
@@ -88,8 +88,8 @@ describe_db('cell relation reverse authz', (get_db) => {
 
 			const res = await call(
 				app,
-				cell_member_list_action_spec,
-				{ member_id: child },
+				cell_item_list_action_spec,
+				{ item_id: child },
 				viewer.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
@@ -106,7 +106,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 			const { id: priv_child } = await create_cell(app, { kind: 'note', data: {}, headers: h });
 			await create_cell(app, { kind: 'collection', data: {}, items: [priv_child], headers: h });
 
-			const res = await call(app, cell_member_list_action_spec, { member_id: priv_child });
+			const res = await call(app, cell_item_list_action_spec, { item_id: priv_child });
 			assert.ok(!res.ok);
 			assert.strictEqual(res.status, 404);
 			assert.strictEqual(error_reason(res), ERROR_CELL_NOT_FOUND);
@@ -176,7 +176,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 		// one past the default page, so an omitted limit shows the cap
 		const inbound = CELL_RELATION_LIST_LIMIT_DEFAULT + 1;
 
-		test('cell_member_list({member_id}) defaults to the page cap and honors limit', async () => {
+		test('cell_item_list({item_id}) defaults to the page cap and honors limit', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'rv_cap_items' });
 			const h = owner.create_session_headers();
@@ -188,12 +188,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 				headers: h
 			});
 			const list = async (params: { limit?: number }) => {
-				const res = await call(
-					app,
-					cell_member_list_action_spec,
-					{ member_id: child, ...params },
-					h
-				);
+				const res = await call(app, cell_item_list_action_spec, { item_id: child, ...params }, h);
 				assert.ok(res.ok, JSON.stringify(res));
 				return res.result.items;
 			};
@@ -249,7 +244,7 @@ describe_db('cell relation reverse authz', (get_db) => {
 				items: Array.from({ length: inbound }, () => child),
 				headers: h
 			});
-			const res = await call(app, cell_member_list_action_spec, { list_id: parent }, h);
+			const res = await call(app, cell_item_list_action_spec, { list_id: parent }, h);
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.strictEqual(res.result.items.length, CELL_RELATION_LIST_LIMIT_DEFAULT);
 		});

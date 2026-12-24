@@ -15,7 +15,7 @@ import { is, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import { CELL_KIND_LENGTH_MAX, CellJson } from '#lib/auth/cell_json_schema.ts';
 import { CellGrantJson } from '#lib/auth/cell_grant_action_specs.ts';
 import { CellFieldJson } from '#lib/auth/cell_field_action_specs.ts';
-import { CellMemberJson } from '#lib/auth/cell_member_action_specs.ts';
+import { CellItemJson } from '#lib/auth/cell_item_action_specs.ts';
 import { CellAuditEventJson } from '#lib/auth/cell_audit_action_specs.ts';
 
 const ID = '3f8a1c2e-1234-4abc-9def-0123456789ab';
@@ -52,7 +52,7 @@ const grant = {
 	created_at: AT
 };
 const field = { source_id: ID, name: 'cover', target_id: ID, created_at: AT };
-const item = { list_id: ID, position: 'a0', member_id: ID, created_at: AT };
+const item = { list_id: ID, position: 'a0', item_id: ID, created_at: AT };
 const audit_event = {
 	id: ID,
 	seq: 1,
@@ -75,7 +75,7 @@ const refused: Array<[name: string, schema: AnySchema, row: object, key: string,
 		['CellGrantJson role', CellGrantJson, grant, 'role', 'Not A Role'],
 		['CellFieldJson created_at', CellFieldJson, field, 'created_at', PG_AT],
 		['CellFieldJson name', CellFieldJson, field, 'name', 'Cover-Image'],
-		['CellMemberJson created_at', CellMemberJson, item, 'created_at', PG_AT],
+		['CellItemJson created_at', CellItemJson, item, 'created_at', PG_AT],
 		['CellAuditEventJson created_at', CellAuditEventJson, audit_event, 'created_at', PG_AT],
 		['CellAuditEventJson seq', CellAuditEventJson, audit_event, 'seq', 1.5],
 		['CellAuditEventJson event_type', CellAuditEventJson, audit_event, 'event_type', '1 event'],
@@ -90,7 +90,7 @@ describe('cell wire outputs', () => {
 		assert.ok(is(CellGrantJson, grant));
 		assert.ok(is(CellGrantJson, { ...grant, role: null, actor_id: ID }));
 		assert.ok(is(CellFieldJson, field));
-		assert.ok(is(CellMemberJson, item));
+		assert.ok(is(CellItemJson, item));
 		assert.ok(is(CellAuditEventJson, audit_event));
 		assert.ok(is(CellAuditEventJson, { ...audit_event, outcome: 'failure', actor_id: null }));
 	});

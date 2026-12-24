@@ -37,7 +37,7 @@ import { all_fuz_auth_action_spec_registries } from '#lib/auth/all_action_spec_r
 import { all_cell_action_specs } from '#lib/auth/cell_action_specs.ts';
 import { all_cell_grant_action_specs } from '#lib/auth/cell_grant_action_specs.ts';
 import { all_cell_field_action_specs } from '#lib/auth/cell_field_action_specs.ts';
-import { all_cell_member_action_specs } from '#lib/auth/cell_member_action_specs.ts';
+import { all_cell_item_action_specs } from '#lib/auth/cell_item_action_specs.ts';
 import { all_cell_audit_action_specs } from '#lib/auth/cell_audit_action_specs.ts';
 
 // one spec per input shape the signature reads: void, null, optional, defaulted, required
@@ -121,7 +121,7 @@ const fuz_app_specs: Array<ActionSpecUnion> = [
 			...all_cell_action_specs,
 			...all_cell_grant_action_specs,
 			...all_cell_field_action_specs,
-			...all_cell_member_action_specs,
+			...all_cell_item_action_specs,
 			...all_cell_audit_action_specs,
 			...protocol_action_specs
 		].map((spec): [string, ActionSpecUnion] => [spec.method, spec])

@@ -1,7 +1,7 @@
 /**
  * Tests for the cell wire schemas — the length cap on the wire `kind`, on
  * `cell_create` and on the `cell_list` filter, and the verdicts and issues of
- * the spots with a form of their own: the grant principal's `tagged_union`, the member
+ * the spots with a form of their own: the grant principal's `tagged_union`, the item
  * position's pipe, and `cell_list`'s omitted input; the grant principal's
  * `RoleName`; and that every cell
  * input is strict and `cell_list`'s paging bounds hold.
@@ -27,7 +27,7 @@ import {
 	CellAuditListInput,
 	cell_audit_list_action_spec
 } from '#lib/auth/cell_audit_action_specs.ts';
-import { CellMemberPosition } from '#lib/auth/cell_member_action_specs.ts';
+import { CellItemPosition } from '#lib/auth/cell_item_action_specs.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 
 const ID = '3f8a1c2e-1234-4abc-9def-0123456789ab';
@@ -136,26 +136,26 @@ describe('CellGrantPrincipalInput', () => {
 	});
 });
 
-describe('CellMemberPosition', () => {
+describe('CellItemPosition', () => {
 	test('takes the base62 alphabet up to the cap', () => {
-		assert.ok(is(CellMemberPosition, 'a0Z'));
-		assert.ok(is(CellMemberPosition, 'a'.repeat(FRACTIONAL_INDEX_LENGTH_MAX)));
+		assert.ok(is(CellItemPosition, 'a0Z'));
+		assert.ok(is(CellItemPosition, 'a'.repeat(FRACTIONAL_INDEX_LENGTH_MAX)));
 	});
 
 	test('a length failure is the one issue, ahead of the alphabet', () => {
-		const empty = parse(CellMemberPosition, '');
+		const empty = parse(CellItemPosition, '');
 		assert.ok(!empty.ok);
 		assert.deepStrictEqual(
 			empty.issues.map((i) => i.kind),
 			['min_length']
 		);
-		const over = parse(CellMemberPosition, '-'.repeat(FRACTIONAL_INDEX_LENGTH_MAX + 1));
+		const over = parse(CellItemPosition, '-'.repeat(FRACTIONAL_INDEX_LENGTH_MAX + 1));
 		assert.ok(!over.ok);
 		assert.deepStrictEqual(
 			over.issues.map((i) => i.kind),
 			['max_length']
 		);
-		const off_alphabet = parse(CellMemberPosition, 'a-b');
+		const off_alphabet = parse(CellItemPosition, 'a-b');
 		assert.ok(!off_alphabet.ok);
 		assert.deepStrictEqual(
 			off_alphabet.issues.map((i) => i.kind),
@@ -190,10 +190,10 @@ describe('cell inputs', () => {
 		cell_field_set: { source_id: ID, name: 'cover', target_id: ID },
 		cell_field_remove: { source_id: ID, name: 'cover' },
 		cell_field_list: { source_id: ID },
-		cell_member_insert: { list_id: ID, member_id: ID, position: 'a0' },
-		cell_member_move: { list_id: ID, position: 'a0', new_position: 'a1' },
-		cell_member_remove: { list_id: ID, position: 'a0' },
-		cell_member_list: { list_id: ID },
+		cell_item_insert: { list_id: ID, item_id: ID, position: 'a0' },
+		cell_item_move: { list_id: ID, position: 'a0', new_position: 'a1' },
+		cell_item_remove: { list_id: ID, position: 'a0' },
+		cell_item_list: { list_id: ID },
 		cell_audit_list: { cell_id: ID, seq_before: 1, limit: 1 }
 	};
 

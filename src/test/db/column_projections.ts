@@ -20,7 +20,7 @@ import { ROLE_GRANT_OFFER_COLUMNS } from '#lib/auth/role_grant_offer_sql.ts';
 import { CELL_COLUMNS } from '#lib/db/cell_queries.ts';
 import { CELL_GRANT_COLUMNS } from '#lib/db/cell_grant_queries.ts';
 import { CELL_FIELD_COLUMNS } from '#lib/db/cell_field_queries.ts';
-import { CELL_MEMBER_COLUMNS } from '#lib/db/cell_member_queries.ts';
+import { CELL_ITEM_COLUMNS } from '#lib/db/cell_item_queries.ts';
 import { FACT_COLUMNS } from '#lib/db/fact_queries.ts';
 import { FACT_HOLDER_COLUMNS } from '#lib/db/fact_holder_queries.ts';
 
@@ -38,7 +38,7 @@ export const column_projections: Record<string, ReadonlyArray<string>> = {
 	cell: CELL_COLUMNS,
 	cell_grant: CELL_GRANT_COLUMNS,
 	cell_field: CELL_FIELD_COLUMNS,
-	cell_member: CELL_MEMBER_COLUMNS,
+	cell_item: CELL_ITEM_COLUMNS,
 	fact: FACT_COLUMNS,
 	fact_holder: FACT_HOLDER_COLUMNS
 };

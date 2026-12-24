@@ -7,7 +7,7 @@ import type { Uuid } from '../primitive_schemas.ts';
 /**
  * The metadata keys cell events name a cell by: `cell_id` (cell and grant events),
  * `source_id` and `new_id` (clones), `source_id` and `target_id` (fields),
- * `list_id` and `member_id` (members). An event that names a cell by a new key needs it
+ * `list_id` and `item_id` (items). An event that names a cell by a new key needs it
  * added here.
  *
  * `query_audit_log_list_by_cell` interpolates these into its SQL, so nothing a
@@ -18,7 +18,7 @@ const CELL_AUDIT_METADATA_KEYS: ReadonlyArray<string> = [
 	'source_id',
 	'new_id',
 	'list_id',
-	'member_id',
+	'item_id',
 	'target_id'
 ];
 
@@ -30,7 +30,7 @@ export interface CellAuditListOptions {
 
 /**
  * The audit rows whose metadata names the cell (`CELL_AUDIT_METADATA_KEYS`), newest
- * first by `seq`. A `cell_member_move` row names only the list, so a member cell's
+ * first by `seq`. A `cell_item_move` row names only the list, so an item cell's
  * timeline doesn't show its moves.
  *
  * It checks no access.

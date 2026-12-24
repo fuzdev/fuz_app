@@ -61,7 +61,7 @@ export interface CellRow {
 	root_id: Uuid | null;
 	/**
 	 * The content version: `0` at creation. A `query_cell_update` with `data` or `path` adds
-	 * one. The field and member queries don't: call `query_cell_bump_revision` with them.
+	 * one. The field and item queries don't: call `query_cell_bump_revision` with them.
 	 */
 	revision: number;
 	created_at: string;
@@ -406,7 +406,7 @@ export const query_cell_load_many_within = async (
  * read it under the lock.
  *
  * The lock is `FOR NO KEY UPDATE`, which two writes to one cell take in turn. It
- * doesn't block the foreign keys of a field or member row inserted meanwhile. Take it before
+ * doesn't block the foreign keys of a field or item row inserted meanwhile. Take it before
  * any role grant's lock: the other order can deadlock (`query_cell_delete`).
  *
  * @returns the row as locked, or `null` when no live cell has the id. After a wait, `grant_count` can be the count from before it
@@ -495,7 +495,7 @@ export const query_cell_update = async (
 
 /**
  * Add one to a cell's `revision`, for a content write made in another table: a field
- * or a member of the cell. It leaves `updated_at` and `updated_by`. Lock the row first
+ * or an item of the cell. It leaves `updated_at` and `updated_by`. Lock the row first
  * (`query_cell_lock_for_write`).
  *
  * @returns the row as written, or `null` when no live cell has the id
@@ -693,7 +693,7 @@ ${LIST_FILTERS_SQL}
 
 /**
  * The sort field of a cell list. `updated_at` falls back to `created_at` while the cell has
- * none. A field or member write doesn't set it.
+ * none. A field or item write doesn't set it.
  */
 export type CellListOrderBy = 'created_at' | 'updated_at';
 

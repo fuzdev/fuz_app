@@ -169,7 +169,7 @@ export const lock_editable_cell = async (
 
 /**
  * Gate the caller on view of the far end a write links to (`cell_field_set`'s
- * target, `cell_member_insert`'s child), after the write locked its own cell
+ * target, `cell_item_insert`'s child), after the write locked its own cell
  * (`lock_editable_cell`). Without it a link would be an existence oracle: a
  * caller could point a field at any id and read the answer off whether the
  * write succeeded.
@@ -231,7 +231,7 @@ export const lock_cell_for_grant_change = async (
 
 /**
  * Move a cell's `revision` after a direct content write through another
- * table (a field or member write), under the row lock `lock_editable_cell`
+ * table (a field or item write), under the row lock `lock_editable_cell`
  * took.
  *
  * @throws ThrownJsonrpcError the `cell_not_found` 404 when no live row matched (unreachable under the lock)

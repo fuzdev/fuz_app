@@ -1409,7 +1409,7 @@ A row of the `cell` table is a **document cell**: a mutable `jsonb` row with an
 owner, a visibility, grants, soft-delete, an optional global `path`, and fact refs
 derived from `data` (string values that are exactly a fact hash). Cell-to-cell
 relationships live in two sibling tables: `cell_field` (named, one target per name — the
-JSON-object shape) and `cell_member` (ordered, fractional-indexed, multiset —
+JSON-object shape) and `cell_item` (ordered, fractional-indexed, multiset —
 the JSON-array shape). Resource-side access control lives in `cell_grant`.
 Content carries no enforced schema; a consumer may validate `data` by `kind`
 with a `CellDataValidator`.
@@ -1436,7 +1436,7 @@ const backend = await create_app_backend({
 ```
 
 `CELL_MIGRATION_NS` (namespace `fuz_cell`) creates `cell`, `cell_grant`,
-`cell_field` and `cell_member`. It FKs into the `actor` table, which the
+`cell_field` and `cell_item`. It FKs into the `actor` table, which the
 builtin auth namespace, always run first, creates.
 
 ### Action surface
@@ -1455,7 +1455,7 @@ const cell_rpc_actions = create_all_cell_actions(
 ```
 
 `create_all_cell_actions` bundles the underlying factories
-(`create_cell_actions` + `cell_grant` / `cell_field` / `cell_member` /
+(`create_cell_actions` + `cell_grant` / `cell_field` / `cell_item` /
 `cell_audit`) so an HTTP-RPC mount and a WS mount can't diverge on which verbs
 they expose. Compose those factories individually only for a deliberately
 partial surface.
@@ -1463,7 +1463,7 @@ partial surface.
 - Core — `cell_create`, `cell_get`, `cell_update`, `cell_delete`, `cell_list`, `cell_clone`
 - Grants — `cell_grant_create`, `cell_grant_revoke`, `cell_grant_list`
 - Fields — `cell_field_set`, `cell_field_remove`, `cell_field_list`
-- Members — `cell_member_insert`, `cell_member_move`, `cell_member_remove`, `cell_member_list`
+- Items — `cell_item_insert`, `cell_item_move`, `cell_item_remove`, `cell_item_list`
 - Audit — `cell_audit_list`
 
 For typed-client codegen, the matching specs are aggregated as
@@ -1478,17 +1478,17 @@ first edit. An `ids` batch is never paged — it answers every live cell named
 that the caller may view, up to `CELL_LIST_LIMIT_MAX`, with `next_cursor:
 null` — so `limit`, `cursor` and the order fields beside it are refused.
 
-`cell_member_list`, `cell_field_list` and `cell_grant_list` answer keyset pages
+`cell_item_list`, `cell_field_list` and `cell_grant_list` answer keyset pages
 the same way. A relation list pages either direction: forward in its key's
-order, compared bytewise (`v1.member_pa.<position>`, `v1.field_na.<name>`), and
-reverse oldest edge first (`v1.member_ca.<micros>.<list_id>.<position>`,
+order, compared bytewise (`v1.item_pa.<position>`, `v1.field_na.<name>`), and
+reverse oldest edge first (`v1.item_ca.<micros>.<list_id>.<position>`,
 `v1.field_ca.<micros>.<source_id>.<name>`, since an edge has no id of its
 own); a cursor of the other direction is refused. A page holds only edges
 whose far end the caller may view, and `with_cells: true` adds the far
 ends' `cells`, each once, less any deleted or hidden since the edges were
 read, so a collection reads in one call (with `limit` at most `CELL_LIST_LIMIT_MAX`).
-`cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and members
-the caller may view; `fields_truncated` / `members_truncated` say more such
+`cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and items
+the caller may view; `fields_truncated` / `items_truncated` say more such
 edges exist, and a hidden edge neither takes a slot nor counts.
 
 A cell's `kind` is a top-level, write-once field (`null` for a typeless cell),
@@ -1516,7 +1516,7 @@ result), so role-shaped grants validate against the app's role vocabulary.
 ### Revision
 
 `cell.revision` is a cell's content version: `0` at birth, `+ 1` per content
-write (`cell_update` with `data` or `path`, a field or member write on the
+write (`cell_update` with `data` or `path`, a field or item write on the
 cell). The edit gate runs before the cell's row lock and again on the locked
 row, so an edit authority lost while the write waited refuses as the gate
 does.

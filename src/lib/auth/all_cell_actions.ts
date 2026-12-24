@@ -6,7 +6,7 @@ import {
 	type CellGrantRevokeAuthorize
 } from './cell_grant_actions.ts';
 import { create_cell_field_actions } from './cell_field_actions.ts';
-import { create_cell_member_actions } from './cell_member_actions.ts';
+import { create_cell_item_actions } from './cell_item_actions.ts';
 import { create_cell_audit_actions } from './cell_audit_actions.ts';
 import type { RoleRegistry } from './role_schema.ts';
 
@@ -34,7 +34,7 @@ export interface AllCellActionsOptions {
 
 /**
  * Create the handlers of `all_cell_action_specs`: the cell verbs, `cell_clone` included,
- * with the grant, field, member, and audit verbs.
+ * with the grant, field, item, and audit verbs.
  *
  * A server that mounts the whole cell layer, over HTTP or WebSocket, takes this and not
  * the factories it combines, so that its mounts expose the same verbs.
@@ -46,6 +46,6 @@ export const create_all_cell_actions = (
 	...create_cell_actions(deps, options),
 	...create_cell_grant_actions({ ...deps, roles: options.roles }),
 	...create_cell_field_actions(deps),
-	...create_cell_member_actions(deps),
+	...create_cell_item_actions(deps),
 	...create_cell_audit_actions()
 ];

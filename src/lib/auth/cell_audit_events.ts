@@ -17,10 +17,10 @@ import {
 	CellFieldRemoveAuditMetadata
 } from './cell_field_audit_metadata.ts';
 import {
-	CellMemberInsertAuditMetadata,
-	CellMemberMoveAuditMetadata,
-	CellMemberRemoveAuditMetadata
-} from './cell_member_audit_metadata.ts';
+	CellItemInsertAuditMetadata,
+	CellItemMoveAuditMetadata,
+	CellItemRemoveAuditMetadata
+} from './cell_item_audit_metadata.ts';
 
 /**
  * Every cell event type the cell handlers emit, with its metadata schema. The read
@@ -39,7 +39,7 @@ export const cell_audit_events: Readonly<Record<string, AnySchema>> = {
 	cell_grant_revoke: CellGrantRevokeAuditMetadata,
 	cell_field_set: CellFieldSetAuditMetadata,
 	cell_field_remove: CellFieldRemoveAuditMetadata,
-	cell_member_insert: CellMemberInsertAuditMetadata,
-	cell_member_move: CellMemberMoveAuditMetadata,
-	cell_member_remove: CellMemberRemoveAuditMetadata
+	cell_item_insert: CellItemInsertAuditMetadata,
+	cell_item_move: CellItemMoveAuditMetadata,
+	cell_item_remove: CellItemRemoveAuditMetadata
 };

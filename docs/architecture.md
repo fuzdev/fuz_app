@@ -217,7 +217,7 @@ identity, a `jsonb data` body, an owner (`created_by`), a last-editor stamp
 `path`, an optional write-once `kind` (the capability/identity axis a
 creation authorizer gates on — a top-level column, not a `data` field), and
 fact refs derived from `data` (string values that are exactly a fact hash).
-Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_member` (ordered) —
+Cell-to-cell relationships live in two sibling tables — `cell_field` (named) and `cell_item` (ordered) —
 and resource-side ACL in `cell_grant`. Authorization is SQL
 (`db/cell_access_sql.ts`): a gate reads the caller's level on the cell
 (`none`, `view`, `edit` or `manage`) in one statement on the request context,

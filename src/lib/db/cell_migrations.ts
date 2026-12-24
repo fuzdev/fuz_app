@@ -1,7 +1,7 @@
 /**
  * The schema of the cell layer: `cell`, a content row whose `data` is JSON, with its
- * sharing (`cell_grant`), its named edges (`cell_field`), and its list members
- * (`cell_member`). The tables and their indexes are documented on the migration below.
+ * sharing (`cell_grant`), its named edges (`cell_field`), and its list items
+ * (`cell_item`). The tables and their indexes are documented on the migration below.
  *
  * `created_by` is the owner, which the edit and manage rules read
  * (`db/cell_access_sql.ts`). It is NULL on a cell created without one, and on a cell
@@ -29,7 +29,7 @@ import {
 } from './migrate.ts';
 
 /** Tables created by `CELL_MIGRATION_NS`, in drop order (children first). */
-export const CELL_DROP_TABLES = ['cell_field', 'cell_member', 'cell_grant', 'cell'] as const;
+export const CELL_DROP_TABLES = ['cell_field', 'cell_item', 'cell_grant', 'cell'] as const;
 
 const CELL_MIGRATIONS: Array<Migration> = [
 	// `cell` table.
@@ -107,15 +107,15 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	// The list reads drop an edge whose far end is soft-deleted by joining `cell`,
 	// so the row itself carries no `deleted_at`.
 	//
-	// `cell_member` table — list membership keyed by an opaque
+	// `cell_item` table — a list's items, keyed by an opaque
 	// fractional-indexing string. `position` is `COLLATE "C"`: a fractional
 	// index orders bytewise, where a database's locale (`en_US.UTF-8`) sorts
 	// `a` before `B`.
 	//
-	// `cell_member` indexes.
+	// `cell_item` indexes.
 	//
-	// - PK on `(list_id, position)` covers ordered scans for a list's members.
-	// - `idx_cell_member_member` covers reverse lookup ("which lists hold
+	// - PK on `(list_id, position)` covers ordered scans for a list's items.
+	// - `idx_cell_item_item` covers reverse lookup ("which lists hold
 	//   this cell?").
 	{ name: 'full_cell_schema', sql: CELL_MIGRATION_SQL.full_cell_schema }
 ];

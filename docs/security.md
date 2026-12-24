@@ -1218,7 +1218,7 @@ don't need one: they are `side_effects: false` with a required account.
 limiter (`DEFAULT_ROOM_RATE_LIMIT`). The `'mutation'`
 class charges a third, per-account limiter (`default_action_mutation_rate_limit`,
 2400 / 15 min) — the budget for content writes: `cell_update`, `cell_delete`,
-the grant, field and member verbs. It is separate from the account budget so an
+the grant, field and item verbs. It is separate from the account budget so an
 interactive write path (a dragged map pin is a few calls a second) neither
 exhausts nor is exhausted by the `'account'` class, which the session and token
 revokes and the offer decline and retract carry. The rate census
@@ -1795,13 +1795,13 @@ not tested; WS-only verbs are not on the RPC surface it runs over. A name
 alone doesn't make a field an id (`path`, `slug`, forge's `ref`), and ids
 inside free-form `data` are covered by neither.
 
-**Slot verbs answer by slot, not by member.** An editor of a list owns its
-member and field lists, not the cells they name. `cell_member_move` reaches
-only the slots the forward `cell_member_list` shows the caller, so a slot
+**Slot verbs answer by slot, not by item.** An editor of a list owns its
+item and field lists, not the cells they name. `cell_item_move` reaches
+only the slots the forward `cell_item_list` shows the caller, so a slot
 holding a cell the caller can't view, or a tombstoned one, answers as an
-empty slot (404 `cell_member`), even when moved onto a taken position.
+empty slot (404 `cell_item`), even when moved onto a taken position.
 Occupancy alone stays visible to an editor: removing a hidden edge answers
-`removed: true`, and a hidden occupant refuses `cell_member_position_taken`.
+`removed: true`, and a hidden occupant refuses `cell_item_position_taken`.
 
 **Who reaches a cell.** Access is one of four levels, each including the ones
 before it: none, view, edit, manage. A caller gets the highest level any row
@@ -1889,12 +1889,12 @@ to its masked declaration, a listed deviation aside (above).
 | `cell_field_remove` | `source_id`          | `edit`        |                                                                                                                                                                                     |
 | `cell_field_list`   | `source_id`          | `view`        |                                                                                                                                                                                     |
 | `cell_field_list`   | `target_id`          | `view`        |                                                                                                                                                                                     |
-| `cell_member_insert`  | `list_id`            | `edit`        |                                                                                                                                                                                     |
-| `cell_member_insert`  | `member_id`          | `view`        |                                                                                                                                                                                     |
-| `cell_member_move`    | `list_id`            | `edit`        | a slot holding a cell the caller can't view answers as empty                                                                                                                       |
-| `cell_member_remove`  | `list_id`            | `edit`        |                                                                                                                                                                                     |
-| `cell_member_list`    | `list_id`            | `view`        |                                                                                                                                                                                     |
-| `cell_member_list`    | `member_id`          | `view`        |                                                                                                                                                                                     |
+| `cell_item_insert`  | `list_id`            | `edit`        |                                                                                                                                                                                     |
+| `cell_item_insert`  | `item_id`            | `view`        |                                                                                                                                                                                     |
+| `cell_item_move`    | `list_id`            | `edit`        | a slot holding a cell the caller can't view answers as empty                                                                                                                       |
+| `cell_item_remove`  | `list_id`            | `edit`        |                                                                                                                                                                                     |
+| `cell_item_list`    | `list_id`            | `view`        |                                                                                                                                                                                     |
+| `cell_item_list`    | `item_id`            | `view`        |                                                                                                                                                                                     |
 | `cell_audit_list`   | `cell_id`            | `admin:field` | the owner, an editor and a viewer get the 404 a missing id gets; an admin gets it for a missing or deleted cell                                                                     |
 
 What no id field carries:
@@ -1921,10 +1921,10 @@ it.
 
 **A clone is bounded.** `cell_clone` spends the budget a create does and
 writes many rows, so it refuses (400 `cell_clone_too_large`) a source with
-more than `CELL_RELATIONS_BUNDLE_LIMIT` fields or members, and a clone that
+more than `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, and a clone that
 would write more than `CELL_CLONE_DATA_BYTES_MAX` of `data`: the root with its
 patch merged, so cloning a clone can't grow a cell, and in a deep clone every
-member cell, weighed before any is loaded. Only edges the caller may
+item cell, weighed before any is loaded. Only edges the caller may
 view are counted, so a refusal doesn't reveal that some are hidden. Nothing
 bounds the total one account stores.
 
@@ -2974,7 +2974,7 @@ guard).
   them — and converges: a teardown in flight waits on those rows and then
   supersedes what the revoke left pending.
 - **A cell's row before what hangs off it.** A cell write (every
-  `cell_update`, a field or member write) gates the caller on edit on an
+  `cell_update`, a field or item write) gates the caller on edit on an
   unlocked read, so a refused caller takes no lock (were it to wait on a row
   another transaction holds, it would wait only when the row exists, a timing
   oracle on a hidden cell's existence), then takes the cell's row
@@ -2982,7 +2982,7 @@ guard).
   level again as its own statement, so a grant change that committed during
   the wait refuses it (`lock_editable_cell`). Every later check reads the
   locked row and that level. A link write (`cell_field_set`,
-  `cell_member_insert`) reads the caller's view of the far end after the lock,
+  `cell_item_insert`) reads the caller's view of the far end after the lock,
   so a far end revoked, made private or deleted during the wait refuses the
   link; the far end itself is not locked, so a change to it that commits
   between that read and the link's commit lands after a link that answered.
@@ -2999,7 +2999,7 @@ guard).
   share the row. `cell_delete` takes the scope lock exclusive, then the row
   `FOR NO KEY UPDATE`, then a cell-backed scope's teardown, since a cell write
   holds the row and then takes its role grants. The relation rows
-  (`cell_field`, `cell_member`) come after their cell's row.
+  (`cell_field`, `cell_item`) come after their cell's row.
 - **A request's grants are locked last.** The pre-commit role snapshot
   reconfirm (`query_role_grant_lock_active`) takes the snapshot's grant rows
   `FOR SHARE`, in one id-ordered statement, after every lock its handler

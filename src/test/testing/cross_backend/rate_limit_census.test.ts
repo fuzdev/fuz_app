@@ -25,7 +25,7 @@ import { all_cell_action_specs } from '#lib/auth/cell_action_specs.ts';
 import { all_cell_audit_action_specs } from '#lib/auth/cell_audit_action_specs.ts';
 import { all_cell_field_action_specs } from '#lib/auth/cell_field_action_specs.ts';
 import { all_cell_grant_action_specs } from '#lib/auth/cell_grant_action_specs.ts';
-import { all_cell_member_action_specs } from '#lib/auth/cell_member_action_specs.ts';
+import { all_cell_item_action_specs } from '#lib/auth/cell_item_action_specs.ts';
 import { all_actor_lookup_action_specs } from '#lib/auth/actor_lookup_action_specs.ts';
 import { all_actor_search_action_specs } from '#lib/auth/actor_search_action_specs.ts';
 import { all_self_service_role_action_specs } from '#lib/auth/self_service_role_action_specs.ts';
@@ -83,7 +83,7 @@ describe('the spine mount', () => {
 			...all_cell_audit_action_specs,
 			...all_cell_field_action_specs,
 			...all_cell_grant_action_specs,
-			...all_cell_member_action_specs,
+			...all_cell_item_action_specs,
 			...all_actor_lookup_action_specs,
 			...all_actor_search_action_specs,
 			...all_self_service_role_action_specs,
@@ -116,9 +116,9 @@ describe('the spine mount', () => {
 			'cell_grant_revoke',
 			'cell_field_set',
 			'cell_field_remove',
-			'cell_member_insert',
-			'cell_member_move',
-			'cell_member_remove'
+			'cell_item_insert',
+			'cell_item_move',
+			'cell_item_remove'
 		]) {
 			assert.strictEqual(class_of(method), 'mutation', method);
 		}

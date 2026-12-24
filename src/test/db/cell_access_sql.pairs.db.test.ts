@@ -10,7 +10,7 @@
  *   (that statement's level alone, the read after a row lock),
  *   `query_cell_list` (its general predicate), `query_cell_list` with
  *   `shared_with_caller_only`, `query_cell_load_many_within`, and
- *   `query_cell_member_list_for_list` for the relation lists (every relation
+ *   `query_cell_item_list_for_list` for the relation lists (every relation
  *   list embeds the same `can_view_cell_sql` text, aliased, so one stands for
  *   them all), and `query_cell_grants_for_caller_in_cells` against the grants
  *   the model says name the caller. And, across two forms, over the singles:
@@ -59,7 +59,7 @@ import {
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grants_for_caller_in_cells } from '#lib/db/cell_grant_queries.ts';
-import { query_cell_member_list_for_list } from '#lib/db/cell_member_queries.ts';
+import { query_cell_item_list_for_list } from '#lib/db/cell_item_queries.ts';
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
@@ -260,7 +260,7 @@ const seeded_label = (cell: PairCell, grant_labels: ReadonlyArray<string>): stri
 	`${pair_cell_label(cell)} [${[...grant_labels].sort().join('+')}]`;
 
 /**
- * Seeds one cell shape: a cell per grant list, every one a member of a public
+ * Seeds one cell shape: a cell per grant list, every one an item of a public
  * system hub, then reads every row back and compares its label.
  */
 const seed_access = async (
@@ -307,7 +307,7 @@ const seed_access = async (
 		]
 	);
 	await db.query(
-		`INSERT INTO cell_member (list_id, position, member_id)
+		`INSERT INTO cell_item (list_id, position, item_id)
 		 SELECT $1::uuid, lpad(n::text, 6, '0'), id FROM unnest($2::uuid[]) WITH ORDINALITY AS t(id, n)`,
 		[hub, cell_ids]
 	);
@@ -331,14 +331,14 @@ const seed_access = async (
 		role: string | null;
 		scope_id: Uuid | null;
 	}>(`SELECT id, cell_id, level, actor_id, role, scope_id FROM cell_grant`);
-	const items = await db.query<{ member_id: Uuid }>(
-		`SELECT member_id FROM cell_member WHERE list_id = $1`,
+	const items = await db.query<{ item_id: Uuid }>(
+		`SELECT item_id FROM cell_item WHERE list_id = $1`,
 		[hub]
 	);
 	assert.strictEqual(cells.length, cell_ids.length);
 	assert.strictEqual(grants.length, grant_rows.length);
 	assert.deepEqual(
-		items.map((i) => i.member_id).sort(),
+		items.map((i) => i.item_id).sort(),
 		[...cell_ids].sort(),
 		'the hub holds another set of cells'
 	);
@@ -718,8 +718,8 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 		})
 	),
 	bind_access_form(
-		view_form('query_cell_member_list_for_list', async (db, caller, seed) =>
-			(await query_cell_member_list_for_list({ db }, caller, seed.hub)).map((r) => r.member_id)
+		view_form('query_cell_item_list_for_list', async (db, caller, seed) =>
+			(await query_cell_item_list_for_list({ db }, caller, seed.hub)).map((r) => r.item_id)
 		)
 	),
 	GRANTS_FOR_CALLER_FORM
@@ -804,8 +804,8 @@ describe('the SQL cell forms against the model', () => {
 		form_named(ACCESS_FORMS, 'query_cell_load_many_within').check();
 	});
 
-	test('query_cell_member_list_for_list, for the relation lists', () => {
-		form_named(ACCESS_FORMS, 'query_cell_member_list_for_list').check();
+	test('query_cell_item_list_for_list, for the relation lists', () => {
+		form_named(ACCESS_FORMS, 'query_cell_item_list_for_list').check();
 	});
 
 	test('query_cell_grants_for_caller_in_cells', () => {

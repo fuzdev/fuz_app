@@ -1,10 +1,10 @@
 /**
- * The relation lists' keyset pages — `cell_member_list` and `cell_field_list`,
+ * The relation lists' keyset pages — `cell_item_list` and `cell_field_list`,
  * forward and reverse, and `cell_grant_list`.
  *
  * Each list pages on a tagged cursor (`db/list_page.ts`): forward by its
- * natural key compared bytewise (`member_pa`, `field_na`), reverse by the
- * edge's `created_at`, its far end's id and its key (`member_ca`, `field_ca`),
+ * natural key compared bytewise (`item_pa`, `field_na`), reverse by the
+ * edge's `created_at`, its far end's id and its key (`item_ca`, `field_ca`),
  * grants by `created_at` and id (`grant_ca`). A page is filled with edges the
  * caller may view, never short because hidden ones took slots, and a hidden
  * edge doesn't hold the cursor open. `with_cells` answers each far end once.
@@ -17,10 +17,10 @@
 import { describe, test, assert } from 'vitest';
 
 import {
-	cell_member_insert_action_spec,
-	cell_member_list_action_spec,
-	type CellMemberPosition
-} from '#lib/auth/cell_member_action_specs.ts';
+	cell_item_insert_action_spec,
+	cell_item_list_action_spec,
+	type CellItemPosition
+} from '#lib/auth/cell_item_action_specs.ts';
 import {
 	cell_field_set_action_spec,
 	cell_field_list_action_spec,
@@ -44,12 +44,12 @@ const insert_item = async (
 	headers: Record<string, string>,
 	list_id: Uuid,
 	position: string,
-	member_id: Uuid
+	item_id: Uuid
 ): Promise<void> => {
 	const res = await call(
 		app,
-		cell_member_insert_action_spec,
-		{ list_id, member_id, position: position as CellMemberPosition },
+		cell_item_insert_action_spec,
+		{ list_id, item_id, position: position as CellItemPosition },
 		headers
 	);
 	assert.ok(res.ok, JSON.stringify(res));
@@ -71,10 +71,10 @@ const set_field = async (
 	assert.ok(res.ok, JSON.stringify(res));
 };
 
-/** Read a forward member list to its end, a page of `limit` at a time. */
+/** Read a forward item list to its end, a page of `limit` at a time. */
 const read_items = async (
 	app: TestApp,
-	params: { list_id?: Uuid; member_id?: Uuid },
+	params: { list_id?: Uuid; item_id?: Uuid },
 	limit: number,
 	headers?: Record<string, string>
 ): Promise<{ pages: Array<Array<string>>; cursors: Array<string> }> => {
@@ -82,9 +82,9 @@ const read_items = async (
 	const cursors: Array<string> = [];
 	let cursor: string | null = null;
 	for (let i = 0; i < 20; i++) {
-		const res: RpcCallResultForSpec<typeof cell_member_list_action_spec> = await call(
+		const res: RpcCallResultForSpec<typeof cell_item_list_action_spec> = await call(
 			app,
-			cell_member_list_action_spec,
+			cell_item_list_action_spec,
 			{ ...params, limit, cursor },
 			headers
 		);
@@ -102,7 +102,7 @@ const read_items = async (
 };
 
 describe_db('cell relation list paging', (get_db) => {
-	describe('cell_member_list', () => {
+	describe('cell_item_list', () => {
 		test('forward pages in bytewise position order, mixed case included', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'pg_item_owner' });
@@ -114,17 +114,17 @@ describe_db('cell relation list paging', (get_db) => {
 			}
 			const { pages, cursors } = await read_items(app, { list_id: parent }, 2);
 			assert.deepStrictEqual(pages, [['B', 'Z'], ['Zz', 'a'], ['a0']]);
-			assert.deepStrictEqual(cursors, ['v1.member_pa.Z', 'v1.member_pa.a']);
+			assert.deepStrictEqual(cursors, ['v1.item_pa.Z', 'v1.item_pa.a']);
 		});
 
-		test('a member added between fetches: one past the cursor is read, one before it never repeats', async () => {
+		test('an item added between fetches: one past the cursor is read, one before it never repeats', async () => {
 			const app = await create_cell_test_app(get_db);
 			const owner = await app.create_account({ username: 'pg_item_added' });
 			const h = owner.create_session_headers();
 			const { id: parent } = await create_cell(app, { data: {}, visibility: 'public', headers: h });
 			const { id: child } = await create_cell(app, { data: {}, visibility: 'public', headers: h });
 			for (const position of ['a1', 'a3', 'a5']) await insert_item(app, h, parent, position, child);
-			const first = await call(app, cell_member_list_action_spec, { list_id: parent, limit: 2 });
+			const first = await call(app, cell_item_list_action_spec, { list_id: parent, limit: 2 });
 			assert.ok(first.ok);
 			assert.deepStrictEqual(
 				first.result.items.map((i) => i.position),
@@ -132,7 +132,7 @@ describe_db('cell relation list paging', (get_db) => {
 			);
 			await insert_item(app, h, parent, 'a2', child);
 			await insert_item(app, h, parent, 'a4', child);
-			const second = await call(app, cell_member_list_action_spec, {
+			const second = await call(app, cell_item_list_action_spec, {
 				list_id: parent,
 				limit: 2,
 				cursor: first.result.next_cursor
@@ -158,13 +158,13 @@ describe_db('cell relation list paging', (get_db) => {
 				for (const position of ['a', 'B']) await insert_item(app, h, parent, position, child);
 			}
 			// one instant for every edge, so the page boundaries fall inside the tie
-			await get_db().query(`UPDATE cell_member SET created_at = '2026-01-01T00:00:00Z'`);
+			await get_db().query(`UPDATE cell_item SET created_at = '2026-01-01T00:00:00Z'`);
 			const expected = [...parents].sort().flatMap((p) => [`${p}/B`, `${p}/a`]);
-			const { pages, cursors } = await read_items(app, { member_id: child }, 4);
+			const { pages, cursors } = await read_items(app, { item_id: child }, 4);
 			assert.deepStrictEqual(pages.flat(), expected);
 			assert.strictEqual(pages.length, 2);
-			assert.match(cursors[0]!, /^v1\.member_ca\.1767225600000000\.[0-9a-f-]{36}\.(B|a)$/);
-			const by_one = await read_items(app, { member_id: child }, 1);
+			assert.match(cursors[0]!, /^v1\.item_ca\.1767225600000000\.[0-9a-f-]{36}\.(B|a)$/);
+			const by_one = await read_items(app, { item_id: child }, 1);
 			assert.deepStrictEqual(by_one.pages.flat(), expected);
 		});
 
@@ -179,7 +179,7 @@ describe_db('cell relation list paging', (get_db) => {
 				await insert_item(app, h, parent, position, hidden);
 			for (const position of ['b1', 'b2']) await insert_item(app, h, parent, position, shown);
 			// anonymous: a full page of the visible ones, and no next page
-			const page = await call(app, cell_member_list_action_spec, { list_id: parent, limit: 2 });
+			const page = await call(app, cell_item_list_action_spec, { list_id: parent, limit: 2 });
 			assert.ok(page.ok);
 			assert.deepStrictEqual(
 				page.result.items.map((i) => i.position),
@@ -204,7 +204,7 @@ describe_db('cell relation list paging', (get_db) => {
 			}
 			const { id: shown } = await create_cell(app, { data: {}, visibility: 'public', headers: h });
 			await insert_item(app, h, shown, 'a0', child);
-			const page = await call(app, cell_member_list_action_spec, { member_id: child, limit: 1 });
+			const page = await call(app, cell_item_list_action_spec, { item_id: child, limit: 1 });
 			assert.ok(page.ok);
 			assert.deepStrictEqual(
 				page.result.items.map((i) => i.list_id),
@@ -234,15 +234,15 @@ describe_db('cell relation list paging', (get_db) => {
 			] as const) {
 				await insert_item(app, h, parent, position, child);
 			}
-			const res: RpcCallResultForSpec<typeof cell_member_list_action_spec> = await call(
+			const res: RpcCallResultForSpec<typeof cell_item_list_action_spec> = await call(
 				app,
-				cell_member_list_action_spec,
+				cell_item_list_action_spec,
 				{ list_id: parent, with_cells: true },
 				reader.create_session_headers()
 			);
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(
-				res.result.items.map((i) => i.member_id),
+				res.result.items.map((i) => i.item_id),
 				[twice, once, twice]
 			);
 			const cells = res.result.cells;
@@ -256,7 +256,7 @@ describe_db('cell relation list paging', (get_db) => {
 			// the owner sees the hidden child, and its levels' fields
 			const own = await call(
 				app,
-				cell_member_list_action_spec,
+				cell_item_list_action_spec,
 				{ list_id: parent, with_cells: true },
 				h
 			);
@@ -268,8 +268,8 @@ describe_db('cell relation list paging', (get_db) => {
 			assert.strictEqual(own.result.cells?.[0]!.updated_by, owner.actor.id);
 			assert.strictEqual(own.result.cells?.[0]!.grant_count, 0);
 			// reverse: the parent, once
-			const rev = await call(app, cell_member_list_action_spec, {
-				member_id: twice,
+			const rev = await call(app, cell_item_list_action_spec, {
+				item_id: twice,
 				with_cells: true
 			});
 			assert.ok(rev.ok);
@@ -278,7 +278,7 @@ describe_db('cell relation list paging', (get_db) => {
 				[parent]
 			);
 			// no `cells` unless asked
-			const plain = await call(app, cell_member_list_action_spec, { list_id: parent });
+			const plain = await call(app, cell_item_list_action_spec, { list_id: parent });
 			assert.ok(plain.ok);
 			assert.ok(!('cells' in plain.result));
 		});
@@ -288,12 +288,12 @@ describe_db('cell relation list paging', (get_db) => {
 			const owner = await app.create_account({ username: 'pg_item_dir' });
 			const h = owner.create_session_headers();
 			const { id: parent } = await create_cell(app, { data: {}, visibility: 'public', headers: h });
-			const res: RpcCallResultForSpec<typeof cell_member_list_action_spec> = await call(
+			const res: RpcCallResultForSpec<typeof cell_item_list_action_spec> = await call(
 				app,
-				cell_member_list_action_spec,
+				cell_item_list_action_spec,
 				{
-					member_id: parent,
-					cursor: 'v1.member_pa.a0'
+					item_id: parent,
+					cursor: 'v1.item_pa.a0'
 				}
 			);
 			assert.ok(!res.ok);

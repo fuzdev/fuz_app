@@ -4,7 +4,7 @@
  * `cell_caller_from_auth`, and each form must answer as the case says:
  *
  * - `query_cell_list`, general and `shared_with_caller_only`,
- *   `query_cell_load_many_within`, and `query_cell_member_list_for_list` (every
+ *   `query_cell_load_many_within`, and `query_cell_item_list_for_list` (every
  *   relation list embeds the same `can_view_cell_sql`): the case's cell exactly
  *   when it says view. The cell is another actor's, so a grant that gives view
  *   also puts it in the caller's `shared_with: 'me'` list.
@@ -32,9 +32,9 @@ import {
 	query_cell_grants_for_caller_in_cells
 } from '#lib/db/cell_grant_queries.ts';
 import {
-	query_cell_member_insert,
-	query_cell_member_list_for_list
-} from '#lib/db/cell_member_queries.ts';
+	query_cell_item_insert,
+	query_cell_item_list_for_list
+} from '#lib/db/cell_item_queries.ts';
 import {
 	caller_role_grants_cte,
 	cell_access_sql,
@@ -73,7 +73,7 @@ interface Seed {
 
 /**
  * Seeds a cell per case, private and owned by another actor, with the case's
- * grant, each a member of a public system hub; and binds each case's caller.
+ * grant, each an item of a public system hub; and binds each case's caller.
  */
 const seed = async (deps: QueryDeps): Promise<Seed> => {
 	const { actor: owner } = await query_create_account_with_actor(deps, {
@@ -99,10 +99,10 @@ const seed = async (deps: QueryDeps): Promise<Seed> => {
 			principal: { kind: 'role', role: c.grant.role, scope_id: scope_id(c.grant.scope) },
 			granted_by: owner.id
 		});
-		await query_cell_member_insert(deps, {
+		await query_cell_item_insert(deps, {
 			list_id: hub,
 			position: `p${String(i).padStart(3, '0')}`,
-			member_id: cell.id
+			item_id: cell.id
 		});
 		const base = create_test_context([
 			{
@@ -193,8 +193,8 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 		await check_cases(
 			seeded,
 			async (s) =>
-				(await query_cell_member_list_for_list(deps, s.caller, seeded.hub)).some(
-					(i) => i.member_id === s.cell_id
+				(await query_cell_item_list_for_list(deps, s.caller, seeded.hub)).some(
+					(i) => i.item_id === s.cell_id
 				),
 			view
 		);

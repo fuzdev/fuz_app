@@ -2,7 +2,7 @@
  * In-process leg of the cell relation / ACL / audit parity suite.
  *
  * Runs `describe_cell_relations_cross_tests` against the in-process Hono app
- * under a plain `gro test` — grant lifecycle, field / member bidirectional
+ * under a plain `gro test` — grant lifecycle, field / item bidirectional
  * relations, clone shallow + deep, the admin-only audit gate, and the
  * editor-grant `cell_visibility_manage_only` 403. The cross-process legs
  * (`spine_suites.cross.test.ts`) additionally drive the TS spine binary + Rust

@@ -1,6 +1,6 @@
 /**
  * The `limit` and `with_cells` inputs that the two relation lists, `cell_field_list`
- * and `cell_member_list`, share in both directions.
+ * and `cell_item_list`, share in both directions.
  *
  * A page is up to `limit` edges whose other end the caller can view. Both lists are
  * public reads, and anyone can pad a public cell's inbound links, so an omitted
@@ -44,7 +44,7 @@ export const ERROR_CELL_RELATION_LIST_WITH_CELLS_LIMIT =
 	'cell_relation_list_with_cells_limit' as const;
 
 /**
- * The `with_cells` input of `cell_field_list` and `cell_member_list`. The `cells` it
+ * The `with_cells` input of `cell_field_list` and `cell_item_list`. The `cells` it
  * adds can lack a far end that was deleted or hidden since the page's edges were read
  * (`query_far_end_cells_json`).
  */

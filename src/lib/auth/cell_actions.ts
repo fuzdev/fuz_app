@@ -26,7 +26,7 @@
  *   `cell_not_found` 404, so a private cell's existence doesn't leak. The narrower
  *   refusals (a `path`, a `visibility` change, a denied create, a fact ref) are 403s.
  * - A `cell_update` with `data` or `path` moves the cell's `revision`, under its row
- *   lock (`lock_editable_cell`), as the field and member verbs do for the cell they
+ *   lock (`lock_editable_cell`), as the field and item verbs do for the cell they
  *   write.
  * - A cell is answered as the caller's level sees it (`to_cell_json`).
  * - A fact ref that `data` introduces has to be one the acting actor holds, unless a
@@ -114,10 +114,7 @@ import {
 	query_cell_field_list_for_source,
 	query_cell_field_set
 } from '../db/cell_field_queries.ts';
-import {
-	query_cell_member_insert,
-	query_cell_member_list_for_list
-} from '../db/cell_member_queries.ts';
+import { query_cell_item_insert, query_cell_item_list_for_list } from '../db/cell_item_queries.ts';
 import {
 	cell_access_edits,
 	cell_caller_from_auth,
@@ -138,7 +135,7 @@ import {
 import { require_new_refs_held } from './cell_ref_admission.ts';
 import { to_cell_grant_json } from './cell_grant_actions.ts';
 import { to_cell_field_json } from './cell_field_actions.ts';
-import { to_cell_member_json } from './cell_member_actions.ts';
+import { to_cell_item_json } from './cell_item_actions.ts';
 import type { CellGrantJson } from './cell_grant_action_specs.ts';
 import type { CellAuditMetadata, CellCloneAuditMetadata } from './cell_audit_metadata.ts';
 import { cell_data_to_json, type CellData } from './cell_data_schema.ts';
@@ -238,7 +235,7 @@ export interface CellActionsOptions {
 
 /**
  * Create the generic cell RPC actions, `cell_clone` included. `create_all_cell_actions`
- * adds the grant, field, member, and audit verbs.
+ * adds the grant, field, item, and audit verbs.
  */
 export const create_cell_actions = (
 	deps: CellActionDeps,
@@ -347,11 +344,11 @@ export const create_cell_actions = (
 		const row = read.cell;
 		// One row past the cap detects truncation without a count query.
 		const caller = cell_caller_from_auth(auth);
-		const [fields, members] = await Promise.all([
+		const [fields, items] = await Promise.all([
 			query_cell_field_list_for_source(ctx, caller, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			}),
-			query_cell_member_list_for_list(ctx, caller, row.id, {
+			query_cell_item_list_for_list(ctx, caller, row.id, {
 				limit: CELL_RELATIONS_BUNDLE_LIMIT + 1
 			})
 		]);
@@ -359,16 +356,14 @@ export const create_cell_actions = (
 		const can_grant = read.access === 'manage';
 		const fields_truncated = fields.length > CELL_RELATIONS_BUNDLE_LIMIT;
 		const fields_visible = fields_truncated ? fields.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : fields;
-		const members_truncated = members.length > CELL_RELATIONS_BUNDLE_LIMIT;
-		const members_visible = members_truncated
-			? members.slice(0, CELL_RELATIONS_BUNDLE_LIMIT)
-			: members;
+		const items_truncated = items.length > CELL_RELATIONS_BUNDLE_LIMIT;
+		const items_visible = items_truncated ? items.slice(0, CELL_RELATIONS_BUNDLE_LIMIT) : items;
 		return {
 			cell: to_cell_json(row, read.access),
 			fields: fields_visible.map(to_cell_field_json),
 			fields_truncated,
-			members: members_visible.map(to_cell_member_json),
-			members_truncated,
+			items: items_visible.map(to_cell_item_json),
+			items_truncated,
 			can_edit,
 			can_grant
 		};
@@ -491,7 +486,7 @@ export const create_cell_actions = (
 
 	/**
 	 * Insert one cloned cell row, owned by the caller, parentless and with no `path`.
-	 * It copies no fields or members: `clone_handler` does.
+	 * It copies no fields or items: `clone_handler` does.
 	 *
 	 * The row passes `validate_data`, `authorize_create`, and the ref gate, in
 	 * `cell_create`'s order, so a caller denied creating a kind can't clone a cell of it
@@ -557,7 +552,7 @@ export const create_cell_actions = (
 
 		const deep = input.deep === true;
 		// Strict target-visibility: only edges whose target the caller may view
-		// are read. `cell_field_set` and `cell_member_insert` gate the target on
+		// are read. `cell_field_set` and `cell_item_insert` gate the target on
 		// view, so copying the rest would make clone a side door to
 		// owning edges into private cells. The bound is on those alone, one read
 		// past it: counting the raw edges would leak that some are hidden.
@@ -569,15 +564,10 @@ export const create_cell_actions = (
 			source.id,
 			edges_limit
 		);
-		const source_members = await query_cell_member_list_for_list(
-			ctx,
-			caller,
-			source.id,
-			edges_limit
-		);
+		const source_items = await query_cell_item_list_for_list(ctx, caller, source.id, edges_limit);
 		if (
 			source_fields.length > CELL_RELATIONS_BUNDLE_LIMIT ||
-			source_members.length > CELL_RELATIONS_BUNDLE_LIMIT
+			source_items.length > CELL_RELATIONS_BUNDLE_LIMIT
 		) {
 			throw cell_clone_too_large_error();
 		}
@@ -586,20 +576,20 @@ export const create_cell_actions = (
 			cell_data_to_json(merge_clone_data(source, input.with_data_patch))
 		);
 		if (root_bytes > CELL_CLONE_DATA_BYTES_MAX) throw cell_clone_too_large_error();
-		// Deep mode: bulk-load the member cells once (not a per-member get in
-		// the loop). Every member weighs, not every distinct cell, since a cell
+		// Deep mode: bulk-load the item cells once (not a per-item get in
+		// the loop). Every item weighs, not every distinct cell, since a cell
 		// held at two positions is copied twice. Shallow mode copies edges and needs
 		// no row loads.
-		const member_cells = new Map<string, CellRow>();
+		const item_cells = new Map<string, CellRow>();
 		if (deep) {
-			const member_rows = await query_cell_load_many_within(
+			const item_cell_rows = await query_cell_load_many_within(
 				ctx,
 				caller,
-				source_members.map((m) => m.member_id),
+				source_items.map((i) => i.item_id),
 				CELL_CLONE_DATA_BYTES_MAX - root_bytes
 			);
-			if (member_rows === null) throw cell_clone_too_large_error();
-			for (const cell of member_rows) member_cells.set(cell.id, cell);
+			if (item_cell_rows === null) throw cell_clone_too_large_error();
+			for (const cell of item_cell_rows) item_cells.set(cell.id, cell);
 		}
 
 		// The dispatcher runs the handler in one transaction (the spec's `side_effects`),
@@ -619,25 +609,25 @@ export const create_cell_actions = (
 			});
 		}
 
-		// Members: deep clones each member cell and re-attaches it at the
+		// Items: deep clones each item cell and re-attaches it at the
 		// source position (the clone's `(list_id, position)` slot is fresh, so
-		// nothing collides); shallow copies the edge, sharing both `member_id`
+		// nothing collides); shallow copies the edge, sharing both `item_id`
 		// and `position`.
-		let cloned_member_count = 0;
-		for (const member of source_members) {
-			let member_id = member.member_id;
+		let cloned_item_count = 0;
+		for (const item of source_items) {
+			let item_id = item.item_id;
 			if (deep) {
-				// absent: deleted, or hidden from the caller, since the member read.
-				// Dropped silently, as a hidden member is.
-				const cell = member_cells.get(member.member_id);
+				// absent: deleted, or hidden from the caller, since the item read.
+				// Dropped silently, as a hidden item is.
+				const cell = item_cells.get(item.item_id);
 				if (cell === undefined) continue;
-				member_id = (await clone_one_cell_row(ctx, cell, auth, {})).id;
-				cloned_member_count++;
+				item_id = (await clone_one_cell_row(ctx, cell, auth, {})).id;
+				cloned_item_count++;
 			}
-			await query_cell_member_insert(ctx, {
+			await query_cell_item_insert(ctx, {
 				list_id: cloned_root.id,
-				position: member.position,
-				member_id
+				position: item.position,
+				item_id
 			});
 		}
 
@@ -645,7 +635,7 @@ export const create_cell_actions = (
 			source_id: source.id,
 			new_id: cloned_root.id,
 			deep,
-			member_count: cloned_member_count,
+			item_count: cloned_item_count,
 			...(source.kind !== null ? { kind: source.kind } : {})
 		} satisfies CellCloneAuditMetadata);
 		// the caller owns the clone it made
