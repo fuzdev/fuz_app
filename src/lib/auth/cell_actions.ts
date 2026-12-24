@@ -441,9 +441,7 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellDeleteOutput> => {
 		const auth = ctx.auth;
-		// Fetch first so we can audit `kind` + `path` after the soft-delete
-		// flips `deleted_at`.
-		const { cell: existing } = await require_manageable_cell(ctx, auth, input.cell_id);
+		await require_manageable_cell(ctx, auth, input.cell_id);
 		// The cell may be a scope (`create_cell_scope_kind`): take its scope
 		// lock exclusive before the row, so a grant, an assign or an accept at
 		// it either commits first or waits and reads it deleted. After the gate,
@@ -452,8 +450,10 @@ export const create_cell_actions = (
 		// Then the cell's row, before the teardown's grant rows: a content write
 		// holds the row and then share-locks its role grants before its commit,
 		// so a teardown that took those grants first would wait on the row and
-		// deadlock with it.
-		if (!(await query_cell_lock_for_write(ctx, input.cell_id))) {
+		// deadlock with it. The audit row is written from this read: a content
+		// write can commit between the gate's read and the lock.
+		const locked = await query_cell_lock_for_write(ctx, input.cell_id);
+		if (!locked) {
 			// Raced with another deleter.
 			throw cell_not_found_error();
 		}
@@ -462,7 +462,7 @@ export const create_cell_actions = (
 		// pending offer superseded, in this transaction (the lock above is
 		// re-entrant). A miss below throws, rolling it back.
 		const teardown: RevokeForScopeResult | null =
-			existing.kind !== null && cell_kind_is_scope(roles, existing.kind)
+			locked.kind !== null && cell_kind_is_scope(roles, locked.kind)
 				? await query_role_grant_revoke_for_scope(
 						ctx,
 						input.cell_id,
@@ -485,7 +485,7 @@ export const create_cell_actions = (
 				ROLE_GRANT_SCOPE_DESTROYED_REASON
 			);
 		}
-		await emit_cell_audit(ctx, deps.audit, auth, 'cell_delete', cell_mutation_metadata(existing));
+		await emit_cell_audit(ctx, deps.audit, auth, 'cell_delete', cell_mutation_metadata(locked));
 		return { ok: true, deleted: true };
 	};
 

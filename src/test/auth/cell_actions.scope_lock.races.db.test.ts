@@ -18,6 +18,10 @@
  *   nothing and the grant stays. The teardown's rows and the cells it spares
  *   are `cell_actions.scope_teardown.db.test.ts`.
  *
+ * After the scope lock it takes the cell's row, so a delete across an
+ * uncommitted write of the cell waits on that too, and its audit row holds the
+ * cell as the write left it.
+ *
  * Twin of the Rust `fuz_cell_actions` `tests/cell_delete_scope_lock.rs`.
  *
  * @module
@@ -35,7 +39,8 @@ import {
 	ERROR_ROLE_GRANT_SCOPE_NOT_FOUND,
 	role_grant_assign_action_spec
 } from '#lib/auth/role_grant_offer_action_specs.ts';
-import { cell_delete_action_spec } from '#lib/auth/cell_action_specs.ts';
+import { cell_delete_action_spec, cell_update_action_spec } from '#lib/auth/cell_action_specs.ts';
+import type { CellPath } from '#lib/auth/cell_json_schema.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 
@@ -107,7 +112,9 @@ describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 			(await count('SELECT count(*)::int AS n FROM cell WHERE id = $1 AND deleted_at IS NOT NULL', [
 				cell_id
 			])) === 1;
-		return { app, space, del, assign, active_grants, deleted };
+		const set_path = (path: string) =>
+			call(app, cell_update_action_spec, { cell_id: space, path: path as CellPath }, headers);
+		return { app, space, del, assign, set_path, active_grants, deleted };
 	};
 
 	test('an assign at the cell waits on an uncommitted delete, then answers 404', async () => {
@@ -147,5 +154,22 @@ describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 		assert.ok(r.second.ok, JSON.stringify(r.second));
 		assert.ok(await s.deleted(s.space));
 		assert.strictEqual(await s.active_grants(s.space), 1, 'the delete revokes nothing');
+	});
+
+	test('a delete waits on an uncommitted path change, then audits the new path', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		const pathed = await s.set_path('/before');
+		assert.ok(pathed.ok, JSON.stringify(pathed));
+		const r = await race(gated, gated.db, () => s.set_path('/after'), s.del);
+		assert.ok(r.first.ok, JSON.stringify(r.first));
+		assert.ok(r.waited, 'the delete waits on the path change');
+		assert.ok(r.second.ok, JSON.stringify(r.second));
+		const rows = await gated.db.query<{ metadata: unknown }>(
+			`SELECT metadata FROM audit_log WHERE event_type = 'cell_delete'`
+		);
+		assert.deepStrictEqual(rows, [
+			{ metadata: { cell_id: s.space, kind: SCOPE_KIND, path: '/after' } }
+		]);
 	});
 });
