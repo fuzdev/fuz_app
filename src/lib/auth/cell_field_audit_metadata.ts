@@ -5,7 +5,7 @@
  * @module
  */
 
-import { loose_object, optional, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import { loose_object, string, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { Uuid } from '../primitive_schemas.ts';
 
@@ -28,6 +28,6 @@ export type CellFieldSetAuditMetadata = Infer<typeof CellFieldSetAuditMetadata>;
 export const CellFieldRemoveAuditMetadata = loose_object({
 	source_id: Uuid,
 	name: string,
-	target_id: optional(Uuid)
+	target_id: Uuid
 });
 export type CellFieldRemoveAuditMetadata = Infer<typeof CellFieldRemoveAuditMetadata>;
