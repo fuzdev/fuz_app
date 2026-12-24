@@ -729,7 +729,7 @@ const is_view_out_of_bounds = (view: Uint8Array): boolean => {
  * What it refuses, beyond a value that has no result's shape (`undefined` or a `Response`, say):
  *
  * - a success whose value has no JSON text, or with a `set_cookie` line that a `Headers`
- *   refuses or that holds a control character other than a tab
+ *   refuses or that holds a control character other than a tab inside it
  * - a failure that carries `set_cookie`, whose status is outside 200 to 599, or whose
  *   definition derives `Content-Length`, a header of `ROUTE_RAW_REFUSED_HEADERS`, or a
  *   header `check_header_record` refuses

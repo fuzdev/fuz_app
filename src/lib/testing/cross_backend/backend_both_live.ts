@@ -12,8 +12,8 @@ import '../assert_dev_env.ts';
  *
  * The first backend bootstraps before the second is spawned, since a backend
  * doesn't see a keeper that another one bootstraps after its boot. One test
- * spawns the second earlier, to pin the bootstrap state it read at boot. No case calls `_testing_reset`,
- * which would drop what the other spine holds.
+ * spawns the second earlier, to pin the bootstrap state it read at boot. No
+ * case calls `_testing_reset`, which would drop what the other spine holds.
  *
  * **A declared limit** is asserted as it holds today. A cross-process close or
  * notification that lands within `STAYS_OPEN_MS` fails its test: lift the limit

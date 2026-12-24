@@ -12,8 +12,8 @@ by `format_request_error` — never `{slot.error}` itself, which renders
 template that renders a bare `*error` reference; a string that is a
 component's own prose escapes by being named `*_message`. Payload lives as `$state.raw` fields on the class.
 Shared dependencies flow through Svelte context, never through props —
-RPC adapters are provisioned once at the admin shell and read by every
-`Admin*.svelte`.
+RPC adapters are provisioned once at the admin shell and read by the
+admin components that call RPC.
 
 For Svelte 5 patterns (runes, inline `$props`, contexts, snippets,
 attachments), see Skill(fuz-stack) svelte-patterns. See ../../../docs/usage.md

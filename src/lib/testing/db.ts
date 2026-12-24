@@ -442,8 +442,8 @@ export interface PgFactoryOptions {
 let next_test_database = 0;
 
 /**
- * Create a PostgreSQL database factory for tests, skipped when `postgres_url` is `undefined`
- * or empty. Calling a skipped factory's `create()` throws.
+ * Create a PostgreSQL database factory for tests, skipped when `postgres_url` is `undefined`.
+ * Calling a skipped factory's `create()` throws.
  *
  * Each `create()` creates a database of its own from `template0`, opens production's pool on
  * it (`create_pg_pool`) and runs `init_schema`. When a step fails, it drops the database and

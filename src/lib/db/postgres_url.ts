@@ -208,7 +208,9 @@ const HIDDEN_DATABASE_URL = '(not a URL; hidden)';
  *
  * It is `(not a URL; hidden)` for a URL with a fragment, or with an unencoded `@`
  * after its host and port, since either can be left by a password whose `/`, `?`,
- * or `#` isn't encoded.
+ * or `#` isn't encoded. A URL whose database name or query parameter holds an `@` of
+ * its own, such as `user=me@example.com`, is hidden too: write it as `%40` to have the
+ * URL shown.
  *
  * @param database_url - a `postgres://` URL
  * @throws TypeError when `database_url` doesn't parse

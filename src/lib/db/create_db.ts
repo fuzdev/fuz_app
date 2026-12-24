@@ -72,8 +72,8 @@ export interface CreateDbResult {
  * @mutates `pg.types` - for a Postgres URL, makes every `pg` client in the process read int8 as a number (`register_pg_type_parsers`)
  * @throws TypeError when a Postgres or `file://` URL doesn't parse
  * @throws Error when the scheme is missing or unsupported, a Postgres URL sets a
- *   session timeout (`create_pg_pool`), a `file://` database can't be opened, or
- *   the driver's package isn't installed
+ *   session timeout or `options` (`create_pg_pool`), a `file://` database can't be
+ *   opened, or the driver's package isn't installed
  */
 export const create_db = async (
 	database_url: string,

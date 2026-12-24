@@ -37,7 +37,8 @@ the code.
   percent-escape), `to_createdb_args` / `to_dropdb_args` (`--no-password`,
   `--maintenance-db`, `--` before the name), `is_createdb_already_exists`,
   `with_database_name` (another database on the same server),
-  `redact_database_url` (the password and `sslpassword` replaced by `REDACTED`),
+  `redact_database_url` (the password and `sslpassword` replaced by `REDACTED`,
+  and a URL that may hold part of a password elsewhere hidden whole),
   and `rewrite_query_pairs` — every
   query rewrite edits raw pairs, since `URLSearchParams` reserializes `%20` as
   `+`, which libpq reads literally. Used by `dev/setup.ts` and the test
