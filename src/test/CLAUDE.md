@@ -19,7 +19,7 @@ After a change to the wire, the schema, a row lock, a locking read or the order 
 a `RETURNING`, run `npm run test:cross` with `FUZ_TEST_POSTGRES_URL` set.
 
 - **`gro check`, `gro test`** — the `unit` and `db` projects, the `db` suites on pglet-wasm and PGlite.
-- **CI on a push or pull request** — `check.yml`: `gro check` with a PostgreSQL server, and the TS spine over real HTTP on Node and on a pinned Bun, compared with each other. `cell-faults.yml`: the replay of §Cell fault list.
+- **CI on a push or pull request** — `check.yml`: `gro check --build --lint` with a PostgreSQL server (a plain `gro check` neither builds nor lints), and the TS spine over real HTTP on Node and on a pinned Bun, compared with each other. `cell-faults.yml`: the replay of §Cell fault list.
 - **CI weekly**, `cross-canary.yml` — the Bun legs on the latest Bun. It gates nothing.
 - **The fuz repo's nightly `cross-contract`** — the Rust stub, parity, security and timing projects, at this repo's `main`.
 - **By hand only** — the swap and both-live projects, the full fault run (§Cell fault list) and the `pglet-server` leg (§Database Tests). `npm run test:cross` runs every cross project, and with `FUZ_TEST_POSTGRES_URL` set the parity project and the `db` project's PostgreSQL suites too. It runs neither the fault run nor the `pglet-server` leg.
@@ -84,6 +84,10 @@ published one back:
 rm -rf node_modules/@fuzdev/pglet-wasm
 ln -s ../../../pglet/crates/pglet_wasm/pkg-npm node_modules/@fuzdev/pglet-wasm
 ```
+
+While the link is there, run the tests with `npx vitest`: the gro binary refuses
+`gro check` and `gro test` in a project whose `node_modules` links a directory
+outside it (../../CLAUDE.md §Testing an Unreleased Change in a Consumer).
 
 ## Conventions
 

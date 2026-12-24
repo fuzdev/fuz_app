@@ -91,7 +91,7 @@ Middleware, the authorization phase and the WebSocket upgrade have no
 
 ### Validation pipeline
 
-**415 → params and query → 401 → authorization phase → 403 → 400 → handler.**
+**415 → params and query → 401 → 403 (credential type, token scope) → authorization phase → 403 (role) → 400 → handler.**
 Each stage and its reason is on `apply_route_specs`.
 
 - **Two orders differ on purpose.** A route's credential type and token scope 403s run ahead of the authorization phase, and the dispatcher of actions (`actions/perform_action.ts`) runs them after it, with a rate limit before the 400. The Rust spine has the same two orders, so a change here is a change there.

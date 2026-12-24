@@ -51,7 +51,8 @@ const {app} = await create_app_server({backend, ...});
 serve({fetch: app.fetch, port: PORT, hostname: HOST});
 ```
 
-See [CLAUDE.md](CLAUDE.md) for more usage patterns and the AI-generated docs,
+See [docs/usage.md](docs/usage.md) for more usage patterns,
+[CLAUDE.md](CLAUDE.md) for a map of the AI-generated docs,
 and the [fuz-stack skill](https://docs.fuz.dev/skills/fuz-stack) for coding conventions shared across the Fuz stack.
 
 ## Contributing

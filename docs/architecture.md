@@ -4,8 +4,8 @@ NOTE: AI-generated
 
 Subsystem details for fuz_app internals. For auth design rationale, see
 ./identity.md. For security properties and deployment, see
-./security.md. For module listing and usage patterns, see
-../CLAUDE.md.
+./security.md. For the module listing, see
+../CLAUDE.md. For usage patterns, see ./usage.md.
 
 ## Module Organization
 
