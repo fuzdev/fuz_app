@@ -40,10 +40,12 @@ import {
 	testing_presence_withdraw_action_spec,
 	testing_presence_publish_action_spec,
 	testing_gate_action_spec,
-	testing_shorten_credential_expiry_action_spec
+	testing_shorten_credential_expiry_action_spec,
+	testing_db_invariants_action_spec
 } from '#lib/testing/cross_backend/testing_reset_actions.ts';
 import { testing_credential_read_action_spec } from '#lib/testing/cross_backend/testing_credential_read.ts';
 import { testing_origin_check_action_spec } from '#lib/testing/cross_backend/testing_origin_check.ts';
+import { TESTING_BACKDOOR_METHODS } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
 
 const testing_action_specs: ReadonlyArray<{ name: string; spec: RequestResponseActionSpec }> = [
@@ -65,10 +67,18 @@ const testing_action_specs: ReadonlyArray<{ name: string; spec: RequestResponseA
 	{ name: '_testing_presence_evict', spec: testing_presence_evict_action_spec },
 	{ name: '_testing_presence_withdraw', spec: testing_presence_withdraw_action_spec },
 	{ name: '_testing_presence_publish', spec: testing_presence_publish_action_spec },
-	{ name: '_testing_gate', spec: testing_gate_action_spec }
+	{ name: '_testing_gate', spec: testing_gate_action_spec },
+	{ name: '_testing_db_invariants', spec: testing_db_invariants_action_spec }
 ];
 
 describe('_testing_* backdoor action specs carry the daemon-token gate', () => {
+	test('every backdoor is listed', () => {
+		assert.sameMembers(
+			testing_action_specs.map(({ spec }) => spec.method),
+			[...TESTING_BACKDOOR_METHODS]
+		);
+	});
+
 	for (const { name, spec } of testing_action_specs) {
 		test(`${name} gates on the daemon-token credential only`, () => {
 			// The method name carries the reserved backdoor prefix.
