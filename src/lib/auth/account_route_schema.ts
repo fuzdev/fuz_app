@@ -115,7 +115,9 @@ export const account_status_route_shape = define_route_shape({
 	input: AccountStatusInput,
 	output: AccountStatusOutput,
 	// the query is read after the anonymous 401, decoded strictly
-	errors: [REST_AUTHENTICATION_REQUIRED_BOOTSTRAP, REST_INVALID_QUERY_PARAMS]
+	errors: [REST_AUTHENTICATION_REQUIRED_BOOTSTRAP, REST_INVALID_QUERY_PARAMS],
+	// the answer is the caller's own account, so no browser or proxy cache may keep it
+	response_headers: { 'Cache-Control': 'no-store' }
 });
 
 export interface AccountRouteShapeOptions {

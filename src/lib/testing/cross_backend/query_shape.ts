@@ -12,7 +12,8 @@ import '../assert_dev_env.ts';
  *
  * - **`GET /api/account/status`** (gated on `capabilities.account_status`) has no
  *   query schema. A malformed `acting` answers account-only, never the default
- *   actor. An anonymous caller hears 401 whatever the query's keys.
+ *   actor. An anonymous caller hears 401 whatever the query's keys. Its answers and
+ *   its refusals are `Cache-Control: no-store`.
  * - **the JSON-RPC `GET` endpoint** reads `method`, `id` and `params` by the
  *   first-wins rule. A call with no arguments may leave `params` out or send `{}`,
  *   for a void input and an all-optional object alike. A `GET` may also send
@@ -41,11 +42,11 @@ import { SPINE_ACCOUNT_STATUS_PATH, SPINE_RPC_PATH } from './spine_surface_const
 export type QueryShapeCrossTestOptions = RpcPathCapabilityGatedCrossSuiteOptions;
 
 /**
- * The `Cache-Control` of what the RPC `GET` handler answers, on both spines.
- * Spelled out rather than imported from `actions/action_rpc.ts`, so a change to
- * `RPC_GET_CACHE_CONTROL` fails here.
+ * The `Cache-Control` of what the RPC `GET` handler and the account status route
+ * answer, on both spines. Spelled out rather than imported from
+ * `actions/action_rpc.ts`, so a change to `RPC_GET_CACHE_CONTROL` fails here.
  */
-const RPC_GET_CACHE_CONTROL_EXPECTED = 'no-store';
+const PER_CALLER_CACHE_CONTROL_EXPECTED = 'no-store';
 
 /** A well-formed blake3 hash that references no stored fact. */
 const MISSING_HASH = `blake3:${'a'.repeat(64)}`;
@@ -129,6 +130,32 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 			}
 		);
 
+		test_if(
+			requires(capabilities, ['account_status']),
+			'status: signed in, anonymous, and refused for its query, each answer is no-store',
+			async () => {
+				const fixture = await setup_test();
+				const anon = fixture.fresh_transport();
+				const as_keeper = { method: 'GET', headers: fixture.create_session_headers() };
+				for (const [label, res, status] of [
+					['signed in', await fixture.transport(SPINE_ACCOUNT_STATUS_PATH, as_keeper), 200],
+					['anonymous', await anon(SPINE_ACCOUNT_STATUS_PATH, { method: 'GET' }), 401],
+					[
+						'an undecodable query',
+						await fixture.transport(`${SPINE_ACCOUNT_STATUS_PATH}?acting=%FF`, as_keeper),
+						400
+					]
+				] as const) {
+					assert.strictEqual(res.status, status, label);
+					assert.strictEqual(
+						res.headers.get('cache-control'),
+						PER_CALLER_CACHE_CONTROL_EXPECTED,
+						label
+					);
+				}
+			}
+		);
+
 		test('rpc GET: duplicated method and id keys take the first occurrence', async () => {
 			const fixture = await setup_test();
 			const method = account_verify_action_spec.method;
@@ -141,7 +168,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 			assert.strictEqual(res.status, 200);
 			assert.strictEqual(
 				res.headers.get('cache-control'),
-				RPC_GET_CACHE_CONTROL_EXPECTED,
+				PER_CALLER_CACHE_CONTROL_EXPECTED,
 				'a GET read is no-store'
 			);
 			const body = (await res.json()) as { id: unknown; result?: unknown };
@@ -158,7 +185,7 @@ export const describe_query_shape_cross_tests = (options: QueryShapeCrossTestOpt
 			assert.strictEqual(res.status, 400);
 			assert.strictEqual(
 				res.headers.get('cache-control'),
-				RPC_GET_CACHE_CONTROL_EXPECTED,
+				PER_CALLER_CACHE_CONTROL_EXPECTED,
 				'a missing-method refusal is no-store'
 			);
 		});

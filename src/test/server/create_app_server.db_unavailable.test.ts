@@ -13,6 +13,7 @@
 
 import { describe, assert, test } from 'vitest';
 
+import { create_account_status_route_spec } from '#lib/auth/account_routes.ts';
 import { create_session_cookie_value } from '#lib/auth/session_cookie.ts';
 import { generate_api_token } from '#lib/auth/api_token.ts';
 import { Db } from '#lib/db/db.ts';
@@ -44,9 +45,11 @@ const create_failing_db = (create_error: () => Error): { db: Db; statements: Arr
 
 /** Send a signed session cookie plus a bearer to an assembled app whose database fails. */
 const request_with_failing_db = async (
-	create_error: () => Error
+	create_error: () => Error,
+	path = '/api/anything'
 ): Promise<{
 	status: number;
+	cache_control: string | null;
 	content_type: string | null;
 	body: string;
 	statements: Array<string>;
@@ -59,12 +62,15 @@ const request_with_failing_db = async (
 		backend: create_stub_app_backend({ deps }),
 		session_cookie_name,
 		auth_cleanup: 'off',
-		create_route_specs: () => [create_health_route_spec()],
+		create_route_specs: () => [
+			create_health_route_spec(),
+			create_account_status_route_spec({ path: '/api/account/status' })
+		],
 		rate_limiters: 'disabled_for_testing'
 	});
 	try {
 		const cookie = await create_session_cookie_value(keyring, 'session-token');
-		const res = await server.app.request('/api/anything', {
+		const res = await server.app.request(path, {
 			headers: {
 				Cookie: `${session_cookie_name}=${cookie}`,
 				Authorization: `Bearer ${generate_api_token().token}`
@@ -72,6 +78,7 @@ const request_with_failing_db = async (
 		});
 		return {
 			status: res.status,
+			cache_control: res.headers.get('cache-control'),
 			content_type: res.headers.get('content-type'),
 			body: await res.text(),
 			statements
@@ -92,6 +99,17 @@ describe('create_app_server — a failed credential read', () => {
 		assert.strictEqual(reply.body, '{"error":"service_unavailable"}');
 		assert.strictEqual(reply.statements.length, 1, 'only the session lookup ran');
 		assert.notInclude(reply.statements[0], 'api_token', 'the bearer leg never queried');
+	});
+
+	test('the account status route adds no header of its own: the walk ends ahead of it', async () => {
+		expect_logged_error('database unavailable: DbCheckoutError');
+		const reply = await request_with_failing_db(
+			() => new DbCheckoutError({ cause: new Error('timeout exceeded') }),
+			'/api/account/status'
+		);
+		assert.strictEqual(reply.status, 503);
+		assert.isNull(reply.cache_control);
+		assert.strictEqual(reply.statements.length, 1, 'only the session lookup ran');
 	});
 
 	test('a timed-out query answers the flat 503 and ends the walk', async () => {

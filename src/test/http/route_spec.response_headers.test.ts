@@ -18,6 +18,7 @@ import { route_fail, route_ok, route_raw, route_sse } from '#lib/http/route_resu
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { create_sse_stream } from '#lib/realtime/sse.ts';
+import { create_app_error_handler } from '#lib/server/app_error_handler.ts';
 import { generate_app_surface } from '#lib/http/surface.ts';
 import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
 import { REST_RATE_LIMIT_EXCEEDED, REST_ROW_NOT_FOUND } from '#lib/http/error_schemas.ts';
@@ -172,6 +173,30 @@ describe('RouteSpec.response_headers', () => {
 		});
 		assert.strictEqual(invalid.status, 400);
 		assert_declared(invalid, '400');
+	});
+
+	test("a throw of the authorization phase carries them through the app's `onError`", async () => {
+		expect_logged_error('database unavailable: DbCheckoutError');
+		const log = new Logger('test', { level: 'off' });
+		const failing = new Hono();
+		failing.onError(create_app_error_handler(log));
+		apply_route_specs(
+			failing,
+			[define_route({ ...shape, path: '/ok', handler: () => route_ok({}) })],
+			fuz_auth_guard_resolver,
+			log,
+			create_stub_db(),
+			{
+				record_role_snapshot_refusal: null,
+				inbound_budget: new InboundBytesBudget(),
+				authorize: async () => {
+					throw new DbCheckoutError({ cause: new Error('pool exhausted') });
+				}
+			}
+		);
+		const res = await failing.request('/ok');
+		assert.strictEqual(res.status, 503);
+		assert_declared(res, 'authorize');
 	});
 
 	for (const path of ['/raw_conflict', '/fail_conflict', '/sse_conflict']) {

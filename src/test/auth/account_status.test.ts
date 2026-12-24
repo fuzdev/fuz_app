@@ -25,6 +25,8 @@ import { token_scope_full, token_scope_methods, type TokenScope } from '#lib/aut
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_stub_db } from '#lib/testing/stubs.ts';
 import { Db } from '#lib/db/db.ts';
+import { DbCheckoutError } from '#lib/db/db_checkout_error.ts';
+import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
 
 const log = new Logger('test', { level: 'off' });
@@ -73,11 +75,12 @@ const create_test_ctx = (): RequestContext => ({
 	role_grants: []
 });
 
-/** Create a test Hono app with route specs, optional auth context, and its token scope. */
+/** Create a test Hono app with route specs, optional auth context, its token scope, and the database it reads. */
 const create_test_app = (
 	specs: Parameters<typeof apply_route_specs>[1],
 	auth_ctx?: RequestContext,
-	scope?: TokenScope
+	scope?: TokenScope,
+	db: Db = create_status_db()
 ): Hono => {
 	const app = new Hono();
 	if (auth_ctx) {
@@ -100,7 +103,7 @@ const create_test_app = (
 			await next();
 		});
 	}
-	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, create_status_db(), {
+	apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
 		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget()
 	});
@@ -235,6 +238,56 @@ describe('account status authenticated', () => {
 		assert.strictEqual(res.status, 200);
 		const body = await res.json();
 		assert.ok(!('bootstrap_available' in body));
+	});
+});
+
+describe('account status cache control', () => {
+	const read = async (path: string, ctx?: RequestContext, db?: Db) => {
+		const res = await create_test_app(
+			[create_account_status_route_spec()],
+			ctx,
+			undefined,
+			db
+		).request(path);
+		return { status: res.status, cache_control: res.headers.get('cache-control') };
+	};
+
+	test('every answer is no-store: the account, the 401, and a refused query', async () => {
+		assert.deepStrictEqual(await read('/status', create_test_ctx()), {
+			status: 200,
+			cache_control: 'no-store'
+		});
+		assert.deepStrictEqual(await read('/status'), { status: 401, cache_control: 'no-store' });
+		assert.deepStrictEqual(await read('/status?acting=%FF', create_test_ctx()), {
+			status: 400,
+			cache_control: 'no-store'
+		});
+	});
+
+	test('a failed read of its own is no-store too', async () => {
+		const stub = create_stub_db();
+		for (const [error, status, logged] of [
+			[new Error('the read failed'), 500, 'Unhandled handler error Error: the read failed'],
+			[
+				new DbCheckoutError({ cause: new Error('pool exhausted') }),
+				503,
+				'database unavailable: DbCheckoutError'
+			]
+		] as const) {
+			expect_logged_error(logged);
+			const db = new Db({
+				client: {
+					query: async () => {
+						throw error;
+					}
+				},
+				transaction: (fn) => stub.transaction(fn)
+			});
+			assert.deepStrictEqual(await read('/status', create_test_ctx(), db), {
+				status,
+				cache_control: 'no-store'
+			});
+		}
 	});
 });
 

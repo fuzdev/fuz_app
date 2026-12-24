@@ -124,6 +124,9 @@ export const DB_TABLE_ROWS_LIMIT_MAX = 1000;
  */
 export const DB_ADMIN_STATEMENT_TIMEOUT_MS = 5000;
 
+/** What every answer of the three reads carries, so no browser or proxy cache keeps a table's rows. */
+const READ_RESPONSE_HEADERS = { 'Cache-Control': 'no-store' } as const;
+
 /**
  * Tables the browser can never expose, whatever `browsable_tables` names —
  * the credential floor, subtracted from the consumer's allowlist and not
@@ -336,6 +339,7 @@ export const create_db_route_specs = (
 			input: literal(null),
 			output: loose_object({ connected: boolean }),
 			errors: [REST_DATABASE_CONNECTION_FAILED],
+			response_headers: READ_RESPONSE_HEADERS,
 			handler: async (route) => {
 				try {
 					await route.db.query('SELECT 1');
@@ -378,6 +382,7 @@ export const create_db_route_specs = (
 			output: loose_object({
 				tables: array(object({ name: string, row_count: Count }))
 			}),
+			response_headers: READ_RESPONSE_HEADERS,
 			transaction: true,
 			handler: async (route) => {
 				await set_statement_timeout(route.db);
@@ -422,6 +427,7 @@ export const create_db_route_specs = (
 			}),
 			input: literal(null),
 			errors: [REST_TABLE_NOT_FOUND],
+			response_headers: READ_RESPONSE_HEADERS,
 			output: loose_object({
 				columns: array(object({ column_name: string, data_type: string, is_nullable: string })),
 				rows: array(record(unknown)),

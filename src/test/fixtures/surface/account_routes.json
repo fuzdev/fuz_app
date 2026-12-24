@@ -712,6 +712,9 @@
 					],
 					"additionalProperties": {}
 				}
+			},
+			"response_headers": {
+				"Cache-Control": "no-store"
 			}
 		},
 		{

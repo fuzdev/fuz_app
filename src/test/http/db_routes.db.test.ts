@@ -7,6 +7,7 @@
  */
 
 import { describe, assert, test, beforeAll, afterAll, beforeEach } from 'vitest';
+import { Hono } from 'hono';
 import { parse_or_throw } from '@fuzdev/fuz_schema/schema.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
 
@@ -18,9 +19,11 @@ import {
 	type DbRouteOptions
 } from '#lib/http/db_routes.ts';
 import { create_recording_audit_emitter } from '#lib/testing/audit_drift_guard.ts';
-import type { RouteSpec } from '#lib/http/route_spec.ts';
+import { apply_route_specs, type RouteSpec } from '#lib/http/route_spec.ts';
+import { InboundBytesBudget } from '#lib/http/inbound_budget.ts';
+import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
 import { audit_metadata_schemas } from '#lib/auth/audit_log_schema.ts';
-import type { Db } from '#lib/db/db.ts';
+import { Db } from '#lib/db/db.ts';
 import { pg_error_code } from '#lib/db/pg_error.ts';
 import { run_migrations } from '#lib/db/migrate.ts';
 import { AUTH_MIGRATION_NS } from '#lib/auth/migrations.ts';
@@ -29,6 +32,10 @@ import { create_pglite_db } from '#lib/db/db_pglite.ts';
 import { create_default_db_factory } from '#lib/testing/db.ts';
 import { create_db_routes_test_app, db_routes_keeper_ctx } from './db_routes_test_helpers.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
+import { create_test_context } from '#lib/testing/entities.ts';
+import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
+import { RESOLVED_AUTH_KEY } from '#lib/hono_context.ts';
+import { REQUEST_CONTEXT_KEY } from '#lib/auth/request_context.ts';
 
 const log = new Logger('test', { level: 'off' });
 
@@ -476,6 +483,103 @@ describe('GET /tables/:name handler', () => {
 		const floored = await app.request('/tables/account');
 		assert.strictEqual(floored.status, 404);
 		assert.deepStrictEqual(await floored.json(), missing_body);
+	});
+});
+
+describe('cache control', () => {
+	const read = async (
+		path: string,
+		init: RequestInit = {},
+		specs = create_specs(),
+		app_db: Db = db
+	): Promise<[status: number, cache_control: string | null]> => {
+		const res = await create_test_app(specs, app_db).request(path, init);
+		return [res.status, res.headers.get('cache-control')];
+	};
+
+	test('GET /health is no-store: its answer, a refused query, and the failure', async () => {
+		assert.deepStrictEqual(await read('/health'), [200, 'no-store']);
+		assert.deepStrictEqual(await read('/health?nope=1'), [400, 'no-store']);
+		const extra_stats = async (): Promise<never> => {
+			throw new Error('the stats failed');
+		};
+		assert.deepStrictEqual(await read('/health', {}, create_specs({ extra_stats })), [
+			503,
+			'no-store'
+		]);
+	});
+
+	test('GET /tables is no-store: its answer, a refused query, and a failed read', async () => {
+		assert.deepStrictEqual(await read('/tables'), [200, 'no-store']);
+		assert.deepStrictEqual(await read('/tables?nope=1'), [400, 'no-store']);
+		expect_logged_error('Unhandled handler error Error: the read failed');
+		const failing_db: Db = new Db({
+			client: {
+				query: async () => {
+					throw new Error('the read failed');
+				}
+			},
+			transaction: async (fn) => fn(failing_db)
+		});
+		assert.deepStrictEqual(await read('/tables', {}, create_specs(), failing_db), [
+			500,
+			'no-store'
+		]);
+	});
+
+	test('GET /tables/:name is no-store: its rows, a refused param or query, and the 404', async () => {
+		assert.deepStrictEqual(await read('/tables/browse_test'), [200, 'no-store']);
+		assert.deepStrictEqual(await read('/tables/not%20a%20table'), [400, 'no-store']);
+		assert.deepStrictEqual(await read('/tables/%FF'), [400, 'no-store']);
+		assert.deepStrictEqual(await read('/tables/browse_test?limit=0'), [400, 'no-store']);
+		assert.deepStrictEqual(await read('/tables/nonexistent'), [404, 'no-store']);
+	});
+
+	test('the 401 of an anonymous caller is no-store on every read', async () => {
+		const app = new Hono();
+		apply_route_specs(app, create_specs(), fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
+			inbound_budget: new InboundBytesBudget()
+		});
+		for (const path of ['/health', '/tables', '/tables/browse_test']) {
+			const res = await app.request(path);
+			assert.strictEqual(res.status, 401, path);
+			assert.strictEqual(res.headers.get('cache-control'), 'no-store', path);
+		}
+	});
+
+	for (const { gate, credential_type, role } of [
+		{ gate: 'credential type', credential_type: 'session', role: 'keeper' },
+		{ gate: 'role', credential_type: 'daemon_token', role: 'admin' }
+	] as const) {
+		test(`the ${gate} gate's 403 is no-store on every read`, async () => {
+			const ctx = create_test_context([{ role }]);
+			const app = new Hono();
+			app.use('/*', async (c, next) => {
+				c.set(
+					RESOLVED_AUTH_KEY,
+					create_test_resolved_auth({ credential_type, account: ctx.account })
+				);
+				c.set(REQUEST_CONTEXT_KEY, ctx);
+				await next();
+			});
+			apply_route_specs(app, create_specs(), fuz_auth_guard_resolver, log, db, {
+				record_role_snapshot_refusal: null,
+				inbound_budget: new InboundBytesBudget()
+			});
+			for (const path of ['/health', '/tables', '/tables/browse_test']) {
+				const res = await app.request(path);
+				assert.strictEqual(res.status, 403, path);
+				assert.strictEqual(res.headers.get('cache-control'), 'no-store', path);
+			}
+		});
+	}
+
+	test('the row DELETE sets none', async () => {
+		assert.deepStrictEqual(await read('/tables/browse_test/rows/x', { method: 'DELETE' }), [
+			404,
+			null
+		]);
 	});
 });
 
