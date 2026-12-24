@@ -18,6 +18,7 @@ import {
 	to_thrown_jsonrpc_error
 } from '../http/jsonrpc_errors.ts';
 import { safe_parse_dropping_unknown_keys } from '../http/schema_helpers.ts';
+import { PERIODIC_INTERVAL_MS_MAX } from '../periodic.ts';
 
 /** A WebSocket-only verb's answer: its output, or the JSON-RPC error that refused it. */
 export type WsRpcResult<T> = Result<{ value: T }, { error: JsonrpcErrorObject }>;
@@ -125,7 +126,8 @@ export const RATE_LIMITED_RETRY_AFTER_FALLBACK_SECONDS = 1;
  * `data.retry_after` (seconds) when that is a positive finite number, else
  * `RATE_LIMITED_RETRY_AFTER_FALLBACK_SECONDS`.
  *
- * @returns the wait in milliseconds, or `null` for a refusal other than `rate_limited`
+ * @returns the wait in milliseconds, capped at `PERIODIC_INTERVAL_MS_MAX`, or `null` for a refusal
+ *   other than `rate_limited`
  */
 export const rate_limited_wait_ms = (error: JsonrpcErrorObject): number | null => {
 	if (error.code !== JSONRPC_ERROR_CODES.rate_limited) return null;
@@ -134,5 +136,5 @@ export const rate_limited_wait_ms = (error: JsonrpcErrorObject): number | null =
 		typeof retry_after === 'number' && Number.isFinite(retry_after) && retry_after > 0
 			? retry_after
 			: RATE_LIMITED_RETRY_AFTER_FALLBACK_SECONDS;
-	return seconds * 1000;
+	return Math.min(seconds * 1000, PERIODIC_INTERVAL_MS_MAX);
 };
