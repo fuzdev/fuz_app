@@ -18,6 +18,9 @@
  *   nothing and the grant stays. The teardown's rows and the cells it spares
  *   are `cell_actions.scope_teardown.db.test.ts`.
  *
+ * A caller refused by the manage gate never reaches the lock, so a stranger's
+ * delete of a private cell answers its 404 without waiting on an assign there.
+ *
  * After the scope lock it takes the cell's row, so a delete across an
  * uncommitted write of the cell waits on that too, and its audit row holds the
  * cell as the write left it.
@@ -39,7 +42,11 @@ import {
 	ERROR_ROLE_GRANT_SCOPE_NOT_FOUND,
 	role_grant_assign_action_spec
 } from '#lib/auth/role_grant_offer_action_specs.ts';
-import { cell_delete_action_spec, cell_update_action_spec } from '#lib/auth/cell_action_specs.ts';
+import {
+	cell_delete_action_spec,
+	cell_update_action_spec,
+	ERROR_CELL_NOT_FOUND
+} from '#lib/auth/cell_action_specs.ts';
 import type { CellPath } from '#lib/auth/cell_json_schema.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -154,6 +161,21 @@ describe_pg('cell_delete takes the cell scope lock', (get_db) => {
 		assert.ok(r.second.ok, JSON.stringify(r.second));
 		assert.ok(await s.deleted(s.space));
 		assert.strictEqual(await s.active_grants(s.space), 1, 'the delete revokes nothing');
+	});
+
+	test("a stranger's delete never waits on an uncommitted assign at the cell", async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		const stranger = await s.app.create_account({ username: 'scope_lock_stranger' });
+		const r = await race(gated, gated.db, s.assign, () =>
+			call(s.app, cell_delete_action_spec, { cell_id: s.space }, stranger.create_session_headers())
+		);
+		assert.ok(r.first.ok, JSON.stringify(r.first));
+		assert.strictEqual(r.waited, false, 'the gate refuses the stranger ahead of the scope lock');
+		assert.ok(!r.second.ok, `the delete is refused: ${JSON.stringify(r.second)}`);
+		assert.strictEqual(r.second.status, 404);
+		assert.strictEqual(error_reason(r.second), ERROR_CELL_NOT_FOUND);
+		assert.strictEqual(await s.deleted(s.space), false, 'the cell stays');
 	});
 
 	test('a delete waits on an uncommitted path change, then audits the new path', async () => {
