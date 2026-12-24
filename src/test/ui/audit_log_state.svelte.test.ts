@@ -64,7 +64,7 @@ describe('AuditLogState.fetch', () => {
 		await state.fetch();
 
 		assert.strictEqual(state.events.length, 1);
-		assert.strictEqual(state.list.error, null);
+		assert.strictEqual(state.load.error, null);
 	});
 
 	test('count reflects events length', async () => {
@@ -137,8 +137,8 @@ describe('AuditLogState.fetch', () => {
 		const state = new AuditLogState({ get_rpc: () => rpc });
 		await state.fetch();
 
-		assert.strictEqual(request_error_code(state.list.error), 'unexpected');
-		assert.strictEqual(state.list.loading, false);
+		assert.strictEqual(request_error_code(state.load.error), 'unexpected');
+		assert.strictEqual(state.load.loading, false);
 	});
 });
 
@@ -996,7 +996,7 @@ describe('AuditLogState.subscribe', () => {
 				source.open();
 				source.emit(make_event(5));
 				await state.fetch();
-				assert.strictEqual(request_error_code(state.list.error), 'refresh_failed');
+				assert.strictEqual(request_error_code(state.load.error), 'refresh_failed');
 				gap.resolve({ events: [make_event(2)] });
 				await settle();
 
@@ -1096,7 +1096,7 @@ describe('AuditLogState.subscribe', () => {
 			source.open();
 			list.reject(rpc_error('refresh_failed'));
 			await fetching;
-			assert.ok(state.list.error);
+			assert.ok(state.load.error);
 			source.emit(make_event(5));
 			source.fail(false);
 			source.open();

@@ -1,19 +1,19 @@
 /**
  * Reactive container for one async operation: its status, its payload, and its error.
  *
- * A state class holds a slot for each distinct operation (`list`, `create`), so
+ * A state class holds a slot for each distinct operation (`load`, `create`), so
  * each has its own pending state and error. An operation that runs once per row
  * takes a `KeyedAsyncSlot`. Slots are composed, not subclassed, and a component can
- * call `state.list.run(...)` itself.
+ * call `state.load.run(...)` itself.
  *
  * @example
  * ```ts
  * class CellsState {
- *   readonly list = new AsyncSlot<{rows: ReadonlyArray<CellJson>; next_cursor: string | null}>();
+ *   readonly load = new AsyncSlot<{rows: ReadonlyArray<CellJson>; next_cursor: string | null}>();
  *   readonly create = new AsyncSlot<{cell: CellJson}>();
  *
  *   async fetch() {
- *     await this.list.run((signal) => this.#api.cell_find({}, {signal}));
+ *     await this.load.run((signal) => this.#api.cell_find({}, {signal}));
  *   }
  *
  *   async submit_new(input: CellCreateInput) {

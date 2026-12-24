@@ -25,7 +25,7 @@ Needs `app_settings_rpc_context`.
 </script>
 
 <div class="open-signup-toggle">
-	{#if app_settings.list.loading}
+	{#if app_settings.load.loading}
 		<p class="text_50">{texts.admin_loading_settings()}</p>
 	{:else if app_settings.settings}
 		<label class="row">
@@ -48,8 +48,8 @@ Needs `app_settings_rpc_context`.
 			</div>
 		</label>
 	{/if}
-	{#if app_settings.list.error}
-		<p class="negative_60">{format_request_error(app_settings.list.error, texts)}</p>
+	{#if app_settings.load.error}
+		<p class="negative_60">{format_request_error(app_settings.load.error, texts)}</p>
 	{:else if app_settings.update.error}
 		<p class="negative_60">{format_request_error(app_settings.update.error, texts)}</p>
 	{/if}

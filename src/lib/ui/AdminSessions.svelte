@@ -47,10 +47,10 @@ Needs `admin_accounts_rpc_context`.
 		</p>
 	{/if}
 
-	{#if admin_sessions.pages.list.loading}
+	{#if admin_sessions.pages.load.loading}
 		<p class="text_50">{texts.loading_sessions()}</p>
-	{:else if admin_sessions.pages.list.error}
-		<p class="negative_60">{format_request_error(admin_sessions.pages.list.error, texts)}</p>
+	{:else if admin_sessions.pages.load.error}
+		<p class="negative_60">{format_request_error(admin_sessions.pages.load.error, texts)}</p>
 	{:else}
 		<Datatable {columns} rows={admin_sessions.pages.rows} row_key={(row) => row.id} height="400px">
 			{#snippet cell(column, row)}

@@ -69,7 +69,7 @@ describe('AdminAccountsState.fetch', () => {
 		assert.strictEqual(state.accounts.length, 1);
 		assert.strictEqual(state.accounts[0]!.account.username, 'alice');
 		assert.deepStrictEqual(state.grantable_roles, ['admin', 'moderator']);
-		assert.strictEqual(state.list.error, null);
+		assert.strictEqual(state.load.error, null);
 	});
 
 	test('a superseded fetch does not overwrite the newer listing', async () => {
@@ -121,16 +121,16 @@ describe('AdminAccountsState.fetch', () => {
 		const rpc = make_admin_accounts_rpc();
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 		await state.fetch();
-		assert.strictEqual(state.list.loading, false);
+		assert.strictEqual(state.load.loading, false);
 	});
 
-	test('sets error on list slot when rpc rejects', async () => {
+	test('sets error on load slot when rpc rejects', async () => {
 		const rpc = make_admin_accounts_rpc({
 			find_accounts: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
 		});
 		const state = new AdminAccountsState({ get_rpc: () => rpc });
 		await state.fetch();
-		assert.strictEqual(request_error_code(state.list.error), 'forbidden');
+		assert.strictEqual(request_error_code(state.load.error), 'forbidden');
 	});
 
 	test('calls rpc.find_accounts', async () => {

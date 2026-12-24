@@ -100,7 +100,7 @@ export const can_offer_global_role = (
 export class AdminAccountsState {
 	readonly #get_rpc: () => AdminAccountsRpc;
 
-	readonly list = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
 	/** Offer creation, keyed by `grant_key`. */
 	readonly grant = new KeyedAsyncSlot<string, RoleGrantOfferJson>();
 	/** Keyed by role grant id. */
@@ -130,7 +130,7 @@ export class AdminAccountsState {
 	}
 
 	async fetch(): Promise<void> {
-		await this.list.run(async (signal) => {
+		await this.load.run(async (signal) => {
 			const { accounts, grantable_roles } = await this.#get_rpc().find_accounts({
 				include_deleted: this.show_deleted
 			});

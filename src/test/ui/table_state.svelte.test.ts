@@ -46,7 +46,7 @@ describe('TableState.fetch', () => {
 		assert.strictEqual(state.primary_key, 'id');
 		assert.strictEqual(state.deletable, true);
 		assert.strictEqual(state.can_delete, true);
-		assert.strictEqual(state.list.error, null);
+		assert.strictEqual(state.load.error, null);
 	});
 
 	test('a non-ok response is a RequestError with its status and code', async () => {
@@ -57,13 +57,13 @@ describe('TableState.fetch', () => {
 		const state = new TableState();
 		await state.fetch('nonexistent');
 
-		assert.deepStrictEqual(state.list.error, {
+		assert.deepStrictEqual(state.load.error, {
 			kind: 'response',
 			status: 404,
 			code: 'table_not_found',
 			message: 'No such table.'
 		});
-		assert.ok(state.list.error_data);
+		assert.ok(state.load.error_data);
 	});
 
 	test('a 2xx body that is not JSON is unexpected, not a failed request', async () => {
@@ -72,7 +72,7 @@ describe('TableState.fetch', () => {
 		const state = new TableState();
 		await state.fetch('accounts');
 
-		assert.strictEqual(state.list.error?.kind, 'unexpected');
+		assert.strictEqual(state.load.error?.kind, 'unexpected');
 	});
 
 	test('a fetch that rejects is a connection failure', async () => {
@@ -81,7 +81,7 @@ describe('TableState.fetch', () => {
 		const state = new TableState();
 		await state.fetch('accounts');
 
-		assert.deepStrictEqual(state.list.error, { kind: 'connection', message: 'Failed to fetch' });
+		assert.deepStrictEqual(state.load.error, { kind: 'connection', message: 'Failed to fetch' });
 	});
 
 	test('fetches from correct endpoint with query params', async () => {
@@ -129,7 +129,7 @@ describe('TableState.fetch', () => {
 		const state = new TableState();
 		await state.fetch('accounts');
 
-		assert.strictEqual(state.list.loading, false);
+		assert.strictEqual(state.load.loading, false);
 	});
 
 	test('handles missing fields gracefully', async () => {

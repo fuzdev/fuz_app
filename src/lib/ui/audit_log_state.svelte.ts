@@ -101,7 +101,7 @@ export interface AuditLogStateOptions {
 export class AuditLogState {
 	readonly #get_rpc: () => AuditLogRpc;
 
-	readonly list = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
 	readonly role_grant_history = new AsyncSlot<void>();
 	/** The fetch of the events the stream missed. `subscribe` says when it runs. */
 	readonly gap_fill = new AsyncSlot<void>();
@@ -193,7 +193,7 @@ export class AuditLogState {
 		// the fill covers up to the stream's open, which this newer query covers too
 		if (newest_page) this.gap_fill.abort();
 		this.#fetching_newest = newest_page;
-		await this.list.run(async (signal) => {
+		await this.load.run(async (signal) => {
 			const { events } = await this.#get_rpc().find(options);
 			// a superseded fetch must not overwrite a newer one's list
 			if (signal.aborted) return;
@@ -271,7 +271,7 @@ export class AuditLogState {
 			// may predate live rows already merged
 			const anchored =
 				this.#last_seq !== null && filters_equal(this.#list_filter, this.#stream_filter);
-			const fill = anchored && !(this.#fetching_newest && this.list.loading);
+			const fill = anchored && !(this.#fetching_newest && this.load.loading);
 			this.#fill_deferred = !fill;
 			if (fill) {
 				void this.#fill_gap(this.#last_seq!);

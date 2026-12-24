@@ -58,7 +58,7 @@ describe('AdminInvitesState.fetch', () => {
 
 		assert.strictEqual(state.invite_count, 2);
 		assert.strictEqual(state.unclaimed_count, 1);
-		assert.isTrue(state.pages.list.succeeded);
+		assert.isTrue(state.pages.load.succeeded);
 	});
 
 	test('surfaces a failure on list', async () => {
@@ -66,7 +66,7 @@ describe('AdminInvitesState.fetch', () => {
 		const state = new AdminInvitesState({ get_rpc: () => rpc });
 		await state.pages.fetch();
 
-		assert.strictEqual(request_error_code(state.pages.list.error), 'forbidden');
+		assert.strictEqual(request_error_code(state.pages.load.error), 'forbidden');
 		assert.deepStrictEqual(state.pages.rows, []);
 	});
 });

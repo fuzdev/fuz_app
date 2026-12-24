@@ -32,7 +32,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 	let submitting = $state.raw(false);
 
 	// a list failure, else a create's: one line above the table
-	const invites_error = $derived(admin_invites.pages.list.error ?? admin_invites.create.error);
+	const invites_error = $derived(admin_invites.pages.load.error ?? admin_invites.create.error);
 
 	const has_input = $derived(!!(invite_email.trim() || invite_username.trim()));
 	// not the button's `disabled`, which would drop its focus while creating
@@ -122,7 +122,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 		<p class="negative_60">{format_request_error(invites_error, texts)}</p>
 	{/if}
 
-	{#if admin_invites.pages.list.loading}
+	{#if admin_invites.pages.load.loading}
 		<p class="text_50">{texts.admin_loading_invites()}</p>
 	{:else}
 		<Datatable {columns} rows={admin_invites.pages.rows} row_key={(row) => row.id} height="400px">

@@ -88,7 +88,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 	);
 
 	// the security slots read as loading until their fetch starts on mount
-	const security_list_pending = $derived(security_log.list.initial || security_log.list.loading);
+	const security_log_pending = $derived(security_log.load.initial || security_log.load.loading);
 	const role_grant_history_pending = $derived(
 		security_log.role_grant_history.initial || security_log.role_grant_history.loading
 	);
@@ -127,10 +127,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				{texts.admin_view_all()} &rarr;
 			</a>
 		</div>
-		{#if accounts.list.loading}
+		{#if accounts.load.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if accounts.list.error}
-			<p class="negative_60">{format_request_error(accounts.list.error, texts)}</p>
+		{:else if accounts.load.error}
+			<p class="negative_60">{format_request_error(accounts.load.error, texts)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">{accounts.account_count}</strong>
@@ -175,10 +175,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				{texts.admin_view_all()} &rarr;
 			</a>
 		</div>
-		{#if sessions.pages.list.loading}
+		{#if sessions.pages.load.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if sessions.pages.list.error}
-			<p class="negative_60">{format_request_error(sessions.pages.list.error, texts)}</p>
+		{:else if sessions.pages.load.error}
+			<p class="negative_60">{format_request_error(sessions.pages.load.error, texts)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg">
@@ -220,10 +220,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				{texts.admin_view_all()} &rarr;
 			</a>
 		</div>
-		{#if invites.pages.list.loading}
+		{#if invites.pages.load.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if invites.pages.list.error}
-			<p class="negative_60">{format_request_error(invites.pages.list.error, texts)}</p>
+		{:else if invites.pages.load.error}
+			<p class="negative_60">{format_request_error(invites.pages.load.error, texts)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">
@@ -277,10 +277,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				{texts.admin_view_all()} &rarr;
 			</a>
 		</div>
-		{#if audit_log.list.loading}
+		{#if audit_log.load.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if audit_log.list.error}
-			<p class="negative_60">{format_request_error(audit_log.list.error, texts)}</p>
+		{:else if audit_log.load.error}
+			<p class="negative_60">{format_request_error(audit_log.load.error, texts)}</p>
 		{:else if recent_events.length === 0}
 			<p class="text_50">{texts.admin_no_events()}</p>
 		{:else}
@@ -307,10 +307,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				{texts.admin_view_audit_log()} &rarr;
 			</a>
 		</div>
-		{#if security_list_pending}
+		{#if security_log_pending}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if security_log.list.error}
-			<p class="negative_60">{format_request_error(security_log.list.error, texts)}</p>
+		{:else if security_log.load.error}
+			<p class="negative_60">{format_request_error(security_log.load.error, texts)}</p>
 		{:else}
 			<div class="baseline-row gap_xs">
 				<strong class="font_size_lg" class:negative_60={failed_logins_in_window.count > 0}>
@@ -376,10 +376,10 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 		<div class="panel-header">
 			<h3>{texts.admin_system()}</h3>
 		</div>
-		{#if app_settings.list.loading}
+		{#if app_settings.load.loading}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if app_settings.list.error}
-			<p class="negative_60">{format_request_error(app_settings.list.error, texts)}</p>
+		{:else if app_settings.load.error}
+			<p class="negative_60">{format_request_error(app_settings.load.error, texts)}</p>
 		{:else}
 			{#if app_settings.settings}
 				<div class="baseline-row gap_sm">

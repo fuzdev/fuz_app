@@ -41,7 +41,7 @@ export class AppSettingsState {
 	readonly #get_rpc: () => AppSettingsRpc;
 
 	/** The slot of `fetch`. */
-	readonly list = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
 	/** The slot of `update_open_signup`. */
 	readonly update = new AsyncSlot<void>();
 
@@ -57,7 +57,7 @@ export class AppSettingsState {
 	}
 
 	async fetch(): Promise<void> {
-		await this.list.run(async (signal) => {
+		await this.load.run(async (signal) => {
 			const update_applied = this.#update_applied;
 			const { settings } = await this.#get_rpc().get();
 			// a superseded fetch must not overwrite a newer one's settings

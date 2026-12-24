@@ -71,9 +71,9 @@ describe('renders_raw_error', () => {
 			'slot.error',
 			'admin_accounts.retract.error(offer.id)',
 			'remove_error',
-			'a.pages.list.error ?? a.create.error',
+			'a.pages.load.error ?? a.create.error',
 			'error',
-			'state?.list.error',
+			'state?.load.error',
 			'@html remove_error'
 		]) {
 			assert.isTrue(renders_raw_error(expression), expression);

@@ -66,8 +66,8 @@ It fetches nothing: call `RoleGrantOffersState.fetch` on the state in
 <section class="role-grant-offer-inbox">
 	<h2>{texts.pending_offers()}</h2>
 
-	{#if role_grant_offers.list.error}
-		<p class="negative_60">{format_request_error(role_grant_offers.list.error, texts)}</p>
+	{#if role_grant_offers.load.error}
+		<p class="negative_60">{format_request_error(role_grant_offers.load.error, texts)}</p>
 	{/if}
 
 	{#if role_grant_offers.incoming.length === 0}

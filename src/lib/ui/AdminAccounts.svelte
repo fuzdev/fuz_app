@@ -71,10 +71,10 @@ Needs `admin_accounts_rpc_context`. Labels scopes through `format_scope_context`
 	</label>
 	<p class="text_50 font_size_sm">{texts.admin_soft_delete_note()}</p>
 
-	{#if admin_accounts.list.loading}
+	{#if admin_accounts.load.loading}
 		<p class="text_50">{texts.admin_loading_accounts()}</p>
-	{:else if admin_accounts.list.error}
-		<p class="negative_60">{format_request_error(admin_accounts.list.error, texts)}</p>
+	{:else if admin_accounts.load.error}
+		<p class="negative_60">{format_request_error(admin_accounts.load.error, texts)}</p>
 	{:else}
 		<Datatable
 			{columns}

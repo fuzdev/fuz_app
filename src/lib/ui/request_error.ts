@@ -61,7 +61,7 @@ export type RequestError =
  *
  * @example
  * ```ts
- * await this.list.run(async (signal) => {
+ * await this.load.run(async (signal) => {
  * 	const response = await ui_fetch('/api/things');
  * 	if (!response.ok) throw new ThrownRequestError(await to_request_error_from_response(response));
  * 	const data = await response.json();

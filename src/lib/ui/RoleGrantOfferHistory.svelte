@@ -94,11 +94,11 @@ It fetches nothing: call `RoleGrantOffersState.fetch_history` on the state in
 <section>
 	<h2>{texts.offer_history()}</h2>
 
-	{#if role_grant_offers.list_history.loading}
+	{#if role_grant_offers.load_history.loading}
 		<p class="text_50">{texts.loading_offer_history()}</p>
-	{:else if role_grant_offers.list_history.error}
+	{:else if role_grant_offers.load_history.error}
 		<p class="negative_60">
-			{format_request_error(role_grant_offers.list_history.error, texts)}
+			{format_request_error(role_grant_offers.load_history.error, texts)}
 		</p>
 	{:else}
 		<Datatable {columns} rows={role_grant_offers.history} row_key={(row) => row.id} height="400px">

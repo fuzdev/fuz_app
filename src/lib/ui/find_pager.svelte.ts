@@ -3,7 +3,7 @@
  * rows, the cursor of the page after them, and the two fetches.
  *
  * A state class holds one per paged find and keeps its own slots for its
- * writes. `fetch` loads the first page into `rows`, through the `list` slot,
+ * writes. `fetch` loads the first page into `rows`, through the `load` slot,
  * replacing what was loaded; `fetch_more` appends the page `next_cursor` names,
  * through the `more` slot. A reload aborts a page in flight and clears its error, so a
  * stale page never lands on the new first one. A write that removes rows
@@ -29,7 +29,7 @@ export class FindPager<T> {
 	readonly #fetch_page: FindPagerOptions<T>['fetch_page'];
 
 	/** The first page's fetch. */
-	readonly list = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
 	/** Each later page's fetch. */
 	readonly more = new AsyncSlot<void>();
 
@@ -51,7 +51,7 @@ export class FindPager<T> {
 	 */
 	async fetch(): Promise<void> {
 		this.more.reset();
-		await this.list.run(async (signal) => {
+		await this.load.run(async (signal) => {
 			const page = await this.#fetch_page(null, signal);
 			if (signal.aborted) return;
 			this.rows = page.rows;
@@ -66,7 +66,7 @@ export class FindPager<T> {
 	 */
 	async fetch_more(): Promise<void> {
 		const cursor = this.next_cursor;
-		if (cursor === null || this.list.loading) return;
+		if (cursor === null || this.load.loading) return;
 		await this.more.run(async (signal) => {
 			const page = await this.#fetch_page(cursor, signal);
 			if (signal.aborted) return;

@@ -47,8 +47,8 @@ describe('AccountSessionsState.fetch', () => {
 
 		assert.strictEqual(state.sessions.length, 2);
 		assert.strictEqual(state.sessions[0]!.id, 'sess-1');
-		assert.strictEqual(state.list.loading, false);
-		assert.strictEqual(state.list.error, null);
+		assert.strictEqual(state.load.loading, false);
+		assert.strictEqual(state.load.error, null);
 	});
 
 	test('a superseded fetch does not overwrite the newer list', async () => {
@@ -88,7 +88,7 @@ describe('AccountSessionsState.fetch', () => {
 
 		await state.fetch();
 
-		assert.strictEqual(request_error_code(state.list.error), 'unauthorized');
+		assert.strictEqual(request_error_code(state.load.error), 'unauthorized');
 		assert.strictEqual(state.sessions.length, 0);
 	});
 

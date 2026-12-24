@@ -132,10 +132,10 @@ loaded, a message says to refresh.
 		{/if}
 	</div>
 
-	{#if audit_log.list.loading}
+	{#if audit_log.load.loading}
 		<p class="text_50">{texts.admin_loading_audit_log()}</p>
-	{:else if audit_log.list.error}
-		<p class="negative_60">{format_request_error(audit_log.list.error, texts)}</p>
+	{:else if audit_log.load.error}
+		<p class="negative_60">{format_request_error(audit_log.load.error, texts)}</p>
 	{:else}
 		<Datatable {columns} rows={audit_log.events} row_key={(row) => row.id} height="500px">
 			{#snippet cell(column, row)}

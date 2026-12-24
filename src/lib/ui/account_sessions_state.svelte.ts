@@ -65,7 +65,7 @@ export interface AccountSessionsStateOptions {
 export class AccountSessionsState {
 	readonly #get_rpc: () => AccountSessionsRpc;
 
-	readonly list = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
 	/** Keyed by session id. */
 	readonly revoke = new KeyedAsyncSlot<string, void>();
 	readonly revoke_all = new AsyncSlot<void>();
@@ -80,7 +80,7 @@ export class AccountSessionsState {
 	}
 
 	async fetch(): Promise<void> {
-		await this.list.run(async (signal) => {
+		await this.load.run(async (signal) => {
 			const { sessions } = await this.#get_rpc().find();
 			// a superseded fetch must not overwrite a newer one's list
 			if (signal.aborted) return;
@@ -109,7 +109,7 @@ export class AccountSessionsState {
 		});
 		if (this.revoke_all.succeeded) {
 			// a fetch in flight may have read the list before the revoke
-			this.list.abort();
+			this.load.abort();
 			this.sessions = [];
 		}
 	}

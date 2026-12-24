@@ -67,10 +67,10 @@ Needs `account_sessions_rpc_context` and `auth_state_context`.
 		{/if}
 	</h2>
 
-	{#if account_sessions.list.loading}
+	{#if account_sessions.load.loading}
 		<p class="text_50">{texts.loading_sessions()}</p>
-	{:else if account_sessions.list.error}
-		<p class="negative_60">{format_request_error(account_sessions.list.error, texts)}</p>
+	{:else if account_sessions.load.error}
+		<p class="negative_60">{format_request_error(account_sessions.load.error, texts)}</p>
 	{:else}
 		{@const revoke_all_error = account_sessions.revoke_all.error}
 		{#if revoke_all_error}

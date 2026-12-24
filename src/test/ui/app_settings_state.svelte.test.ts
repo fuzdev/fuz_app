@@ -37,7 +37,7 @@ describe('AppSettingsState.fetch', () => {
 
 		await state.fetch();
 		assert.isFalse(state.settings?.open_signup);
-		assert.isTrue(state.list.succeeded);
+		assert.isTrue(state.load.succeeded);
 	});
 
 	test('a failed fetch leaves settings null and surfaces the error', async () => {
@@ -46,7 +46,7 @@ describe('AppSettingsState.fetch', () => {
 		await state.fetch();
 
 		assert.isNull(state.settings);
-		assert.strictEqual(request_error_code(state.list.error), 'forbidden');
+		assert.strictEqual(request_error_code(state.load.error), 'forbidden');
 	});
 });
 
@@ -111,7 +111,7 @@ describe('a fetch and an update in flight together', () => {
 		await fetching;
 
 		assert.isTrue(state.settings?.open_signup);
-		assert.isTrue(state.list.succeeded);
+		assert.isTrue(state.load.succeeded);
 	});
 
 	test('a fetch still counts when the update sent after it is refused', async () => {

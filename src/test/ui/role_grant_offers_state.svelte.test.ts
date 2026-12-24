@@ -97,7 +97,7 @@ describe('RoleGrantOffersState — seed', () => {
 
 		assert.strictEqual(state.incoming.length, 1);
 		assert.strictEqual(state.incoming[0]!.id, offer.id);
-		assert.strictEqual(state.list.error, null);
+		assert.strictEqual(state.load.error, null);
 	});
 
 	test('fetch_history merges both directions into the cache', async () => {
@@ -160,7 +160,7 @@ describe('RoleGrantOffersState — seed', () => {
 
 		await state.fetch();
 
-		assert.strictEqual(request_error_code(state.list.error), 'boom');
+		assert.strictEqual(request_error_code(state.load.error), 'boom');
 	});
 });
 
@@ -674,9 +674,9 @@ describe('RoleGrantOffersState — reset', () => {
 		state.reset();
 
 		assert.strictEqual(state.history.length, 0);
-		assert.strictEqual(state.list.error, null);
-		assert.strictEqual(state.list.loading, false);
-		assert.strictEqual(state.list.status, 'initial');
+		assert.strictEqual(state.load.error, null);
+		assert.strictEqual(state.load.loading, false);
+		assert.strictEqual(state.load.status, 'initial');
 	});
 
 	test('an answer that lands after a reset stays out of the cleared cache', async () => {

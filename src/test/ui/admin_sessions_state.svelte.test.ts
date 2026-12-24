@@ -62,16 +62,16 @@ describe('AdminSessionsState.fetch', () => {
 
 		assert.strictEqual(state.pages.rows.length, 1);
 		assert.strictEqual(state.pages.rows[0]!.id, 'sess-a');
-		assert.strictEqual(state.pages.list.error, null);
+		assert.strictEqual(state.pages.load.error, null);
 	});
 
-	test('sets error on list slot when rpc rejects', async () => {
+	test('sets error on load slot when rpc rejects', async () => {
 		const rpc = make_admin_accounts_rpc({
 			find_sessions: vi.fn().mockRejectedValueOnce(rpc_error('forbidden'))
 		});
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 		await state.pages.fetch();
-		assert.strictEqual(request_error_code(state.pages.list.error), 'forbidden');
+		assert.strictEqual(request_error_code(state.pages.load.error), 'forbidden');
 	});
 
 	test('active_count reflects sessions length', async () => {
@@ -93,7 +93,7 @@ describe('AdminSessionsState.fetch', () => {
 		const rpc = make_admin_accounts_rpc();
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 		await state.pages.fetch();
-		assert.strictEqual(state.pages.list.loading, false);
+		assert.strictEqual(state.pages.load.loading, false);
 	});
 
 	test('calls rpc.find_sessions', async () => {

@@ -123,8 +123,8 @@ export class RoleGrantOffersState {
 	readonly #get_account_id: () => string | null;
 	readonly #get_actor_id: () => string | null;
 
-	readonly list = new AsyncSlot<void>();
-	readonly list_history = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
+	readonly load_history = new AsyncSlot<void>();
 	readonly create = new AsyncSlot<RoleGrantOfferJson>();
 	/** Per-offer accept, keyed by offer id. */
 	readonly accept = new KeyedAsyncSlot<string>();
@@ -213,7 +213,7 @@ export class RoleGrantOffersState {
 	 * down: `fetch_history` brings its final state, on the page that holds it.
 	 */
 	async fetch(): Promise<void> {
-		await this.list.run(async () => {
+		await this.load.run(async () => {
 			const reset_count = this.#reset_count;
 			const { offers } = await this.#rpc.find();
 			if (reset_count !== this.#reset_count) return;
@@ -226,7 +226,7 @@ export class RoleGrantOffersState {
 	 * cache. Pages accumulate there rather than replace each other.
 	 */
 	async fetch_history(options?: { limit?: number; offset?: number }): Promise<void> {
-		await this.list_history.run(async () => {
+		await this.load_history.run(async () => {
 			const reset_count = this.#reset_count;
 			const { offers } = await this.#rpc.history(options);
 			if (reset_count !== this.#reset_count) return;
@@ -339,8 +339,8 @@ export class RoleGrantOffersState {
 	 */
 	reset(): void {
 		this.#reset_count++;
-		this.list.reset();
-		this.list_history.reset();
+		this.load.reset();
+		this.load_history.reset();
 		this.create.reset();
 		this.accept.reset();
 		this.decline.reset();

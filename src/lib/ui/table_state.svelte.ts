@@ -38,7 +38,7 @@ import {
 } from '../http/db_routes.ts';
 
 export class TableState {
-	readonly list = new AsyncSlot<void>();
+	readonly load = new AsyncSlot<void>();
 
 	table_name: string = $state.raw('');
 	columns: Array<ColumnInfo> = $state.raw([]);
@@ -100,7 +100,7 @@ export class TableState {
 		this.table_name = table_name;
 		this.offset = offset;
 		this.limit = Math.max(1, Math.min(DB_TABLE_ROWS_LIMIT_MAX, limit));
-		await this.list.run(async (signal) => {
+		await this.load.run(async (signal) => {
 			const response = await ui_fetch(
 				`/api/db/tables/${table_name}?offset=${this.offset}&limit=${this.limit}`
 			);
