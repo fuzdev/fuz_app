@@ -579,6 +579,26 @@ export const create_admin_actions = (
 	};
 
 	/**
+	 * Refuse a removal whose target account doesn't exist or, for a delete, is already
+	 * tombstoned, writing a failure row.
+	 */
+	const refuse_account_not_found = async (
+		ctx: ActionActorContext,
+		target_account_id: Uuid,
+		event_type: 'account_delete' | 'account_purge'
+	): Promise<never> => {
+		await deps.audit.emit(ctx, {
+			event_type,
+			outcome: 'failure',
+			actor_id: ctx.auth.actor.id,
+			account_id: ctx.auth.account.id,
+			ip: ctx.client_ip,
+			metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: target_account_id }
+		});
+		throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
+	};
+
+	/**
 	 * What a soft delete locks before it writes: the removal guards' rows, then the target's,
 	 * with the guards run again under it (`docs/security.md` §Last-admin guard).
 	 */
@@ -587,11 +607,13 @@ export const create_admin_actions = (
 		target_account_id: Uuid
 	): Promise<void> => {
 		await assert_account_removable(ctx, target_account_id, 'account_delete');
-		// An accept can have made the target an admin since the first pass. An
-		// account gone or tombstoned skips the second.
-		if (await query_account_lock_live(ctx, target_account_id)) {
-			await assert_account_removable(ctx, target_account_id, 'account_delete');
+		// A lock that found no live row holds nothing: an undelete could commit
+		// next, and the tombstone would take an account no guard counted.
+		if (!(await query_account_lock_live(ctx, target_account_id))) {
+			await refuse_account_not_found(ctx, target_account_id, 'account_delete');
 		}
+		// An accept can have made the target an admin since the first pass.
+		await assert_account_removable(ctx, target_account_id, 'account_delete');
 	};
 
 	/** The writes of a soft delete, after `account_delete_lock` in the same transaction. */
@@ -601,19 +623,11 @@ export const create_admin_actions = (
 	): Promise<void> => {
 		const auth = ctx.auth;
 		const actors = await query_actors_by_account(ctx, target_account_id);
-		const snapshot = await query_account_soft_delete(ctx, target_account_id, auth.actor.id);
-		if (!snapshot) {
-			// Missing or already soft-deleted — UUID probe key, failure audit is safe.
-			await deps.audit.emit(ctx, {
-				event_type: 'account_delete',
-				outcome: 'failure',
-				actor_id: auth.actor.id,
-				account_id: auth.account.id,
-				ip: ctx.client_ip,
-				metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: target_account_id }
-			});
-			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-		}
+		// The row is locked live since `account_delete_lock`, so no removal lands
+		// first; the same refusal if one ever does.
+		const snapshot =
+			(await query_account_soft_delete(ctx, target_account_id, auth.actor.id)) ??
+			(await refuse_account_not_found(ctx, target_account_id, 'account_delete'));
 		await lock_removed_account_offers(ctx, target_account_id, actors);
 		await cancel_outgoing_offers(ctx, target_account_id, actors);
 		await cancel_incoming_offers(ctx, target_account_id);
@@ -653,21 +667,6 @@ export const create_admin_actions = (
 		}
 	};
 
-	const refuse_purge_not_found = async (
-		ctx: ActionActorContext,
-		target_account_id: Uuid
-	): Promise<never> => {
-		await deps.audit.emit(ctx, {
-			event_type: 'account_purge',
-			outcome: 'failure',
-			actor_id: ctx.auth.actor.id,
-			account_id: ctx.auth.account.id,
-			ip: ctx.client_ip,
-			metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: target_account_id }
-		});
-		throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-	};
-
 	/**
 	 * What a purge locks before it writes: the lock purges take turns on, the removal guards'
 	 * rows, then the target's, with the guards run again under it (`docs/security.md`
@@ -682,7 +681,7 @@ export const create_admin_actions = (
 		await assert_account_removable(ctx, target_account_id, 'account_purge');
 		// The account row before any write (`query_account_lock_for_purge` has why).
 		if (!(await query_account_lock_for_purge(ctx, target_account_id))) {
-			await refuse_purge_not_found(ctx, target_account_id);
+			await refuse_account_not_found(ctx, target_account_id, 'account_purge');
 		}
 		// An accept can have made the target an admin since the first pass.
 		await assert_account_removable(ctx, target_account_id, 'account_purge');
@@ -713,7 +712,7 @@ export const create_admin_actions = (
 		await query_revoke_all_api_tokens_for_account(ctx, target_account_id);
 		const snapshot =
 			(await query_purge_account(ctx, target_account_id)) ??
-			(await refuse_purge_not_found(ctx, target_account_id));
+			(await refuse_account_not_found(ctx, target_account_id, 'account_purge'));
 		// The cascade removed every credential of the account; its connections
 		// close once that has committed.
 		queue_connection_close(ctx, connection_closer, {

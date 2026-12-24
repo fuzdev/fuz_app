@@ -38,6 +38,9 @@
  * key; two purges whose accounts' offers and invites cross take turns at the
  * purge lock.
  *
+ * And a delete of a tombstoned admin, refused at its row lock, which finds no
+ * live account (its Rust twin is in `tests/account_delete.rs`).
+ *
  * Twin of the Rust `fuz_auth` `tests/account_delete_races.rs`.
  *
  * @module
@@ -59,6 +62,7 @@ import {
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { InviteIssuerNotActiveError, query_create_invite } from '#lib/auth/invite_queries.ts';
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
+import { ERROR_ACCOUNT_NOT_FOUND } from '#lib/http/error_schemas.ts';
 
 import { describe_db, describe_pg } from '../db_fixture.ts';
 import { create_gated_db, type GatedDb } from '../gated_db.ts';
@@ -847,6 +851,46 @@ describe_pg('a removal whose target turns the last admin while it waits at its r
 			assert.strictEqual(Number(admins[0]!.n), 1, 'the last admin stands');
 		}, 30_000);
 	}
+});
+
+// The delete's row lock finds no live account, so it holds nothing: an undelete
+// could commit next, and the tombstone would then take an admin the guards never
+// counted. So the delete is refused there, before its first write.
+describe_db('a delete of a tombstoned admin', (get_db) => {
+	test('is refused at the row lock, never reaching the tombstone write', async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		// counted from the first delete, so a match that stops naming the write fails here
+		let tombstone_writes = 0;
+		gated.refuse_in_transaction(
+			(sql) => sql.includes('UPDATE account SET deleted_at = NOW()') && ++tombstone_writes > 1,
+			new Error('the second delete reached its tombstone write')
+		);
+		assert_ok(await s.del(s.issuer.account.id), 'the first delete');
+		assert.strictEqual(tombstone_writes, 1, 'the first delete reaches its tombstone write');
+		const again = await s.del(s.issuer.account.id);
+		assert.ok(!again.ok, 'the second delete is refused');
+		assert.strictEqual(again.status, 404, JSON.stringify(again.error));
+		assert.strictEqual(again.error.code, JSONRPC_ERROR_CODES.not_found);
+		assert.deepStrictEqual(again.error.data, { reason: ERROR_ACCOUNT_NOT_FOUND });
+		const failures = await s.test_app.backend.deps.db.query<{
+			actor_id: string;
+			account_id: string;
+			target_account_id: string | null;
+			metadata: unknown;
+		}>(
+			`SELECT actor_id, account_id, target_account_id, metadata FROM audit_log
+			 WHERE event_type = 'account_delete' AND outcome = 'failure'`
+		);
+		assert.deepStrictEqual(failures, [
+			{
+				actor_id: s.test_app.backend.actor.id,
+				account_id: s.test_app.backend.account.id,
+				target_account_id: null,
+				metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: s.issuer.account.id }
+			}
+		]);
+	});
 });
 
 const count_pending_from = async (
