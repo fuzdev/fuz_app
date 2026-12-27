@@ -557,6 +557,45 @@ describe('over FrontendWebsocketClient', () => {
 		assert.strictEqual(sockets.instances.length, 1);
 	});
 
+	/** A signed-in client on fake timers whose socket closed twice, never having opened. */
+	const setup_client_failing = async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const s = setup_client();
+		sockets.last().fire_close(1006);
+		flushSync();
+		assert.strictEqual(s.auth.rechecks.length, 0);
+		await vi.advanceTimersByTimeAsync(DEFAULT_RECONNECT_DELAY);
+		assert.strictEqual(sockets.instances.length, 2);
+		sockets.last().fire_close(1006);
+		flushSync();
+		assert.strictEqual(s.client.reconnect_count, SESSION_SOCKET_RECHECK_RECONNECT_COUNT);
+		assert.strictEqual(s.auth.rechecks.length, 1);
+		return s;
+	};
+
+	test('a client whose reconnects keep failing opens no more once the session is gone', async () => {
+		const { auth, client } = await setup_client_failing();
+		await auth.rechecks[0]!.answer('invalid');
+		await vi.advanceTimersByTimeAsync(DEFAULT_RECONNECT_DELAY_MAX);
+		assert.strictEqual(sockets.instances.length, 2);
+		assert.strictEqual(client.reconnect_count, 0);
+		assert.strictEqual(auth.rechecks.length, 1);
+	});
+
+	test('a client whose reconnects keep failing keeps its own backoff while the session is live', async () => {
+		const { auth, client } = await setup_client_failing();
+		await auth.rechecks[0]!.answer('valid');
+		assert.strictEqual(client.status, 'reconnecting');
+		const delay = DEFAULT_RECONNECT_DELAY * DEFAULT_BACKOFF_FACTOR;
+		await vi.advanceTimersByTimeAsync(delay - 1);
+		assert.strictEqual(sockets.instances.length, 2, 'the recheck opens nothing');
+		await vi.advanceTimersByTimeAsync(1);
+		assert.strictEqual(sockets.instances.length, 3);
+		assert.strictEqual(auth.rechecks.length, 1);
+		sockets.last().fire_open();
+		assert.strictEqual(client.connected, true);
+	});
+
 	/** The methods of the frames sent on the nth socket constructed. */
 	const sent_methods = (index: number): Array<string> =>
 		sockets.instances[index]!.sent.map((frame) => JSON.parse(frame).method);
