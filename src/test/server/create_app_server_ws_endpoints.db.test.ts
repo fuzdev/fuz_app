@@ -383,6 +383,19 @@ describe('create_app_server.ws_endpoints', () => {
 		assert.match(err.message, /ws_endpoints allowed_origins is empty for \/api\/ws_open/);
 	});
 
+	test('throws on an endpoint whose required_roles is empty', async () => {
+		const stub = create_stub_upgrade();
+		const { config } = await create_test_setup();
+		const err = await assert_rejects(() =>
+			create_tracked_app_server({
+				...config,
+				upgrade_websocket: stub.upgradeWebSocket,
+				ws_endpoints: [build_minimal_spec({ path: '/api/ws_open', required_roles: [] })]
+			})
+		);
+		assert.match(err.message, /required_roles for \/api\/ws_open is empty/);
+	});
+
 	test('multi-endpoint: separate paths get separate auto-created transports', async () => {
 		const stub = create_stub_upgrade();
 		const { config } = await create_test_setup();

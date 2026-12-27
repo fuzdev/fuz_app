@@ -365,7 +365,8 @@ one action set on both transports. Each endpoint charges the same
 `action_ip_rate_limiter` / `action_account_rate_limiter` /
 `action_mutation_rate_limiter` and per-method budgets as the RPC endpoints,
 checks the server's `allowed_origins` unless the spec sets a narrower list,
-and takes `required_roles` for a role gate at upgrade time. Its path, like an
+and takes `required_roles` for a role gate at upgrade time, omitted to admit any
+signed-in account (an empty list throws at assembly). Its path, like an
 RPC endpoint's, must sit inside `AUTH_MIDDLEWARE_PATH` (`/api/*`) — assembly
 throws otherwise. Every mounted connection registry joins
 `deps.connection_closer` and `deps.notification_sender`, so revocations close

@@ -41,9 +41,9 @@ export interface WsEndpointSpec {
 	actions?: ReadonlyArray<Action>;
 	/**
 	 * Roles permitted to upgrade — any-of disjunction, global grants only.
-	 * Omit (or pass `[]`) to skip the upgrade-time role gate; per-action
-	 * `auth` on each spec still applies at dispatch time via
-	 * `perform_action`. Pass `[ROLE_ADMIN]` for an admin-only WS endpoint.
+	 * Omit it to admit any signed-in account; an empty list throws at
+	 * assembly. The per-action `auth` on each spec still applies at dispatch
+	 * time via `perform_action`. Pass `[ROLE_ADMIN]` for an admin-only WS endpoint.
 	 * Revoking an account's global grant of a listed role closes its open
 	 * sockets here (`RegisterActionWsOptions.required_roles`).
 	 */

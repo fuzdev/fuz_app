@@ -176,19 +176,11 @@ describe('required_roles', () => {
 		assert.strictEqual(stub.upgrades.length, 1);
 	});
 
-	test('empty required_roles array skips the role gate', async () => {
-		// `[]` is the same as undefined — gate is skipped. Documents the
-		// "empty is opt-out" branch on the rename so it doesn't regress.
-		const { app, stub } = build_app({ required_roles: [] });
-		const res = await app.fetch(
-			new Request('http://localhost:3000/api/ws', {
-				headers: { Origin: ALLOWED_ORIGIN, Upgrade: 'websocket' }
-			})
+	test('an empty required_roles throws at assembly, naming the way to open the socket', () => {
+		assert.throws(
+			() => build_app({ required_roles: [] }),
+			/^register_action_ws: required_roles for \/api\/ws is empty.*omit it to admit any signed-in account$/
 		);
-
-		assert.notStrictEqual(res.status, 401);
-		assert.notStrictEqual(res.status, 403);
-		assert.strictEqual(stub.upgrades.length, 1);
 	});
 });
 

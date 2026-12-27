@@ -137,8 +137,8 @@ export interface RegisterActionWsOptions {
 	db: Db;
 	/**
 	 * Roles permitted to upgrade — any-of disjunction, global grants only,
-	 * mounted as the route's `require_role` gate (403). Omit (or pass `[]`)
-	 * for any authenticated account. The per-action `auth` in each spec still
+	 * mounted as the route's `require_role` gate (403). Omit it to admit any
+	 * signed-in account; an empty list throws at assembly. The per-action `auth` in each spec still
 	 * applies at dispatch time — this is a coarse upgrade-time gate on who may
 	 * hold a socket, and so on who receives the endpoint's server pushes.
 	 *
@@ -387,7 +387,8 @@ export interface RegisterActionWsResult {
  * @mutates options.connection_closer - adds the endpoint's registry, once the
  *   mount has succeeded
  * @throws Error when `max_connections_per_account` or `outbound_queue_bytes` is
- *   passed alongside `registry`, when a limit is out of range, when one message at
+ *   passed alongside `registry`, when `required_roles` is empty, when a limit is
+ *   out of range, when one message at
  *   `max_message_bytes` can be charged past `INBOUND_BYTES_BUDGET_PER_PROCESS`
  *   (`assert_inbound_cap_fits_process_budget`), or when `actions` fails to
  *   compile (`compile_action_registry`)
@@ -405,6 +406,13 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 		throw new Error(
 			`register_action_ws: outbound_queue_bytes configures the registry created for ${options.path}, ` +
 				'but a registry was supplied — set the budget on that ConnectionRegistry instead'
+		);
+	}
+	if (options.required_roles?.length === 0) {
+		// a role list that came out empty would open the socket to every account
+		throw new Error(
+			`register_action_ws: required_roles for ${options.path} is empty, which reads as a gate and checks nothing — ` +
+				'omit it to admit any signed-in account'
 		);
 	}
 	const {
