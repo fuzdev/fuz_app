@@ -383,6 +383,54 @@ describe('bootstrap', () => {
 		assert.include(shown(state), words);
 	});
 
+	/** The two refusals that say the bootstrap window is closed, as `[status, code]`. */
+	const WINDOW_CLOSED = [
+		[403, 'already_bootstrapped'],
+		[404, 'token_file_missing']
+	] as const;
+
+	test.each(WINDOW_CLOSED)(
+		'the window-closed refusal %s %s re-reads the status, and keeps its error',
+		async (status, code) => {
+			const state = await needing_bootstrap();
+			fetch_mock.mockResolvedValueOnce(json_response({ error: code }, status));
+			// the server closed its window, so the 401 has no flag
+			fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
+			const result = await state.bootstrap('token', 'admin', 'password');
+
+			assert.strictEqual(result, false);
+			assert.strictEqual(state.needs_bootstrap, false);
+			assert.strictEqual(state.verified, false);
+			assert.strictEqual(state.verifying, false);
+			assert.deepEqual(state.verify_error, { kind: code });
+		}
+	);
+
+	test('the loser of a bootstrap race whose browser holds the new session is signed in', async () => {
+		const state = await needing_bootstrap();
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'already_bootstrapped' }, 403));
+		fetch_mock.mockResolvedValueOnce(json_response({ account: ALICE }));
+		const result = await state.bootstrap('token', 'admin', 'password');
+
+		assert.strictEqual(result, false, 'this call created nothing');
+		assert.strictEqual(state.verified, true);
+		assert.strictEqual(state.needs_bootstrap, false);
+		assert.deepEqual(state.account, ALICE);
+	});
+
+	test.each([
+		[401, 'invalid_token'],
+		[500, 'token_file_undeletable']
+	] as const)('the refusal %s %s leaves the window as it was', async (status, code) => {
+		const state = await needing_bootstrap();
+		const calls = fetch_mock.mock.calls.length;
+		fetch_mock.mockResolvedValueOnce(json_response({ error: code }, status));
+		await state.bootstrap('token', 'admin', 'password');
+
+		assert.strictEqual(state.needs_bootstrap, true);
+		assert.strictEqual(fetch_mock.mock.calls.length, calls + 1, 'no status read');
+	});
+
 	test('a bootstrap code under another status stays a response', async () => {
 		fetch_mock.mockResolvedValueOnce(
 			json_response({ error: 'token_file_missing', message: 'No token file on disk.' }, 400)

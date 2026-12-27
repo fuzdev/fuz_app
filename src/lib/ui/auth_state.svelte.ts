@@ -419,7 +419,8 @@ export class AuthState {
 
 	/**
 	 * Read the session from `ACCOUNT_STATUS_PATH` and apply the answer, for page load.
-	 * `login`, `bootstrap`, and `signup` run it themselves.
+	 * `login`, `bootstrap`, and `signup` run it themselves on a success, and
+	 * `bootstrap` on a refusal for a closed window too.
 	 *
 	 * Any answer but a live session's, a failed request included, signs the tab
 	 * out: `verified` goes false, and the account, actor, and role grants are
@@ -566,6 +567,10 @@ export class AuthState {
 	 * Bootstrap the first keeper account using a single-use token, and sign in as
 	 * it. A failure sets `verify_error`. The rest is as `login` does it, the
 	 * return value included.
+	 *
+	 * A refusal that says the window is closed (`already_bootstrapped`,
+	 * `token_file_missing`) also runs `check_session`, so `needs_bootstrap` follows the
+	 * server, and a browser that already holds the new keeper's session is signed in.
 	 */
 	async bootstrap(token: string, username: string, password: string): Promise<boolean> {
 		this.#begin_call();
@@ -586,7 +591,14 @@ export class AuthState {
 				return true;
 			}
 
-			this.#verify_error = await to_auth_error(response, BOOTSTRAP_REFUSALS);
+			const error = await to_auth_error(response, BOOTSTRAP_REFUSALS);
+			if (error.kind === 'already_bootstrapped' || error.kind === 'token_file_missing') {
+				// the window is closed, so read what the server offers instead
+				await this.check_session();
+			}
+			// set after the read, whose answer can swap the bootstrap form for the
+			// login form, which clears the error as it mounts and then says why
+			this.#verify_error = error;
 			return false;
 		} catch (e) {
 			this.#verify_error = to_request_error(e);
