@@ -548,24 +548,54 @@ describe('read-only state', () => {
 });
 
 describe('logout', () => {
-	test('clears verified and account', async () => {
+	test('clears verified and account and returns true', async () => {
 		const state = await signed_in_with([]);
 		assert.strictEqual(state.verified, true);
 		fetch_mock.mockResolvedValueOnce(new Response(null, { status: 200 }));
-		await state.logout();
+		assert.strictEqual(await state.logout(), true);
 
 		assert.strictEqual(state.verified, false);
 		assert.strictEqual(state.account, null);
 	});
 
-	test('clears state even if fetch fails', async () => {
+	test('a 401 signs the tab out and returns true', async () => {
 		const state = await signed_in_with([]);
-		assert.strictEqual(state.verified, true);
-		fetch_mock.mockRejectedValueOnce(new TypeError('Network error'));
-		await state.logout();
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
+		assert.strictEqual(await state.logout(), true);
 
 		assert.strictEqual(state.verified, false);
 		assert.strictEqual(state.account, null);
+	});
+
+	test('a logout the server could not answer leaves the tab signed in and returns false', async () => {
+		for (const [label, fail] of [
+			['a throw', () => fetch_mock.mockRejectedValueOnce(new TypeError('Network error'))],
+			['500', () => fetch_mock.mockResolvedValueOnce(new Response(null, { status: 500 }))],
+			['503', () => fetch_mock.mockResolvedValueOnce(new Response(null, { status: 503 }))],
+			['403', () => fetch_mock.mockResolvedValueOnce(new Response(null, { status: 403 }))]
+		] as const) {
+			const state = await signed_in_with([make_grant('admin', null)]);
+			const { account } = state;
+			assert.isNotNull(account);
+			fail();
+			assert.strictEqual(await state.logout(), false, label);
+
+			assert.strictEqual(state.verified, true, label);
+			assert.strictEqual(state.account, account, label);
+			assert.strictEqual(state.is_admin, true, label);
+		}
+	});
+
+	test('a logout that fails supersedes no read sent before it', async () => {
+		const state = await signed_in_with([]);
+		const check = Promise.withResolvers<Response>();
+		fetch_mock.mockReturnValueOnce(check.promise);
+		const checking = state.check_session();
+		fetch_mock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+		assert.strictEqual(await state.logout(), false);
+		check.resolve(json_response({ account: { id: 'acct-2', username: 'bob' } }));
+		await checking;
+		assert.strictEqual(state.account?.id, 'acct-2');
 	});
 
 	test('sends POST to logout endpoint', async () => {

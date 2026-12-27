@@ -648,22 +648,29 @@ export class AuthState {
 	}
 
 	/**
-	 * Log out: end the session on the server, then sign the tab out whatever
-	 * the answer. When the request fails, nothing says so and the session cookie
-	 * stays, so the next `check_session` can sign the tab back in.
+	 * Log out: end the session on the server, and sign the tab out once it has
+	 * ended. A 401 says there was none left to end, so it signs the tab out too.
+	 *
+	 * Any other answer, or none, changes nothing: the browser still holds the
+	 * session cookie, so the tab is still signed in.
+	 *
+	 * @returns `true` once the tab is signed out, `false` when the logout failed
 	 */
-	async logout(): Promise<void> {
+	async logout(): Promise<boolean> {
+		let response: Response;
 		try {
 			// the content type is required of every API POST, body or not
-			await ui_fetch('/api/account/logout', {
+			response = await ui_fetch('/api/account/logout', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' }
 			});
 		} catch {
-			// Best-effort — clear local state regardless
+			return false;
 		}
+		if (!response.ok && response.status !== 401) return false;
 		this.#verified = false;
 		this.#stamp_identity_write();
+		return true;
 	}
 }
 
