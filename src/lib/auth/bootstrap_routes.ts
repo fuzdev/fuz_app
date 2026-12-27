@@ -7,7 +7,6 @@
  * @module
  */
 
-import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import { bootstrap_account, read_bootstrap_token } from './bootstrap_account.ts';
@@ -140,7 +139,7 @@ export const is_bootstrap_available = async (
 	try {
 		await read_bootstrap_token({ token_store, log });
 	} catch (err) {
-		log.warn(`Bootstrap unavailable: token file unreadable: ${to_error_message(err)}`);
+		log.warn('Bootstrap unavailable: token file unreadable:', err);
 		return false;
 	}
 

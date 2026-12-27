@@ -73,6 +73,23 @@ describe('is_bootstrap_available', () => {
 		assert.deepEqual(lines.error, []);
 	});
 
+	test('the warning for an unreadable file is given the error itself, its cause included', async () => {
+		const { log } = recording_log();
+		const warns: Array<Array<unknown>> = [];
+		log.warn = (...args: Array<unknown>) => void warns.push(args);
+		const error = new Error('cannot read /token', { cause: new Error('EACCES') });
+		const available = await is_bootstrap_available(
+			{ db: stub_db_with_lock(false), log },
+			{ token_store: store(error) }
+		);
+		assert.strictEqual(available, false);
+		assert.strictEqual(warns.length, 1);
+		assert.deepStrictEqual(warns[0]!.slice(0, -1), [
+			'Bootstrap unavailable: token file unreadable:'
+		]);
+		assert.strictEqual(warns[0]!.at(-1), error);
+	});
+
 	test('a readable token with an open lock reports available', async () => {
 		const { log, lines } = recording_log();
 		const available = await is_bootstrap_available(

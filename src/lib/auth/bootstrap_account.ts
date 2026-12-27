@@ -202,7 +202,7 @@ export const bootstrap_account = async (
 	try {
 		expected_token = await read_bootstrap_token({ token_store, log });
 	} catch (err) {
-		log.warn(`bootstrap token file rejected: ${to_error_message(err)}`);
+		log.warn('bootstrap token file rejected:', err);
 		return { ok: false, error: ERROR_TOKEN_FILE_MISSING, status: 404 };
 	}
 	// raw bytes on both sides, nothing trimmed — the provided token must be the

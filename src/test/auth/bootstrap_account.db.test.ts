@@ -389,6 +389,23 @@ describe_db(
 			assert.strictEqual(await get_lock_state(db), false);
 		});
 
+		test('a refused token file is logged with the error itself, its cause included', async () => {
+			const db = get_db();
+			const store = create_mock_store();
+			const error = new Error('cannot read the token', { cause: new Error('EACCES') });
+			store.read_token = async () => {
+				throw error;
+			};
+			const warns: Array<Array<unknown>> = [];
+			const loud_log = new Logger('test', { level: 'off' });
+			loud_log.warn = (...args: Array<unknown>) => void warns.push(args);
+			const result = await run(create_deps(db, { store, log: loud_log }), TEST_TOKEN);
+			assert.strictEqual(result.ok, false);
+			assert.strictEqual(warns.length, 1);
+			assert.deepStrictEqual(warns[0]!.slice(0, -1), ['bootstrap token file rejected:']);
+			assert.strictEqual(warns[0]!.at(-1), error);
+		});
+
 		test('both role_grants are verifiable via query_role_grant_has_role', async () => {
 			const db = get_db();
 			const deps = { db };
