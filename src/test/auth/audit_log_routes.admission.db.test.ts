@@ -277,7 +277,9 @@ describe_db(
 		});
 
 		test('a failing re-check opens no stream', async () => {
-			expect_logged_error('Unhandled handler error Error: connection lost');
+			expect_logged_error(
+				'Unhandled handler error: GET /api/admin/audit/stream Error: connection lost'
+			);
 			const db = get_db();
 			const h = await create_harness(db);
 

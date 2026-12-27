@@ -262,7 +262,9 @@ describe('RouteContext.close_connection', () => {
 	] as const) {
 		test(`${path}: answers ${status} with one \`Connection: close\``, async () => {
 			if (path === '/close/throw') {
-				expect_logged_error('Unhandled handler error Error: after asking to close');
+				expect_logged_error(
+					'Unhandled handler error: GET /close/throw Error: after asking to close'
+				);
 			}
 			const res = await app.request(path);
 			assert.strictEqual(res.status, status);

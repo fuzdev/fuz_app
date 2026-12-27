@@ -267,7 +267,11 @@ describe('account status cache control', () => {
 	test('a failed read of its own is no-store too', async () => {
 		const stub = create_stub_db();
 		for (const [error, status, logged] of [
-			[new Error('the read failed'), 500, 'Unhandled handler error Error: the read failed'],
+			[
+				new Error('the read failed'),
+				500,
+				'Unhandled handler error: GET /status Error: the read failed'
+			],
 			[
 				new DbCheckoutError({ cause: new Error('pool exhausted') }),
 				503,

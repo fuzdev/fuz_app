@@ -227,7 +227,9 @@ describe_db('post_commit_effects rollback discard (RPC dispatch / perform_action
 
 describe_db('post_commit_effects rollback discard (REST dispatch / route_spec)', (get_db) => {
 	test('rollback discards the deferred effect; the eager effect survives', async () => {
-		expect_logged_error('Unhandled handler error Error: intentional REST probe failure (rollback)');
+		expect_logged_error(
+			'Unhandled handler error: POST /test/rollback_probe Error: intentional REST probe failure (rollback)'
+		);
 		const { test_app, rest_sinks } = await setup(get_db);
 		const token = next_token();
 

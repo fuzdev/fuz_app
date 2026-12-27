@@ -454,8 +454,10 @@ adds its own setup entry calling `configure_log_level('off')`, as fuz_app's
 logs. A test that provokes an error declares it:
 
 ```ts
-test('a refused audit write fails the delete', async () => {
-	expect_logged_error('Unhandled handler error Error: audit insert refused');
+test('a refused audit write fails the login', async () => {
+	expect_logged_error(
+		'Unhandled handler error: POST /api/account/login Error: audit insert refused'
+	);
 	// ...
 });
 ```

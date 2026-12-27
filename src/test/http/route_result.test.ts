@@ -442,7 +442,7 @@ describe('a malformed result', () => {
 		'sse_no_stream'
 	]) {
 		test(`${name} answers 500 internal_error`, async () => {
-			expect_logged_error('Unhandled handler error TypeError: GET /malformed/');
+			expect_logged_error(`Unhandled handler error: GET /malformed/${name} TypeError:`);
 			const res = await app.request(`/malformed/${name}`);
 			assert.strictEqual(res.status, 500);
 			const body = (await res.json()) as { error: string };

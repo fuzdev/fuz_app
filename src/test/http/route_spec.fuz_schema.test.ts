@@ -462,7 +462,7 @@ describe('an assembled app with a fuz_schema route', () => {
 	});
 
 	test('the mock reaches the mapping under DEV', async () => {
-		expect_logged_error('unhandled error: Error: to_wire_issues ran in production');
+		expect_logged_error(`unhandled error: POST ${THING} Error: to_wire_issues ran in production`);
 		// the control: the same mock under DEV is called, so the production leg is not vacuous
 		const mapper = mock_throwing_mapper();
 		const res = await post(await create_app(true), `${THING}?mode=c`, '{"name":"n"}');

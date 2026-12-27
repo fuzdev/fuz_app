@@ -514,7 +514,7 @@ describe('cache control', () => {
 	test('GET /tables is no-store: its answer, a refused query, and a failed read', async () => {
 		assert.deepStrictEqual(await read('/tables'), [200, 'no-store']);
 		assert.deepStrictEqual(await read('/tables?nope=1'), [400, 'no-store']);
-		expect_logged_error('Unhandled handler error Error: the read failed');
+		expect_logged_error('Unhandled handler error: GET /tables Error: the read failed');
 		const failing_db: Db = new Db({
 			client: {
 				query: async () => {
@@ -1077,7 +1077,9 @@ describe('DELETE audit emission', () => {
 	});
 
 	test('a refused audit write fails the delete and rolls it back', async () => {
-		expect_logged_error('Unhandled handler error Error: audit insert refused');
+		expect_logged_error(
+			/Unhandled handler error: DELETE \/tables\/browse_test\/rows\/\S+ Error: audit insert refused/
+		);
 		// the row is written in the route's transaction, after the savepoint's
 		// `try`: a refusal is a 500 that deletes nothing, never a row refusal
 		const refusing_deps: DbRouteDeps = {

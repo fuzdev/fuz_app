@@ -221,7 +221,7 @@ describe('the DEV error check — exemptions', () => {
 		assert.strictEqual(got.status, 500);
 		assert.strictEqual(JSON.parse(got.body).error, ERROR_INTERNAL_ERROR);
 		// the catch layer's own log, and nothing from the check
-		assert.deepStrictEqual(got.errors, ['Unhandled handler error']);
+		assert.deepStrictEqual(got.errors, ['Unhandled handler error: GET /v']);
 	});
 
 	test('a 500 internal_error is accepted on a route whose 500 lists other codes', async () => {
@@ -236,7 +236,7 @@ describe('the DEV error check — exemptions', () => {
 			}
 		);
 		assert.strictEqual(got.status, 500);
-		assert.deepStrictEqual(got.errors, ['Unhandled handler error']);
+		assert.deepStrictEqual(got.errors, ['Unhandled handler error: GET /v']);
 	});
 
 	test("a failed checkout's 503 service_unavailable is accepted", async () => {

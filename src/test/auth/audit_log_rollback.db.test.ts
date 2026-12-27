@@ -130,7 +130,9 @@ describe('audit rows and the request transaction', () => {
 	});
 
 	test('a failure row persists despite the transaction rollback', async () => {
-		expect_logged_error('Unhandled handler error Error: deliberate handler crash');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/failure_then_crash Error: deliberate handler crash'
+		);
 		const res = await post('/api/failure_then_crash');
 		assert.strictEqual(res.status, 500);
 
@@ -141,7 +143,9 @@ describe('audit rows and the request transaction', () => {
 	});
 
 	test('a success row rolls back with its transaction and is never announced', async () => {
-		expect_logged_error('Unhandled handler error Error: deliberate handler crash');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/success_then_crash Error: deliberate handler crash'
+		);
 		timeline.length = 0;
 		const res = await post('/api/success_then_crash');
 		assert.strictEqual(res.status, 500);
@@ -167,7 +171,9 @@ describe('audit rows and the request transaction', () => {
 	});
 
 	test('a failed in-transaction audit INSERT fails the request and rolls the change back', async () => {
-		expect_logged_error('Unhandled handler error Error: invalid input syntax for type uuid');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/audit_insert_fails Error: invalid input syntax for type uuid'
+		);
 		const res = await post('/api/audit_insert_fails');
 		assert.strictEqual(res.status, 500);
 

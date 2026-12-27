@@ -125,7 +125,9 @@ describe('create_app_server — a failed credential read', () => {
 	});
 
 	test('a failed query answers Hono default 500 and ends the walk', async () => {
-		expect_logged_error('unhandled error: Error: relation "auth_session" does not exist');
+		expect_logged_error(
+			'unhandled error: GET /api/anything Error: relation "auth_session" does not exist'
+		);
 		const original = console.error;
 		console.error = () => {};
 		try {

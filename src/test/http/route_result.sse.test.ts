@@ -137,7 +137,7 @@ describe('route_sse', () => {
 	// the opener writes nothing on the context, so no answer but the stream's
 	// own carries `Transfer-Encoding`, `Connection`, `Cache-Control`
 	test("leaves none of the opener's headers on the answer", async () => {
-		expect_logged_error('Unhandled handler error Error: after the open');
+		expect_logged_error('Unhandled handler error: GET /thrown Error: after the open');
 		const app = create_app([
 			define_route({
 				...shape,
@@ -189,7 +189,7 @@ describe('route_sse', () => {
 	});
 
 	test('a stream opened by a handler that then throws is closed', async () => {
-		expect_logged_error('Unhandled handler error Error: after the open');
+		expect_logged_error('Unhandled handler error: GET /sse Error: after the open');
 		let closed = false;
 		const app = create_app([
 			define_route({

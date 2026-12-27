@@ -703,7 +703,7 @@ describe('the daemon-token keeper', () => {
 			'bootstrap rolled back after its token file at /fake/bootstrap_token was deleted (transaction commit failed: commit refused)'
 		);
 		expect_logged_error(
-			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
+			'Unhandled handler error: POST /bootstrap TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const daemon_token_state = create_keeperless_daemon_token_state();
 		let gated: GatedDb | undefined;
@@ -790,7 +790,7 @@ describe('token file burn failure', () => {
 
 describe('the bootstrap success row is written in its transaction', () => {
 	test('a refused audit row rolls the bootstrap back: no account, lock unflipped, token unburned', async () => {
-		expect_logged_error('Unhandled handler error Error: audit insert refused');
+		expect_logged_error('Unhandled handler error: POST /bootstrap Error: audit insert refused');
 		let gated: GatedDb | undefined;
 		const burns: Array<string> = [];
 		const { app, db, bootstrap_status } = await create_bootstrap_app(null, MATCHING_TOKEN(), {

@@ -142,7 +142,9 @@ const audit_rows = (
 
 describe_db('REST success audit rows are written in the change transaction', (get_db) => {
 	test('a login whose audit row is refused mints no session', async () => {
-		expect_logged_error('Unhandled handler error Error: audit insert refused');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/account/login Error: audit insert refused'
+		);
 		const h = await setup(get_db);
 		const db = get_db();
 		const sessions_before = await session_count(db, h.keeper_id);
@@ -158,7 +160,9 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 	});
 
 	test('a password change whose audit row is refused changes nothing and closes nothing', async () => {
-		expect_logged_error('Unhandled handler error Error: audit insert refused');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/account/password Error: audit insert refused'
+		);
 		const h = await setup(get_db);
 		const db = get_db();
 		const hash_before = await password_hash(db, h.keeper_id);
@@ -183,7 +187,9 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 	});
 
 	test('a signup whose audit row is refused creates no account and leaves an internal_error row', async () => {
-		expect_logged_error('Unhandled handler error Error: audit insert refused');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/account/signup Error: audit insert refused'
+		);
 		const h = await setup(get_db);
 		const db = get_db();
 		await query_app_settings_update({ db }, true, h.test_app.backend.actor.id);
@@ -207,7 +213,9 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 	});
 
 	test('a signup whose settings load fails leaves the pre-transaction internal_error row', async () => {
-		expect_logged_error('Unhandled handler error Error: settings load failed');
+		expect_logged_error(
+			'Unhandled handler error: POST /api/account/signup Error: settings load failed'
+		);
 		const h = await setup(get_db);
 		const db = get_db();
 		const stalled = h.gated.stall((sql) => sql.includes('FROM app_settings'));
@@ -242,7 +250,7 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 	});
 
 	test('a signup whose transaction never begins leaves the pre-transaction internal_error row', async () => {
-		expect_logged_error('Unhandled handler error Error: BEGIN refused');
+		expect_logged_error('Unhandled handler error: POST /api/account/signup Error: BEGIN refused');
 		const h = await setup(get_db);
 		const db = get_db();
 		await query_app_settings_update({ db }, true, h.test_app.backend.actor.id);

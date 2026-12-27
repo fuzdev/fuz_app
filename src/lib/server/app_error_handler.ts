@@ -32,7 +32,7 @@ import { ERROR_SERVICE_UNAVAILABLE } from '../http/error_schemas.ts';
  * Build the `onError` handler `create_app_server` registers (the module comment has
  * its answers).
  *
- * @param log - receives each error at `error`, or at `warn` for a capability at capacity. An `HTTPException` isn't logged.
+ * @param log - receives each error at `error`, or at `warn` for a capability at capacity. One answered 500 is logged with the request's method and path. An `HTTPException` isn't logged.
  */
 export const create_app_error_handler =
 	(log: Logger): ErrorHandler =>
@@ -46,6 +46,6 @@ export const create_app_error_handler =
 			const res = (err as { getResponse: () => Response }).getResponse();
 			return c.newResponse(res.body, res);
 		}
-		log.error('unhandled error:', err);
+		log.error(`unhandled error: ${c.req.method} ${c.req.path}`, err);
 		return c.text('Internal Server Error', 500);
 	};

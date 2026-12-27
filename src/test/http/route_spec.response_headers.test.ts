@@ -143,7 +143,7 @@ describe('RouteSpec.response_headers', () => {
 	] as const) {
 		test(`${path}: ${status} carries them`, async () => {
 			if (path === '/throw')
-				expect_logged_error('Unhandled handler error Error: the handler failed');
+				expect_logged_error('Unhandled handler error: GET /throw Error: the handler failed');
 			if (path === '/unavailable') expect_logged_error('database unavailable: DbCheckoutError');
 			const res = await app.request(path);
 			assert.strictEqual(res.status, status, path);
@@ -202,7 +202,7 @@ describe('RouteSpec.response_headers', () => {
 	for (const path of ['/raw_conflict', '/fail_conflict', '/sse_conflict']) {
 		test(`${path}: a result naming a declared header is refused`, async () => {
 			expect_logged_error(
-				`Unhandled handler error TypeError: GET ${path}: a route handler returned`
+				`Unhandled handler error: GET ${path} TypeError: GET ${path}: a route handler returned`
 			);
 			const res = await app.request(path);
 			assert.strictEqual(res.status, 500);

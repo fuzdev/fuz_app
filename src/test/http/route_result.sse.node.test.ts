@@ -165,7 +165,9 @@ describe('an opened SSE stream over a real Node socket', () => {
 		] as const) {
 			test(`${method} ${path}: no stream header, one framing header, the connection closed`, async () => {
 				if (path === '/open_then_throw') {
-					expect_logged_error('Unhandled handler error Error: after the open');
+					expect_logged_error(
+						`Unhandled handler error: ${method} /open_then_throw Error: after the open`
+					);
 				}
 				const res = await send_raw(port, method, path);
 				assert.ok(res.head.startsWith(`HTTP/1.1 ${status} `), res.head);

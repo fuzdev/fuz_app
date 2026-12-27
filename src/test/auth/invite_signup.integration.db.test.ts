@@ -1234,7 +1234,9 @@ describe_db('invite + signup integration', (get_db) => {
 		});
 
 		test('a tx rejection emits outcome=failure reason=internal_error before rethrow', async () => {
-			expect_logged_error('Unhandled handler error Error: simulated tx fault');
+			expect_logged_error(
+				'Unhandled handler error: POST /api/account/signup Error: simulated tx fault'
+			);
 			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			await query_create_invite(
 				{ db: get_db() },

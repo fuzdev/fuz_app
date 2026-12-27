@@ -67,7 +67,7 @@ describe('create_app_error_handler', () => {
 	});
 
 	test('any other throw answers exactly what Hono default answers', async () => {
-		expect_logged_error('unhandled error: Error:');
+		expect_logged_error('unhandled error: GET /x Error:');
 		for (const err of [
 			new Error('relation "auth_session" does not exist'),
 			new HTTPException(418, { message: 'teapot' })

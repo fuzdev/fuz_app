@@ -54,7 +54,7 @@ test('a throw in a handler answers the bare code in production, and is logged', 
 		{ record_role_snapshot_refusal: null, inbound_budget: new InboundBytesBudget() }
 	);
 
-	expect_logged_error('Unhandled handler error Error: boom: /var/secret');
+	expect_logged_error('Unhandled handler error: GET /test Error: boom: /var/secret');
 	const res = await app.request('/test');
 	assert.strictEqual(res.status, 500);
 	assert.deepStrictEqual(await res.json(), { error: 'internal_error' });

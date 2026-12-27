@@ -79,7 +79,7 @@ describe_db('a route result and its transaction', (get_db) => {
 	};
 
 	test('a refused raw answer commits nothing, an admitted one commits', async () => {
-		expect_logged_error('Unhandled handler error TypeError: POST /raw/');
+		expect_logged_error(/Unhandled handler error: POST \/raw\/\S+ TypeError:/);
 		const db = get_db();
 		await setup_marker(db);
 		// each request builds its answer fresh: a stream or a buffer is used once
@@ -159,7 +159,7 @@ describe_db('a route result and its transaction', (get_db) => {
 	});
 
 	test('a refused stream body is cancelled', async () => {
-		expect_logged_error('Unhandled handler error TypeError: POST /refused_stream');
+		expect_logged_error('Unhandled handler error: POST /refused_stream TypeError:');
 		const db = get_db();
 		await setup_marker(db);
 		const watched = watched_stream();
@@ -178,7 +178,7 @@ describe_db('a route result and its transaction', (get_db) => {
 
 	test('a stream body whose commit fails is cancelled', async () => {
 		expect_logged_error(
-			'Unhandled handler error TransactionCommitError: transaction commit failed: commit refused'
+			'Unhandled handler error: POST /rolled_back_stream TransactionCommitError: transaction commit failed: commit refused'
 		);
 		const gated = create_gated_db(get_db());
 		await setup_marker(get_db());
