@@ -290,7 +290,7 @@ export class AuthState {
 	/**
 	 * Why the last `login`, `bootstrap`, or `signup` failed, as data (word it
 	 * with `format_auth_error`); `null` once one starts or `clear_verify_error`
-	 * runs.
+	 * runs. The auth forms share it, and each clears it when it mounts.
 	 */
 	get verify_error(): AuthError | null {
 		return this.#verify_error;
@@ -359,15 +359,16 @@ export class AuthState {
 	 * is false for everyone; a page waits on this to show a neutral state
 	 * rather than flash the signed-out view at someone signed in. A gate in
 	 * front of the auth forms must not also wait on `verifying`, which turns
-	 * true mid-submit too: unmounting a form loses its typed input.
+	 * true mid-submit too: unmounting a form loses its typed input, and mounting
+	 * it again clears the error the submit left.
 	 */
 	get session_checked(): boolean {
 		return this.#session_checked;
 	}
 
 	/**
-	 * Clear `verify_error` — for an auth form whose input changed since the
-	 * failure it shows.
+	 * Clear `verify_error` — for an auth form that mounts, or whose input changed
+	 * since the failure it shows.
 	 */
 	clear_verify_error(): void {
 		this.#verify_error = null;

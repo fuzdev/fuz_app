@@ -6,6 +6,7 @@ A username and password login form (`AuthState.login`), which shows why a login 
 Needs `auth_state_context`.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
@@ -37,6 +38,10 @@ Needs `auth_state_context`.
 
 	let username = $state.raw('');
 	let password = $state.raw('');
+
+	// the auth forms share the error, so one left by another form, or by an
+	// earlier visit to this one, isn't about what this form holds
+	onMount(() => auth_state.clear_verify_error());
 
 	const handle_login = async (): Promise<void> => {
 		// while verifying the fields are `readonly` and the `PendingButton` swallows

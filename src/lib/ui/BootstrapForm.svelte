@@ -10,6 +10,7 @@ invalid one.
 Needs `auth_state_context`.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import PendingButton from '@fuzdev/fuz_ui/PendingButton.svelte';
@@ -48,6 +49,10 @@ Needs `auth_state_context`.
 			password.length >= PASSWORD_LENGTH_MIN &&
 			passwords_match
 	);
+
+	// the auth forms share the error, so one left by another form, or by an
+	// earlier visit to this one, isn't about what this form holds
+	onMount(() => auth_state.clear_verify_error());
 
 	const handle_bootstrap = async (): Promise<void> => {
 		// while verifying the fields are `readonly` and the `PendingButton` swallows
