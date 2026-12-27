@@ -231,6 +231,10 @@ const backend = await create_app_backend({
 	keyring,
 	password: argon2_password_deps,
 	database_url: env.DATABASE_URL,
+	// the env's pool checkout bounds, which have no effect unless passed
+	// (Postgres only; ./security.md §Database Unavailable)
+	db_checkout_timeout_ms: env.FUZ_DB_CHECKOUT_TIMEOUT_MS,
+	db_audit_checkout_timeout_ms: env.FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS,
 	// consumer migrations, `{name, sql}` each, run after the builtin auth namespace
 	migration_namespaces: [{ namespace: 'my_app', migrations: MY_APP_MIGRATIONS }],
 	// audit_factory runs after create_db + migrations; the consumer owns
@@ -558,7 +562,10 @@ await temp_sweep.stop();
 ```typescript
 import type { SseNotification } from '@fuzdev/fuz_app/realtime/sse.ts';
 import { SseRegistry } from '@fuzdev/fuz_app/realtime/sse_registry.ts';
+import { create_sse_connection_closer } from '@fuzdev/fuz_app/realtime/audit_log_sse.ts';
+import { schedule_credential_deadline } from '@fuzdev/fuz_app/auth/credential_deadline.ts';
 import {
+	resolved_auth_api_token_id,
 	resolved_auth_session_hash,
 	revalidate_resolved_auth
 } from '@fuzdev/fuz_app/auth/resolved_auth.ts';
@@ -568,6 +575,9 @@ import { REST_AUTHENTICATION_REQUIRED } from '@fuzdev/fuz_app/http/error_schemas
 import { literal } from '@fuzdev/fuz_schema/schema.ts';
 
 const registry = new SseRegistry<SseNotification>();
+
+// once, in `create_route_specs`: revocations and the shutdown close the streams through it
+ctx.deps.connection_closer.add(create_sse_connection_closer(registry));
 
 // SSE route — clients subscribe
 const subscribe_spec = define_route({
@@ -579,11 +589,15 @@ const subscribe_spec = define_route({
 	output: literal(null),
 	handler: async (route) => {
 		const resolved = route.credential;
+		const api_token_id = resolved_auth_api_token_id(resolved);
 		// register first, so a revocation from here on finds the stream…
 		const pending = registry.subscribe_pending({
 			channels: ['things'],
 			scope: resolved_auth_session_hash(resolved) ?? undefined,
-			groups: [route.auth.account.id],
+			groups:
+				api_token_id === null
+					? [route.auth.account.id]
+					: [route.auth.account.id, api_token_id],
 			required_roles: [] // no role gates this route
 		});
 		// …then re-read the credential: one revoked while the request ran is refused
@@ -606,6 +620,11 @@ const subscribe_spec = define_route({
 		stream.on_close(pending.unsubscribe);
 		if (!registry.admit(pending, stream)) {
 			stream.close(); // a revocation closed it while it was pending
+		} else {
+			// expiry writes nothing a revocation closes on: end at the credential's deadline
+			stream.on_close(
+				schedule_credential_deadline(resolved?.credential_deadline ?? null, () => stream.close())
+			);
 		}
 		return route_sse(stream);
 	}
@@ -617,8 +636,10 @@ registry.broadcast('things', { method: 'thing_created', params: { id, name } });
 
 A subscription with `channels` receives only broadcasts to those channels
 (omit them for all). `scope` (one capped identity, typically the session
-hash) and `groups` (uncapped, typically `[account_id]`) are what a
-revocation's `close_by_identity` matches. A stream is authorized once, at
+hash) and `groups` (uncapped: the account id, and a bearer's API token id) are
+what a revocation's `close_by_identity` matches, on a registry that has joined
+`deps.connection_closer`. Expiry is not a revocation, so the route closes the
+stream at its credential's deadline itself. A stream is authorized once, at
 open, so a revocation ends it only by closing it, which is why the handler
 registers in two phases: `subscribe_pending` before the credential re-read,
 `admit` after it. A route that gates on a role re-reads the role there too
@@ -767,10 +788,15 @@ export const all_thing_action_specs: Array<RequestResponseActionSpec> = [thing_c
 Handlers live inside a factory that binds deps (log, DB-adjacent capabilities,
 mutable app state) via closure — no per-handler injection boilerplate, the way
 `create_admin_actions` / `create_account_actions` do. The factory returns
-`{spec, handler}` tuples for an `RpcEndpointSpec`'s `actions` (or a
-`WsEndpointSpec`'s):
+`RpcAction`s for an `RpcEndpointSpec`'s `actions` (or a `WsEndpointSpec`'s),
+each bound with `rpc_action`, which checks the handler's input and output
+types against the spec's schemas and narrows `ctx.auth` by the spec's `auth`.
+An object literal skips that check and gets the widest `ctx.auth`:
 
 ```typescript
+import { rpc_action, type RpcAction } from '@fuzdev/fuz_app/actions/action_types.ts';
+import type { ActionFactoryDeps } from '@fuzdev/fuz_app/auth/deps.ts';
+
 export interface ThingActionOptions {
 	/** Mutable state the handlers mutate; optional gates handler registration. */
 	shared_state?: SharedState;
@@ -780,20 +806,12 @@ export const create_thing_actions = (
 	deps: ActionFactoryDeps,
 	options: ThingActionOptions = {}
 ): Array<RpcAction> => {
-	const actions: Array<RpcAction> = [];
-
-	const thing_create_handler: ActionHandler<ThingCreateInput, ThingCreateOutput> = async (
-		input,
-		ctx
-	) => {
-		const id = await create_thing(ctx.db, input.name);
-		return { id };
-	};
-
-	actions.push({
-		spec: thing_create_action_spec,
-		handler: thing_create_handler as RpcAction['handler']
-	});
+	const actions: Array<RpcAction> = [
+		rpc_action(thing_create_action_spec, async (input, ctx) => {
+			const id = await create_thing(ctx.db, input.name);
+			return { id };
+		})
+	];
 
 	// Conditional handlers — the spec stays in `all_thing_action_specs`
 	// for codegen regardless, but the factory only wires runtime handlers
@@ -801,13 +819,12 @@ export const create_thing_actions = (
 	// get `method_not_found` instead of a malformed handler.
 	if (options.shared_state) {
 		const { shared_state } = options;
-		actions.push({
-			spec: thing_mutate_action_spec,
-			handler: (async (input, ctx) => {
+		actions.push(
+			rpc_action(thing_mutate_action_spec, async (input) => {
 				shared_state.value = input.value;
-				/* ... */
-			}) as RpcAction['handler']
-		});
+				return { ok: true };
+			})
+		);
 	}
 
 	return actions;
@@ -824,11 +841,11 @@ RPC and WebSocket (its fields are the TSDoc in `actions/action_types.ts`).
 A `remote_notification` action spec doubles as the SSE `EventSpec` it pushes as:
 
 ```typescript
-import type { ActionSpec } from '@fuzdev/fuz_app/actions/action_spec.ts';
+import type { RemoteNotificationActionSpec } from '@fuzdev/fuz_app/actions/action_spec.ts';
 import { create_action_event_spec } from '@fuzdev/fuz_app/actions/action_bridge.ts';
 import { object, string, void as fuz_void } from '@fuzdev/fuz_schema/schema.ts';
 
-const thing_created_action: ActionSpec = {
+const thing_created_action_spec = {
 	method: 'thing_created',
 	kind: 'remote_notification',
 	initiator: 'backend',
@@ -838,9 +855,9 @@ const thing_created_action: ActionSpec = {
 	input: object({ id: string }),
 	output: fuz_void,
 	description: 'A thing was created'
-};
+} satisfies RemoteNotificationActionSpec;
 
-const event_specs = [create_action_event_spec(thing_created_action, { channel: 'things' })];
+const event_specs = [create_action_event_spec(thing_created_action_spec, { channel: 'things' })];
 
 // Wire into surface (snapshot-testable, always accurate)
 const surface = generate_app_surface({ middleware_specs, route_specs, env_schema, event_specs });
@@ -860,20 +877,16 @@ endpoint).
 
 ```typescript
 const actions: Array<RpcAction> = [
-	{
-		spec: thing_create_action, // RequestResponseActionSpec, side_effects: true
-		handler: async (input, ctx) => {
-			// input: validated {name: string} (from spec.input)
-			const id = await create_thing(ctx.db, input.name);
-			return { id };
-		}
-	},
-	{
-		spec: thing_find_action, // side_effects: false → available via GET
-		handler: async (_input, ctx) => {
-			return { items: await find_things(ctx.db) };
-		}
-	}
+	// side_effects: true
+	rpc_action(thing_create_action_spec, async (input, ctx) => {
+		// input: validated by spec.input
+		const id = await create_thing(ctx.db, input.name);
+		return { id };
+	}),
+	// side_effects: false → available via GET
+	rpc_action(thing_find_action_spec, async (_input, ctx) => {
+		return { things: await find_things(ctx.db) };
+	})
 ];
 
 const server = await create_app_server({
@@ -923,11 +936,16 @@ registering it lists it on the surface.
 A socket is admitted only after its credential is re-read once the handshake
 completes, and a revocation closes it after its commit
 (./security.md §Connection Admission, §Closing on Revocation). On the client,
-`FrontendWebsocketClient` reacts to three closes:
+`FrontendWebsocketClient` never reconnects on its own after three closes, and
+rejects its pending and queued requests:
 
+- **`WS_CLOSE_SESSION_REVOKED`** — sent for a revoked or expired credential, or
+  a deleted acting actor. `revoked` is `true` for good: `connect()` does
+  nothing, and every request rejects as `unauthenticated`. A new login needs a
+  new client.
 - **`WS_CLOSE_PERMISSION_REVOKED`** — it stays closed until `connect()` is
-  called (the role gate may refuse a reconnect), and rejects its pending and
-  queued requests with `forbidden`; `last_close_code` says why.
+  called (the role gate may refuse a reconnect), and the requests reject as
+  `forbidden`; `last_close_code` says why.
 - **`WS_CLOSE_CONNECTION_LIMIT`** — the account held more connections than the
   endpoint's `max_connections_per_account` (`DEFAULT_MAX_CONNECTIONS_PER_ACCOUNT`),
   and this, its oldest, was closed to make room. The client doesn't reconnect
@@ -945,12 +963,14 @@ completes, and a revocation closes it after its commit
   app that connects on its own when its status reads `initial` must also check
   `superseded`, or it rebuilds the loop the close code exists to stop
   (./security.md §WebSocket Connection Cap).
-- **`WS_CLOSE_OUTBOUND_OVERFLOW`** — the server had more waiting for the socket
-  than its `outbound_queue_bytes` budget (`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`).
-  The client reconnects under its ordinary backoff; re-read whatever state it
-  tracks, since frames were lost. A handler that pushes a large burst at one
-  client in one synchronous run needs a budget that holds it (./security.md
-  §Outbound Bounds).
+
+Any other close the app didn't ask for reconnects under the client's ordinary
+backoff, unless auto-reconnect is off. After `WS_CLOSE_OUTBOUND_OVERFLOW`,
+re-read whatever state the client tracks, since frames were lost: the server
+had more waiting for the socket than its `outbound_queue_bytes` budget
+(`DEFAULT_WS_OUTBOUND_QUEUE_BYTES`). A handler that pushes a large burst at one
+client in one synchronous run needs a budget that holds it (./security.md
+§Outbound Bounds).
 
 ### Backend-initiated fan-out
 

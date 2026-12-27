@@ -29,12 +29,11 @@ as full server apps. PGlite is auto-detected from the `database_url`:
 
 ```ts
 import { getConnInfo } from '@hono/node-server/conninfo';
-import { create_app_backend } from '@fuzdev/fuz_app/server/app_backend.ts';
+import { create_app_backend, default_audit_factory } from '@fuzdev/fuz_app/server/app_backend.ts';
 import { create_app_server } from '@fuzdev/fuz_app/server/app_server.ts';
 import { argon2_password_deps } from '@fuzdev/fuz_app/auth/password_argon2.ts';
 import { create_keyring } from '@fuzdev/fuz_app/auth/keyring.ts';
 import { parse_allowed_origins } from '@fuzdev/fuz_app/http/origin.ts';
-import { create_audit_emitter } from '@fuzdev/fuz_app/auth/audit_emitter.ts';
 import {
 	DEFAULT_AUTH_CLEANUP_INTERVAL_MS,
 	default_audit_retention
@@ -56,7 +55,7 @@ const backend = await create_app_backend({
 	keyring: keyring_result.keyring,
 	password: argon2_password_deps,
 	database_url: `file://${db_dir}`,
-	audit_factory: ({ db, log }) => create_audit_emitter({ db, log })
+	audit_factory: default_audit_factory
 });
 
 // 2. Assemble Hono app (auth middleware, routes, bootstrap — all handled)
@@ -73,7 +72,7 @@ const { app, close } = await create_app_server({
 	bootstrap: {
 		mode: 'live',
 		// the hardened read and the burn of the token file
-		token_store: create_file_bootstrap_token_store(runtime, `${app_dir}/config/auth_token`)
+		token_store: create_file_bootstrap_token_store(runtime, `${app_dir}/secret_bootstrap_token`)
 	},
 	create_route_specs: (ctx) => [
 		create_health_route_spec(),
@@ -101,7 +100,7 @@ name-prefix-verified at boot) — safe to call on every startup.
 
 Local daemons typically use a file-based bootstrap token:
 
-1. **Init**: Generate a random token file at a known path (e.g., `~/.myapp/config/auth_token`)
+1. **Init**: Write a random token to a file at a known path (e.g., `~/.myapp/secret_bootstrap_token`), owned by the server's user, at mode `0600`. `setup_bootstrap_token` does it (./usage.md §Dev Setup Tasks). The server refuses a file that any group or other user has access to: bootstrap then answers 403 `already_bootstrapped` until a restart, and only the log says why
 2. **First run**: User opens the web UI, sees the bootstrap form
 3. **Bootstrap**: User pastes the token + credentials → account created with keeper and admin role_grants, session cookie set
 4. **Token consumed**: The file is deleted inside the bootstrap transaction, before it commits — bootstrap is one-shot, and the server needs write access to the token's directory

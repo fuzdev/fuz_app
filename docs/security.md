@@ -74,7 +74,8 @@ an HTTP/2 client's split cookie means.
 ### Credential-channel gating
 
 Ten endpoints declare `credential_types: ['session']` on their `auth`
-axis. The dispatcher rejects non-session credentials with 403
+axis, and so do the realtime verbs that admit (after the list). The
+dispatcher rejects non-session credentials with 403
 `ERROR_CREDENTIAL_TYPE_REQUIRED` + `required_credential_types: ['session']`
 before the handler runs. Most close a credential-minting, lockout, or
 privilege-pivot threat (list below); `POST /logout` and `GET /audit/stream`
@@ -111,6 +112,17 @@ handler registers a bearer's stream under its API token id and a token
 revocation closes by that id, so a consumer that widens the channel loses no
 close. The route's `required_scope` is declared beside the gate and is
 unreachable behind it on the default mount; see §Token scoping.
+
+**The realtime verbs that admit — gated so a leaked API token can't listen
+in.** `room_join` and `room_watch` hear a room live, `presence_watch` hears a
+presence set live, and `presence_hold` shows the actor in one. A token with
+full scope can still open the socket, and its join, watch or hold is then
+refused `credential_type_required`. The verbs that act on what those granted
+(leave, send, state set, unwatch, release) take any credential. A consumer
+changes the gate with the `admit_credential_types` option of
+`create_room_actions` and `create_presence_actions`: a list names the
+credential types the four verbs take, `null` takes any credential, and an empty
+list throws (`actions/admit_action_spec.ts`).
 
 **`account_delete` self path — handler-enforced.** A self-delete (no
 `account_id`, or the caller's own) is session-only: a leaked API or daemon
@@ -1211,12 +1223,13 @@ names — per IP, per account, both, or the per-account mutation limiter
 - Login success rate limiter (30 successes / 15 min) — Per `account.id`, login only; charged only by a login that mints a session (below)
 
 **Every action spec declaring side effects, or callable without an account
-(`auth.account` `'none'` or `'optional'`), declares a class.** The room verbs
-don't need one: they are `side_effects: false` with a required account.
-`room_join` and `room_watch` declare `'account'` all the same, and
-`room_join`, `room_send` and `room_state_set` charge the per-connection room
-limiter (`DEFAULT_ROOM_RATE_LIMIT`). The `'mutation'`
-class charges a third, per-account limiter (`default_action_mutation_rate_limit`,
+(`auth.account` `'none'` or `'optional'`), declares a class.** The room and
+presence verbs don't need one: they are `side_effects: false` with a required
+account. `room_join`, `room_watch`, `presence_watch` and `presence_hold`
+declare `'account'` all the same, and `room_join`, `room_send` and
+`room_state_set` charge the per-connection room limiter
+(`DEFAULT_ROOM_RATE_LIMIT`). The `'mutation'` class charges a third,
+per-account limiter (`default_action_mutation_rate_limit`,
 2400 / 15 min) — the budget for content writes: `cell_update`, `cell_delete`,
 the grant, field and item verbs. It is separate from the account budget so an
 interactive write path (a dragged map pin is a few calls a second) neither
@@ -1556,9 +1569,11 @@ secret-sensitive metadata masked, as one `audit row dropped` error line. In
 production no response waits for a failure row; with
 `await_pending_effects: true` (tests) the flush awaits it.
 
-PGlite and pglet have no pool, so both bounds are inert there (a value set
-with one is warned of at boot); an in-process query behind a long transaction
-still waits.
+On the TS spine the app passes both vars to `create_app_backend`
+(./usage.md §Server Assembly); one it leaves out keeps its default whatever the
+env says. PGlite and pglet have no pool, so both bounds are inert there (a value
+passed with one is warned of at boot); an in-process query behind a long
+transaction still waits.
 
 ## Prototype Keys in Params
 

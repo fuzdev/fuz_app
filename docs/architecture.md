@@ -25,7 +25,10 @@ The remaining directories are:
 - `server/` — Application assembly (`create_app_backend`, `create_app_server`).
   Composes auth + http + db into a running server.
 - `runtime/` — Composable capability interfaces and runtime implementations.
-- `realtime/`, `actions/`, `ui/`, `testing/` — Self-contained subsystems.
+- `env/` — Env var loading through a schema, the shared value schemas, masking,
+  and dotenv files. The server's own vars are in `server/env.ts`.
+- `dev/` — The helpers a project's setup and reset tasks call.
+- `realtime/`, `actions/`, `rtc/`, `ui/`, `testing/` — Self-contained subsystems.
 
 The key principle: if a file is primarily about auth/identity, it belongs in `auth/`
 regardless of whether it's a query, middleware, route, or schema. Generic
@@ -236,7 +239,7 @@ Postgres (small) or referenced on a sharded filesystem tree (large);
 `fact_ref` is the dependency graph; `memo` is reserved for computation
 caching (MemoStore, not yet implemented); `fact_holder` records which actors
 hold which facts. The `FactStore` interface lives in `@fuzdev/fuz_util`;
-fuz_app ships `PgFactStore` — whose puts name a holder, recorded on every put —
+fuz_app ships `PgFactStore` — which records the holder a put names, on every such put —
 plus two serving routes: the admin-only `GET /api/facts/:hash`
 (`create_serve_fact_route_spec`) and the per-reference
 `GET /api/cells/:cell_id/facts/:hash` (`create_serve_cell_fact_route_spec`),

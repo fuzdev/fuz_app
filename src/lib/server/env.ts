@@ -103,7 +103,13 @@ export const BaseServerEnv = object({
 });
 export type BaseServerEnv = Infer<typeof BaseServerEnv>;
 
-/** What `validate_server_env` makes of the env, for `create_app_backend` and `create_app_server`. */
+/**
+ * What `validate_server_env` makes of the env, for `create_app_backend` and `create_app_server`.
+ *
+ * The env's pool checkout bounds aren't in it. They have no effect unless the app passes
+ * `FUZ_DB_CHECKOUT_TIMEOUT_MS` and `FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS` to `create_app_backend`,
+ * as `db_checkout_timeout_ms` and `db_audit_checkout_timeout_ms`.
+ */
 export interface ValidatedServerEnv {
 	keyring: Keyring;
 	allowed_origins: Array<RegExp>;

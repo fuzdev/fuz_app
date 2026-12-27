@@ -234,7 +234,7 @@ let unmatched_peer_responses = 0;
  * Warn about an inbound response that matched no pending request on its
  * connection. Only the first 8 in the process are logged, then one in 256, so a
  * junk flood can't flood the log. Twin of the Rust
- * `fuz_realtime::peer::audit_unmatched_response`.
+ * `fuz_realtime::peer::log_unmatched_response`.
  */
 export const audit_unmatched_peer_response = (
 	log: Logger,

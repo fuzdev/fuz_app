@@ -11,8 +11,9 @@ internal test conventions, see ../src/test/CLAUDE.md. For error schema details, 
 
 fuz_app ships composable suites covering the auth surface: attack surface
 (snapshot, invariants, adversarial auth, input and 404), integration
-(standard and admin), rate limiting, round-trip validation for routes and RPC
-methods, SSE, adversarial headers, and data exposure. Attack surface suites
+(standard, middleware gates, and admin), audit completeness, rate limiting,
+round-trip validation for routes and RPC methods, SSE, adversarial headers,
+and data exposure. Attack surface suites
 are fast (stub-based, no database). Integration suites assemble a full Hono
 app over an in-memory database (pglet by default) and make real requests. With
 no RPC endpoints declared, the RPC suites report a skip naming the reason.
@@ -21,7 +22,9 @@ The same suite bodies also run **cross-process**, against a spawned backend
 over real HTTP — a Rust spine server or a TS spine binary — described by a
 `BackendConfig`; each test starts from a fresh keeper through the backend's
 `_testing_reset` backdoor. In-process stays the fast feedback path, and the
-only one for a few in-process-only assertions. See §Cross-Backend Integration.
+only one for the attack surface, adversarial header, audit completeness, rate
+limiting and SSE route suites and for a few assertions of the others. See
+§Cross-Backend Integration.
 
 Both modes build the `AppSurfaceSpec` in TS from the same builder
 (`create_test_app_surface_spec` or a consumer equivalent). The committed
@@ -86,8 +89,8 @@ test: {
 }
 ```
 
-Under `isolate: false` a module-level `vi.mock()` leaks across files; avoid it
-in `.db.test.ts` files, or pair it with `vi.restoreAllMocks()` in `afterEach`.
+Under `isolate: false` a module-level `vi.mock()` leaks across files, so don't
+use one in a `.db.test.ts` file.
 
 The unit project's `install_unit_db_guard()` (`testing/db.ts`) makes a test
 that opens the default database without the `.db.test.ts` suffix fail, naming
@@ -333,7 +336,7 @@ test's app on a database the suite owns, in place of
 Excess properties on the spread are fine — a suite that doesn't read
 `rpc_endpoints` at its top level ignores it.
 
-The in-process-only suite (`describe_sse_route_tests`), the WS test harness
+`describe_sse_route_tests`, the WS test harness
 (`create_ws_test_harness`, `testing/ws_round_trip.ts`), and the attack-surface
 and adversarial suites — pure schema walks over the surface, with no database
 or transport — keep signatures of their own.
@@ -604,6 +607,34 @@ suite also drives `account_token_create` / `account_token_revoke`, so wire the
 account actions beside admin and role-grant-offer —
 `create_standard_rpc_actions` bundles all three; wiring admin alone fails with
 `method not found: account_token_create`.
+
+## Audit Completeness Tests
+
+`describe_audit_completeness_tests` drives auth mutations over REST and RPC and
+asserts that each one it drives writes its audit event. It leaves out some, such
+as declining or retracting an offer (`EXCLUDED_EVENT_TYPES` in
+`testing/audit_completeness.ts` has the reasons). The events are fuz_app's own,
+not the ones your app adds. It takes the helper's output as it is:
+
+```typescript
+// src/test/server/audit_completeness.db.test.ts
+import { describe_audit_completeness_tests } from '@fuzdev/fuz_app/testing/audit_completeness.ts';
+import { default_in_process_suite_options } from '@fuzdev/fuz_app/testing/cross_backend/in_process_setup.ts';
+import { create_my_route_specs } from '#lib/server/my_route_specs.ts';
+import { build_rpc_endpoint_specs } from '#lib/server/my_rpc_endpoints.ts';
+
+describe_audit_completeness_tests(
+	default_in_process_suite_options({
+		session_cookie_name: my_session_cookie_name,
+		create_route_specs: create_my_route_specs,
+		rpc_endpoints: build_rpc_endpoint_specs
+	})
+);
+```
+
+It needs the login, logout and password routes and the actions
+`create_standard_rpc_actions` bundles, and a test whose route or method is
+missing fails. Without a signup route, its signup test skips.
 
 ## Rate Limiting Tests
 
@@ -1451,10 +1482,11 @@ A consumer's own suite:
 
 ```ts
 // some_feature.cross.test.ts
-import { describe, test, assert } from 'vitest';
+import { describe, test } from 'vitest';
+import { account_verify_action_spec } from '@fuzdev/fuz_app/auth/account_action_specs.ts';
+import { cross_rpc_call, expect_output } from '@fuzdev/fuz_app/testing/cross_backend/cross_rpc.ts';
 import { inject_backend_handle } from '@fuzdev/fuz_app/testing/cross_backend/provided_context.ts';
 import { default_cross_process_setup } from '@fuzdev/fuz_app/testing/cross_backend/setup.ts';
-import { rpc_call } from '@fuzdev/fuz_app/testing/rpc_helpers.ts';
 
 const handle = inject_backend_handle();
 const setup_test = default_cross_process_setup(handle);
@@ -1462,16 +1494,21 @@ const setup_test = default_cross_process_setup(handle);
 describe('some feature cross-backend', () => {
 	test('round-trips', async () => {
 		const fixture = await setup_test(); // fresh keeper, reset per test
-		const res = await rpc_call({
-			app: fixture.transport,
-			path: handle.config.rpc_path,
-			method: 'account_verify',
-			headers: fixture.create_session_headers()
-		});
-		assert.ok(res.ok);
+		const res = await cross_rpc_call(
+			fixture.transport,
+			handle.config.rpc_path,
+			account_verify_action_spec.method,
+			undefined,
+			fixture.create_session_headers()
+		);
+		expect_output(res, account_verify_action_spec.output);
 	});
 });
 ```
+
+`cross_rpc_call` leaves the transport's `Origin`, the backend's own `base_url`.
+`rpc_call` (`testing/rpc_helpers.ts`) sends `TEST_ORIGIN` instead, which the
+backend must then allow.
 
 `default_cross_process_setup` fires `_testing_reset` over the keeper's daemon
 token, wiping the auth tables and seeding a fresh keeper, so each test starts
