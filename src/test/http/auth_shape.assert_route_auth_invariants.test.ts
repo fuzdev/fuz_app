@@ -246,7 +246,7 @@ const create_action_spec = (auth: RouteAuth): RequestResponseActionSpec => ({
 	description: 'Get a thing'
 });
 
-describe('compile_action_registry refuses a spec breaking a cross-axis invariant', () => {
+describe('compile_action_registry refuses a spec breaking a `RouteAuth` invariant', () => {
 	for (const { name, auth, message } of VIOLATIONS) {
 		test(name, () => {
 			const action = { spec: create_action_spec(auth), handler: () => null };
@@ -285,7 +285,7 @@ const create_route_spec = (auth: RouteAuth, path = '/things'): RouteSpec =>
 		output: literal(null)
 	});
 
-describe('apply_route_specs refuses a spec breaking a cross-axis invariant', () => {
+describe('apply_route_specs refuses a spec breaking a `RouteAuth` invariant', () => {
 	for (const { name, auth, message } of VIOLATIONS) {
 		test(name, () => {
 			const apply = () =>
@@ -318,7 +318,7 @@ describe('apply_route_specs refuses a spec breaking a cross-axis invariant', () 
 	});
 });
 
-describe('create_app_server refuses a spec breaking a cross-axis invariant at assembly', () => {
+describe('create_app_server refuses a spec breaking a `RouteAuth` invariant at assembly', () => {
 	const base_options = () => ({
 		...create_loopback_app_server_options(),
 		backend: create_stub_app_backend(),

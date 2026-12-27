@@ -481,9 +481,8 @@ Traps:
   | fuz_app | 1177–1194 except 1179 (`src/test/cross_backend/cross_backend_projects.ts`) |
   | fuz_forge | 14041, 14042, 14051, 14141, 14151 |
   | zzz | 4462–4465 |
-  | forum.fuz.dev | 14241 |
   | cord | 14261–14263 |
-  | visionesdelcaribe.org | 14341 |
+  | reserved for other apps | 14241, 14341 |
 
 ### Testing backdoors — the `_testing_*` actions
 

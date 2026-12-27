@@ -1129,7 +1129,8 @@ expiry, a raw row delete — is under
   rolls the revocation back and no close runs, and the queue runs before the
   request's failure rows are awaited.
 - **The audit listener.** `create_revocation_guard`, registered once on the
-  backend's closer, repeats the close on every transport when the audit row is
+  backend's closer when `create_app_server` mounts a WebSocket endpoint or the
+  audit stream, repeats the close on every transport when the audit row is
   announced. The emitter announces a
   **success** row from the same post-commit queue, waiting for the write — so
   a listener's close is post-commit too, and a rolled-back revocation is never

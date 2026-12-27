@@ -5,8 +5,8 @@
  * (`DbRouteOptions.browsable_tables`), less a credential floor
  * (`NON_BROWSABLE_TABLES`).
  *
- * Every statement names the schema, as `public."<table>"`, so the session's
- * `search_path` picks no other table.
+ * A table's rows are counted, read and deleted through `public."<table>"`, so the
+ * session's `search_path` picks no other table.
  *
  * Rows are returned as stored, but for `bytea` values, which read as
  * `<N bytes>`. Each deleted row is audited as `db_admin_row_delete`.

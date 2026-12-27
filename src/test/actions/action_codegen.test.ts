@@ -1252,9 +1252,9 @@ describe('generate_backend_actions_api', () => {
 
 // --- qualify_spec — multi-source consumer support ---------------------------
 //
-// Multi-source consumers (tx, visiones) stitch local specs together with
-// upstream `all_*_action_specs` arrays from fuz_app. Each spec resolves to
-// a different namespace at codegen time, so the helpers' default
+// Multi-source consumers stitch local specs together with upstream
+// `all_*_action_specs` arrays from fuz_app. Each spec resolves to a
+// different namespace at codegen time, so the helpers' default
 // `* as specs` import doesn't cover every method. `qualify_spec?` lets the
 // consumer return a per-spec qualified identifier and manage its own
 // namespace imports; the helper skips the default `* as specs` import.

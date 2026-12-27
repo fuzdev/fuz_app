@@ -12,6 +12,7 @@ import {
 	has_scoped_role,
 	has_any_scoped_role,
 	require_auth,
+	require_credential_types,
 	require_role,
 	create_request_context_middleware,
 	REQUEST_CONTEXT_KEY
@@ -23,6 +24,7 @@ import {
 } from '#lib/hono_context.ts';
 import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import { get_resolved_auth } from '#lib/auth/resolved_auth.ts';
+import { BUILTIN_CREDENTIAL_TYPES } from '#lib/auth/credential_type_schema.ts';
 import type { Account, Actor, RoleGrant } from '#lib/auth/account_schema.ts';
 import { to_iso8601_seconds } from '#lib/timestamp.ts';
 import {
@@ -372,6 +374,26 @@ describe('require_role', () => {
 
 		const res = await app.request('/test');
 		assert.strictEqual(res.status, 200);
+	});
+});
+
+describe('require_credential_types', () => {
+	test('takes only the builtin names, since a misspelled one refuses every caller', async () => {
+		const { account } = create_test_context();
+		for (const credential_type of BUILTIN_CREDENTIAL_TYPES) {
+			const app = new Hono();
+			app.use('/*', async (c, next) => {
+				c.set(RESOLVED_AUTH_KEY, create_test_resolved_auth({ credential_type, account }));
+				await next();
+			});
+			// @ts-expect-error a name outside the builtins is no BuiltinCredentialType
+			app.use('/misspelled', require_credential_types(['sesion']));
+			app.use('/named', require_credential_types([credential_type]));
+			app.get('/*', (c) => c.json({ ok: true }));
+
+			assert.strictEqual((await app.request('/misspelled')).status, 403, credential_type);
+			assert.strictEqual((await app.request('/named')).status, 200, credential_type);
+		}
 	});
 });
 

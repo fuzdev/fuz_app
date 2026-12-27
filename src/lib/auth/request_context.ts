@@ -42,6 +42,7 @@ import {
 	SESSION_TOKEN_KEY
 } from '../hono_context.ts';
 import { credential_deadline_after } from './credential_deadline.ts';
+import type { BuiltinCredentialType } from './credential_type_schema.ts';
 import { NAME_LENGTH_MAX } from './name_schema.ts';
 import { get_resolved_auth, resolved_auth_scope, type ResolvedAuth } from './resolved_auth.ts';
 import {
@@ -436,7 +437,7 @@ export const require_role = (roles: ReadonlyArray<string>): MiddlewareHandler =>
  * channel costs no actor resolution.
  */
 export const require_credential_types = (
-	credential_types: ReadonlyArray<string>
+	credential_types: ReadonlyArray<BuiltinCredentialType>
 ): MiddlewareHandler => {
 	return async (c, next): Promise<Response | void> => {
 		const auth = get_resolved_auth(c);

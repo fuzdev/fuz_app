@@ -20,8 +20,8 @@
  *   string-literal occurrences count as throws.
  *
  * Only this registry is scanned. The room and presence handlers throw their
- * registry's refusals through one error map per family, so the scan would credit
- * every reason to every verb. `actions/room_action_specs.test.ts` and
+ * registry's refusals through one error map per family, so their source doesn't
+ * show which verb throws which reason. `actions/room_action_specs.test.ts` and
  * `actions/presence_actions.test.ts` hold a family's reasons to its map instead.
  */
 

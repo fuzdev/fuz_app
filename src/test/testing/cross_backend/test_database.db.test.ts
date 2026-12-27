@@ -30,8 +30,8 @@ describe('to_test_database_name', () => {
 	});
 
 	test('is fuz_testing_<repo>_<name>, the repo made a name PostgreSQL keeps', () => {
-		vi.spyOn(process, 'cwd').mockReturnValue('/home/u/dev/visionesdelcaribe.org');
-		assert.strictEqual(to_test_database_name('rust'), 'fuz_testing_visionesdelcaribe_org_rust');
+		vi.spyOn(process, 'cwd').mockReturnValue('/home/u/dev/my-app.org');
+		assert.strictEqual(to_test_database_name('rust'), 'fuz_testing_my_app_org_rust');
 		vi.spyOn(process, 'cwd').mockReturnValue('/home/u/dev/Fuz-App');
 		assert.strictEqual(to_test_database_name('rust'), 'fuz_testing_fuz_app_rust');
 	});

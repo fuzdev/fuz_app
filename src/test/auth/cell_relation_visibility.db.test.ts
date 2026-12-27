@@ -15,8 +15,6 @@
  *   ones neither take a slot nor set `*_truncated`, which means more edges
  *   the caller may view; and its items order bytewise (`B Z Zz a a0`).
  *
- * Inverts visiones' loose posture (it bundled all relation targets).
- *
  * @module
  */
 
