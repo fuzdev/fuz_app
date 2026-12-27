@@ -73,6 +73,10 @@ Needs `auth_state_context`.
 		const success = await auth_state.bootstrap(token.trim(), username.trim(), password);
 		if (success) {
 			form_state.reset();
+			token = '';
+			username = '';
+			password = '';
+			password_confirm = '';
 			if (redirect_on_bootstrap !== null) await goto(redirect_on_bootstrap);
 		}
 	};

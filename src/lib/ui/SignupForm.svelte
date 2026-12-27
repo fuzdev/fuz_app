@@ -68,6 +68,10 @@ Needs `auth_state_context`.
 		const success = await auth_state.signup(username.trim(), password, email.trim() || undefined);
 		if (success) {
 			form_state.reset();
+			username = '';
+			email = '';
+			password = '';
+			password_confirm = '';
 			if (redirect_on_signup !== null) await goto(redirect_on_signup);
 		}
 	};
