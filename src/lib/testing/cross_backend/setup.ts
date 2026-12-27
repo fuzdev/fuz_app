@@ -41,7 +41,7 @@ import { DEFAULT_TEST_PASSWORD } from '../test_credentials.ts';
 import type { TestAccount } from '../test_app.ts';
 import type { BackendCapabilities } from './capabilities.ts';
 import { create_fetch_transport, type FetchTransport } from '../transports/fetch_transport.ts';
-import { MigrationTracker, type SchemaSnapshot } from '../schema_introspect.ts';
+import { MigrationTracker, SchemaSnapshot } from '../schema_introspect.ts';
 import { ActionManifest } from './action_manifest.ts';
 import type { BackendHandle } from './spawn_backend.ts';
 import { SPINE_ACCOUNT_LOGIN_PATH, SPINE_ACCOUNT_SIGNUP_PATH } from './spine_surface_constants.ts';
@@ -540,8 +540,8 @@ const rpc_via_transport = async (
  * Capture a backend's schema snapshot over the `_testing_schema_snapshot`
  * RPC action (keeper daemon-token channel). Pair two calls with
  * `assert_schema_snapshots_equal` (`testing/schema_parity.ts`) to compare two
- * backends' live schemas. The answer is cast to `SchemaSnapshot`, not checked
- * against it.
+ * backends' live schemas. The answer is parsed with `SchemaSnapshot`
+ * (`parse_capture_answer`), so a malformed one fails here and not in the diff.
  *
  * @param options.exclude_tables - tables left out of the snapshot, for a
  *   documented divergence: pass the same list to both calls
@@ -558,8 +558,7 @@ export const capture_schema_snapshot = async (
 		handle.config.name,
 		{ [DAEMON_TOKEN_HEADER]: handle.daemon_token }
 	);
-	// TODO: parse with `parse_capture_answer`, as the other `capture_*` probes do
-	return raw as SchemaSnapshot;
+	return parse_capture_answer('_testing_schema_snapshot', SchemaSnapshot, raw);
 };
 
 /**
