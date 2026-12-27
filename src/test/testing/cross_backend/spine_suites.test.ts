@@ -127,6 +127,13 @@ describe('the spine suite registry', () => {
 		}
 	});
 
+	test("each registered module's suite is named for the module", () => {
+		assert.deepEqual(
+			SUITE_NAMES.map((name) => modules.get(name)?.[0]),
+			SUITE_NAMES.map((name) => `describe_${name}_cross_tests`)
+		);
+	});
+
 	test('no suite is both registered and standalone', () => {
 		for (const name of Object.keys(STANDALONE_CROSS_SUITES)) {
 			assert.ok(!(SUITE_NAMES as ReadonlyArray<string>).includes(name), name);

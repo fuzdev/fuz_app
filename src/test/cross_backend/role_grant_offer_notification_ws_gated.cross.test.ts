@@ -12,7 +12,7 @@
 import { check_declared_skips } from '#lib/testing/cross_backend/declared_skips.ts';
 import { inject_backend_handle } from '#lib/testing/cross_backend/provided_context.ts';
 import { default_cross_process_setup } from '#lib/testing/cross_backend/setup.ts';
-import { describe_role_grant_offer_notification_ws_tests } from '#lib/testing/cross_backend/role_grant_offer_notification_ws.ts';
+import { describe_role_grant_offer_notification_ws_cross_tests } from '#lib/testing/cross_backend/role_grant_offer_notification_ws.ts';
 import {
 	SPINE_ROLE_GATED_WS_PATH,
 	SPINE_ROLE_GATED_WS_ROLES
@@ -22,7 +22,7 @@ const handle = inject_backend_handle();
 const setup_test = default_cross_process_setup(handle);
 const { capabilities, base_url } = handle.config;
 
-describe_role_grant_offer_notification_ws_tests({
+describe_role_grant_offer_notification_ws_cross_tests({
 	setup_test,
 	// a missing `ws_role_gated` tags its skips `ws`; this file declares none, so any skip fails
 	capabilities: { ...capabilities, ws: capabilities.ws && capabilities.ws_role_gated },

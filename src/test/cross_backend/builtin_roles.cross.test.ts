@@ -29,7 +29,7 @@ import { describe_role_grant_participation_cross_tests } from '#lib/testing/cros
 import { default_cross_process_setup } from '#lib/testing/cross_backend/setup.ts';
 import { describe_credential_deadline_cross_tests } from '#lib/testing/cross_backend/credential_deadline.ts';
 import { describe_session_cap_cross_tests } from '#lib/testing/cross_backend/session_cap.ts';
-import { describe_cross_process_ws_tests } from '#lib/testing/cross_backend/ws_round_trip.ts';
+import { describe_ws_round_trip_cross_tests } from '#lib/testing/cross_backend/ws_round_trip.ts';
 
 const handle = inject_backend_handle();
 const { capabilities, rpc_path, base_url, ws_path } = handle.config;
@@ -75,7 +75,7 @@ describe('builtin roles: participation on admin', () => {
 // the socket-opening suites with admin accounts, as on a backend whose WS
 // upgrade is admin-gated (this one's isn't: the path is what's pinned)
 describe('builtin roles: socket accounts holding admin', () => {
-	describe_cross_process_ws_tests({
+	describe_ws_round_trip_cross_tests({
 		setup_test: default_cross_process_setup(handle),
 		capabilities,
 		base_url,

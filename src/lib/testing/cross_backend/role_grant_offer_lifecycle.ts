@@ -3,7 +3,7 @@ import '../assert_dev_env.ts';
 /**
  * Cross-backend parity suite for how a role-grant offer ends or is refused: decline,
  * retract, a late accept, a re-offer, and what a lost grantor or recipient does to it.
- * The notifications are `describe_role_grant_offer_notification_ws_tests`'.
+ * The notifications are `describe_role_grant_offer_notification_ws_cross_tests`'.
  *
  * What both spines must agree on, per the handlers
  * (`auth/role_grant_offer_actions.ts` and the queries behind them):

@@ -144,7 +144,10 @@ import {
 	describe_origin_scope_cross_tests,
 	type OriginScopeCrossTestOptions
 } from './origin_scope.ts';
-import { describe_peer_ping_ws_tests, type PeerPingWsTestOptions } from './peer_ping_ws.ts';
+import {
+	describe_peer_ping_ws_cross_tests,
+	type PeerPingWsCrossTestOptions
+} from './peer_ping_ws.ts';
 import {
 	describe_query_shape_cross_tests,
 	type QueryShapeCrossTestOptions
@@ -168,8 +171,8 @@ import {
 	type RoleGrantOfferLifecycleCrossTestOptions
 } from './role_grant_offer_lifecycle.ts';
 import {
-	describe_role_grant_offer_notification_ws_tests,
-	type RoleGrantOfferNotificationWsTestOptions
+	describe_role_grant_offer_notification_ws_cross_tests,
+	type RoleGrantOfferNotificationWsCrossTestOptions
 } from './role_grant_offer_notification_ws.ts';
 import {
 	describe_role_grant_participation_cross_tests,
@@ -224,8 +227,8 @@ import {
 	type TestingBackdoorMethod
 } from './spine_surface_constants.ts';
 import {
-	describe_cross_process_sse_tests,
-	type CrossProcessSseTestOptions
+	describe_sse_round_trip_cross_tests,
+	type SseRoundTripCrossTestOptions
 } from './sse_round_trip.ts';
 import { describe_standard_cross_tests, type StandardCrossTestOptions } from './standard.ts';
 import {
@@ -269,16 +272,16 @@ import {
 	type WsRoleGatedCrossTestOptions
 } from './ws_role_gated.ts';
 import {
-	describe_cross_process_ws_tests,
-	type CrossProcessWsTestOptions
+	describe_ws_round_trip_cross_tests,
+	type WsRoundTripCrossTestOptions
 } from './ws_round_trip.ts';
 import { DB_INVARIANTS_EXCLUDE_ALL, type DbInvariantExclusions } from '../db_invariant_queries.ts';
 
 /**
  * Every shipped suite `describe_spine_cross_suites` runs, in run order, each named by its
- * module under `testing/cross_backend/`. `ws_round_trip` is
- * `describe_cross_process_ws_tests`, and `standard_auth` and `standard` are the two halves
- * of the standard suites, the auth ones and the rest.
+ * module under `testing/cross_backend/`, which exports it as `describe_<name>_cross_tests`.
+ * `standard_auth` and `standard` are the two halves of the standard suites, the auth ones and
+ * the rest.
  *
  * A module that exports a `describe_*` suite is listed here or in `STANDALONE_CROSS_SUITES`.
  */
@@ -452,7 +455,7 @@ export interface SuiteOptionsMap {
 	origin: OriginCrossTestOptions;
 	origin_conformance: OriginConformanceCrossTestOptions;
 	origin_scope: OriginScopeCrossTestOptions;
-	peer_ping_ws: PeerPingWsTestOptions;
+	peer_ping_ws: PeerPingWsCrossTestOptions;
 	presence_ws: PresenceWsCrossTestOptions;
 	query_shape: QueryShapeCrossTestOptions;
 	ready: ReadyCrossTestOptions;
@@ -460,7 +463,7 @@ export interface SuiteOptionsMap {
 	request_target_conformance_wire: RequestTargetConformanceWireCrossTestOptions;
 	role_grant_offer_enumeration: RoleGrantOfferEnumerationCrossTestOptions;
 	role_grant_offer_lifecycle: RoleGrantOfferLifecycleCrossTestOptions;
-	role_grant_offer_notification_ws: RoleGrantOfferNotificationWsTestOptions;
+	role_grant_offer_notification_ws: RoleGrantOfferNotificationWsCrossTestOptions;
 	role_grant_participation: RoleGrantParticipationCrossTestOptions;
 	role_grant_role_grammar: RoleGrantRoleGrammarCrossTestOptions;
 	rooms_ws: RoomsWsCrossTestOptions;
@@ -469,7 +472,7 @@ export interface SuiteOptionsMap {
 	session_cap: SessionCapCrossTestOptions;
 	session_cookie_codec: SessionCookieCodecCrossTestOptions;
 	simple_request: SimpleRequestCrossTestOptions;
-	sse_round_trip: CrossProcessSseTestOptions;
+	sse_round_trip: SseRoundTripCrossTestOptions;
 	standard: StandardCrossTestOptions;
 	standard_auth: StandardAuthCrossTestOptions;
 	testing_backdoor: TestingBackdoorCrossTestOptions;
@@ -481,7 +484,7 @@ export interface SuiteOptionsMap {
 	ws_inbound_dispatch: WsInboundDispatchCrossTestOptions;
 	ws_outbound_overflow: WsOutboundOverflowCrossTestOptions;
 	ws_role_gated: WsRoleGatedCrossTestOptions;
-	ws_round_trip: CrossProcessWsTestOptions;
+	ws_round_trip: WsRoundTripCrossTestOptions;
 }
 
 /**
@@ -1155,7 +1158,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			base_url: c.config.base_url,
 			ws_path: c.config.ws_path
 		}),
-		describe: describe_peer_ping_ws_tests,
+		describe: describe_peer_ping_ws_cross_tests,
 		transcript: TRANSCRIPT_WEBSOCKET,
 		required: { setup_test: true, capabilities: true, base_url: true, ws_path: true }
 	},
@@ -1244,7 +1247,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			scoped_role: c.options.suite_roles?.conferral,
 			roles: c.options.roles
 		}),
-		describe: describe_role_grant_offer_notification_ws_tests,
+		describe: describe_role_grant_offer_notification_ws_cross_tests,
 		transcript: TRANSCRIPT_WEBSOCKET,
 		required: { setup_test: true, capabilities: true, base_url: true, ws_path: true }
 	},
@@ -1350,7 +1353,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			rpc_path: c.config.rpc_path,
 			other_role: c.options.suite_roles?.conferral
 		}),
-		describe: describe_cross_process_sse_tests,
+		describe: describe_sse_round_trip_cross_tests,
 		transcript: TRANSCRIPT_SSE,
 		required: { setup_test: true, capabilities: true, base_url: true }
 	},
@@ -1504,7 +1507,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			ws_account_roles: c.options.ws_required_roles,
 			max_message_bytes: c.options.ws_max_message_bytes
 		}),
-		describe: describe_cross_process_ws_tests,
+		describe: describe_ws_round_trip_cross_tests,
 		transcript: TRANSCRIPT_WEBSOCKET,
 		required: { setup_test: true, capabilities: true, base_url: true, ws_path: true }
 	}

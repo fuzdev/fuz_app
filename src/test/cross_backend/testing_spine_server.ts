@@ -441,7 +441,7 @@ export const build_spine_app = async (options: BuildSpineAppOptions): Promise<Bu
 	// list — a method can't be mounted
 	// here and forgotten elsewhere. Its handlers notify through the backend's
 	// sender, which reaches `connection_registry` once `create_app_server`
-	// mounts it — driving `describe_role_grant_offer_notification_ws_tests`.
+	// mounts it — driving `describe_role_grant_offer_notification_ws_cross_tests`.
 	const full_mount = build_full_spine_mount(app_backend.deps, {
 		daemon_token_state: daemon_token_file.state,
 		room_registry,

@@ -14,7 +14,7 @@ import { create_test_identity } from './connection_identity_helpers.ts';
 
 // In-process coverage of the registry's server→client request path
 // (`request_connection` / `resolve_peer_response`) over a fake `WSContext` —
-// the fast complement to the cross-process `describe_peer_ping_ws_tests`, which
+// the fast complement to the cross-process `describe_peer_ping_ws_cross_tests`, which
 // needs a real bound socket. The registry mechanics (cap, isolation, timeout)
 // are unit-tested in `peer_request.test.ts`; here we exercise the socket send +
 // the delegation + close-driven drain.

@@ -10,7 +10,7 @@ import '../assert_dev_env.ts';
  * handler or the audit guard (`create_revocation_guard`).
  *
  * Two closes are held on the WebSocket instead. A `token_revoke` can't reach the stock
- * stream, which admits sessions only (`describe_cross_process_ws_tests`), and `admin` can't
+ * stream, which admits sessions only (`describe_ws_round_trip_cross_tests`), and `admin` can't
  * be granted at a scope, so scope matching is `describe_ws_role_gated_cross_tests`'.
  *
  * It needs a bound socket, so call it from a `*.cross.test.ts` file.
@@ -62,7 +62,7 @@ import {
 /** The audit event a session revoke-all writes, which the data-frame and cap cases read. */
 const SESSION_REVOKE_ALL_EVENT: AuditEventType = 'session_revoke_all';
 
-export interface CrossProcessSseTestOptions {
+export interface SseRoundTripCrossTestOptions {
 	/**
 	 * Per-test fixture producer (`default_cross_process_setup(handle)`). Its keeper must hold
 	 * the admin role, which the stream and the admin verbs are gated on.
@@ -273,7 +273,9 @@ const open_admitted_stream = async (options: {
  *
  * Each stream a close case revokes is first proven admitted, by a broadcast frame read on it.
  */
-export const describe_cross_process_sse_tests = (options: CrossProcessSseTestOptions): void => {
+export const describe_sse_round_trip_cross_tests = (
+	options: SseRoundTripCrossTestOptions
+): void => {
 	const {
 		setup_test,
 		capabilities,

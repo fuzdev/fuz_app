@@ -105,7 +105,7 @@ const to_heard_frames = (ws: WsClient): Array<string> =>
 			return typeof method === 'string' ? method : JSON.stringify(msg);
 		});
 
-export interface RoleGrantOfferNotificationWsTestOptions extends WsEndpointTarget {
+export interface RoleGrantOfferNotificationWsCrossTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle, ...)`). */
 	readonly setup_test: SetupTest;
 	/** Every case gates on `ws`, and the account removals on `account_lifecycle` too. */
@@ -147,8 +147,8 @@ export interface RoleGrantOfferNotificationWsTestOptions extends WsEndpointTarge
 	readonly create_scope?: CreateTestScope;
 }
 
-export const describe_role_grant_offer_notification_ws_tests = (
-	options: RoleGrantOfferNotificationWsTestOptions
+export const describe_role_grant_offer_notification_ws_cross_tests = (
+	options: RoleGrantOfferNotificationWsCrossTestOptions
 ): void => {
 	const { setup_test, capabilities, ws_required_roles = [] } = options;
 	const revoke_closes_the_socket = ws_required_roles.includes(ROLE_ADMIN);

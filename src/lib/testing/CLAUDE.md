@@ -348,8 +348,8 @@ after a schema change (`SPINE_EXPECTED_SCHEMA_URL`).
 
 ### Suite modules
 
-Each suite is `testing/cross_backend/<name>.ts`, exporting one `describe_*`
-function. What it holds a backend to, and what the backend must mount, is its
+Each suite is `testing/cross_backend/<name>.ts`, exporting one function,
+`describe_<name>_cross_tests`, and its options, `<Name>CrossTestOptions`. What it holds a backend to, and what the backend must mount, is its
 module comment.
 
 To add one:

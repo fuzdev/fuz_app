@@ -81,7 +81,7 @@ import {
 /** Origin guaranteed to fail the `http://localhost:*` allowlist the test backends run with. */
 const DISALLOWED_ORIGIN = 'http://disallowed.example';
 
-export interface CrossProcessWsTestOptions extends WsEndpointTarget {
+export interface WsRoundTripCrossTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle)`). */
 	readonly setup_test: SetupTest;
 	/** Backend capability flags; every case gates on `capabilities.ws`. */
@@ -155,7 +155,7 @@ export interface CrossProcessWsTestOptions extends WsEndpointTarget {
  *   socket that revokes its own sessions reads its reply before its close, and
  *   (with `rpc_path`) a WS mutation's audit row is read back.
  */
-export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptions): void => {
+export const describe_ws_round_trip_cross_tests = (options: WsRoundTripCrossTestOptions): void => {
 	const {
 		setup_test,
 		capabilities,

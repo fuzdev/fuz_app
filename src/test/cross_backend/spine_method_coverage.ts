@@ -197,12 +197,12 @@ export const SPINE_METHOD_COVERAGE: ReadonlyArray<MethodCoverageEntry> = [
 	// A protocol action (filtered from the action manifest), but live-mounted on
 	// the HTTP RPC endpoint too — so an HTTP invocation refuses `peer_no_transport`
 	// rather than `method_not_found`. The WS endpoint registers it via the
-	// `protocol_actions` spread. Covered by `describe_peer_ping_ws_tests`.
+	// `protocol_actions` spread. Covered by `describe_peer_ping_ws_cross_tests`.
 	{
 		method: 'peer/ping',
 		tier: 'off_surface',
 		capability: 'peer_request',
-		suite: 'describe_peer_ping_ws_tests'
+		suite: 'describe_peer_ping_ws_cross_tests'
 	},
 
 	// --- Backdoor: `_testing_*` daemon-token actions ---

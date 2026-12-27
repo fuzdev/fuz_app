@@ -1292,8 +1292,8 @@ The state class is transport-agnostic: it consumes a narrow `RoleGrantOffersRpc`
 interface (the offer-lifecycle methods of the RPC surface) and a subscription
 callback for WS notifications. Consumers adapt their throwing typed client —
 `api` from `create_frontend_rpc_client`, or `create_throwing_api` over a
-`create_rpc_client` result — with `create_role_grant_offers_rpc_adapter`, and plumb their
-`FrontendWebsocketClient` or `ActionDispatcher` receiver into
+`create_rpc_client` result — with `create_role_grant_offers_rpc_adapter`, and
+plumb their `FrontendWebsocketClient` or `ActionDispatcher` receiver into
 `state.subscribe(...)` or call `state.apply_notification(n)` directly.
 
 ```typescript

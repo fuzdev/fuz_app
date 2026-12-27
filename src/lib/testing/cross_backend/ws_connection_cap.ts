@@ -32,7 +32,7 @@ import '../assert_dev_env.ts';
  * answers its handshake before the connection is registered and admitted, so
  * the handshake alone doesn't order them).
  *
- * **Consumer-agnostic**, like `describe_cross_process_ws_tests`: it drives
+ * **Consumer-agnostic**, like `describe_ws_round_trip_cross_tests`: it drives
  * only the `heartbeat` protocol action, which every WS endpoint should mount.
  * Cross-process only (`create_ws_transport` needs a real bound socket).
  *

@@ -103,7 +103,7 @@ const assert_cell_not_found = (r: RpcResult, label: string): void => {
 	assert.strictEqual(error_reason(r), 'cell_not_found', detail);
 };
 
-export interface CellCrudCrossSuiteOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
+export interface CellCrudCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/**
 	 * A fixture whose keeper account holds a second actor, for the
 	 * account-grain `cell_find` refusals; the case is skipped without it.
@@ -111,7 +111,7 @@ export interface CellCrudCrossSuiteOptions extends RpcPathCapabilityGatedCrossSu
 	readonly setup_test_multi_actor?: SetupTest;
 }
 
-export const describe_cell_crud_cross_tests = (options: CellCrudCrossSuiteOptions): void => {
+export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions): void => {
 	const { setup_test, setup_test_multi_actor, capabilities } = options;
 	const rpc_path = options.rpc_path ?? SPINE_RPC_PATH;
 

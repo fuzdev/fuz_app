@@ -57,14 +57,14 @@ const ISOLATION_DEADLINE_MS = 5000;
 /** A reply payload that satisfies the producers' `PingResponse`. */
 const valid_reply = (nonce: number) => ({ nonce, protocol_version: 1 });
 
-export interface PeerPingWsTestOptions extends WsEndpointTarget {
+export interface PeerPingWsCrossTestOptions extends WsEndpointTarget {
 	/** Per-test fixture producer (`default_cross_process_setup(handle, ...)`). */
 	readonly setup_test: SetupTest;
 	/** Backend capability flags; every case gates on `capabilities.peer_request`. */
 	readonly capabilities: BackendCapabilities;
 }
 
-export const describe_peer_ping_ws_tests = (options: PeerPingWsTestOptions): void => {
+export const describe_peer_ping_ws_cross_tests = (options: PeerPingWsCrossTestOptions): void => {
 	const { setup_test, capabilities } = options;
 
 	// -- shared helpers -------------------------------------------------------
