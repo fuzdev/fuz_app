@@ -719,11 +719,13 @@ and add it to the closer. A role-gated route registers its streams with
 `required_roles`, which is what a revoked role closes on.
 
 **Event specs** declare SSE event types with `EventSpec` (its `params` a
-`@fuzdev/fuz_schema` schema) for surface introspection
-and DEV-only validation via `create_validated_broadcaster()`:
+`@fuzdev/fuz_schema` schema). The `event_specs` option of `create_app_server`
+lists them on the surface, and `describe_sse_route_tests` holds the frame a
+test triggers to them (./testing.md). Nothing checks a broadcast against its
+spec at runtime.
 
 ```typescript
-import { type EventSpec, create_validated_broadcaster } from '@fuzdev/fuz_app/realtime/sse.ts';
+import type { EventSpec } from '@fuzdev/fuz_app/realtime/sse.ts';
 import { object, string } from '@fuzdev/fuz_schema/schema.ts';
 
 const event_specs: Array<EventSpec> = [
@@ -734,10 +736,6 @@ const event_specs: Array<EventSpec> = [
 		channel: 'things'
 	}
 ];
-
-// Wrap registry for DEV validation (zero overhead in production)
-const validated = create_validated_broadcaster(registry, event_specs, log);
-validated.broadcast('things', { method: 'thing_created', params: { id: '1' } });
 ```
 
 ## Canonical action-spec shape

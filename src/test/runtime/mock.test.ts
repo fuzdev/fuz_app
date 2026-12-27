@@ -13,7 +13,6 @@ import {
 	create_mock_program,
 	create_mock_runtime,
 	mock_program_exit,
-	reset_mock_runtime,
 	MockExitError
 } from '#lib/runtime/mock.ts';
 
@@ -515,31 +514,6 @@ describe('create_mock_program', () => {
 		});
 		await assert_rejects(() => program.out([]), /launch failed/);
 		assert.strictEqual(program.calls.length, 1);
-	});
-});
-
-describe('reset_mock_runtime', () => {
-	test('clears all state', () => {
-		const rt = create_mock_runtime(['arg']);
-		rt.mock_env.set('X', '1');
-		rt.mock_fs.set('/f', 'c');
-		rt.mock_dirs.add('/d');
-		rt.mock_fs_modes.set('/f', 0o600);
-		rt.mock_processes.set(4242, 'running');
-		try {
-			rt.exit(0);
-		} catch {
-			// expected
-		}
-
-		reset_mock_runtime(rt);
-
-		assert.strictEqual(rt.mock_env.size, 0);
-		assert.strictEqual(rt.mock_fs.size, 0);
-		assert.strictEqual(rt.mock_dirs.size, 0);
-		assert.strictEqual(rt.exit_calls.length, 0);
-		assert.strictEqual(rt.mock_fs_modes.size, 0);
-		assert.strictEqual(rt.mock_processes.size, 0);
 	});
 });
 

@@ -450,21 +450,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	return runtime;
 };
 
-/** Clear every map and recorded call of a mock runtime. `args` is kept. */
-export const reset_mock_runtime = (runtime: MockRuntime): void => {
-	runtime.mock_env.clear();
-	runtime.mock_fs.clear();
-	runtime.mock_fs_bytes.clear();
-	runtime.mock_dirs.clear();
-	runtime.exit_calls.length = 0;
-	runtime.mock_fs_modes.clear();
-	runtime.mock_fs_links.clear();
-	runtime.mock_fs_owners.clear();
-	runtime.mock_processes.clear();
-	runtime.fetch_calls.length = 0;
-	runtime.mock_fetch_responses.clear();
-};
-
 /** A `Program` fake with its calls recorded for assertions. */
 export interface MockProgram extends Program {
 	/** The arguments of each call, in order. */

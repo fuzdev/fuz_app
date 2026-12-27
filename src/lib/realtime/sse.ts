@@ -24,9 +24,8 @@
 
 import type { Context } from 'hono';
 import { SSEStreamingApi } from 'hono/streaming';
-import { DEV } from 'esm-env';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
-import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
+import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import { utf8_length } from '../actions/transports.ts';
 import { OutboundBudget } from './outbound_budget.ts';
@@ -241,7 +240,7 @@ export const create_sse_stream = <T = unknown>(
 	return { stream, body: hono_stream.responseReadable as ReadableStream<Uint8Array> };
 };
 
-/** A push event a server declares, for its surface and for `create_validated_broadcaster`. */
+/** A push event a server declares, for its surface and for `describe_sse_route_tests`. */
 export interface EventSpec {
 	method: string;
 	params: AnySchema;
@@ -249,38 +248,3 @@ export interface EventSpec {
 	/** Channel this event broadcasts on. Omit for cross-channel events. No broadcast is checked against it. */
 	channel?: string;
 }
-
-/**
- * Wrap a broadcaster to check each notification against its event spec in DEV. A method
- * with no spec, or `params` its schema refuses or throws on, logs a warning, and the
- * notification is broadcast either way. Outside DEV this returns `broadcaster` itself.
- */
-export const create_validated_broadcaster = <T extends SseNotification>(
-	broadcaster: { broadcast: (channel: string, data: T) => void },
-	event_specs: Array<EventSpec>,
-	log: Logger
-): { broadcast: (channel: string, data: T) => void } => {
-	if (!DEV) {
-		return broadcaster;
-	}
-	const spec_map = new Map(event_specs.map((s) => [s.method, s]));
-	return {
-		broadcast: (channel: string, data: T) => {
-			const spec = spec_map.get(data.method);
-			if (!spec) {
-				log.warn(`Unknown event method: '${data.method}'`);
-			} else {
-				try {
-					const result = parse(spec.params, data.params);
-					if (!result.ok) {
-						log.warn(`Params mismatch for '${data.method}':`, result.issues);
-					}
-				} catch (error) {
-					// the schema itself threw, such as from a `transform`
-					log.warn(`Params mismatch for '${data.method}':`, error);
-				}
-			}
-			broadcaster.broadcast(channel, data);
-		}
-	};
-};

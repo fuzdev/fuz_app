@@ -2,8 +2,7 @@
  * Tests for `realtime/sse.ts`: `create_sse_stream`'s framing, close and
  * disconnect, outbound budget and keep-alive, each stream answered by
  * `open_sse_response` as the route spine answers it (the headers a route's
- * stream is answered with are pinned in `http/route_result.sse.test.ts`), and
- * `create_validated_broadcaster`.
+ * stream is answered with are pinned in `http/route_result.sse.test.ts`).
  *
  * @module
  */
@@ -11,14 +10,8 @@
 import { describe, assert, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
-import { object, pipe, string, transform } from '@fuzdev/fuz_schema/schema.ts';
 
-import {
-	create_validated_broadcaster,
-	type SseNotification,
-	type EventSpec,
-	type SseStream
-} from '#lib/realtime/sse.ts';
+import type { SseStream } from '#lib/realtime/sse.ts';
 import {
 	SSE_CONNECTED_COMMENT,
 	SSE_KEEP_ALIVE_COMMENT,
@@ -513,167 +506,6 @@ describe('create_sse_stream outbound budget', () => {
 		assert.ok(stalled_text.length < expected.length);
 		assert.ok(!stalled_text.includes('"29:'));
 		await reader.cancel();
-	});
-});
-
-describe('create_validated_broadcaster', () => {
-	const test_specs: Array<EventSpec> = [
-		{
-			method: 'run_created',
-			params: object({ run_id: string, status: string }),
-			description: 'A run was created',
-			channel: 'runs'
-		},
-		{
-			method: 'run_updated',
-			params: object({ run_id: string, status: string }),
-			description: 'A run was updated'
-		}
-	];
-
-	test('passes valid data through to broadcaster', () => {
-		const calls: Array<{ channel: string; data: SseNotification }> = [];
-		const inner = {
-			broadcast: (channel: string, data: SseNotification) => calls.push({ channel, data })
-		};
-		const validated = create_validated_broadcaster(inner, test_specs, log);
-
-		validated.broadcast('runs', {
-			method: 'run_created',
-			params: { run_id: '1', status: 'running' }
-		});
-		assert.strictEqual(calls.length, 1);
-		assert.strictEqual(calls[0]!.channel, 'runs');
-		assert.strictEqual(calls[0]!.data.method, 'run_created');
-	});
-
-	test('warns on unknown method', () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-		const inner = { broadcast: vi.fn() };
-		const warn_log = new Logger('test', { level: 'warn' });
-		const validated = create_validated_broadcaster(inner, test_specs, warn_log);
-
-		validated.broadcast('runs', { method: 'unknown_method', params: {} });
-		assert.strictEqual(warn.mock.calls.length, 1);
-		assert.include(String(warn.mock.calls[0]![1]), 'unknown_method');
-		// still broadcasts
-		assert.strictEqual(inner.broadcast.mock.calls.length, 1);
-		warn.mockRestore();
-	});
-
-	test('warns on invalid params', () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-		const inner = { broadcast: vi.fn() };
-		const warn_log = new Logger('test', { level: 'warn' });
-		const validated = create_validated_broadcaster(inner, test_specs, warn_log);
-
-		validated.broadcast('runs', { method: 'run_created', params: { bad: true } });
-		assert.strictEqual(warn.mock.calls.length, 1);
-		assert.include(String(warn.mock.calls[0]![1]), 'run_created');
-		// still broadcasts even on validation failure
-		assert.strictEqual(inner.broadcast.mock.calls.length, 1);
-		warn.mockRestore();
-	});
-
-	test('validates params, warning only on invalid ones', () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-		const inner = { broadcast: vi.fn() };
-		const warn_log = new Logger('test', { level: 'warn' });
-		const validated = create_validated_broadcaster(
-			inner,
-			[{ method: 'run_done', params: object({ run_id: string }), description: 'A run finished' }],
-			warn_log
-		);
-
-		validated.broadcast('runs', { method: 'run_done', params: { run_id: '1' } });
-		assert.strictEqual(warn.mock.calls.length, 0, 'valid params pass');
-		validated.broadcast('runs', { method: 'run_done', params: { run_id: 1 } });
-		assert.strictEqual(warn.mock.calls.length, 1);
-		assert.include(String(warn.mock.calls[0]![1]), 'run_done');
-		assert.strictEqual(inner.broadcast.mock.calls.length, 2);
-		warn.mockRestore();
-	});
-
-	test('always broadcasts even on validation failure', () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-		const calls: Array<SseNotification> = [];
-		const inner = { broadcast: (_ch: string, data: SseNotification) => calls.push(data) };
-		const validated = create_validated_broadcaster(inner, test_specs, log);
-
-		validated.broadcast('runs', { method: 'unknown', params: {} });
-		assert.strictEqual(calls.length, 1);
-		warn.mockRestore();
-	});
-
-	test('warns and still broadcasts when a params schema throws', () => {
-		const { warn_log, warns } = create_warn_log();
-		const inner = { broadcast: vi.fn() };
-		const boom = new Error('boom');
-		const throwing = transform((): never => {
-			throw boom;
-		});
-		const validated = create_validated_broadcaster(
-			inner,
-			[
-				{
-					method: 'run_done',
-					params: pipe(object({ run_id: string }), throwing),
-					description: 'A run finished'
-				}
-			],
-			warn_log
-		);
-
-		validated.broadcast('runs', { method: 'run_done', params: { run_id: '1' } });
-		assert.deepStrictEqual(warns, [["Params mismatch for 'run_done':", boom]]);
-		assert.strictEqual(inner.broadcast.mock.calls.length, 1);
-	});
-
-	test('empty event_specs list still works', () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-		const inner = { broadcast: vi.fn() };
-		const warn_log = new Logger('test', { level: 'warn' });
-		const validated = create_validated_broadcaster(inner, [], warn_log);
-
-		validated.broadcast('ch', { method: 'anything', params: {} });
-		// warns because no specs match
-		assert.strictEqual(warn.mock.calls.length, 1);
-		assert.strictEqual(inner.broadcast.mock.calls.length, 1);
-		warn.mockRestore();
-	});
-
-	test('broadcasts through SseRegistry to subscribed streams', () => {
-		const registry = new SseRegistry<SseNotification>();
-		const validated = create_validated_broadcaster(registry, test_specs, log);
-
-		// subscribe two mock streams to different channels
-		const runs_received: Array<SseNotification> = [];
-		const all_received: Array<SseNotification> = [];
-		const make_stream = (bucket: Array<SseNotification>): SseStream<SseNotification> => ({
-			send: (data) => bucket.push(data),
-			close: () => {},
-			on_close: () => {}
-		});
-		const unsub_runs = registry.subscribe(make_stream(runs_received), { channels: ['runs'] });
-		registry.subscribe(make_stream(all_received)); // no filter = all channels
-
-		// broadcast to 'runs' channel through validated broadcaster
-		const notification: SseNotification = {
-			method: 'run_created',
-			params: { run_id: '1', status: 'running' }
-		};
-		validated.broadcast('runs', notification);
-
-		assert.strictEqual(runs_received.length, 1);
-		assert.deepStrictEqual(runs_received[0], notification);
-		assert.strictEqual(all_received.length, 1);
-		assert.deepStrictEqual(all_received[0], notification);
-
-		// after unsubscribe, stream no longer receives
-		unsub_runs();
-		validated.broadcast('runs', { method: 'run_updated', params: { run_id: '1', status: 'done' } });
-		assert.strictEqual(runs_received.length, 1);
-		assert.strictEqual(all_received.length, 2);
 	});
 });
 
