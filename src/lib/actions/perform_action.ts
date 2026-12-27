@@ -481,11 +481,12 @@ export const perform_action = async (
 
 /**
  * The dispatcher's answer to a thrown value: the JSON-RPC error it carries
- * (`to_thrown_jsonrpc_error`); else, once the request's `signal` has aborted,
- * `request_cancelled`, since nobody is waiting on the answer; else a logged,
- * masked `internal_error`.
+ * (`to_thrown_jsonrpc_error`), logged for an `internal_error` or a server that is
+ * unavailable for now, and for no other code; else, once the request's `signal`
+ * has aborted, `request_cancelled`, since nobody is waiting on the answer; else a
+ * logged, masked `internal_error`.
  *
- * A throw after the abort is logged by what it is. The cancellation itself
+ * A throw with no JSON-RPC error, after the abort, is logged by what it is. The cancellation itself
  * (`is_cancellation`) is the handler bailing as it should, at debug. Any other
  * throw may be a genuine fault that happened to land after the cancel, so it is
  * logged at warn: visible, but not an error line, since its caller has gone. A
@@ -507,6 +508,7 @@ const thrown_error_result = (
 	if (thrown) {
 		// the server's to see, though the caller gets the 503
 		if (is_service_unavailable_error(err)) log_service_unavailable(log, err, context);
+		else if (thrown.code === JSONRPC_ERROR_CODES.internal_error) log.error(context, err);
 		return {
 			kind: 'error',
 			status: jsonrpc_error_code_to_http_status(thrown.code),

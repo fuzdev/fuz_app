@@ -1517,6 +1517,35 @@ describe('error catch layer', () => {
 		assert.strictEqual(body.message, 'something broke');
 	});
 
+	test('a thrown internal_error is answered as written and logged naming the route', async () => {
+		expect_logged_error(/Unhandled handler error: GET \/test \w+: write the ref/);
+		const app = new Hono();
+		const specs: Array<RouteSpec> = [
+			define_route({
+				method: 'GET',
+				path: '/test',
+				auth: { account: 'none', actor: 'none' },
+				handler: () => {
+					throw jsonrpc_errors.internal_error('write the ref');
+				},
+				description: 'Test',
+				input: literal(null),
+				output: literal(null)
+			})
+		];
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
+			inbound_budget: new InboundBytesBudget()
+		});
+
+		const res = await app.request('/test');
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(await res.json(), {
+			error: 'internal_error',
+			message: 'write the ref'
+		});
+	});
+
 	test('handler that returns normally is unaffected by catch layer', async () => {
 		const app = new Hono();
 		const specs: Array<RouteSpec> = [

@@ -50,6 +50,7 @@ import type { RateLimitKey } from '../rate_limiter.ts';
 import { read_content_type } from './request_headers.ts';
 import { is_post_content_type_refused } from './simple_request.ts';
 import {
+	JSONRPC_ERROR_CODES,
 	jsonrpc_error_code_to_http_status,
 	jsonrpc_error_code_to_name,
 	jsonrpc_error_http_headers,
@@ -1264,7 +1265,8 @@ export const apply_middleware_specs = (app: Hono, specs: ReadonlyArray<Middlewar
  *   `db_unavailable_response` answers the same.
  * - A thrown JSON-RPC error (`to_thrown_jsonrpc_error`): the body of
  *   `build_rest_error_body` at the code's HTTP status, with the headers the error derives.
- *   The JSON-RPC code itself isn't sent, and nothing is logged.
+ *   The JSON-RPC code itself isn't sent. An `internal_error` is logged as the last case is,
+ *   and no other code is.
  * - Anything else: 500 `{error: 'internal_error'}`, logged with the request's method and
  *   path, with the error's `message` in DEV only.
  */
@@ -1279,12 +1281,14 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 			}
 			// recognized by brand, so a second fuz_app copy's error maps too
 			const thrown = to_thrown_jsonrpc_error(err);
+			if (!thrown || thrown.code === JSONRPC_ERROR_CODES.internal_error) {
+				log.error(`Unhandled handler error: ${c.req.method} ${c.req.path}`, err);
+			}
 			if (thrown) {
 				const status = jsonrpc_error_code_to_http_status(thrown.code);
 				return c.json(build_rest_error_body(thrown), status, jsonrpc_error_http_headers(thrown));
 			}
 			// a raw exception message can leak internals, so only DEV sends it
-			log.error(`Unhandled handler error: ${c.req.method} ${c.req.path}`, err);
 			const body: Record<string, unknown> = {
 				error: ERROR_INTERNAL_ERROR,
 				message: dev_only(() => (err instanceof Error ? err.message : undefined))
