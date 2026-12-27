@@ -4,6 +4,7 @@ import {
 	pg_error_code,
 	is_db_unavailable_error,
 	is_pg_deadlock,
+	is_pg_foreign_key_violation,
 	is_pg_timeout,
 	is_pg_unique_violation
 } from '#lib/db/pg_error.ts';
@@ -59,6 +60,21 @@ describe('is_pg_unique_violation', () => {
 		assert.isFalse(is_pg_unique_violation(error_with_code('23503')));
 		assert.isFalse(is_pg_unique_violation(new Error('plain')));
 		assert.isFalse(is_pg_unique_violation(null));
+	});
+});
+
+describe('is_pg_foreign_key_violation', () => {
+	test('matches 23503 and 23001, which an engine picks between for one refusal', () => {
+		assert.isTrue(is_pg_foreign_key_violation(error_with_code('23503')));
+		assert.isTrue(is_pg_foreign_key_violation(error_with_code('23001')));
+		assert.isFalse(is_pg_foreign_key_violation(error_with_code('23505')));
+		assert.isFalse(is_pg_foreign_key_violation(new Error('plain')));
+		assert.isFalse(is_pg_foreign_key_violation(null));
+	});
+
+	test('reads a failed commit through to a deferred constraint', () => {
+		const commit_error = new TransactionCommitError({ cause: error_with_code('23503') });
+		assert.isTrue(is_pg_foreign_key_violation(to_transaction_callback_error(commit_error)));
 	});
 });
 

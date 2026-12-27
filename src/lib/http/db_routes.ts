@@ -51,7 +51,7 @@ import {
 	REST_TABLE_NOT_FOUND
 } from './error_schemas.ts';
 import { assert_valid_sql_identifier, VALID_SQL_IDENTIFIER } from '../db/sql_identifier.ts';
-import { pg_error_code } from '../db/pg_error.ts';
+import { is_pg_foreign_key_violation, pg_error_code } from '../db/pg_error.ts';
 import type { AuditEmitter } from '../auth/audit_emitter.ts';
 
 export interface TableInfo {
@@ -619,13 +619,7 @@ export const create_db_route_specs = (
 							code === '22007' ||
 							code === '22008' ||
 							code === '22021';
-						// 23503 foreign_key_violation / 23001 restrict_violation — the
-						// same referencing-row refusal. Which one depends on the
-						// constraint: `ON DELETE RESTRICT` raises 23001 on PG 18, PGlite
-						// and pglet (23503 on PG ≤17), and `NO ACTION` — the default,
-						// when the constraint names no action — raises 23503 on all of
-						// them.
-						const referenced = code === '23503' || code === '23001';
+						const referenced = is_pg_foreign_key_violation(err);
 						// anything else fails the request, and the transaction rolls back
 						// whole
 						if (!uncoercible && !referenced) throw err;

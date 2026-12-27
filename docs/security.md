@@ -3136,5 +3136,7 @@ protection independent of the application.
 
 Unique constraint violations in signup use PostgreSQL error code `23505`
 (`unique_violation`) rather than string matching on error messages. This is
-robust across PostgreSQL versions and locales. The same pattern is used in
-`db_routes.ts` for foreign key violations (`23503` and `23001`).
+robust across PostgreSQL versions and locales. `http/db_routes.ts` detects foreign
+key violations the same way, through `is_pg_foreign_key_violation`
+(`db/pg_error.ts`), which is true for both `23503` (`foreign_key_violation`) and
+`23001` (`restrict_violation`).

@@ -70,3 +70,16 @@ export const is_db_unavailable_error = (error: unknown): boolean =>
 
 /** Whether a caught error is a unique constraint violation (`23505`). */
 export const is_pg_unique_violation = (error: unknown): boolean => pg_error_code(error) === '23505';
+
+/**
+ * Whether a caught error is a refusal by a foreign key, such as deleting a row others
+ * reference: `23503` (`foreign_key_violation`) or `23001` (`restrict_violation`).
+ *
+ * Both are matched because which one an `ON DELETE RESTRICT` raises depends on the
+ * engine: `23001` on PostgreSQL 18, PGlite and pglet, `23503` on an earlier
+ * PostgreSQL. Twin of the Rust `fuz_db::is_pg_foreign_key_violation`.
+ */
+export const is_pg_foreign_key_violation = (error: unknown): boolean => {
+	const code = pg_error_code(error);
+	return code === '23503' || code === '23001';
+};
