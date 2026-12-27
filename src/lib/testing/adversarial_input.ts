@@ -15,6 +15,7 @@ import { test, assert, describe } from 'vitest';
 import { parse, type AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { RouteSpec } from '../http/route_spec.ts';
+import type { AppSurfaceRoute } from '../http/surface.ts';
 import {
 	compile_route_param_pattern,
 	parse_route_param,
@@ -95,6 +96,21 @@ const build_query_url = (path: string, query: Record<string, string>): string =>
 	return search ? `${path}?${search}` : path;
 };
 
+/** Throws on a route the surface declares a schema for and its spec doesn't, naming each. */
+const assert_routes_have_schema = (
+	routes: ReadonlyArray<AppSurfaceRoute>,
+	spec_lookup: ReadonlyMap<string, RouteSpec>,
+	schema: 'input' | 'params' | 'query'
+): void => {
+	const missing = routes.map(format_route_key).filter((key) => !spec_lookup.get(key)?.[schema]);
+	if (missing.length === 0) return;
+	throw new Error(
+		`adversarial_input: surface routes with ${schema} have no matching RouteSpec${
+			schema === 'input' ? '' : ` ${schema} schema`
+		}: ${missing.join(', ')}`
+	);
+};
+
 // --- Test runner ---
 
 /**
@@ -103,8 +119,9 @@ const build_query_url = (path: string, query: Record<string, string>): string =>
  * auth guards pass and the validation answers.
  *
  * @throws Error at collection when no valid body, params or query can be generated
- *   for a route. Supply a path param in `param_values`, or list the route in
- *   `skip_routes`.
+ *   for a route: supply a path param in `param_values`, or list the route in
+ *   `skip_routes`. Also when `surface` declares an input, params or query schema for a
+ *   route and `route_specs` has none for it.
  */
 export const describe_adversarial_input = (options: AdversarialTestOptions): void => {
 	const { surface_source, roles } = options;
@@ -131,6 +148,9 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 	for (const spec of route_specs) {
 		spec_lookup.set(format_route_key(spec), spec);
 	}
+	assert_routes_have_schema(routes_with_input, spec_lookup, 'input');
+	assert_routes_have_schema(routes_with_params, spec_lookup, 'params');
+	assert_routes_have_schema(routes_with_query, spec_lookup, 'query');
 
 	const apps = create_auth_test_apps(route_specs, roles);
 
@@ -138,18 +158,6 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 		// --- Input body tests ---
 
 		if (routes_with_input.length > 0) {
-			// every surface route with input must have a matching RouteSpec
-			const missing_specs = routes_with_input
-				.map((r) => format_route_key(r))
-				.filter((key) => !spec_lookup.has(key));
-			if (missing_specs.length > 0) {
-				throw new Error(
-					`adversarial_input: surface routes with input have no matching RouteSpec: ${missing_specs.join(
-						', '
-					)}`
-				);
-			}
-
 			let input_test_count = 0;
 
 			describe('input body', () => {
@@ -219,9 +227,7 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 			describe('params', () => {
 				for (const route of routes_with_params) {
 					const key = format_route_key(route);
-					const spec = spec_lookup.get(key);
-					const params_schema = spec?.params;
-					if (!params_schema) continue;
+					const params_schema = spec_lookup.get(key)!.params!;
 
 					const test_cases = generate_params_test_cases(params_schema, options.param_values?.[key]);
 					if (test_cases.length === 0) continue;
@@ -279,10 +285,9 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 			describe('query params', () => {
 				for (const route of routes_with_query) {
 					const key = format_route_key(route);
-					const spec = spec_lookup.get(key);
-					if (!spec?.query) continue;
+					const spec = spec_lookup.get(key)!;
 
-					const test_cases = generate_query_test_cases(spec.query);
+					const test_cases = generate_query_test_cases(spec.query!);
 					if (test_cases.length === 0) continue;
 					query_test_count += test_cases.length;
 
