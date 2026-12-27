@@ -54,8 +54,9 @@ is its `@component` comment. The rest:
 A state class over RPC holds a slot for each operation, by composition: an
 `AsyncSlot` for a fetch or a single write, a `KeyedAsyncSlot` for a write that
 runs per row, so that rows don't abort each other and each shows its own error,
-and a `FindPager` for a keyset-paged find. `AuthState` holds none. Rules the
-others share:
+and a `FindPager` for a keyset-paged find. `AuthState` holds none, and
+`TableState` keeps its row delete in `deleting` and `delete_error`, not a slot.
+Rules the others share:
 
 - **The payload lives on the class**, in `$state.raw` fields that are replaced and never mutated. A slot's `data` is for a result that belongs to the one operation, such as the offer in `AdminAccountsState.grant`.
 - **Check `signal.aborted` after the await, before writing to the class.** The slot drops a superseded run's result, not what its callback writes. `RoleGrantOffersState` and `AppSettingsState.submit_update` leave it out on purpose, and their comments say why.
