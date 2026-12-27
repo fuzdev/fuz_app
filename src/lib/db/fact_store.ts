@@ -345,8 +345,9 @@ export class PgFactStore implements HeldFactStore {
 	 *
 	 * The disk file of a disk-backed fact is not unlinked. That is the caller's, using
 	 * the returned `external_url`: a `file:<shard>/<rest>` URL names
-	 * `<disk_root>/<shard>/<rest>`. The value is the row's free text, so parse it with
-	 * `parse_file_fact_url` before joining a path.
+	 * `<disk_root>/<shard>/<rest>`. The value is the row's free text, and the same bytes
+	 * may have been put again since, so make the checks `query_orphan_facts_delete` lists
+	 * before unlinking.
 	 */
 	async delete(hash: FactHash): Promise<{ size: number; external_url: string | null } | null> {
 		return query_delete_fact(this.#deps, hash);

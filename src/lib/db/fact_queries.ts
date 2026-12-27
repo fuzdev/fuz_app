@@ -160,7 +160,7 @@ export const query_get_fact_refs = async (
  * its `fact_holder` rows. Returns `null` when no row matched.
  *
  * The disk file of a disk-backed fact stays: the caller unlinks it, using the
- * returned `external_url`.
+ * returned `external_url`, with the checks `query_orphan_facts_delete` lists.
  *
  * NOTE: this is a low-level primitive: it takes no lock and checks nothing, so
  * it deletes a fact a live cell still references. The orphan sweep is
@@ -367,10 +367,24 @@ export const query_orphan_facts_find = async (
 
 /**
  * Delete the orphan facts past the `older_than` grace cutoff, returning the
- * deleted rows in hash order. The caller unlinks each returned row's disk file
- * once its transaction commits. `references` are the app's own typed references
+ * deleted rows in hash order. `references` are the app's own typed references
  * to facts, as for `query_orphan_facts_find`; pass the same set to both, or
  * the preview and the sweep disagree.
+ *
+ * The caller unlinks each returned row's disk file, with the checks the Rust
+ * `fuz_fact::unlink_deleted_fact_files` makes:
+ *
+ * - **After the transaction commits.** A rollback restores a row whose file would
+ *   be gone.
+ * - **Not when the hash has a `fact` row again** (`query_has_fact`), read after the
+ *   commit and outside that transaction. The same bytes were put since the delete,
+ *   and the file is that put's. When the read fails, unlink nothing.
+ * - **Only the row's own file.** Parse `external_url` with `parse_file_fact_url` and
+ *   check it against the row's `hash` with `file_fact_url_addresses`. The column is
+ *   free text, and one that names another fact's file would delete that fact's bytes.
+ *
+ * Read just before unlinking, since a put writes its file before its row: the same
+ * bytes put in between can still lose their file, until a later put writes it back.
  *
  * Run it in a `READ COMMITTED` transaction, PostgreSQL's default. Its locks
  * have to outlive the statement that took them, and its last statement needs a

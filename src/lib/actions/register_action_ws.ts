@@ -138,9 +138,10 @@ export interface RegisterActionWsOptions {
 	/**
 	 * Roles permitted to upgrade — any-of disjunction, global grants only,
 	 * mounted as the route's `require_role` gate (403). Omit it to admit any
-	 * signed-in account; an empty list throws at assembly. The per-action `auth` in each spec still
-	 * applies at dispatch time — this is a coarse upgrade-time gate on who may
-	 * hold a socket, and so on who receives the endpoint's server pushes.
+	 * signed-in account; an empty list throws at assembly. The per-action
+	 * `auth` in each spec still applies at dispatch time — this is a coarse
+	 * upgrade-time gate on who may hold a socket, and so on who receives the
+	 * endpoint's server pushes.
 	 *
 	 * It holds for the socket's life. The roles are recorded on every registration
 	 * (`ConnectionIdentity.required_roles`), so a revoked global grant of a listed
@@ -388,8 +389,8 @@ export interface RegisterActionWsResult {
  *   mount has succeeded
  * @throws Error when `max_connections_per_account` or `outbound_queue_bytes` is
  *   passed alongside `registry`, when `required_roles` is empty, when a limit is
- *   out of range, when one message at
- *   `max_message_bytes` can be charged past `INBOUND_BYTES_BUDGET_PER_PROCESS`
+ *   out of range, when one message at `max_message_bytes` can be charged past
+ *   `INBOUND_BYTES_BUDGET_PER_PROCESS`
  *   (`assert_inbound_cap_fits_process_budget`), or when `actions` fails to
  *   compile (`compile_action_registry`)
  */

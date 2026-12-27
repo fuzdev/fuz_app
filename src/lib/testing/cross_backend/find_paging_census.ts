@@ -44,8 +44,8 @@ export type FindPagingShape =
 	'cursor' | 'offset' | 'natural_key' | 'capped' | 'unbounded' | 'bounded';
 
 /**
- * A paging entry, for a find method or another that lists rows: its shape, and why, for every shape but
- * `cursor`, and for `cursor` the tags its cursors carry.
+ * A paging entry, for a find method or another that lists rows: its shape, and why,
+ * for every shape but `cursor`, and for `cursor` the tags its cursors carry.
  */
 export interface FindPagingEntry {
 	readonly shape: FindPagingShape;
