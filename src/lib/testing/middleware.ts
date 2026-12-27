@@ -368,7 +368,7 @@ export interface TestMiddlewareStackOptions {
 	 *
 	 * @default ['10.0.0.1']
 	 */
-	trusted_proxies?: Array<string>;
+	trusted_proxies?: ReadonlyArray<string>;
 	/**
 	 * Comma-separated allowed origin patterns.
 	 *

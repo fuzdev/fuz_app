@@ -190,7 +190,7 @@ export interface GenerateAppSurfaceOptions {
 	middleware_specs: Array<MiddlewareSpec>;
 	/** A `@fuzdev/fuz_schema` object schema of the app's env vars, such as `BaseServerEnv`. */
 	env_schema?: AnySchema;
-	event_specs?: Array<EventSpec>;
+	event_specs?: ReadonlyArray<EventSpec>;
 	rpc_endpoints?: Array<RpcEndpointSpec>;
 	/**
 	 * The WS endpoints, each with the `allowed_origins` and `actions` it is mounted
@@ -243,7 +243,7 @@ export const env_schema_to_surface = (schema: AnySchema): Array<AppSurfaceEnv> =
  * @throws Error naming the event when its params schema can't be written
  */
 export const events_to_surface = (
-	event_specs: Array<EventSpec>,
+	event_specs: ReadonlyArray<EventSpec>,
 	diagnostics?: Array<AppSurfaceDiagnostic>
 ): Array<AppSurfaceEvent> => {
 	const to_surface = create_to_surface(diagnostics);

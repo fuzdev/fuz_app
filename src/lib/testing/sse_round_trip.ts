@@ -62,7 +62,7 @@ export interface SseRouteTestSpec {
 	 * Event specs to validate the triggered payload against. When omitted,
 	 * the payload is only asserted to be well-formed `{method, params}`.
 	 */
-	event_specs?: Array<EventSpec>;
+	event_specs?: ReadonlyArray<EventSpec>;
 	/**
 	 * Whether to assert the stream closes after `account_session_revoke_all`.
 	 * Set `false` for a route whose registry no revocation reaches, neither joined
@@ -113,7 +113,7 @@ export interface SseRouteTestOptions {
 /** Validate a decoded SSE `data:` frame as a JSON-RPC-style `{method, params}` payload. */
 const parse_and_validate_sse_payload = (
 	frame: string,
-	event_specs: Array<EventSpec> | undefined,
+	event_specs: ReadonlyArray<EventSpec> | undefined,
 	route_path: string
 ): SseNotification => {
 	const data_line = frame.split('\n').find((line) => line.startsWith('data: '));
