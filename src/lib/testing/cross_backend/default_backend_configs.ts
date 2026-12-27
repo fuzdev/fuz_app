@@ -410,7 +410,7 @@ export interface MakeDefaultRustBackendConfigOptions {
 /**
  * Shared builder for Rust-family backends. Owns the common env baseline
  * (`RUST_LOG`, `HOST`, port, the provisioned database, cookie keys, allowed
- * origins, bootstrap token path).
+ * origins, loopback as the trusted proxy, bootstrap token path).
  */
 export const make_default_rust_backend_config = (
 	opts: MakeDefaultRustBackendConfigOptions
@@ -449,6 +449,8 @@ export const make_default_rust_backend_config = (
 			// any port, so a harness can spawn on whichever is free — a wildcard,
 			// which boots only with the opt-in
 			FUZ_ALLOW_ORIGIN_WILDCARDS: 'true',
+			// the spine refuses to boot without it; loopback is the hop a test's requests arrive from
+			FUZ_TRUSTED_PROXIES: '127.0.0.1,::1',
 			FUZ_BOOTSTRAP_TOKEN_PATH: paths.bootstrap_token_path,
 			...daemon_token_dir_entry(daemon_token_dir_env, bootstrap),
 			...extra_env

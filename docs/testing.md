@@ -1201,8 +1201,9 @@ The backend configs come from `make_default_rust_backend_config` /
 `make_default_ts_backend_config` (`testing/cross_backend/default_backend_configs.ts`),
 which own the env baseline: a loopback IPv4 `HOST`
 (`DEFAULT_TEST_BACKEND_HOST` — `localhost` can resolve to `::1`), the port,
-the cookie keys, the allowed origins, the bootstrap token path, a TS
-backend's `PUBLIC_LOG_LEVEL` (`'warn'`, which your binary's root applies
+the cookie keys, the allowed origins, the bootstrap token path, a Rust
+backend's `FUZ_TRUSTED_PROXIES` (loopback; `,` in `extra_env` trusts none), a
+TS backend's `PUBLIC_LOG_LEVEL` (`'warn'`, which your binary's root applies
 with fuz_util's `configure_log_from_env`), and — given
 `daemon_token_dir_env`, the env var your binary reads its daemon-token
 directory from — the directory `spawn_backend` reads the token from.
