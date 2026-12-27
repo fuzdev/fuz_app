@@ -1292,12 +1292,13 @@ The state class is transport-agnostic: it consumes a narrow `RoleGrantOffersRpc`
 interface (the offer-lifecycle methods of the RPC surface) and a subscription
 callback for WS notifications. Consumers adapt their throwing typed client —
 `api` from `create_frontend_rpc_client`, or `create_throwing_api` over a
-`create_rpc_client` result — to the `RoleGrantOffersRpc` shape, and plumb their
+`create_rpc_client` result — with `create_role_grant_offers_rpc_adapter`, and plumb their
 `FrontendWebsocketClient` or `ActionDispatcher` receiver into
 `state.subscribe(...)` or call `state.apply_notification(n)` directly.
 
 ```typescript
 import {
+	create_role_grant_offers_rpc_adapter,
 	RoleGrantOffersState,
 	role_grant_offers_state_context
 } from '@fuzdev/fuz_app/ui/role_grant_offers_state.svelte.ts';
@@ -1307,15 +1308,7 @@ const auth = auth_state_context.get();
 const api = /* the throwing typed client, `api` from create_frontend_rpc_client */;
 
 const role_grant_offers = new RoleGrantOffersState({
-	rpc: {
-		// each method takes its action's input and returns its output
-		find: (params) => api.role_grant_offer_find(params),
-		history: (params) => api.role_grant_offer_history(params),
-		create: (params) => api.role_grant_offer_create(params),
-		accept: (params) => api.role_grant_offer_accept(params),
-		decline: (params) => api.role_grant_offer_decline(params),
-		retract: (params) => api.role_grant_offer_retract(params)
-	},
+	rpc: create_role_grant_offers_rpc_adapter(api),
 	account_id: () => auth.account?.id ?? null,
 	// Actor id is needed to classify outgoing offers. Surfaced directly on
 	// `AuthState.actor` (from `GET /api/account/status`) — no need to derive

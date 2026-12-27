@@ -5,8 +5,8 @@
  * and kept live by the role-grant-offer WebSocket notifications. `incoming`,
  * `outgoing`, and `history` are views derived from it.
  *
- * It opens no connection of its own. The consumer adapts its typed client to
- * `RoleGrantOffersRpc`, and passes each notification its WebSocket receives to
+ * It opens no connection of its own. The consumer adapts its typed client with
+ * `create_role_grant_offers_rpc_adapter`, and passes each notification its WebSocket receives to
  * `apply_notification`, directly or through `subscribe`.
  *
  * Each RPC verb has a slot for its pending state and error. `accept`, `decline`,
@@ -73,10 +73,8 @@ export type RoleGrantOfferCreateParams = Omit<
 export const role_grant_offers_state_context = create_context<RoleGrantOffersState>();
 
 /**
- * The RPC methods `RoleGrantOffersState` calls. Each throws on failure. The
- * methods of a typed throwing client fit with no casts: `api` from
- * `create_frontend_rpc_client`, or `create_throwing_api` over a
- * `create_rpc_client` Proxy.
+ * The RPC methods `RoleGrantOffersState` calls. Each throws on failure.
+ * `create_role_grant_offers_rpc_adapter` builds one.
  */
 export interface RoleGrantOffersRpc {
 	find: (params?: RoleGrantOfferFindInput) => Promise<RoleGrantOfferFindOutput>;
@@ -86,6 +84,54 @@ export interface RoleGrantOffersRpc {
 	decline: (params: RoleGrantOfferDeclineInput) => Promise<RoleGrantOfferDeclineOutput>;
 	retract: (params: RoleGrantOfferRetractInput) => Promise<RoleGrantOfferRetractOutput>;
 }
+
+/**
+ * The wire methods `create_role_grant_offers_rpc_adapter` calls. A typed throwing client has
+ * them when its specs include the role grant offer actions: the `api` of
+ * `create_frontend_rpc_client`, or `create_throwing_api` over a `create_rpc_client` Proxy.
+ */
+export interface RoleGrantOffersRpcApi {
+	role_grant_offer_find: (input?: RoleGrantOfferFindInput) => Promise<RoleGrantOfferFindOutput>;
+	role_grant_offer_history: (
+		input?: RoleGrantOfferHistoryInput
+	) => Promise<RoleGrantOfferHistoryOutput>;
+	role_grant_offer_create: (
+		input: RoleGrantOfferCreateInput
+	) => Promise<RoleGrantOfferCreateOutput>;
+	role_grant_offer_accept: (
+		input: RoleGrantOfferAcceptInput
+	) => Promise<RoleGrantOfferAcceptOutput>;
+	role_grant_offer_decline: (
+		input: RoleGrantOfferDeclineInput
+	) => Promise<RoleGrantOfferDeclineOutput>;
+	role_grant_offer_retract: (
+		input: RoleGrantOfferRetractInput
+	) => Promise<RoleGrantOfferRetractOutput>;
+}
+
+/**
+ * The `RoleGrantOffersRpc` over a typed throwing RPC client. To add to one method, such as a
+ * session check after an accept, spread the adapter and replace it.
+ *
+ * @example
+ * ```ts
+ * new RoleGrantOffersState({
+ * 	rpc: create_role_grant_offers_rpc_adapter(api),
+ * 	account_id: () => auth.account?.id ?? null,
+ * 	actor_id: () => auth.actor?.id ?? null
+ * });
+ * ```
+ */
+export const create_role_grant_offers_rpc_adapter = (
+	api: RoleGrantOffersRpcApi
+): RoleGrantOffersRpc => ({
+	find: (params) => api.role_grant_offer_find(params),
+	history: (params) => api.role_grant_offer_history(params),
+	create: (params) => api.role_grant_offer_create(params),
+	accept: (params) => api.role_grant_offer_accept(params),
+	decline: (params) => api.role_grant_offer_decline(params),
+	retract: (params) => api.role_grant_offer_retract(params)
+});
 
 /** Narrow WS notification envelope — method + params, matching `JsonrpcNotification`. */
 export interface RoleGrantOfferNotification {

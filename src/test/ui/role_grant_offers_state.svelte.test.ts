@@ -10,6 +10,7 @@
 import { describe, test, assert } from 'vitest';
 
 import {
+	create_role_grant_offers_rpc_adapter,
 	RoleGrantOffersState,
 	type RoleGrantOfferCreateParams,
 	type RoleGrantOffersRpc
@@ -736,5 +737,52 @@ describe('RoleGrantOffersState — reset', () => {
 			state.history.map((o) => o.id),
 			[first.id, second.id]
 		);
+	});
+});
+
+describe('create_role_grant_offers_rpc_adapter', () => {
+	test('each method calls its action through the api, passing the params on and the output back', async () => {
+		const calls: Array<[string, unknown]> = [];
+		const offer = pending_offer();
+		/** An api method that records its call and answers `output`. */
+		const record =
+			<T>(method: string, output: T) =>
+			async (input?: unknown): Promise<T> => {
+				calls.push([method, input]);
+				return output;
+			};
+		const found = { offers: [offer] };
+		const past = { offers: [] };
+		const created = { offer };
+		const accepted = {
+			role_grant_id: next_uuid(),
+			offer,
+			superseded_offer_ids: []
+		};
+		const declined = { ok: true as const, offer };
+		const retracted = { ok: true as const, offer };
+		const rpc = create_role_grant_offers_rpc_adapter({
+			role_grant_offer_find: record('role_grant_offer_find', found),
+			role_grant_offer_history: record('role_grant_offer_history', past),
+			role_grant_offer_create: record('role_grant_offer_create', created),
+			role_grant_offer_accept: record('role_grant_offer_accept', accepted),
+			role_grant_offer_decline: record('role_grant_offer_decline', declined),
+			role_grant_offer_retract: record('role_grant_offer_retract', retracted)
+		});
+		const create_params = { to_account_id: OTHER_RECIPIENT_ID, role: 'admin' };
+		assert.strictEqual(await rpc.find(), found);
+		assert.strictEqual(await rpc.history({ limit: 5 }), past);
+		assert.strictEqual(await rpc.create(create_params), created);
+		assert.strictEqual(await rpc.accept({ offer_id: offer.id }), accepted);
+		assert.strictEqual(await rpc.decline({ offer_id: offer.id, reason: 'no' }), declined);
+		assert.strictEqual(await rpc.retract({ offer_id: offer.id }), retracted);
+		assert.deepEqual(calls, [
+			['role_grant_offer_find', undefined],
+			['role_grant_offer_history', { limit: 5 }],
+			['role_grant_offer_create', create_params],
+			['role_grant_offer_accept', { offer_id: offer.id }],
+			['role_grant_offer_decline', { offer_id: offer.id, reason: 'no' }],
+			['role_grant_offer_retract', { offer_id: offer.id }]
+		]);
 	});
 });
