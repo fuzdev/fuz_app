@@ -144,7 +144,8 @@ const peer_request_error_to_jsonrpc = (error: PeerRequestError): ThrownJsonrpcEr
 			);
 		case 'client_error':
 			// the client's error, already read to a base-set code and a string
-			// message (`parse_inbound_jsonrpc_error`), reaches the caller as is
+			// message (`parse_inbound_jsonrpc_error`), reaches the caller as is; the
+			// dispatcher logs one with the `internal_error` code, as any thrown one
 			return new ThrownJsonrpcError(error.error.code, error.error.message, error.error.data);
 	}
 };

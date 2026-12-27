@@ -51,6 +51,12 @@ export const SPINE_CROSS_SUITE_BACKEND_ERRORS: ReadonlyArray<BackendLogAllowance
 		pattern: 'serve_fact: rejecting an external_url that addresses another fact',
 		reason:
 			"`fact_serving`: a fact whose `external_url` names another fact's file answers the masked 404"
+	},
+	{
+		// TS spine (`actions/perform_action.ts`); the Rust spine relays the error without a line
+		pattern: 'unhandled action handler error: peer/ping',
+		reason:
+			'`peer_ping_ws`: a peer that answers its ping with an `internal_error` has it relayed to the caller, and the dispatcher logs a thrown `internal_error`'
 	}
 ];
 

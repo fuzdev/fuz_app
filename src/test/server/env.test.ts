@@ -472,7 +472,6 @@ describe('validate_server_env', () => {
 	});
 });
 
-/** The matchers `parse_allowed_origins` builds for `raw`. */
 // The rows of the Rust `fuz_sys::path` tests of `expand_tilde_checked`, the twin.
 describe('expand_tilde', () => {
 	test('expands only a leading `~` component', () => {
