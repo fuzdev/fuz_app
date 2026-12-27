@@ -140,7 +140,59 @@ export interface PerformActionInput {
 	preset?: { request_context: RequestContext | null };
 }
 
-export interface PerformActionDeps {
+/**
+ * What a mount hands to every call it dispatches: the action limiters, the
+ * notification sender, and the recorder of role snapshot refusals. Pass every mount
+ * of one server the same values, or a caller gets a second budget by switching
+ * transports. `create_app_server` does, for the endpoints it mounts.
+ *
+ * Every field is required, so a mount that throttles, sends or records nothing says so.
+ */
+export interface ActionDispatchDeps {
+	/**
+	 * The limiter for actions whose spec has `rate_limit: 'ip'` or `'both'`: one budget
+	 * per client address (`rate_limit_ip_key`), which those actions share. `null` turns
+	 * it off.
+	 */
+	action_ip_rate_limiter: RateLimiter | null;
+	/**
+	 * The limiter for actions whose spec has `rate_limit: 'account'` or `'both'`: one
+	 * budget per account id, which those actions and every actor of the account share.
+	 * `null` turns it off.
+	 */
+	action_account_rate_limiter: RateLimiter | null;
+	/**
+	 * The limiter for actions whose spec has `rate_limit: 'mutation'`, the content
+	 * writes: one budget per account id, apart from the `'account'` one. `null` turns
+	 * it off.
+	 */
+	action_mutation_rate_limiter: RateLimiter | null;
+	/**
+	 * Budgets for single methods, keyed by `spec.method`, each charged after the limiter
+	 * its spec's `rate_limit` names and on the same key. A `'both'` spec charges its entry
+	 * by client address alone, and a spec with no `rate_limit` never charges one.
+	 * `create_app_server` refuses a budget on either. An empty map is none.
+	 */
+	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
+	/**
+	 * What every handler's `ctx.notification_sender` sends through. Pass the backend's
+	 * (`AppDeps.notification_sender`), which reaches every WebSocket registry added to it,
+	 * so that a send from an HTTP handler reaches them too. `noop_notification_sender`
+	 * sends nothing.
+	 */
+	notification_sender: NotificationSender;
+	/**
+	 * Writes the `role_snapshot_refused` audit row of a call refused with
+	 * `role_revoked_refusal`, whether the check before the commit threw it
+	 * (`confirm_role_grants_active`) or a handler did.
+	 * `create_role_snapshot_refusal_recorder` makes the audit emitter's. `null` records
+	 * nothing.
+	 */
+	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
+}
+
+/** What `perform_action` runs a call with: the mount's `ActionDispatchDeps`, the database, and the request's effect queues. */
+export interface PerformActionDeps extends ActionDispatchDeps {
 	/** Pool-level DB. The dispatcher wraps in `db.transaction` for `side_effects: true` actions. */
 	db: Db;
 	/**
@@ -157,39 +209,6 @@ export interface PerformActionDeps {
 	post_commit_effects: Array<() => void | Promise<void>>;
 	/** Logger threaded into `ActionContext.log`. */
 	log: Logger;
-	/**
-	 * Threaded into `ActionContext.notification_sender` — the backend's one
-	 * sender on both transports, so a send from an HTTP handler reaches the
-	 * WebSocket registries. Under DEV the handler gets it wrapped, to check the
-	 * role-grant-offer notifications (`create_validated_notification_sender`).
-	 */
-	notification_sender: NotificationSender;
-	/** Per-IP limiter (shared across transports). `null` disables. */
-	action_ip_rate_limiter: RateLimiter | null;
-	/** Per-account limiter (shared across transports). `null` disables. */
-	action_account_rate_limiter: RateLimiter | null;
-	/**
-	 * Per-account mutation limiter, the `'mutation'` class's (shared across
-	 * transports). `null` disables.
-	 */
-	action_mutation_rate_limiter: RateLimiter | null;
-	/**
-	 * Per-method budgets, keyed by `spec.method` (shared across transports),
-	 * charged after the class limiters and on the class's key: the client
-	 * IP's rate-limit key for an `'ip'` spec, the account id for an
-	 * `'account'` or `'mutation'` one. Assembly refuses one on a spec that is
-	 * `'both'` or has no `rate_limit`. From a direct caller, the first is charged
-	 * on the IP key and the second never. Empty turns every method budget off.
-	 */
-	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
-	/**
-	 * Records a role snapshot refusal — the pre-commit reconfirm's, or a
-	 * handler's own (`role_revoked_refusal`) — as the `role_snapshot_refused`
-	 * audit row. `create_app_server` passes the audit
-	 * emitter's (`create_role_snapshot_refusal_recorder`) to every endpoint it
-	 * mounts; `null` records nothing.
-	 */
-	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 }
 
 /**

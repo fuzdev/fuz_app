@@ -28,10 +28,11 @@ import {
 	classify_jsonrpc_message,
 	create_jsonrpc_error_response
 } from '../http/jsonrpc_helpers.ts';
-import type { RateLimiter } from '../rate_limiter.ts';
-import { perform_action, serialize_action_result } from './perform_action.ts';
-import type { NotificationSender } from './notification_sender.ts';
-import type { RoleSnapshotRefusalRecorder } from '../http/role_snapshot_refusal.ts';
+import {
+	perform_action,
+	serialize_action_result,
+	type ActionDispatchDeps
+} from './perform_action.ts';
 import { admit_request_json_text, parse_json_text } from '../http/json_text.ts';
 import { query_first } from '../http/request_target.ts';
 
@@ -50,59 +51,11 @@ export const RPC_GET_CACHE_CONTROL = 'no-store';
  */
 export const RPC_GET_UNDECODABLE_QUERY_REASON = 'undecodable query string';
 
-export interface CreateRpcEndpointOptions {
+export interface CreateRpcEndpointOptions extends ActionDispatchDeps {
 	/** Mount path for the endpoint (e.g., `/api/rpc`). */
 	path: string;
 	actions: Array<RpcAction>;
 	log: Logger;
-	/**
-	 * The limiter for actions whose spec has `rate_limit: 'ip'` or `'both'`. One
-	 * budget per client address (`rate_limit_ip_key`), which all those actions
-	 * share. `null` turns it off. It has no default, so an unthrottled endpoint is
-	 * stated at the call site.
-	 *
-	 * Pass the WebSocket action dispatcher the same instance, or a caller gets a
-	 * second budget by switching transports.
-	 */
-	action_ip_rate_limiter: RateLimiter | null;
-	/**
-	 * The limiter for actions whose spec has `rate_limit: 'account'` or `'both'`.
-	 * One budget per account id, which all those actions and every actor of the
-	 * account share. `null` turns it off. Share the instance as
-	 * `action_ip_rate_limiter` says.
-	 */
-	action_account_rate_limiter: RateLimiter | null;
-	/**
-	 * The limiter for actions whose spec has `rate_limit: 'mutation'`: the budget for
-	 * content writes, one per account id, apart from the `'account'` one. `null` turns
-	 * it off. Share the instance as `action_ip_rate_limiter` says.
-	 */
-	action_mutation_rate_limiter: RateLimiter | null;
-	/**
-	 * Budgets for single methods, keyed by `spec.method`, on top of the limiter the
-	 * spec's `rate_limit` names. Each is keyed as that limiter is: by the client
-	 * address for `'ip'` and `'both'`, by the account id for `'account'` and
-	 * `'mutation'`. An entry for an action with no `rate_limit` is never read.
-	 *
-	 * An empty map is none. Pass the WebSocket action dispatcher the same map, so each
-	 * method has one budget across both transports.
-	 */
-	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
-	/**
-	 * What every handler's `ctx.notification_sender` sends through. It has no default,
-	 * since a sender left out would drop every notification silently.
-	 * `create_app_server` passes the backend's (`AppDeps.notification_sender`), which
-	 * reaches the WebSocket registries it mounts. A hand mount with no live connection
-	 * to reach passes `noop_notification_sender`.
-	 */
-	notification_sender: NotificationSender;
-	/**
-	 * Writes the `role_snapshot_refused` audit row of a call refused with
-	 * `role_revoked_refusal`, whether the check before the commit threw it
-	 * (`confirm_role_grants_active`) or a handler did. `create_app_server` passes the
-	 * audit emitter's (`create_role_snapshot_refusal_recorder`). `null` records nothing.
-	 */
-	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 }
 
 /** The error for a `GET` whose `params` text `parse_json_text` refuses, or is past `MAX_JSON_TOKENS`. */

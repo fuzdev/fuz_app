@@ -71,13 +71,11 @@ import { get_client_ip } from '../http/client_ip.ts';
 import { ERROR_INVALID_QUERY_PARAMS } from '../http/error_schemas.ts';
 import { query_first, read_request_query_pairs } from '../http/request_target.ts';
 import type { EffectErrorContext, RequestTracker } from '../http/pending_effects.ts';
-import type { RateLimiter } from '../rate_limiter.ts';
-import type { NotificationSender } from './notification_sender.ts';
-import type { RoleSnapshotRefusalRecorder } from '../http/role_snapshot_refusal.ts';
 import { has_test_context_preset } from '../hono_context.ts';
 import type { Db } from '../db/db.ts';
 import { type Action } from './action_types.ts';
 import { compile_action_registry } from './compile_action_registry.ts';
+import type { ActionDispatchDeps } from './perform_action.ts';
 import type { RealtimeCloser } from './connection_closer.ts';
 import { DEFAULT_WS_MAX_MESSAGE_BYTES } from './transports.ts';
 import { ConnectionRegistry } from './connection_registry.ts';
@@ -107,7 +105,7 @@ export const DEFAULT_WS_RECEIVE_TIMEOUT = 60_000;
 export const WS_RECEIVE_TIMEOUT_MAX = 2_147_483_647;
 
 /** Options for `register_action_ws`. */
-export interface RegisterActionWsOptions {
+export interface RegisterActionWsOptions extends ActionDispatchDeps {
 	/** Mount path (e.g., `/api/ws`). */
 	path: string;
 	/** The Hono app to mount on. */
@@ -264,58 +262,6 @@ export interface RegisterActionWsOptions {
 	 */
 	on_socket_close?: (ctx: SocketCloseContext) => void | Promise<void>;
 	/**
-	 * Per-IP rate limiter consulted for actions whose spec declares
-	 * `rate_limit: 'ip'` or `'both'`, keyed on the client IP read at upgrade
-	 * time. Required, with no default: pass `null` to turn the IP check off,
-	 * so an unthrottled socket is a choice the call site states rather than
-	 * an option it forgot. Every action the limiter charges shares one budget
-	 * per key. Share one instance with the HTTP RPC dispatcher so that budget
-	 * covers both transports — `create_app_server` does, for the endpoints it
-	 * mounts from `ws_endpoints`.
-	 */
-	action_ip_rate_limiter: RateLimiter | null;
-	/**
-	 * Per-account rate limiter consulted for actions whose spec declares
-	 * `rate_limit: 'account'` or `'both'`. Keyed on
-	 * `request_context.account.id`. Required, with no default: pass `null`
-	 * to turn the account check off. Share one instance with the HTTP RPC
-	 * dispatcher.
-	 */
-	action_account_rate_limiter: RateLimiter | null;
-	/**
-	 * Per-account rate limiter consulted for actions whose spec declares
-	 * `rate_limit: 'mutation'`. Keyed on `request_context.account.id`.
-	 * Required, with no default: pass `null` to turn the mutation check off.
-	 * Share one instance with the HTTP RPC dispatcher.
-	 */
-	action_mutation_rate_limiter: RateLimiter | null;
-	/**
-	 * Per-method budgets keyed by `spec.method`, each charged after the class
-	 * limiters on the key the spec's class uses. Required: pass an empty map
-	 * for none. Share the map with the HTTP RPC dispatcher.
-	 */
-	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
-	/**
-	 * What every handler's `ctx.notification_sender` sends through — the
-	 * backend's (`AppDeps.notification_sender`), the one `create_app_server`
-	 * passes, so a frame's action notifies sockets on every registry the
-	 * backend mounts, not just this endpoint's. Required, with no default: a
-	 * sender left out would drop every notification silently. Unlike
-	 * `connection_closer`, it is only sent through: this endpoint's registry
-	 * joins the backend's sender when `create_app_server` adds it, so a hand
-	 * mount over that sender adds the returned registry itself
-	 * (`RealtimeNotificationSender.add`). A harness with one registry passes
-	 * that registry; `noop_notification_sender` sends nothing.
-	 */
-	notification_sender: NotificationSender;
-	/**
-	 * Records a role snapshot refusal — the pre-commit reconfirm's, or a
-	 * handler's own (`role_revoked_refusal`) — as the `role_snapshot_refused`
-	 * audit row. `create_app_server` passes the audit
-	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
-	 */
-	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
-	/**
 	 * Called when an eager pending effect of a frame's action rejects, after
 	 * the rejection is logged — the WS half of `create_app_server`'s
 	 * `on_effect_error`, which threads it here for the endpoints it mounts.
@@ -343,7 +289,11 @@ export interface RegisterActionWsOptions {
 
 /** Result of `register_action_ws`. */
 export interface RegisterActionWsResult {
-	/** The registry bound to the endpoint — supplied or freshly created. */
+	/**
+	 * The registry bound to the endpoint — supplied or freshly created. A hand mount
+	 * over a `RealtimeNotificationSender` adds it there, or the endpoint's sockets hear
+	 * no notification sent through that sender. `create_app_server` adds its own.
+	 */
 	registry: ConnectionRegistry;
 }
 

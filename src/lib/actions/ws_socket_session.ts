@@ -81,9 +81,6 @@ import {
 	type EffectErrorContext,
 	type RequestTracker
 } from '../http/pending_effects.ts';
-import type { RateLimiter } from '../rate_limiter.ts';
-import type { NotificationSender } from './notification_sender.ts';
-import type { RoleSnapshotRefusalRecorder } from '../http/role_snapshot_refusal.ts';
 import type { JsonrpcErrorResponse, JsonrpcRequestId } from '../http/jsonrpc.ts';
 import { jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
 import {
@@ -117,7 +114,11 @@ import {
 } from './transports.ts';
 import type { ConnectionRegistry, ConnectionIdentity } from './connection_registry.ts';
 import { log_unmatched_peer_response, type RequestClient } from './peer_request.ts';
-import { perform_action, serialize_action_result } from './perform_action.ts';
+import {
+	perform_action,
+	serialize_action_result,
+	type ActionDispatchDeps
+} from './perform_action.ts';
 import { json_text_charge, parse_json_text } from '../http/json_text.ts';
 import type { InboundBytesBudget } from '../http/inbound_budget.ts';
 
@@ -301,7 +302,7 @@ export interface SocketCloseContext {
  *
  * @internal
  */
-export interface WsSocketEndpoint {
+export interface WsSocketEndpoint extends ActionDispatchDeps {
 	/** Mount path, reported in `on_effect_error` contexts. */
 	path: string;
 	/** Pool-level DB: the admission re-read and per-message dispatch read through it. */
@@ -331,23 +332,6 @@ export interface WsSocketEndpoint {
 	on_socket_open: ((ctx: SocketOpenContext) => void | Promise<void>) | undefined;
 	/** Hook called once per admitted socket after its connection is removed; `undefined` for none. */
 	on_socket_close: ((ctx: SocketCloseContext) => void | Promise<void>) | undefined;
-	/** Per-IP action rate limiter; `null` turns the IP check off. */
-	action_ip_rate_limiter: RateLimiter | null;
-	/** Per-account action rate limiter; `null` turns the account check off. */
-	action_account_rate_limiter: RateLimiter | null;
-	/** Per-account mutation rate limiter; `null` turns the mutation check off. */
-	action_mutation_rate_limiter: RateLimiter | null;
-	/** Per-method budgets keyed by `spec.method`; empty for none. */
-	action_method_rate_limiters: ReadonlyMap<string, RateLimiter>;
-	/** What every handler's `ctx.notification_sender` sends through. */
-	notification_sender: NotificationSender;
-	/**
-	 * Records a role snapshot refusal — the pre-commit reconfirm's, or a
-	 * handler's own (`role_revoked_refusal`) — as the `role_snapshot_refused`
-	 * audit row. `create_app_server` passes the audit
-	 * emitter's (`create_role_snapshot_refusal_recorder`); `null` records nothing.
-	 */
-	record_role_snapshot_refusal: RoleSnapshotRefusalRecorder | null;
 	/** Called when an eager pending effect of a frame's action rejects; `undefined` for none. */
 	on_effect_error: ((error: unknown, context: EffectErrorContext) => void) | undefined;
 	/**

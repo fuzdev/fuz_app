@@ -21,7 +21,7 @@
 
 import { assert, test } from 'vitest';
 
-import { create_role_registry, type RoleRegistry } from '#lib/auth/role_schema.ts';
+import { create_role_registry, type RoleRegistry, type RoleSpec } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
 import { GRANT_PATH_ADMIN } from '#lib/auth/grant_path_schema.ts';
