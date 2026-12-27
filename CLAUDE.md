@@ -111,7 +111,7 @@ relative to `src/lib/`.
 
 These have no index: start from the module comments.
 
-- **server/** — a server's two-step assembly: `create_app_backend` (`server/app_backend.ts`: deps, database, migrations), then `create_app_server` (`server/app_server.ts`: the Hono app). Also the server env (`server/env.ts`), fact serving (`server/serve_fact_route.ts`, `server/x_accel.ts`), and shutdown (`server/shutdown_drain.ts`).
+- **server/** — a server's two-step assembly: `create_app_backend` (`server/app_backend.ts`: deps, database, migrations), then `create_app_server` (`server/app_server.ts`: the Hono app). Also the server env (`server/env.ts`), fact serving (`server/serve_fact_route.ts`, `server/x_accel.ts`), and shutdown (`server/shutdown_drain.ts`, and the signal handler in `server/shutdown_signals.ts`).
 - **realtime/** — SSE: a stream (`realtime/sse.ts`), the registry of open ones (`realtime/sse_registry.ts`), the audit log's stream (`realtime/audit_log_sse.ts`), and `OutboundBudget`, shared with the WebSocket connection registry.
 - **rtc/** — WebRTC over a room, our own code over `RTCPeerConnection` (no WebRTC library), every side effect injected (`RtcPeerDeps`) so it unit-tests in node. The transceiver slot list is protocol: a change bumps `RTC_SIGNAL_VERSION`.
 - **runtime/** — the `*Deps` interfaces for env, files and processes (`runtime/deps.ts`), with one implementation for Node and Bun (`runtime/node.ts`) and a mock (`runtime/mock.ts`). Also the types of the handles a composition root passes in, for a program (`runtime/deps.ts`) and a directory (`runtime/dir.ts`), which have only mocks here.

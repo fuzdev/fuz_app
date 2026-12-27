@@ -18,7 +18,7 @@
  * @module
  */
 
-import { test, assert, describe } from 'vitest';
+import { test, assert, describe, vi } from 'vitest';
 import { Hono } from 'hono';
 import { wait } from '@fuzdev/fuz_util/async.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
@@ -193,13 +193,28 @@ describe('start_testing_server shutdown', () => {
 	});
 
 	test('exits 1 when the close threw', async () => {
-		expect_logged_error('shutdown error: Error: close failed');
+		expect_logged_error('shutdown failed: Error: close failed');
 		assert.deepStrictEqual(
 			await shut_down_with(async () => {
 				throw new Error('close failed');
 			}),
 			[1]
 		);
+	});
+
+	test('exits 1 when the close never settles', async () => {
+		expect_logged_error('shutdown timed out after 20000 ms');
+		vi.useFakeTimers();
+		try {
+			const { exits, handled } = await signal_shutdown(() => new Promise(() => {}));
+			await vi.advanceTimersByTimeAsync(19_999);
+			assert.deepStrictEqual(exits, []);
+			await vi.advanceTimersByTimeAsync(1);
+			assert.deepStrictEqual(exits, [1]);
+			await handled;
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test('a request the close gave up on does not hold the exit behind the listener drain', async () => {

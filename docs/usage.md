@@ -448,18 +448,35 @@ limiters `create_app_server` built; one you passed in is yours to dispose.
 
 ### Shutdown
 
-`AppServer.close` owns shutdown. Stop accepting new HTTP connections first —
-without awaiting the listener's full drain, since live WebSockets hold it open
-until `close` ends them — so no new request reaches a closed database, then:
+`AppServer.close` owns shutdown, and `create_shutdown_handler`
+(`server/shutdown_signals.ts`) calls it on a signal. On Node, with `server` from
+`@hono/node-server`'s `serve` and `close` from `create_app_server`:
 
 ```typescript
-import { shutdown_gave_up } from '@fuzdev/fuz_app/server/shutdown_drain.ts';
+import { create_shutdown_handler } from '@fuzdev/fuz_app/server/shutdown_signals.ts';
 
-const given_up = await server.close();
-if (shutdown_gave_up(given_up)) process.exitCode = 1;
+const shutdown = create_shutdown_handler({
+	stop_listening: () =>
+		new Promise((resolve, reject) => {
+			server.close((error) => (error ? reject(error) : resolve()));
+		}),
+	close,
+	exit: (code) => process.exit(code),
+	log
+});
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());
 ```
 
-It stops the auth cleanup schedule, closes every live connection (each WebSocket
+The first signal stops the listener, so no new request reaches a closed
+database, and starts `close` without awaiting the listener's full drain, since
+live WebSockets hold it open until `close` ends them. The process exits `0` once
+both finish, and `1` when either fails or `close` gave up on work. A second
+signal exits `1` at once. The backstop for the whole shutdown is `timeout_ms`
+(`DEFAULT_SHUTDOWN_TIMEOUT_MS`), after which the process exits `1` whatever is
+still running: keep it longer than `shutdown_drain_timeout_ms`.
+
+`AppServer.close` stops the auth cleanup schedule, closes every live connection (each WebSocket
 with `WS_CLOSE_GOING_AWAY`, so clients reconnect rather than treat their session
 as revoked), waits for the work still in flight — the auth cleanup's pass in
 progress, every request and WS message accepted, until its handler has returned
@@ -469,9 +486,10 @@ re-read and `on_socket_open`), and the audit emitter's writes — bounded by
 all of it, logging what it gives up on — then releases what assembly acquired
 and closes the database. It resolves what it gave up on, a
 `ShutdownDrainGivenUp` (`requests`, `audit_writes`, `upkeep`), every count `0`
-when it drained everything; report a give-up as a failed exit, as the Rust spine
-does (`StartupError::ShutdownGivenUp` exits `1`). `shutdown_gave_up(report)`
-reads it (test apps: ./testing.md §Test apps close when their test finishes).
+when it drained everything. The handler reports a give-up as a failed exit, as the
+Rust spine does (`StartupError::ShutdownGivenUp` exits `1`). Code that calls
+`close` itself reads the report with `shutdown_gave_up(report)` (test apps:
+./testing.md §Test apps close when their test finishes).
 From the drain on, an arriving HTTP request is refused with 503
 `{"error": "service_unavailable"}`. The release leaves the backend's emitter,
 closer and sender as they were before assembly, so a backend whose `close` you

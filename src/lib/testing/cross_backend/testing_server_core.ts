@@ -23,7 +23,8 @@ import { Logger, type Logger as LoggerType } from '@fuzdev/fuz_util/log.ts';
 import { write_daemon_info, read_daemon_info, is_daemon_running } from '../daemon_info.ts';
 import { parse_ipv4_bits } from '../../http/ip_canonical.ts';
 import type { RuntimeDeps } from '../../runtime/deps.ts';
-import { shutdown_gave_up, type ShutdownDrainGivenUp } from '../../server/shutdown_drain.ts';
+import type { ShutdownDrainGivenUp } from '../../server/shutdown_drain.ts';
+import { create_shutdown_handler } from '../../server/shutdown_signals.ts';
 
 /**
  * Adapter-built handle to a bound HTTP server.
@@ -105,9 +106,9 @@ export interface BuiltTestingApp {
 	 * accepting connections and before its drain is awaited, so it must end live
 	 * WebSockets, as `AppServer.close` does.
 	 *
-	 * The exit waits for it to settle, unless a second signal comes. On `pg`,
-	 * `pool.end()` waits for a client that a wedged handler holds, so the
-	 * harness's SIGKILL can come first.
+	 * The exit waits for it to settle, up to `DEFAULT_SHUTDOWN_TIMEOUT_MS`, unless a
+	 * second signal comes. On `pg`, `pool.end()` waits for a client that a wedged handler
+	 * holds, so the harness's SIGKILL can come first.
 	 *
 	 * @returns `AppServer.close`'s report. One that gave up on anything exits the
 	 *   process `1`
@@ -167,10 +168,10 @@ export const is_loopback_bind_host = (host: string): boolean => {
  *   (`is_loopback_bind_host`).
  * - A `daemon.json` left by an earlier server only logs a warning, whether or not its process
  *   still runs. The boot overwrites it.
- * - A shutdown exits `0` once `BuiltTestingApp.close` and the listener's drain are done. It
- *   exits `1` when `close` threw or gave up on work still running, without waiting for the
- *   drain.
- * - A second signal during a shutdown exits `1` at once, cutting off requests in flight.
+ * - A shutdown exits `0` once `BuiltTestingApp.close` and the listener's drain are done, and
+ *   `1` when either fails, when `close` gave up on work still running, or after
+ *   `DEFAULT_SHUTDOWN_TIMEOUT_MS`. A second signal exits `1` at once, cutting off requests in
+ *   flight (`create_shutdown_handler`).
  */
 export const start_testing_server = async (options: StartTestingServerOptions): Promise<void> => {
 	const { adapter, daemon_name, host, port, app_version, build_app } = options;
@@ -215,38 +216,12 @@ export const start_testing_server = async (options: StartTestingServerOptions): 
 		hostname
 	});
 
-	let shutting_down = false;
-	const shutdown = async (): Promise<void> => {
-		if (shutting_down) adapter.exit(1);
-		shutting_down = true;
-		log.info('shutting down...');
-		let failed = false;
-		try {
-			// Stop accepting first so no new request reaches a closed DB, but
-			// don't await the drain yet: live WebSockets hold it open until
-			// `built.close()` ends them (`AppServer.close`), so awaiting it
-			// first would wait on sockets nothing is closing. A request already
-			// in flight when the signal lands is waited for by `AppServer.close`
-			// (behind `built.close()`), within its drain bound.
-			const drained = server.shutdown();
-			// awaited only on a clean close, below — never left unhandled
-			drained.catch(() => {});
-			const given_up = await built.close();
-			// `AppServer.close` has logged what it gave up on
-			failed = shutdown_gave_up(given_up);
-			// a request the drain gave up on still holds its connection, which
-			// the listener's close would wait on past teardown's SIGKILL — as
-			// the Rust spine's one bound covers its listener drain too
-			if (!failed) await drained;
-		} catch (error) {
-			log.error('shutdown error:', error);
-			failed = true;
-		}
-		// a shutdown that went wrong is a failed exit, which the cross-backend
-		// teardown reports — twin of the Rust spine's
-		// `StartupError::ShutdownGivenUp`, which exits 1
-		adapter.exit(failed ? 1 : 0);
-	};
-
-	adapter.register_shutdown_signals(shutdown);
+	adapter.register_shutdown_signals(
+		create_shutdown_handler({
+			stop_listening: () => server.shutdown(),
+			close: () => built.close(),
+			exit: adapter.exit,
+			log
+		})
+	);
 };
