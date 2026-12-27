@@ -5,6 +5,9 @@
  * (`DbRouteOptions.browsable_tables`), less a credential floor
  * (`NON_BROWSABLE_TABLES`).
  *
+ * Every statement names the schema, as `public."<table>"`, so the session's
+ * `search_path` picks no other table.
+ *
  * Rows are returned as stored, but for `bytea` values, which read as
  * `<N bytes>`. Each deleted row is audited as `db_admin_row_delete`.
  *
@@ -398,7 +401,7 @@ export const create_db_route_specs = (
 				for (const { table_name } of table_names) {
 					if (!browsable.has(table_name)) continue;
 					const result = await route.db.query_one<{ count: string }>(
-						`SELECT COUNT(*) as count FROM "${assert_valid_sql_identifier(table_name)}"`
+						`SELECT COUNT(*) as count FROM public."${assert_valid_sql_identifier(table_name)}"`
 					);
 					tables.push({
 						name: table_name,
@@ -463,7 +466,7 @@ export const create_db_route_specs = (
 				);
 
 				const count_result = await route.db.query_one<{ count: string }>(
-					`SELECT COUNT(*) as count FROM "${assert_valid_sql_identifier(name)}"`
+					`SELECT COUNT(*) as count FROM public."${assert_valid_sql_identifier(name)}"`
 				);
 				const total = count_result ? parseInt(count_result.count, 10) : 0;
 
@@ -511,7 +514,7 @@ export const create_db_route_specs = (
 						? ''
 						: ` ORDER BY ${pk_columns.map((c) => `"${table}"."${assert_valid_sql_identifier(c)}"`).join(', ')}`;
 				const rows = await route.db.query<Record<string, unknown>>(
-					`SELECT ${select_list} FROM "${table}"${order_by} LIMIT $1 OFFSET $2`,
+					`SELECT ${select_list} FROM public."${table}"${order_by} LIMIT $1 OFFSET $2`,
 					[limit, offset]
 				);
 
@@ -591,7 +594,7 @@ export const create_db_route_specs = (
 						// PK rendering rather than whatever spelling the URL supplied.
 						const pk_ident = assert_valid_sql_identifier(pk_column);
 						const result = await tx_ctx.db.query<{ pk_text: string }>(
-							`DELETE FROM "${assert_valid_sql_identifier(
+							`DELETE FROM public."${assert_valid_sql_identifier(
 								name
 							)}" WHERE "${pk_ident}" = $1 RETURNING "${pk_ident}"::text AS pk_text`,
 							[id]

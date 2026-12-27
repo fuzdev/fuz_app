@@ -1,6 +1,6 @@
 /**
- * The `db_routes` row DELETE's refusals on real Postgres — skipped unless
- * `FUZ_TEST_POSTGRES_URL` is set.
+ * What `db_routes` does on real Postgres alone, the row DELETE's refusals first
+ * — skipped unless `FUZ_TEST_POSTGRES_URL` is set.
  *
  * The 404 (an id the PK type cannot hold) and 409 (a referenced row) answer
  * from a failed `DELETE`. On Postgres the failure aborts the transaction the
@@ -11,6 +11,9 @@
  * and pglet commit or roll back silently, so `db_routes.db.test.ts` on the
  * default driver cannot see this; these cases run the refusals here, both ways.
  *
+ * Also the table a name reads when a schema ahead of `public` in the session's
+ * `search_path` holds one of the same name, which pglet's one schema can't show.
+ *
  * @module
  */
 
@@ -20,7 +23,7 @@ import { Logger } from '@fuzdev/fuz_util/log.ts';
 import { create_db_route_specs } from '#lib/http/db_routes.ts';
 import type { RouteSpec } from '#lib/http/route_spec.ts';
 import { create_recording_audit_emitter } from '#lib/testing/audit_drift_guard.ts';
-import type { Db } from '#lib/db/db.ts';
+import { Db } from '#lib/db/db.ts';
 
 import { create_describe_postgres_only } from '../db_fixture.ts';
 import { create_db_routes_test_app } from './db_routes_test_helpers.ts';
@@ -142,4 +145,57 @@ describe_pg('db_routes row DELETE refusals on Postgres', (get_db) => {
 			assert.strictEqual(audit.calls.length, 1);
 		});
 	}
+});
+
+/** `db`, its transactions run with the `ahead` schema before `public` in the `search_path`. */
+const with_schema_ahead = (db: Db): Db =>
+	new Db({
+		client: db.client,
+		transaction: (fn) =>
+			db.transaction(async (tx_db) => {
+				await tx_db.query('SET LOCAL search_path TO ahead, public');
+				return fn(tx_db);
+			})
+	});
+
+describe_pg('db_routes with a same-named table ahead in the search_path', (get_db) => {
+	beforeEach(async () => {
+		const db = get_db();
+		await db.query('DROP SCHEMA IF EXISTS ahead CASCADE');
+		await db.query('DROP TABLE IF EXISTS int_pk_test');
+		await db.query('CREATE SCHEMA ahead');
+		await db.query('CREATE TABLE ahead.int_pk_test (id BIGINT PRIMARY KEY, label TEXT)');
+		await db.query(`INSERT INTO ahead.int_pk_test (id, label) VALUES (1, 'ahead')`);
+		await db.query('CREATE TABLE public.int_pk_test (id BIGINT PRIMARY KEY, label TEXT)');
+		await db.query(
+			`INSERT INTO public.int_pk_test (id, label) VALUES (1, 'public'), (2, 'public')`
+		);
+	});
+
+	const create_app = () =>
+		create_db_routes_test_app(create_specs(true), with_schema_ahead(get_db()), log);
+
+	test('the list counts the public one', async () => {
+		const res = await create_app().request('/tables');
+		assert.strictEqual(res.status, 200);
+		assert.deepStrictEqual((await res.json()).tables, [{ name: 'int_pk_test', row_count: 2 }]);
+	});
+
+	test('the detail reads and counts the public one', async () => {
+		const res = await create_app().request('/tables/int_pk_test');
+		assert.strictEqual(res.status, 200);
+		const { rows, total } = await res.json();
+		assert.deepStrictEqual(
+			rows.map((row: { label: string }) => row.label),
+			['public', 'public']
+		);
+		assert.strictEqual(total, 2);
+	});
+
+	test('the delete takes the row of the public one', async () => {
+		const res = await create_app().request('/tables/int_pk_test/rows/1', { method: 'DELETE' });
+		assert.strictEqual(res.status, 200);
+		assert.strictEqual(await count_rows(get_db(), 'ahead.int_pk_test'), 1);
+		assert.strictEqual(await count_rows(get_db(), 'public.int_pk_test'), 1);
+	});
 });

@@ -144,4 +144,4 @@ The module comment of `http/db_routes.ts` describes the routes and
 
 - **A new table that holds credentials goes in `NON_BROWSABLE_TABLES`**, and one whose rows a domain verb owns goes in `NON_DELETABLE_TABLES`, with its reason. The Rust crate has its own copy of both lists: change it too.
 - **Don't widen the auth.** The daemon token gate is what keeps every API token out, and the reason these routes declare no `required_scope` (../../../docs/security.md §Token scoping).
-- A table or column name put into SQL passes `assert_valid_sql_identifier` first.
+- A table or column name put into SQL passes `assert_valid_sql_identifier` first, and a table is read and deleted from as `public."<table>"`.

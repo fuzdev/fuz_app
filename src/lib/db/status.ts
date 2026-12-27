@@ -200,9 +200,10 @@ export const query_db_status = async (
 
 	const tables: Array<TableStatus> = [];
 	for (const { table_name } of table_rows) {
-		// a table's name can hold a double quote
+		// a table's name can hold a double quote, and one the catalog or an earlier
+		// `search_path` schema has too would be read there without the schema
 		const result = await db.query_one<{ count: string }>(
-			`SELECT COUNT(*) as count FROM "${table_name.replaceAll('"', '""')}"`
+			`SELECT COUNT(*) as count FROM public."${table_name.replaceAll('"', '""')}"`
 		);
 		tables.push({
 			name: table_name,

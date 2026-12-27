@@ -19,6 +19,7 @@ import {
 } from '#lib/db/migrate.ts';
 import { query_db_status, format_db_status } from '#lib/db/status.ts';
 import { create_default_db_factory, reset_public_schema } from '#lib/testing/db.ts';
+import { create_describe_postgres_only } from '../db_fixture.ts';
 import { named, seed_applied_row } from './migration_test_helpers.ts';
 
 const noop_init = async (_db: Db): Promise<void> => {};
@@ -302,6 +303,18 @@ describe('query_db_status connectivity and tables', () => {
 	test('no namespaces passed → migrations empty', async () => {
 		const status = await query_db_status(db);
 		assert.deepStrictEqual(status.migrations, []);
+	});
+});
+
+create_describe_postgres_only([])('query_db_status on Postgres', (get_db) => {
+	test("counts the public table a catalog's of the same name shadows", async () => {
+		// a bare name reads `pg_catalog` first, whatever the `search_path`
+		await get_db().query('CREATE TABLE public.pg_am (id INT)');
+		await get_db().query('INSERT INTO public.pg_am (id) VALUES (1)');
+
+		const status = await query_db_status(get_db());
+
+		assert.strictEqual(status.tables.find((t) => t.name === 'pg_am')?.row_count, 1);
 	});
 });
 
