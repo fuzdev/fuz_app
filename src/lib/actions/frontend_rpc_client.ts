@@ -136,8 +136,9 @@ export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
 	 * `api_result`, and on `api` a function that throws `rpc method not found` when called.
 	 *
 	 * Codegen leaves the protocol actions (`heartbeat`, `cancel`, `peer/ping`) out of the generated
-	 * `action_specs`. To call one, spread `protocol_action_specs` here:
-	 * `[...protocol_action_specs, ...action_specs]`. `FrontendWebsocketClient`'s own heartbeats and
+	 * `action_specs`, unless `include_protocol_actions` is set (`actions/action_codegen.ts`). To call
+	 * one, spread `protocol_action_specs` here: `[...protocol_action_specs, ...action_specs]`. A list
+	 * that already spreads them needs nothing more. `FrontendWebsocketClient`'s own heartbeats and
 	 * cancels, and the answer to a server's `peer/ping`, don't need them.
 	 */
 	specs: ReadonlyArray<ActionSpecUnion>;
