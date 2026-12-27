@@ -13,6 +13,7 @@ import { build_full_spine_rpc_actions } from '#lib/testing/cross_backend/full_sp
 import {
 	assert_find_paging_census,
 	check_find_paging_census,
+	find_paging_census_covers,
 	SPINE_FIND_PAGING
 } from '#lib/testing/cross_backend/find_paging_census.ts';
 import { create_stub_app_deps } from '#lib/testing/stubs.ts';
@@ -31,6 +32,17 @@ describe('the spine mount', () => {
 
 	test('passes as a consumer runs it, inheriting the spine table', () => {
 		assert_find_paging_census(spine_methods(), { table: {} });
+	});
+
+	test('the spine lists that a name does not mark as finds are declared', () => {
+		const declared = Object.entries(SPINE_FIND_PAGING)
+			.filter(([method]) => !find_paging_census_covers(method))
+			.map(([method, entry]) => [method, entry.shape]);
+		assert.deepStrictEqual(declared, [
+			['actor_search', 'capped'],
+			['audit_log_role_grant_history', 'offset'],
+			['role_grant_offer_history', 'offset']
+		]);
 	});
 });
 
@@ -61,19 +73,28 @@ describe('the rule', () => {
 		);
 	});
 
+	test('an own entry may name a list whose name is not a find', () => {
+		assert.deepStrictEqual(
+			check_find_paging_census(['gizmo_history'], {
+				table: { gizmo_history: { shape: 'offset', reason: 'limit and offset' } }
+			}),
+			[]
+		);
+	});
+
 	test('a stale or repeated entry fails; an unmounted inherited one does not', () => {
 		assert.deepStrictEqual(
-			check_find_paging_census(['gizmo_get', 'invite_find'], {
+			check_find_paging_census(['invite_find'], {
 				table: {
 					gizmo_gone_find: { shape: 'cursor', tags: ['gizmo_cd'] },
-					gizmo_get: { shape: 'bounded', reason: 'one row' },
+					gizmo_history: { shape: 'offset', reason: 'limit and offset' },
 					invite_find: { shape: 'cursor', tags: ['invite_cd'] }
 				}
 			}),
 			[
 				"paging entry already inherited: invite_find — the spine's table declares it, pass only your own",
-				'stale paging entry: gizmo_get — not a find method',
-				'stale paging entry: gizmo_gone_find — no such method is mounted'
+				'stale paging entry: gizmo_gone_find — no such method is mounted',
+				'stale paging entry: gizmo_history — no such method is mounted'
 			]
 		);
 	});

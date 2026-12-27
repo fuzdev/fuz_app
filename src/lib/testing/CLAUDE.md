@@ -133,7 +133,7 @@ not an input field or an output that no case reaches.
 - `testing/cross_backend/differential.ts` — `describe_differential_conformance_tests`, the answers: each conformance case sent to both, and the two responses compared whole. An accepted difference goes in the `KnownDivergence` ledger: ../../../docs/testing.md §Cross-backend differential.
 - `testing/cross_backend/differential_normalize.ts` — what the differential ignores in a response, such as fresh ids and header values.
 - `testing/cross_backend/db_state_diff.ts` — `create_db_state_probe`, which adds the rows each case leaves to the differential. A new table is read without an edit here, but one whose rows sort by a reference to another goes in `DB_STATE_SORT_KEYS`, and in `DB_STATE_TABLES` after the table it references.
-- `testing/cross_backend/find_paging_census.ts` — a table of how each `*_find` method pages, which each spine keeps a copy of. Add a new spine find to `SPINE_FIND_PAGING`, or `src/test/testing/cross_backend/find_paging_census.test.ts` fails, and to the Rust copy, which that test doesn't read. `describe_spine_cross_suites` doesn't run the census, so a consumer calls `assert_find_paging_census` over its own methods.
+- `testing/cross_backend/find_paging_census.ts` — a table of how each `*_find` method pages, and each list of another name such as `role_grant_offer_history`, which each spine keeps a copy of. Add a new spine find to `SPINE_FIND_PAGING`, or `src/test/testing/cross_backend/find_paging_census.test.ts` fails, and to the Rust copy, which that test doesn't read. Add a list named otherwise too, though no test asks for it. `describe_spine_cross_suites` doesn't run the census, so a consumer calls `assert_find_paging_census` over its own methods.
 
 ### Backend swap
 
@@ -309,7 +309,7 @@ consumer passes only its own. A new spine RPC method owes:
 - a `rate_limit`, or an exemption with its reason, when it has side effects or is callable without an account (`testing/cross_backend/rate_limit_census.ts`)
 - an `id_access` on each id field of its input (`testing/cross_backend/id_access_census.ts`). A `delegated` one also needs an override from each mounting, the spine's own fields included (`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer predicate).
 - a seeder in `SPINE_ID_SEEDERS` when one of those fields is masked (`testing/cross_backend/id_seeding.ts`)
-- outside this call, a row in `src/test/cross_backend/spine_method_coverage.ts`, and one in `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) when its name ends in `_find`
+- outside this call, a row in `src/test/cross_backend/spine_method_coverage.ts`, and one in `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) when it lists rows, which the census asks for only when its name ends in `_find`
 
 The tests of the same names hold the spine to each with no backend. The Rust
 spine runs the same censuses (`fuz_testing`) and keeps identical rate exemption

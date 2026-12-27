@@ -5,6 +5,10 @@ import '../assert_dev_env.ts';
  * `_find`, `_testing_*` aside) is named in a paging table with its shape
  * (`FindPagingShape`), so an unbounded find can't land silently.
  *
+ * A method that lists rows under another name, such as a `_history`, is declared in
+ * the table by hand: the census can't tell it from a method that answers one thing,
+ * so nothing fails until someone adds it.
+ *
  * A consumer passes only its own table and inherits the spine's
  * (`SPINE_FIND_PAGING`), so each entry has one owner. No two finds share a
  * cursor tag (`FindPageCursorGrammar.tags`), inherited ones included, so no
@@ -30,7 +34,8 @@ import { has_reason } from './rate_limit_census.ts';
  *   between fetches shifts the next page, and an offset costs its depth.
  * - `natural_key` — a keyset on the find's own monotonic key carried as a
  *   plain input (an audit `seq`), with no tagged cursor.
- * - `capped` — the newest N rows, the older ones unreachable; to convert.
+ * - `capped` — the first N rows of the find's order, the rest unreachable; to
+ *   convert, unless a narrower query reaches them.
  * - `unbounded` — every row at once, uncapped; to convert.
  * - `bounded` — bounded by construction (a per-account cap enforced at every
  *   write), so it needs no page.
@@ -39,7 +44,7 @@ export type FindPagingShape =
 	'cursor' | 'offset' | 'natural_key' | 'capped' | 'unbounded' | 'bounded';
 
 /**
- * A find method's paging entry: its shape, and why, for every shape but
+ * A paging entry, for a find method or another that lists rows: its shape, and why, for every shape but
  * `cursor`, and for `cursor` the tags its cursors carry.
  */
 export interface FindPagingEntry {
@@ -55,8 +60,8 @@ export const FIND_PAGING_CENSUS_SUFFIX = '_find';
 export const FIND_PAGING_CENSUS_SKIPPED_PREFIX = '_testing_';
 
 /**
- * The spine's own find methods and how each pages. The Rust spine keeps an
- * identical table.
+ * The spine's own find methods, and its lists of another name, and how each pages.
+ * The Rust spine keeps an identical table.
  */
 export const SPINE_FIND_PAGING: Readonly<Record<string, FindPagingEntry>> = {
 	account_session_find: {
@@ -67,11 +72,19 @@ export const SPINE_FIND_PAGING: Readonly<Record<string, FindPagingEntry>> = {
 		shape: 'bounded',
 		reason: "an account's API tokens, capped at DEFAULT_MAX_TOKENS at every mint"
 	},
+	actor_search: {
+		shape: 'capped',
+		reason: 'a prefix search: the first matches by name, capped at ACTOR_SEARCH_LIMIT_MAX'
+	},
 	admin_account_find: { shape: 'offset', reason: 'limit and offset over every account' },
 	admin_session_find: { shape: 'cursor', tags: ['session_cd'] },
 	audit_log_find: {
 		shape: 'offset',
 		reason: 'limit and offset, with since_seq gap-fill for the audit stream'
+	},
+	audit_log_role_grant_history: {
+		shape: 'offset',
+		reason: 'limit and offset over the role_grant_create and role_grant_revoke events'
 	},
 	cell_audit_find: { shape: 'natural_key', reason: 'a keyset on the event seq (seq_before)' },
 	cell_field_find: { shape: 'cursor', tags: ['field_na', 'field_ca'] },
@@ -82,6 +95,10 @@ export const SPINE_FIND_PAGING: Readonly<Record<string, FindPagingEntry>> = {
 	role_grant_offer_find: {
 		shape: 'unbounded',
 		reason: "an account's pending offers, each expiring, none capped"
+	},
+	role_grant_offer_history: {
+		shape: 'offset',
+		reason: 'limit and offset over every offer to or from an account'
 	}
 };
 
@@ -97,7 +114,7 @@ export interface FindPagingCensusOptions {
 	readonly inherited?: Readonly<Record<string, FindPagingEntry>>;
 }
 
-/** Whether a method is a find method the census covers. */
+/** Whether a method is a find method, which the census fails when no entry names it. */
 export const find_paging_census_covers = (method: string): boolean =>
 	method.endsWith(FIND_PAGING_CENSUS_SUFFIX) &&
 	!method.startsWith(FIND_PAGING_CENSUS_SKIPPED_PREFIX);
@@ -112,7 +129,7 @@ export const find_paging_census_covers = (method: string): boolean =>
  *   an inherited one
  * - each tag two finds share, by tag
  * - each mounted find method with no entry
- * - each stale own entry: no such method mounted, or not a find method
+ * - each stale own entry: no such method mounted
  *
  * Within each group, lines sort by method name except where stated.
  *
@@ -176,8 +193,6 @@ export const check_find_paging_census = (
 	for (const method of sorted(table)) {
 		if (!mounted.has(method)) {
 			problems.push(`stale paging entry: ${method} — no such method is mounted`);
-		} else if (!find_paging_census_covers(method)) {
-			problems.push(`stale paging entry: ${method} — not a find method`);
 		}
 	}
 	return problems;
