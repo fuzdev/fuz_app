@@ -12,6 +12,7 @@
  * @module
  */
 
+import { escape_regexp } from '@fuzdev/fuz_util/regexp.ts';
 import { is, parse, type SchemaIssue } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
@@ -94,8 +95,6 @@ export const format_route_error_check = (
 		: `Error schema mismatch (${status}): ${route}`;
 
 // --- route lookup ---
-
-const escape_regexp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A param segment as Hono reads one: `:name`, or `:name{re}` (`getPattern`). */
 const PARAM_SEGMENT = /^:([^{}]+)(?:\{(.+)\})?$/;
