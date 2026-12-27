@@ -120,3 +120,4 @@ Rules:
 
 - **An app table that references facts meets the contract of `FactReferenceColumn` and is passed to the orphan queries.** Without its foreign key a sweep can delete a fact the table uses, and a sweep that isn't told of the table fails on one.
 - **Nothing here is scheduled, and no delete unlinks a file.** An app runs `query_orphan_facts_delete` and `sweep_orphan_temps` itself. It unlinks a deleted fact's file after the commit, and only when no `fact` row has the hash again and the `external_url` is that hash's own address: the comment of `query_orphan_facts_delete` has the checks.
+- **A put whose row insert fails after its file is written leaves the file with no row**, and no sweep here finds it. It can't be served, and an identical put gives it a row (`PgFactStore.put`).

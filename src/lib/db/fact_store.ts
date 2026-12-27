@@ -168,6 +168,12 @@ export class PgFactStore implements HeldFactStore {
 				);
 			}
 			row_bytes = null;
+			// The file lands before the row, here and in `put_stream`. If the insert then
+			// fails, the file stays with no row, and nothing removes it: `sweep_orphan_temps`
+			// reaps only `.tmp/*`, and `query_orphan_facts_delete` finds rows. It can't be
+			// served, and an identical put writes the file again and inserts its row.
+			// TODO: a sweep that removes a file with no `fact` row, past a grace window, once
+			// such files are seen to build up. Same in the Rust `PgFactStore::put`.
 			row_external_url = await write_fact_bytes_to_disk(this.#fs, this.#disk_root, hash, bytes, {
 				log: this.#log
 			});
