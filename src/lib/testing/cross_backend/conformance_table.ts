@@ -57,7 +57,6 @@ import {
 	type ConformanceCase,
 	type ConformancePrincipal
 } from './conformance_case.ts';
-import type { BackendCapabilities } from './capabilities.ts';
 import {
 	classify_session_cookie_effect,
 	filter_session_set_cookies,
@@ -82,8 +81,6 @@ export interface ConformanceTableOptions {
 	 * declared RPC endpoints, where a method is looked up first.
 	 */
 	readonly surface_source: AppSurfaceSpec;
-	/** Never read. The table gates no row on a capability. */
-	readonly capabilities: BackendCapabilities;
 	/**
 	 * The RPC endpoints the backend live-mounts, for methods kept off the
 	 * declared surface (cell verbs, opt-in resolvers, `_testing_*` backdoors).

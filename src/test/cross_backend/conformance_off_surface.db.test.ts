@@ -16,7 +16,6 @@ import { create_actor_lookup_actions } from '#lib/auth/actor_lookup_actions.ts';
 import { create_actor_search_actions } from '#lib/auth/actor_search_actions.ts';
 import type { RpcEndpointSpec } from '#lib/http/surface.ts';
 import type { AppServerContext } from '#lib/server/app_server_context.ts';
-import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import { describe_conformance_table_tests } from '#lib/testing/cross_backend/conformance_table.ts';
 import { generate_rpc_auth_conformance_cases } from '#lib/testing/cross_backend/conformance_rpc_auth.ts';
 import { create_spine_surface_spec } from '#lib/testing/cross_backend/default_spine_surface.ts';
@@ -57,7 +56,6 @@ describe_conformance_table_tests({
 	],
 	setup_test: create_cell_parity_setup([], rpc_endpoints),
 	surface_source,
-	capabilities: in_process_capabilities,
 	live_rpc_endpoints: rpc_endpoints,
 	session_cookie_name: SESSION_COOKIE_NAME,
 	suite_name: 'conformance table, off-surface methods (in-process)'

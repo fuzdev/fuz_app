@@ -5,7 +5,6 @@ import {
 	describe_conformance_table_tests
 } from '#lib/testing/cross_backend/conformance_table.ts';
 import type { ConformanceCase } from '#lib/testing/cross_backend/conformance_case.ts';
-import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 
 import { EMPTY_SURFACE_SOURCE } from './surface_gated_endpoints.ts';
@@ -32,7 +31,6 @@ const register = (cases: ReadonlyArray<ConformanceCase>): void =>
 		cases,
 		setup_test: () => Promise.reject(new Error('no backend')),
 		surface_source: EMPTY_SURFACE_SOURCE,
-		capabilities: in_process_capabilities,
 		session_cookie_name: '__Host-fuz_session'
 	});
 

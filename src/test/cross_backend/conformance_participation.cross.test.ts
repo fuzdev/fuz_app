@@ -35,13 +35,11 @@ const setup_test = default_cross_process_setup(handle, {
 	reject_unknown_audit_metadata_keys: true,
 	extra_accounts: [{ username: PARTICIPATION_HOLDER_USERNAME, roles: [SPINE_PARTICIPANT_ROLE] }]
 });
-const { capabilities } = handle.config;
 
 describe_conformance_table_tests({
 	cases: conformance_participation_cases,
 	setup_test,
 	surface_source: create_spine_surface_spec(),
-	capabilities,
 	session_cookie_name: SESSION_COOKIE_NAME,
 	principals: { role_holder: PARTICIPATION_HOLDER_USERNAME },
 	suite_name: 'role-gated participation conformance (cross-process)'

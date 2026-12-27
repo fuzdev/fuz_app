@@ -76,7 +76,6 @@ const cases = [
 ];
 const table_options = {
 	surface_source,
-	capabilities,
 	live_rpc_endpoints,
 	session_cookie_name: SESSION_COOKIE_NAME
 };
