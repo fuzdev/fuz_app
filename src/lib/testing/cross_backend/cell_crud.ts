@@ -39,7 +39,7 @@ import {
 	CellFindOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
-import { CELL_KIND_LENGTH_MAX } from '../../auth/cell_json_schema.ts';
+import { CELL_KIND_LENGTH_MAX, CELL_PATH_LENGTH_MAX } from '../../auth/cell_json_schema.ts';
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
@@ -489,6 +489,39 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 				);
 				assert.ok(!update_path.ok, 'non-admin set a path on update');
 				assert.strictEqual(error_reason(update_path), 'cell_path_admin_only');
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'malformed path by non-admin → invalid_params, ahead of the 403 (create and update)',
+			async () => {
+				const fixture = await setup_test();
+				const caller = await fixture.create_account({ username: 'cell_path_malformed' });
+				const t = fixture.fresh_transport();
+				const headers = caller.create_session_headers();
+				const cell_id = crypto.randomUUID();
+				const refuse = async (
+					path: string,
+					check: (r: RpcResult, label: string) => void
+				): Promise<void> => {
+					for (const [method, params] of [
+						['cell_create', { data: {}, path }],
+						['cell_update', { cell_id, path }]
+					] as const) {
+						const r = await cross_rpc_call(t, rpc_path, method, params, headers);
+						check(r, `${method} with a path of ${path.length} units`);
+					}
+				};
+
+				await refuse('', assert_schema_refusal);
+				await refuse('p'.repeat(CELL_PATH_LENGTH_MAX + 1), assert_schema_refusal);
+				// the control: at the cap, the same calls meet the admin-only refusal, so the
+				// 400s above came before it
+				await refuse('p'.repeat(CELL_PATH_LENGTH_MAX), (r, label) => {
+					assert.strictEqual(r.status, 403, label);
+					assert.strictEqual(error_reason(r), 'cell_path_admin_only', label);
+				});
 			}
 		);
 
