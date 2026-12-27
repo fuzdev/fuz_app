@@ -188,6 +188,11 @@ export interface CreateFrontendRpcClientOptions<TApi extends object = object> {
 	 */
 	on_action_event?: (event: ActionEvent<keyof TApi & string>) => void;
 	/**
+	 * Called when a call through `api` or `api_result` settles `unauthenticated` — see
+	 * `CreateRpcClientOptions.on_unauthenticated`.
+	 */
+	on_unauthenticated?: () => void;
+	/**
 	 * Handlers by method then phase, such as the generated `FrontendActionHandlers`. The map is
 	 * read at each dispatch, so a handler added to it later is found. Exclusive with
 	 * `lookup_action_handler`.
@@ -331,6 +336,7 @@ export const create_frontend_rpc_client = <TApi extends object>(
 		peer,
 		environment,
 		on_action_event: options.on_action_event,
+		on_unauthenticated: options.on_unauthenticated,
 		transport_for_method
 	});
 	const api = create_throwing_api(api_result);

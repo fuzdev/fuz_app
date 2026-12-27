@@ -23,6 +23,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
+import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
 import { create_frontend_rpc_client } from '#lib/actions/frontend_rpc_client.ts';
 import { ActionDispatcher } from '#lib/actions/action_dispatcher.ts';
@@ -316,6 +317,59 @@ const create_fake_ws_client = (
 		}
 	};
 };
+
+describe('create_frontend_rpc_client — on_unauthenticated', () => {
+	/** A client whose transport answers `answer`, and the count of `on_unauthenticated` calls. */
+	const create_client = (answer: Record<string, unknown>) => {
+		const on_unauthenticated = vi.fn();
+		const { api, api_result } = create_frontend_rpc_client<PingApi>({
+			specs: [ping_spec],
+			transports: [
+				{
+					transport_name: 'mock',
+					send: (async (message: any) => ({
+						jsonrpc: '2.0',
+						id: message.id,
+						...answer
+					})) as Transport['send'],
+					is_ready: () => true
+				}
+			],
+			on_unauthenticated
+		});
+		return { api, api_result, on_unauthenticated };
+	};
+
+	const UNAUTHENTICATED = {
+		error: { code: JSONRPC_ERROR_CODES.unauthenticated, message: 'unauthenticated' }
+	};
+
+	test('a call answered unauthenticated calls on_unauthenticated once', async () => {
+		const { api, api_result, on_unauthenticated } = create_client(UNAUTHENTICATED);
+		const result = await api_result.ping(null);
+		assert.ok(!result.ok);
+		assert.strictEqual(on_unauthenticated.mock.calls.length, 1);
+		await assert_rejects(() => api.ping(null), /unauthenticated/);
+		assert.strictEqual(on_unauthenticated.mock.calls.length, 2);
+		assert.deepStrictEqual(on_unauthenticated.mock.calls[0], []);
+	});
+
+	test('another error code does not', async () => {
+		const { api_result, on_unauthenticated } = create_client({
+			error: { code: JSONRPC_ERROR_CODES.forbidden, message: 'forbidden' }
+		});
+		const result = await api_result.ping(null);
+		assert.ok(!result.ok);
+		assert.strictEqual(on_unauthenticated.mock.calls.length, 0);
+	});
+
+	test('a success does not', async () => {
+		const { api_result, on_unauthenticated } = create_client({ result: { pong: true } });
+		const result = await api_result.ping(null);
+		assert.ok(result.ok);
+		assert.strictEqual(on_unauthenticated.mock.calls.length, 0);
+	});
+});
 
 describe('create_frontend_rpc_client — HTTP reads', () => {
 	const ok = (result: unknown) => async (input: RequestInfo | URL) => {

@@ -24,7 +24,7 @@ import {
 } from './action_event_helpers.ts';
 import type { ActionDispatcher, ActionDispatcherSendOptions } from './action_dispatcher.ts';
 import type { TransportName } from './transports.ts';
-import { jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
+import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '../http/jsonrpc_errors.ts';
 import type { JsonrpcErrorObject } from '../http/jsonrpc.ts';
 
 /**
@@ -53,6 +53,14 @@ export interface CreateRpcClientOptions<TApi extends object = object> {
 	 * or throws it when the method is sync.
 	 */
 	on_action_event?: (event: ActionEvent<keyof TApi & string>) => void;
+	/**
+	 * Called when a `request_response` call settles with an `unauthenticated` error, before the
+	 * call answers it: a hint that the session ended, and not proof. Typically a
+	 * `create_session_recheck` over `AuthState.recheck_session`, which sends no request while no
+	 * account is signed in. REST calls through `ui_fetch` don't reach it. If the callback throws,
+	 * the call rejects with that error.
+	 */
+	on_unauthenticated?: () => void;
 	/**
 	 * Picks the transport each `request_response` and `remote_notification` call
 	 * prefers (`TransportForMethod`). A call's own
@@ -89,7 +97,7 @@ export interface CreateRpcClientOptions<TApi extends object = object> {
 export const create_rpc_client = <TApi extends object>(
 	options: CreateRpcClientOptions<TApi>
 ): TApi => {
-	const { peer, environment, on_action_event, transport_for_method } = options;
+	const { peer, environment, on_action_event, on_unauthenticated, transport_for_method } = options;
 
 	// Internal factories construct broadly-typed `ActionEvent` instances; the
 	// public callback narrows `event.spec.method` to `keyof TApi & string`.
@@ -111,7 +119,8 @@ export const create_rpc_client = <TApi extends object>(
 					environment,
 					spec,
 					broad_on_action_event,
-					transport_for_method
+					transport_for_method,
+					on_unauthenticated
 				);
 			},
 			has(_target, method: string) {
@@ -126,7 +135,8 @@ const create_action_method = (
 	environment: ActionEventEnvironment,
 	spec: ActionSpecUnion,
 	on_action_event?: (event: ActionEvent) => void,
-	transport_for_method?: TransportForMethod
+	transport_for_method?: TransportForMethod,
+	on_unauthenticated?: () => void
 ) => {
 	switch (spec.kind) {
 		case 'local_call':
@@ -139,7 +149,8 @@ const create_action_method = (
 				environment,
 				spec,
 				on_action_event,
-				transport_for_method
+				transport_for_method,
+				on_unauthenticated
 			);
 		case 'remote_notification':
 			return create_remote_notification_method(
@@ -213,8 +224,17 @@ const create_request_response_method = (
 	environment: ActionEventEnvironment,
 	spec: RequestResponseActionSpec,
 	on_action_event?: (event: ActionEvent) => void,
-	transport_for_method?: TransportForMethod
+	transport_for_method?: TransportForMethod,
+	on_unauthenticated?: () => void
 ) => {
+	const settle = (event: ActionEvent) => {
+		const result = extract_action_result(event);
+		if (!result.ok && result.error.code === JSONRPC_ERROR_CODES.unauthenticated) {
+			on_unauthenticated?.();
+		}
+		return result;
+	};
+
 	return async (input?: unknown, options?: RpcClientCallOptions) => {
 		const event = create_action_event(environment, spec, input);
 		on_action_event?.(event);
@@ -224,7 +244,7 @@ const create_request_response_method = (
 		// Check if we're in send_error phase before type narrowing
 		if (event.data.kind === 'request_response' && event.data.phase === 'send_error') {
 			await event.handle_async(); // Call send_error handler
-			return extract_action_result(event);
+			return settle(event);
 		}
 
 		// TODO @many maybe make this an assertion helper?
@@ -235,7 +255,7 @@ const create_request_response_method = (
 		}
 
 		if (event.data.step !== 'handled') {
-			return extract_action_result(event);
+			return settle(event);
 		}
 
 		const response = await peer.send(event.data.request, {
@@ -259,7 +279,7 @@ const create_request_response_method = (
 			await event.handle_async();
 		}
 
-		return extract_action_result(event);
+		return settle(event);
 	};
 };
 

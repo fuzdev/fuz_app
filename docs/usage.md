@@ -1023,6 +1023,23 @@ $effect.pre(() => {
 });
 ```
 
+A session can also end with no socket to say so, or none open. The next RPC call
+then answers `unauthenticated`, so pass the typed client a recheck to run on it:
+
+```ts
+const recheck = create_session_recheck({
+	recheck: (signal) => auth.recheck_session(signal)
+});
+const { api } = create_frontend_rpc_client<FrontendActionsApi>({
+	specs,
+	on_unauthenticated: () => void recheck()
+});
+```
+
+`create_session_recheck` (`ui/auth_state.svelte.ts`) shares one request among the
+calls refused together. A `ui_fetch` call to a REST route doesn't reach
+`on_unauthenticated`.
+
 ### Backend-initiated fan-out
 
 `ConnectionRegistry` pushes from handlers or audit-event callbacks:
