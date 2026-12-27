@@ -101,7 +101,8 @@ export class AccountSessionsState {
 
 	/**
 	 * Revoke every session of the account, this browser's included, and empty `sessions`. It leaves
-	 * `AuthState` signed in: call `AuthState.logout` once `revoke_all.succeeded`.
+	 * `AuthState` signed in: call `AuthState.logout` once `revoke_all.succeeded`, and
+	 * `AuthState.check_session` if that returns `false`, since the session is already dead.
 	 */
 	async submit_revoke_all(): Promise<void> {
 		await this.revoke_all.run(async () => {

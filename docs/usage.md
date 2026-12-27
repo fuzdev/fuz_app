@@ -1335,7 +1335,7 @@ callback for WS notifications. Consumers adapt their throwing typed client —
 plumb their `FrontendWebsocketClient` or `ActionDispatcher` receiver into
 `state.subscribe(...)` or call `state.apply_notification(n)` directly.
 
-An accept changes the account's role grants, so read the session again before the
+An accept changes the account's role grants, so recheck the session before the
 accept resolves.
 
 ```typescript
@@ -1356,7 +1356,7 @@ const role_grant_offers = new RoleGrantOffersState({
 		...rpc,
 		accept: async (params) => {
 			const accepted = await rpc.accept(params);
-			await auth.check_session();
+			await auth.recheck_session();
 			return accepted;
 		}
 	},

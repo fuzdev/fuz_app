@@ -57,13 +57,20 @@ const make_rpc = (overrides: Partial<AccountSessionsRpc> = {}): AccountSessionsR
 	...overrides
 });
 
+/** Mount over an `AuthState` whose `logout` answers `logged_out`. */
 const mount_sessions = async (
-	rpc: AccountSessionsRpc
-): Promise<{ target: HTMLElement; logout: ReturnType<typeof vi.fn> }> => {
-	const logout = vi.fn(async () => {});
-	const auth_state = { logout } as unknown as AuthState;
+	rpc: AccountSessionsRpc,
+	logged_out = true
+): Promise<{
+	target: HTMLElement;
+	logout: ReturnType<typeof vi.fn>;
+	check_session: ReturnType<typeof vi.fn>;
+}> => {
+	const logout = vi.fn(async () => logged_out);
+	const check_session = vi.fn(async () => {});
+	const auth_state = { logout, check_session } as unknown as AuthState;
 	const target = await mount_settled(AccountSessionsHarness, { rpc, auth_state });
-	return { target, logout };
+	return { target, logout, check_session };
 };
 
 const button_by_text = (root: ParentNode, text: string): HTMLButtonElement => {
@@ -111,7 +118,7 @@ describe('AccountSessions', () => {
 
 	test('revoke all waits for its confirm, then logs out', async () => {
 		const rpc = make_rpc();
-		const { target, logout } = await mount_sessions(rpc);
+		const { target, logout, check_session } = await mount_sessions(rpc);
 
 		button_by_text(target, 'revoke all').click();
 		await settle();
@@ -123,6 +130,15 @@ describe('AccountSessions', () => {
 		await confirm_revoke_all(target);
 		assert.strictEqual(vi.mocked(rpc.revoke_all).mock.calls.length, 1);
 		assert.strictEqual(logout.mock.calls.length, 1);
+		assert.strictEqual(check_session.mock.calls.length, 0, 'the logout signed the tab out');
+	});
+
+	test('a revoke all whose logout fails checks the session, which signs the tab out', async () => {
+		const { target, logout, check_session } = await mount_sessions(make_rpc(), false);
+
+		await confirm_revoke_all(target);
+		assert.strictEqual(logout.mock.calls.length, 1);
+		assert.strictEqual(check_session.mock.calls.length, 1);
 	});
 
 	test('a failed revoke all stays logged in and shows the error', async () => {
@@ -131,10 +147,11 @@ describe('AccountSessions', () => {
 				throw rpc_error('revoke_all_failed', JSONRPC_ERROR_CODES.internal_error);
 			})
 		});
-		const { target, logout } = await mount_sessions(rpc);
+		const { target, logout, check_session } = await mount_sessions(rpc);
 
 		await confirm_revoke_all(target);
 		assert.strictEqual(logout.mock.calls.length, 0);
+		assert.strictEqual(check_session.mock.calls.length, 0);
 		assert.include(target.textContent, 'Something went wrong. (revoke_all_failed)');
 	});
 });

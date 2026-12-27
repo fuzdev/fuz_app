@@ -2,8 +2,8 @@
  * The bounded wait `AppServer.close` makes for the work still in flight, and
  * the report of what it gave up on.
  *
- * Its own module, free of any server framework, so a process that serves the
- * app (`testing/cross_backend/testing_server_core.ts`) reads the report
+ * Its own module, free of any server framework, so the signal handler of a
+ * process that serves the app (`server/shutdown_signals.ts`) reads the report
  * without loading the server. Twin of the Rust spine's shutdown drain
  * (`fuz_http::serve_with_shutdown`).
  *

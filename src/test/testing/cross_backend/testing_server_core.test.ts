@@ -12,9 +12,9 @@
  * The shutdown exits `0` only when the app's close drained everything, and
  * `1` when it gave up on work still running, threw or never settled — so the
  * cross-backend teardown, which holds each spawned spine to exit `0`, sees a
- * shutdown that went wrong. `create_shutdown_handler`'s own cases are in
- * `src/test/server/shutdown_signals.test.ts`. Twin of the Rust spine's `StartupError::ShutdownGivenUp`, which
- * exits `1`.
+ * shutdown that went wrong. Twin of the Rust spine's
+ * `StartupError::ShutdownGivenUp`, which exits `1`. `create_shutdown_handler`'s
+ * own cases are in `src/test/server/shutdown_signals.test.ts`.
  *
  * @module
  */

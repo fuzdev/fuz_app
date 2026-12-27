@@ -1639,11 +1639,10 @@ omitted means `'none'`, so a row on login, signup, bootstrap, logout or
 password change, or one sending a cookie that fails verification, states its
 effect. `request.acting` binds `params.acting` at run time to a real actor id.
 
-The runner takes the same `{setup_test, surface_source, capabilities}`
-protocol every standard suite uses, so **one case definition runs both
-transports** — wire it from a `.db.test.ts` (in-process, every `gro test`) and
-a `.cross.test.ts` (cross-process, against each backend's real auth
-resolution) with the same case array. Pass `ws: {base_url, ws_path, origin?}`
+The runner takes the `{setup_test, surface_source}` every standard suite takes,
+so **one case definition runs both transports** — wire it from a `.db.test.ts`
+(in-process, every `gro test`) and a `.cross.test.ts` (cross-process, against
+each backend's real auth resolution) with the same case array. Pass `ws: {base_url, ws_path, origin?}`
 to run the cases a socket can carry over the backend's WebSocket endpoint as
 well (cross-process only, with the RPC actions mounted on the socket). Pass
 `live_rpc_endpoints` to reach methods kept off the declared surface; the

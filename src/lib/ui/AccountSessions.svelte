@@ -4,8 +4,9 @@
 The logged-in account's sessions, each with a revoke button, and a confirmed revoke-all once
 there is more than one.
 
-This browser's own session (`is_current`) has a log-out button instead, and a revoke-all that
-succeeds logs out too (`AuthState.logout`), so the page isn't left acting on a dead session.
+This browser's own session (`is_current`) has a log-out button instead. A revoke-all that
+succeeds logs out too (`AuthState.logout`), and checks the session when that logout fails, so
+the page isn't left acting on a dead session.
 
 Needs `account_sessions_rpc_context` and `auth_state_context`.
 -->
@@ -46,7 +47,10 @@ Needs `account_sessions_rpc_context` and `auth_state_context`.
 	const handle_revoke_all = async (): Promise<void> => {
 		await account_sessions.submit_revoke_all();
 		// a superseded or aborted run revoked nothing this call can vouch for
-		if (account_sessions.revoke_all.succeeded) await auth_state.logout();
+		if (!account_sessions.revoke_all.succeeded) return;
+		// the session is already dead, so a failed logout must not leave the tab signed in:
+		// `check_session` signs it out on any answer but a live session's
+		if (!(await auth_state.logout())) await auth_state.check_session();
 	};
 
 	const columns: Array<DatatableColumn<AuthSessionJson>> = $derived([

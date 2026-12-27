@@ -72,10 +72,10 @@ To add an entry, or edit `fuz_cell`'s, follow
 ## Adding a paged find
 
 1. Declare a `FindPageCursorGrammar` with a tag for each order, none used by another find, and build the input's cursor with `find_page_cursor_schema`. The spine's grammars are beside each find's schemas in `auth/`. The schema admits every tag it is given, so a find with more than one order or direction refuses the others' cursors in its handler.
-2. In the query, select `page_micros` (not needed for a natural key alone), order and filter with the `find_page_*_sql` helpers, and read one row past the limit.
-3. Build the answer with `to_find_page`, or `to_find_page_natural` when the grammar has a `natural_kind`. Which layer does it depends on who reads the find:
-   - A find that only its paged verb reads takes the page's `limit`, reads one row past it and returns the page from the query (`query_session_find_all_active`, `query_invite_find_all_with_usernames`).
-   - A find that other code reads whole takes an optional limit and returns rows. Its handler asks for `limit + 1` and calls `to_find_page` (the cell finds).
+2. In the query, select `page_micros` (not needed for a natural key alone), and order and filter with the `find_page_*_sql` helpers.
+3. Build the answer with `to_find_page`, or `to_find_page_natural` when the grammar has a `natural_kind`. Which layer does it differs:
+   - The auth finds take the page's `limit`, read one row past it and return the page from the query (`query_session_find_all_active`, `query_invite_find_all_with_usernames`).
+   - The cell finds return rows, since other code reads some of them too, and take an optional limit. Their handler asks for `limit + 1` and calls `to_find_page`, or `to_find_page_natural` for a natural-key cursor.
 4. Add the method to `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) and to the Rust table. The census fails on a `*_find` method that isn't there, and on a tag two finds share.
 5. Add its grammar and cursors to `src/test/db/find_page_cursor_vectors.json`, which the Rust crate has a copy of, and its grammar to `SPINE_GRAMMARS` in `src/test/db/find_page.test.ts`. No check notices a find missing from both.
 
