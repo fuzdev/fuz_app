@@ -100,7 +100,7 @@ name-prefix-verified at boot) — safe to call on every startup.
 
 Local daemons typically use a file-based bootstrap token:
 
-1. **Init**: Write a random token to a file at a known path (e.g., `~/.myapp/secret_bootstrap_token`), owned by the server's user, at mode `0600`. `setup_bootstrap_token` does it (./usage.md §Dev Setup Tasks). The server refuses a file that any group or other user has access to: bootstrap then answers 403 `already_bootstrapped` until a restart, and only the log says why
+1. **Init**: Write a random token to a file at a known path (e.g., `~/.myapp/secret_bootstrap_token`), owned by the server's user, at mode `0600`. `setup_bootstrap_token` does it (./usage.md §Dev Setup Tasks). The server refuses a file owned by another user (root's is accepted) or one that any group or other user has access to: bootstrap then answers 403 `already_bootstrapped` until a restart, and only the log says why
 2. **First run**: User opens the web UI, sees the bootstrap form
 3. **Bootstrap**: User pastes the token + credentials → account created with keeper and admin role_grants, session cookie set
 4. **Token consumed**: The file is deleted inside the bootstrap transaction, before it commits — bootstrap is one-shot, and the server needs write access to the token's directory
