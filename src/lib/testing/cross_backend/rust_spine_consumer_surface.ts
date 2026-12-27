@@ -88,7 +88,8 @@ export interface RustSpineConsumerSurfaceSpecOptions extends RustSpineConsumerRp
 /**
  * The RPC endpoints a Rust spine consumer mounts: the standard admin /
  * role-grant-offer / account actions, the extra families, then the domain
- * specs — what `describe_spine_cross_suites` takes as `rpc_endpoints`.
+ * specs — what `create_rust_spine_consumer_surface_spec` declares, and what
+ * `assert_rpc_surface_id_access_census` takes as `rpc_endpoints`.
  *
  * @throws Error when an `exclude_methods` entry names no domain spec
  */

@@ -16,18 +16,16 @@ import { describe_middleware_gate_tests } from '../middleware_gate_probes.ts';
 import { describe_round_trip_validation } from '../round_trip.ts';
 import { describe_rpc_round_trip_tests, type RpcSuccessFixtures } from '../rpc_round_trip.ts';
 import { describe_data_exposure_tests } from '../data_exposure.ts';
-import type { RpcEndpointsSuiteOption } from '../rpc_helpers.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
 import type { RouteParamValues } from '../schema_generators.ts';
 
 export interface StandardCrossTestOptions {
 	setup_test: SetupTest;
-	/** The backend's app surface, built in TS whatever the backend is written in. */
+	/**
+	 * The backend's app surface, built in TS whatever the backend is written in, with exactly
+	 * one RPC endpoint.
+	 */
 	surface_source: AppSurfaceSpec;
-	/** The session cookie's name, to resolve factory-form `rpc_endpoints` at setup. */
-	session_cookie_name: string;
-	/** RPC endpoint specs. The RPC round trip drives each method on them that `surface_source` also lists. */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 	/** The spawned backend's base URL, whose socket the middleware-gate probes write to. */
 	base_url: string;
 	/**
@@ -92,8 +90,6 @@ export const describe_standard_cross_tests = (options: StandardCrossTestOptions)
 	describe_middleware_gate_tests({
 		setup_test: options.setup_test,
 		surface_source: options.surface_source,
-		session_cookie_name: options.session_cookie_name,
-		rpc_endpoints: options.rpc_endpoints,
 		base_url: options.base_url,
 		max_body_bytes: options.max_body_bytes,
 		rpc_max_body_bytes: options.rpc_max_body_bytes
@@ -108,8 +104,6 @@ export const describe_standard_cross_tests = (options: StandardCrossTestOptions)
 	describe_rpc_round_trip_tests({
 		setup_test: options.setup_test,
 		surface_source: options.surface_source,
-		session_cookie_name: options.session_cookie_name,
-		rpc_endpoints: options.rpc_endpoints,
 		input_overrides: options.rpc_input_overrides,
 		success_fixtures: options.rpc_success_fixtures
 	});

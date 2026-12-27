@@ -154,19 +154,20 @@ export interface DifferentialConformanceOptions {
 	readonly cases: ReadonlyArray<ConformanceCase>;
 	/** The two backends; `a` and `b` in diffs are these, in order. */
 	readonly backends: readonly [DifferentialBackend, DifferentialBackend];
-	/** Surface spec — supplies the `RouteSpec`s for the REST branch. */
+	/**
+	 * Surface spec — supplies the `RouteSpec`s for the REST branch, and the
+	 * declared RPC endpoints, where each method's action spec is looked up first.
+	 */
 	readonly surface_source: AppSurfaceSpec;
-	/** RPC endpoints — resolved to find each method's action spec. */
-	readonly rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * The RPC endpoints both backends live-mount, for methods off the declared
-	 * `rpc_endpoints` — resolved the way the table runner resolves them
+	 * surface — resolved the way the table runner resolves them
 	 * (`resolve_conformance_rpc_endpoints`).
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
 	/**
 	 * The session cookie's name on both backends. It is what the comparison reads
-	 * each response's `session_cookie` effect by, and what the `rpc_endpoints`
+	 * each response's `session_cookie` effect by, and what the `live_rpc_endpoints`
 	 * factory form is resolved with.
 	 */
 	readonly session_cookie_name: string;

@@ -302,8 +302,8 @@ suites gate on, so neither can be excluded. When one fails, fix the config or
 the mount.
 
 The call also holds the RPC methods to census tables. The rate census reads the
-backend's live manifest, and the two id checks read `rpc_endpoints` and
-`live_rpc_endpoints`. The spine's exemptions and seeders are inherited, so a
+backend's live manifest, and the two id checks read the declared surface
+and `live_rpc_endpoints`. The spine's exemptions and seeders are inherited, so a
 consumer passes only its own. A new spine RPC method owes:
 
 - a `rate_limit`, or an exemption with its reason, when it has side effects or is callable without an account (`testing/cross_backend/rate_limit_census.ts`)

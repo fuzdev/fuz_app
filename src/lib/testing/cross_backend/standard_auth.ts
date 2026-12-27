@@ -15,24 +15,21 @@ import type { RoleRegistry } from '../../auth/role_schema.ts';
 import type { AppSurfaceSpec } from '../../http/surface.ts';
 import { describe_standard_integration_tests } from '../integration.ts';
 import { describe_standard_admin_integration_tests } from '../admin_integration.ts';
-import type { RpcEndpointsSuiteOption } from '../rpc_helpers.ts';
 import type { UncoveredEntry } from '../error_coverage.ts';
 import type { BackendCapabilities } from './capabilities.ts';
 import type { SetupTest } from './setup.ts';
 
 export interface StandardAuthCrossTestOptions {
 	setup_test: SetupTest;
-	/** The backend's app surface, built in TS whatever the backend is written in. */
+	/**
+	 * The backend's app surface, built in TS whatever the backend is written in, with exactly
+	 * one RPC endpoint, for the account, admin and role-grant methods the suites call. The
+	 * integration suite's signup invite cases skip when it lacks `invite_create`.
+	 */
 	surface_source: AppSurfaceSpec;
 	/** The backend's capability flags, read by the integration suite's gated cases. */
 	capabilities: BackendCapabilities;
-	/** The session cookie's name, also used to resolve factory-form `rpc_endpoints` at setup. */
 	session_cookie_name: string;
-	/**
-	 * RPC endpoint specs, for the account, admin and role-grant methods the suites call. The
-	 * integration suite's signup invite cases skip when they lack `invite_create`.
-	 */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 	/** The backend's role registry (`create_role_registry`). Omitted, the admin suite isn't run. */
 	roles?: RoleRegistry;
 	/**
@@ -65,7 +62,6 @@ export const describe_standard_auth_cross_tests = (options: StandardAuthCrossTes
 		surface_source: options.surface_source,
 		capabilities: options.capabilities,
 		session_cookie_name: options.session_cookie_name,
-		rpc_endpoints: options.rpc_endpoints,
 		error_coverage_min: options.error_coverage_min,
 		check_uncovered_errors: options.check_uncovered_errors
 	});
@@ -75,7 +71,6 @@ export const describe_standard_auth_cross_tests = (options: StandardAuthCrossTes
 			surface_source: options.surface_source,
 			session_cookie_name: options.session_cookie_name,
 			roles: options.roles,
-			rpc_endpoints: options.rpc_endpoints,
 			admin_prefix: options.admin_prefix
 		});
 	}

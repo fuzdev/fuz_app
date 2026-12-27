@@ -30,8 +30,12 @@ import {
 	TESTING_BACKDOOR_METHODS,
 	type TestingBackdoorMethod
 } from '#lib/testing/cross_backend/spine_surface_constants.ts';
+import { create_app_surface_spec } from '#lib/http/surface.ts';
 
-import { SURFACE_GATED_LIVE_RPC_ENDPOINTS } from './surface_gated_endpoints.ts';
+import {
+	EMPTY_SURFACE_SOURCE,
+	SURFACE_GATED_LIVE_RPC_ENDPOINTS
+} from './surface_gated_endpoints.ts';
 
 // the `UNEXCLUDABLE_SPINE_SUITES` can't be excluded, so the calls below that
 // run one suite alone also reach them — registering nothing keeps them
@@ -270,6 +274,7 @@ describe('register_spine_suites setup wrapper', () => {
 	test('an option holding no derived setup passes through the wrapping untouched', () => {
 		const rpc_input_overrides = new Map([['gizmo_get', { id: 'seeded' }]]);
 		const surface_source = {
+			...EMPTY_SURFACE_SOURCE,
 			surface: { rpc_endpoints: [{ path: '/api/rpc', methods: [{ name: 'gizmo_get' }] }] }
 		} as unknown as SpineCrossSuitesOptions['surface_source'];
 		adversarial_suite_options.length = 0;
@@ -372,7 +377,7 @@ describe('describe_spine_cross_suites option validation', () => {
 		id_access_overrides: {},
 		id_seeders: {},
 		id_seeding_skips: {},
-		rpc_endpoints: [],
+		surface_source: EMPTY_SURFACE_SOURCE,
 		live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 	} as unknown as SpineCrossSuitesOptions;
 	const call = (options: Partial<SpineCrossSuitesOptions>) => () =>
@@ -444,6 +449,7 @@ describe('describe_spine_cross_suites option validation', () => {
 
 	test('an rpc_input_overrides key naming no mounted method throws', () => {
 		const surface_source = {
+			...EMPTY_SURFACE_SOURCE,
 			surface: { rpc_endpoints: [{ path: '/api/rpc', methods: [{ name: 'gizmo_get' }] }] }
 		} as unknown as SpineCrossSuitesOptions['surface_source'];
 		const live_rpc_endpoints = [
@@ -531,7 +537,7 @@ describe('describe_spine_cross_suites backdoor declaration', () => {
 		id_access_overrides: {},
 		id_seeders: {},
 		id_seeding_skips: {},
-		rpc_endpoints: [],
+		surface_source: EMPTY_SURFACE_SOURCE,
 		live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 	} as unknown as SpineCrossSuitesOptions;
 	const call =
@@ -686,7 +692,7 @@ describe('describe_spine_cross_suites exclude_cases validation', () => {
 			id_access_overrides: {},
 			id_seeders: {},
 			id_seeding_skips: {},
-			rpc_endpoints: [],
+			surface_source: EMPTY_SURFACE_SOURCE,
 			live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS,
 			...options
 		} as SpineCrossSuitesOptions);
@@ -757,7 +763,7 @@ describe('describe_spine_cross_suites required options', () => {
 			id_access_overrides: {},
 			id_seeders: {},
 			id_seeding_skips: {},
-			rpc_endpoints: [],
+			surface_source: EMPTY_SURFACE_SOURCE,
 			live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 		}) as unknown as SpineCrossSuitesOptions;
 
@@ -796,9 +802,70 @@ describe('describe_spine_cross_suites required options', () => {
 		assert.strictEqual(derived.capabilities, capabilities);
 	});
 
+	test('the standard suites take the declared surface, and its cookie name from the handle', () => {
+		for (const name of ['standard_auth', 'standard'] as const) {
+			let received: Record<string, unknown> = {};
+			assert.throws(
+				() =>
+					describe_spine_cross_suites(
+						handle,
+						only(name, {
+							[name]: (derived: object) => {
+								received = { ...derived };
+								return { setup_test: undefined };
+							}
+						})
+					),
+				/needs `setup_test`/,
+				name
+			);
+			assert.strictEqual(received.surface_source, EMPTY_SURFACE_SOURCE, name);
+			assert.notProperty(received, 'rpc_endpoints', name);
+			assert.strictEqual(
+				received.session_cookie_name,
+				name === 'standard_auth' ? '__Host-fuz_session' : undefined,
+				name
+			);
+		}
+	});
+
+	test('a surface-gated suite runs for a method the declared surface alone mounts', () => {
+		const surface_source = create_app_surface_spec({
+			route_specs: [],
+			middleware_specs: [],
+			rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
+		});
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					...only('actor_lookup', { actor_lookup: { setup_test: undefined } }),
+					surface_source,
+					live_rpc_endpoints: undefined
+				}),
+			/'actor_lookup' needs `setup_test`/
+		);
+	});
+
+	test("a factory `live_rpc_endpoints` is resolved with the backend's cookie name", () => {
+		const cookie_names: Set<string> = new Set();
+		assert.throws(
+			() =>
+				describe_spine_cross_suites(handle, {
+					...only('ready', { ready: { setup_test: undefined } }),
+					live_rpc_endpoints: (ctx) => {
+						cookie_names.add(ctx.session_cookie_name);
+						return SURFACE_GATED_LIVE_RPC_ENDPOINTS;
+					}
+				}),
+			/'ready' needs `setup_test`/
+		);
+		assert.deepEqual([...cookie_names], ['__Host-fuz_session']);
+	});
+
 	test('rpc_input_overrides reaches rpc_adversarial as input_overrides', () => {
 		const rpc_input_overrides = new Map([['gizmo_get', { id: 'seeded' }]]);
 		const surface_source = {
+			...EMPTY_SURFACE_SOURCE,
 			surface: { rpc_endpoints: [{ path: '/api/rpc', methods: [{ name: 'gizmo_get' }] }] }
 		} as unknown as SpineCrossSuitesOptions['surface_source'];
 		let received: unknown;
@@ -862,7 +929,7 @@ describe('describe_spine_cross_suites unexcludable overrides', () => {
 				id_access_overrides: {},
 				id_seeders: {},
 				id_seeding_skips: {},
-				rpc_endpoints: [],
+				surface_source: EMPTY_SURFACE_SOURCE,
 				live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
 			} as unknown as SpineCrossSuitesOptions);
 

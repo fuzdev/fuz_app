@@ -31,7 +31,10 @@ import type {
 	ReconstructedBootstrappedBackendHandle
 } from '#lib/testing/cross_backend/setup.ts';
 
-import { SURFACE_GATED_LIVE_RPC_ENDPOINTS } from './surface_gated_endpoints.ts';
+import {
+	EMPTY_SURFACE_SOURCE,
+	SURFACE_GATED_LIVE_RPC_ENDPOINTS
+} from './surface_gated_endpoints.ts';
 
 // the `UNEXCLUDABLE_SPINE_SUITES` register beside the suite under test — as
 // nothing, to keep the calls collection-free
@@ -89,7 +92,7 @@ const derive = (
 				id_access_overrides: {},
 				id_seeders: {},
 				id_seeding_skips: {},
-				rpc_endpoints: [],
+				surface_source: EMPTY_SURFACE_SOURCE,
 				live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS,
 				...options,
 				exclude: Object.fromEntries(

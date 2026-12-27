@@ -48,11 +48,7 @@ import {
 	is_standard_integration_route,
 	MIDDLEWARE_GATE_ERROR_CODES
 } from './integration_helpers.ts';
-import {
-	require_rpc_endpoint_path,
-	resolve_rpc_endpoints_for_setup,
-	type RpcEndpointsSuiteOption
-} from './rpc_helpers.ts';
+import { require_rpc_endpoint_path } from './rpc_helpers.ts';
 import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
 import { check_db_invariants_and_close_after_all } from './db_invariants.ts';
 import { to_route_content_type } from './schema_generators.ts';
@@ -281,11 +277,8 @@ export interface MiddlewareGateTestOptions {
 	 * shares.
 	 */
 	setup_test: SetupTest;
+	/** The app's surface. The path of its RPC endpoint, exactly one, is a counted route. */
 	surface_source: AppSurfaceSpec;
-	/** The session cookie's name, to resolve factory-form `rpc_endpoints` at setup. */
-	session_cookie_name: string;
-	/** RPC endpoint specs — the endpoint's path is a counted route. */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * The backend's base URL, where the probes write raw request heads, or `null` to send
 	 * them in-process through the fixture's transport.
@@ -313,17 +306,15 @@ export interface MiddlewareGateTestOptions {
  * counts (`is_standard_integration_route`). Each refusal's body is held to the route's
  * map.
  *
- * @throws Error at collection when `options.rpc_endpoints` doesn't hold exactly one
+ * @throws Error at collection when `options.surface_source` doesn't hold exactly one RPC
  *   endpoint
  * @throws Error at collection when a gate refusal a route declares
  *   (`MIDDLEWARE_GATE_ERROR_CODES`) has no planned probe, the unreadable length over a
  *   socket aside
  */
 export const describe_middleware_gate_tests = (options: MiddlewareGateTestOptions): void => {
-	const route_specs = options.surface_source.route_specs;
-	const rpc_path = require_rpc_endpoint_path(
-		resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name)
-	);
+	const { route_specs, rpc_endpoints } = options.surface_source;
+	const rpc_path = require_rpc_endpoint_path(rpc_endpoints);
 	const counted_routes = route_specs.filter((s) => is_standard_integration_route(s, rpc_path));
 	const probes = plan_middleware_gate_probes({
 		route_specs: counted_routes,

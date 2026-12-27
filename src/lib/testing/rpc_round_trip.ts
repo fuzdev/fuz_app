@@ -41,10 +41,8 @@ import {
 	create_rpc_get_url,
 	assert_jsonrpc_error_response,
 	assert_jsonrpc_success_response,
-	resolve_rpc_endpoints_for_setup,
 	find_rpc_action,
-	find_rpc_method,
-	type RpcEndpointsSuiteOption
+	find_rpc_method
 } from './rpc_helpers.ts';
 import {
 	assert_skip_entries_known,
@@ -64,22 +62,13 @@ export interface RpcRoundTripTestOptions {
 	/** Builds the fixture every test shares, called once, in `beforeAll`. */
 	setup_test: SetupTest;
 	/**
-	 * The declared surface. A method on `rpc_endpoints` that it doesn't list, by
-	 * endpoint path and name, is not called over POST or GET, and nothing reports it.
+	 * The declared surface, whose RPC methods are called. Its specs are read, and the
+	 * handlers that answer are the backend's own.
 	 */
 	surface_source: AppSurfaceSpec;
-	/** The session cookie's name, read only to resolve an `rpc_endpoints` factory at setup. */
-	session_cookie_name: string;
-	/**
-	 * The RPC endpoints whose methods are called, for their specs: the handlers that
-	 * answer are the backend's own. A factory is called twice at setup, with stub
-	 * contexts, and must give the same paths and methods both times
-	 * (`resolve_rpc_endpoints_for_setup`).
-	 */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * Methods the POST and GET tests skip, by name (`'zap_plan'`). An entry naming no
-	 * method on `rpc_endpoints` throws at collection. A skipped method's
+	 * method on the surface's RPC endpoints throws at collection. A skipped method's
 	 * `success_fixtures` entry still runs.
 	 */
 	skip_methods?: Array<string>;
@@ -96,7 +85,7 @@ export interface RpcRoundTripTestOptions {
 	 * `output`.
 	 *
 	 * The factories run in turn on the shared fixture, so each seeds rows of its own.
-	 * A name that `rpc_endpoints` or the surface lacks fails the test.
+	 * A name the surface lacks fails the test.
 	 * `create_spine_rpc_success_fixtures` (`testing/cross_backend/rpc_success_fixtures.ts`)
 	 * builds the map for the standard spine methods.
 	 */
@@ -287,8 +276,8 @@ interface DrivableRpcMethod {
 }
 
 /**
- * The methods the POST and GET tests call, in endpoint order: each on a setup
- * endpoint, listed by the surface under the same path, and not in `skip_set`.
+ * The methods the POST and GET tests call, in endpoint order: each paired
+ * with its entry in the generated surface, and not in `skip_set`.
  */
 const collect_drivable_rpc_methods = (
 	rpc_endpoints: ReadonlyArray<RpcEndpointSpec>,
@@ -309,9 +298,9 @@ const collect_drivable_rpc_methods = (
 };
 
 /**
- * Register round-trip tests for the methods of `rpc_endpoints` that the surface
- * lists too. Each is called over POST with generated params, and over GET as well
- * when it has `side_effects: false`.
+ * Register round-trip tests for the RPC methods of the declared surface. Each is
+ * called over POST with generated params, and over GET as well when it has
+ * `side_effects: false`.
  *
  * A success must match the method's `output`. A well-formed JSON-RPC error passes,
  * since generated ids name no row, except:
@@ -331,32 +320,24 @@ const collect_drivable_rpc_methods = (
  *
  * Each test stops at its first failure, and calls no method after it.
  *
- * @throws Error at collection when a `skip_methods` entry names no method on
- *   `rpc_endpoints`, or when an `rpc_endpoints` factory's two calls disagree
+ * @throws Error at collection when a `skip_methods` entry names no method on the
+ *   surface's RPC endpoints
  */
 export const describe_rpc_round_trip_tests = (options: RpcRoundTripTestOptions): void => {
 	const skip_set = new Set(options.skip_methods);
-	// for the specs alone: a factory's `method`, `input` and `output` don't depend
-	// on its ctx, so they match what the running backend serves
-	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
-		options.rpc_endpoints,
-		options.session_cookie_name
-	);
+	// for the specs alone: a call is answered by the running backend's handlers
+	const { rpc_endpoints } = options.surface_source;
 	const surface_rpc_endpoints = options.surface_source.surface.rpc_endpoints;
 	assert_skip_entries_known(
 		'describe_rpc_round_trip_tests',
 		'skip_methods',
 		skip_set,
-		new Set(rpc_endpoints_for_setup.flatMap((ep) => ep.actions.map((a) => a.spec.method))),
+		new Set(rpc_endpoints.flatMap((ep) => ep.actions.map((a) => a.spec.method))),
 		'a method on the RPC endpoints'
 	);
 
 	// one list, built at collection, so a test with no method reports a skip
-	const drivable = collect_drivable_rpc_methods(
-		rpc_endpoints_for_setup,
-		surface_rpc_endpoints,
-		skip_set
-	);
+	const drivable = collect_drivable_rpc_methods(rpc_endpoints, surface_rpc_endpoints, skip_set);
 	const drivable_reads = drivable.filter((d) => !d.action.spec.side_effects);
 
 	describe('RPC round-trip validation', () => {
@@ -464,7 +445,7 @@ export const describe_rpc_round_trip_tests = (options: RpcRoundTripTestOptions):
 			success_fixtures?.size ? null : 'no success_fixtures declared',
 			async () => {
 				for (const [method, build] of success_fixtures ?? []) {
-					const located = find_rpc_action(rpc_endpoints_for_setup, method);
+					const located = find_rpc_action(rpc_endpoints, method);
 					assert.ok(located, `success_fixtures references unknown RPC method '${method}'`);
 					const surface = find_rpc_method(surface_rpc_endpoints, method);
 					assert.ok(surface, `success_fixtures method '${method}' missing from generated surface`);

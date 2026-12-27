@@ -6,13 +6,19 @@
  * stand-in under the method's name, so no census or seeding reads an id
  * field off it, and no handler here runs.
  *
+ * Also the empty declared surface those fixtures pass beside the live mount.
+ *
  * @module
  */
 
 import { void as fuz_void } from '@fuzdev/fuz_schema/schema.ts';
 
 import { SURFACE_GATED_SPINE_SUITES } from '#lib/testing/cross_backend/spine_suites.ts';
-import type { RpcEndpointSpec } from '#lib/http/surface.ts';
+import {
+	create_app_surface_spec,
+	type AppSurfaceSpec,
+	type RpcEndpointSpec
+} from '#lib/http/surface.ts';
 
 const unreachable = (): never => {
 	throw new Error('surface_gated_endpoints: a fixture handler never runs');
@@ -38,3 +44,9 @@ export const SURFACE_GATED_LIVE_RPC_ENDPOINTS: Array<RpcEndpointSpec> = [
 		}))
 	}
 ];
+
+/** A declared surface with no route and no RPC endpoint. */
+export const EMPTY_SURFACE_SOURCE: AppSurfaceSpec = create_app_surface_spec({
+	route_specs: [],
+	middleware_specs: []
+});

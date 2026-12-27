@@ -7,7 +7,8 @@ import {
 import type { ConformanceCase } from '#lib/testing/cross_backend/conformance_case.ts';
 import { in_process_capabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
-import type { AppSurfaceSpec } from '#lib/http/surface.ts';
+
+import { EMPTY_SURFACE_SOURCE } from './surface_gated_endpoints.ts';
 
 const REST_NULL_MESSAGE =
 	"conformance: case 'a REST row' pins error_reason null on a REST route, whose error body " +
@@ -30,9 +31,8 @@ const register = (cases: ReadonlyArray<ConformanceCase>): void =>
 	describe_conformance_table_tests({
 		cases,
 		setup_test: () => Promise.reject(new Error('no backend')),
-		surface_source: {} as AppSurfaceSpec,
+		surface_source: EMPTY_SURFACE_SOURCE,
 		capabilities: in_process_capabilities,
-		rpc_endpoints: [],
 		session_cookie_name: '__Host-fuz_session'
 	});
 

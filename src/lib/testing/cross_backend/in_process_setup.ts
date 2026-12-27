@@ -416,7 +416,11 @@ const with_non_admin_keeper = (
  * ```
  *
  * A suite that doesn't read `session_cookie_name` or `rpc_endpoints` takes the
- * spread anyway: TS doesn't check a spread for excess properties.
+ * spread anyway: TS doesn't check a spread for excess properties. Most read the
+ * endpoints from `surface_source`, so one of your own must declare them too.
+ *
+ * @throws Error when the surface built here gets an `rpc_endpoints` factory that
+ *   `resolve_rpc_endpoints_for_setup` refuses
  */
 export const default_in_process_suite_options = <const O extends DefaultInProcessSuiteOptions>(
 	options: O
@@ -463,7 +467,10 @@ export const default_in_process_suite_options = <const O extends DefaultInProces
 			create_test_app_surface_spec({
 				session_cookie_name: options.session_cookie_name,
 				create_route_specs: options.create_route_specs,
-				rpc_endpoints: options.rpc_endpoints,
+				// checked, since the live app calls the factory again per test
+				rpc_endpoints:
+					options.rpc_endpoints &&
+					resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name),
 				bootstrap: options.bootstrap,
 				surface_route: options.app_options?.surface_route,
 				max_body_size: options.app_options?.max_body_size,

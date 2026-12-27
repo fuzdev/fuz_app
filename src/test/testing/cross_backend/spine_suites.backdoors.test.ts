@@ -24,6 +24,8 @@ import type { BackendCapabilities } from '#lib/testing/cross_backend/capabilitie
 import type { ReconstructedBootstrappedBackendHandle } from '#lib/testing/cross_backend/setup.ts';
 import type { TestingBackdoorCrossTestOptions } from '#lib/testing/cross_backend/testing_backdoor.ts';
 
+import { EMPTY_SURFACE_SOURCE } from './surface_gated_endpoints.ts';
+
 const recorded: Array<TestingBackdoorCrossTestOptions> = vi.hoisted(() => []);
 
 vi.mock('#lib/testing/cross_backend/capability_mounts.ts', async (import_original) => ({
@@ -84,7 +86,7 @@ describe('a backend declaring only the shared backdoors', () => {
 		id_access_overrides: {},
 		id_seeders: {},
 		id_seeding_skips: {},
-		rpc_endpoints: []
+		surface_source: EMPTY_SURFACE_SOURCE
 	} as unknown as SpineCrossSuitesOptions);
 
 	test('skips each suite needing an undeclared backdoor, naming it', (ctx) => {

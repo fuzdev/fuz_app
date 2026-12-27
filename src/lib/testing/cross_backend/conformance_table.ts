@@ -77,23 +77,24 @@ export interface ConformanceTableOptions {
 	readonly cases: ReadonlyArray<ConformanceCase>;
 	/** Per-test fixture producer (in-process or cross-process). */
 	readonly setup_test: SetupTest;
-	/** Surface spec — supplies the `RouteSpec`s for the REST branch. */
+	/**
+	 * Surface spec — supplies the `RouteSpec`s for the REST branch, and the
+	 * declared RPC endpoints, where a method is looked up first.
+	 */
 	readonly surface_source: AppSurfaceSpec;
 	/** Never read. The table gates no row on a capability. */
 	readonly capabilities: BackendCapabilities;
-	/** The declared RPC endpoints, where a method is looked up first. */
-	readonly rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * The RPC endpoints the backend live-mounts, for methods kept off the
-	 * declared `rpc_endpoints` (cell verbs, opt-in resolvers, `_testing_*`
-	 * backdoors). A method resolves from `rpc_endpoints` first and from here
-	 * only when the declared surface lacks it, so passing a backend's whole
-	 * live mount is fine. Omitted, only declared methods resolve.
+	 * declared surface (cell verbs, opt-in resolvers, `_testing_*` backdoors).
+	 * A method resolves from `surface_source` first and from here only when it
+	 * is lacking there, so passing a backend's whole live mount is fine.
+	 * Omitted, only declared methods resolve.
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
 	/**
 	 * The session cookie's name, which a response's `Set-Cookie` lines are matched
-	 * by. The factory form of `rpc_endpoints` is resolved with it too.
+	 * by. The factory form of `live_rpc_endpoints` is resolved with it too.
 	 */
 	readonly session_cookie_name: string;
 	/** Maps the `role_holder` / `wrong_role` principals to seeded usernames. */
@@ -114,24 +115,24 @@ export interface ConformanceTableOptions {
 }
 
 export interface ConformanceRpcEndpointsOptions {
-	/** The declared RPC endpoints. */
-	readonly rpc_endpoints: RpcEndpointsSuiteOption;
+	/** The declared surface, whose `rpc_endpoints` come first. */
+	readonly surface_source: AppSurfaceSpec;
 	/** The live-mounted RPC endpoints, for methods off the declared surface. */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
-	/** The session cookie's name — needed to resolve the factory forms. */
+	/** The session cookie's name — needed to resolve the factory form. */
 	readonly session_cookie_name: string;
 }
 
 /**
- * The endpoints a case's RPC method is looked up in: the declared
- * `rpc_endpoints`, then `live_rpc_endpoints`. `find_rpc_action` takes the first
+ * The endpoints a case's RPC method is looked up in: the declared surface's,
+ * then `live_rpc_endpoints`. `find_rpc_action` takes the first
  * match, so a declared method resolves from the declared surface even when the
  * live mount repeats it.
  */
 export const resolve_conformance_rpc_endpoints = (
 	options: ConformanceRpcEndpointsOptions
 ): Array<RpcEndpointSpec> => [
-	...resolve_rpc_endpoints_for_setup(options.rpc_endpoints, options.session_cookie_name),
+	...options.surface_source.rpc_endpoints,
 	...(options.live_rpc_endpoints
 		? resolve_rpc_endpoints_for_setup(options.live_rpc_endpoints, options.session_cookie_name)
 		: [])

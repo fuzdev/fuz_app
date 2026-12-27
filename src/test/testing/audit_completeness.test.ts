@@ -32,7 +32,8 @@ const surface_source = create_app_surface_spec({
 			input: object({ username: string, password: string }),
 			output: object({ ok: literal(true) })
 		})
-	]
+	],
+	rpc_endpoints: [{ path: RPC_PATH, actions: [] }]
 });
 
 /** A fixture whose backend checks the password and records each login as `to_outcome` says. */
@@ -108,9 +109,7 @@ for (const [label, to_outcome, failing] of cases) {
 		probe_registration('collected and not run', () =>
 			describe_audit_completeness_tests({
 				setup_test: async () => create_stub_fixture(to_outcome),
-				surface_source,
-				session_cookie_name: '__Host-test_audit_completeness_session',
-				rpc_endpoints: [{ path: RPC_PATH, actions: [] }]
+				surface_source
 			})
 		);
 

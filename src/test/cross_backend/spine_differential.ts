@@ -30,10 +30,7 @@ import {
 	type KnownDivergence
 } from '#lib/testing/cross_backend/differential.ts';
 import { generate_rpc_auth_conformance_cases } from '#lib/testing/cross_backend/conformance_rpc_auth.ts';
-import {
-	create_spine_surface_spec,
-	spine_rpc_endpoints
-} from '#lib/testing/cross_backend/default_spine_surface.ts';
+import { create_spine_surface_spec } from '#lib/testing/cross_backend/default_spine_surface.ts';
 import { create_db_state_probe } from '#lib/testing/cross_backend/db_state_diff.ts';
 import { SPINE_PARTICIPANT_ROLE } from '#lib/testing/cross_backend/spine_surface_constants.ts';
 import { create_spine_live_rpc_endpoints } from '#lib/testing/cross_backend/full_spine_mount.ts';
@@ -111,7 +108,6 @@ export const describe_spine_differential_suites = (
 	];
 	const shared = {
 		surface_source,
-		rpc_endpoints: spine_rpc_endpoints,
 		live_rpc_endpoints,
 		session_cookie_name: SESSION_COOKIE_NAME
 	};

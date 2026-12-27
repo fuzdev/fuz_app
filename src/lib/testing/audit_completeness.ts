@@ -24,13 +24,7 @@ import type { TestAccount } from './test_app.ts';
 import { create_test_request_headers } from './test_origin.ts';
 import { DEFAULT_TEST_PASSWORD } from './test_credentials.ts';
 import { find_auth_route } from './integration_helpers.ts';
-import {
-	rpc_call_for_spec,
-	require_rpc_endpoint_path,
-	resolve_rpc_endpoints_for_setup,
-	type RpcCallArgs,
-	type RpcEndpointsSuiteOption
-} from './rpc_helpers.ts';
+import { rpc_call_for_spec, require_rpc_endpoint_path, type RpcCallArgs } from './rpc_helpers.ts';
 import { role_grant_offer_and_accept } from './role_grant_helpers.ts';
 import {
 	role_grant_offer_accept_action_spec,
@@ -64,12 +58,11 @@ import type { SetupTest, TestFixture } from './cross_backend/setup.ts';
 export interface AuditCompletenessTestOptions {
 	/** Builds a test's fixture, called once in each test that sends requests. */
 	setup_test: SetupTest;
-	/** The app's surface. Only its `route_specs` are read, to find the REST auth routes. */
+	/**
+	 * The app's surface, read for its `route_specs`, where the REST auth routes are found,
+	 * and its `rpc_endpoints`, exactly one.
+	 */
 	surface_source: AppSurfaceSpec;
-	/** The session cookie's name, for the stub context a factory `rpc_endpoints` is called with. */
-	session_cookie_name: string;
-	/** The app's RPC endpoint, exactly one. */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 }
 
 /**
@@ -183,19 +176,14 @@ const json_session_headers = (
  *
  * In-process only: it reads the log without draining a spawned backend's effects.
  *
- * @throws Error when called, before any test is registered, when `rpc_endpoints`
- *   doesn't hold exactly one endpoint, or is a factory that
- *   `resolve_rpc_endpoints_for_setup` refuses
+ * @throws Error when called, before any test is registered, when `surface_source`
+ *   doesn't hold exactly one RPC endpoint
  */
 export const describe_audit_completeness_tests = (options: AuditCompletenessTestOptions): void => {
-	const route_specs = options.surface_source.route_specs;
+	const { route_specs, rpc_endpoints } = options.surface_source;
 	// Hard-fail early so consumers see a clear setup error instead of a
-	// confusing test failure when `rpc_endpoints` is missing.
-	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
-		options.rpc_endpoints,
-		options.session_cookie_name
-	);
-	const rpc_path = require_rpc_endpoint_path(rpc_endpoints_for_setup);
+	// confusing test failure when the surface declares no RPC endpoint.
+	const rpc_path = require_rpc_endpoint_path(rpc_endpoints);
 
 	describe('audit_log_completeness', () => {
 		// --- Account routes ---

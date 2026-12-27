@@ -415,8 +415,6 @@ describe_rpc_round_trip_tests({
 		create_route_specs,
 		rpc_endpoints: [rpc_endpoint_spec]
 	}),
-	session_cookie_name,
-	rpc_endpoints: [rpc_endpoint_spec],
 	success_fixtures: new Map([
 		['widget_peek', async () => ({ params: {}, headers: fixture_owner.create_session_headers() })]
 	])

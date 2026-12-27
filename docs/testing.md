@@ -286,10 +286,12 @@ other standard suites build their per-test fixture through
 
 ## In-Process Wiring
 
-The standard suites take a unified `{setup_test, surface_source}` shape plus
-the factory inputs (`session_cookie_name`, `create_route_specs`,
-`rpc_endpoints`); the suites that gate cases on a backend flag also take
-`capabilities`. `default_in_process_suite_options` from
+The standard suites take a unified `{setup_test, surface_source}` shape, and
+read the RPC endpoints from `surface_source.rpc_endpoints`. The suites that
+check the cookie also take `session_cookie_name`, the ones that gate cases on a
+backend flag `capabilities`, and the ones that build their own app (rate
+limiting, SSE) the factory inputs (`session_cookie_name`, `create_route_specs`,
+`rpc_endpoints`). `default_in_process_suite_options` from
 `@fuzdev/fuz_app/testing/cross_backend/in_process_setup.ts` emits the entire bag in
 one call — pass it directly when the suite has no extras, spread when
 the suite adds its own (`roles`, `skip_routes`, `input_overrides`,
@@ -325,7 +327,8 @@ describe_standard_admin_integration_tests({
 grants); `extra_keeper_roles` adds to them. `app_options` overrides
 `create_app_server` options the helper doesn't manage. Pass `surface_source`
 when surface assembly needs inputs outside the shared subset (`env_schema`,
-`event_specs`, `ws_endpoints`, `transform_middleware`); otherwise the helper
+`event_specs`, `ws_endpoints`, `transform_middleware`), with the RPC endpoints
+declared on it too, since the suites read them there; otherwise the helper
 builds one from the same factory inputs. `audit_factory` and
 `migration_namespaces` reach the test backend as `create_test_app` takes
 them, for a suite that needs the consumer's audit config or tables beyond
@@ -601,7 +604,7 @@ same endpoint `path` whatever the ctx — it is called twice at setup with stub
 ctxs for path lookup, and again per test for live dispatch.
 
 The standard suites hard-fail at setup (`require_rpc_endpoint_path`) when
-`rpc_endpoints` is missing, since the account, session, token, admin,
+the surface declares no RPC endpoint, since the account, session, token, admin,
 role-grant, audit-log and invite methods all dispatch through it. The admin
 suite also drives `account_token_create` / `account_token_revoke`, so wire the
 account actions beside admin and role-grant-offer —
@@ -1316,9 +1319,8 @@ import { DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES } from '@fuzdev/fuz_app/tes
 const handle = inject_backend_handle();
 
 describe_spine_cross_suites(handle, {
+	// its RPC endpoints too: the suites read them here
 	surface_source: create_my_app_surface_spec(),
-	session_cookie_name: my_session_cookie_name,
-	rpc_endpoints: my_rpc_endpoints,
 	roles: my_roles,
 	// no `exclude` for a resolver suite whose method the surface doesn't
 	// mount (`actor_lookup`, `actor_search`, `self_service_role`): it
@@ -1360,25 +1362,22 @@ action specs, since the spine routes such a server mounts are the same
 whatever its domain:
 
 ```ts
-import {
-	create_rust_spine_consumer_rpc_endpoints,
-	create_rust_spine_consumer_surface_spec
-} from '@fuzdev/fuz_app/testing/cross_backend/rust_spine_consumer_surface.ts';
+import { create_rust_spine_consumer_surface_spec } from '@fuzdev/fuz_app/testing/cross_backend/rust_spine_consumer_surface.ts';
 
-const surface_options = {
+const surface_source = create_rust_spine_consumer_surface_spec({
 	session_cookie_name: my_session_cookie_name,
 	domain_action_specs: all_my_action_specs, // protocol and notification specs are skipped
 	roles: my_roles,
 	exclude_methods: ['my_refined_input_method'] // ones the generic round-trip can't drive
-};
-const surface_source = create_rust_spine_consumer_surface_spec(surface_options);
-const rpc_endpoints = create_rust_spine_consumer_rpc_endpoints(surface_options);
+});
 ```
 
 It declares `/health`, the routes `fuz_auth::account_router` mounts, signup,
 bootstrap, and one RPC endpoint with the standard actions, any
 `extra_rpc_actions`, and the domain specs. A server without a signup router (a
-single-keeper daemon) is not this shape.
+single-keeper daemon) is not this shape. `create_rust_spine_consumer_rpc_endpoints`
+builds the endpoints alone from the same options, for a unit test over them such
+as `assert_rpc_surface_id_access_census`.
 
 `describe_spine_cross_suites` runs each suite in `SUITE_NAMES`
 (`testing/cross_backend/spine_suites.ts`) with options from the handle — the
@@ -1693,7 +1692,6 @@ describe_differential_conformance_tests({
     {name: 'rust', setup_test: default_cross_process_setup(rust_handle)},
   ],
   surface_source,
-  rpc_endpoints,
   session_cookie_name,
   known_divergences: my_ledger,
 });

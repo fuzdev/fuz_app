@@ -557,7 +557,7 @@ export const require_rpc_endpoint_path = (
 ): string => {
 	if (rpc_endpoints.length === 0) {
 		throw new Error(
-			'rpc_endpoints is empty — the admin/audit integration suites require an RPC endpoint. Pass `rpc_endpoints` on the suite options.'
+			'rpc_endpoints is empty — the suite requires an RPC endpoint. Declare one on its `surface_source`, or pass `rpc_endpoints` to a suite that takes it.'
 		);
 	}
 	if (rpc_endpoints.length > 1) {

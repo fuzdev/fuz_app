@@ -12,7 +12,7 @@ import {
 } from '#lib/testing/cross_backend/differential.ts';
 import type { TestFixture } from '#lib/testing/cross_backend/setup.ts';
 import type { FetchTransport } from '#lib/testing/transports/fetch_transport.ts';
-import type { AppSurfaceSpec } from '#lib/http/surface.ts';
+import { create_app_surface_spec, type AppSurfaceSpec } from '#lib/http/surface.ts';
 import { rpc_action } from '#lib/actions/action_types.ts';
 
 const case_on = (name: string, method: string): ConformanceCase => ({
@@ -135,8 +135,11 @@ describe('the differential asks for uncompressed responses', () => {
 			create_negotiating_backend('compressing', true),
 			create_negotiating_backend('plain', false)
 		],
-		surface_source: {} as AppSurfaceSpec,
-		rpc_endpoints: probe_rpc_endpoints,
+		surface_source: create_app_surface_spec({
+			route_specs: [],
+			middleware_specs: [],
+			rpc_endpoints: probe_rpc_endpoints
+		}),
 		session_cookie_name: '__Host-test_differential_session'
 	});
 });

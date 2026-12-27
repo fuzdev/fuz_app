@@ -571,27 +571,22 @@ export interface SpineSuiteRoles {
 
 /** Options for `describe_spine_cross_suites`. */
 export interface SpineCrossSuitesOptions {
-	/** The declared surface, which `standard_auth`, `standard` and `rpc_adversarial` enumerate. */
+	/**
+	 * The declared surface, which `standard_auth`, `standard` and `rpc_adversarial` enumerate.
+	 * Its RPC endpoints and `live_rpc_endpoints` are the mounted surface: what the id-access
+	 * census and the id seeding read, and what decides whether a `SURFACE_GATED_SPINE_SUITES`
+	 * suite runs.
+	 */
 	readonly surface_source: AppSurfaceSpec;
-	/**
-	 * The session cookie's name, for `standard_auth` and `standard`. A factory-form
-	 * `rpc_endpoints` or `live_rpc_endpoints` is resolved with it too.
-	 */
-	readonly session_cookie_name: string;
-	/**
-	 * The backend's declared RPC endpoints, for `standard_auth` and `standard`. With
-	 * `live_rpc_endpoints` they are the mounted surface: what the id-access census and the id
-	 * seeding read, and what decides whether a `SURFACE_GATED_SPINE_SUITES` suite runs.
-	 */
-	readonly rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * The RPC endpoints the backend live-mounts, for the methods it keeps off the declared
 	 * surface (cell verbs, opt-in resolvers, `_testing_*` backdoors). Given,
 	 * `rpc_adversarial` sends those bad envelopes and params too, and they join the mounted
-	 * surface `rpc_endpoints` describes. Left out, a `SURFACE_GATED_SPINE_SUITES` suite whose
-	 * method isn't in `rpc_endpoints` skips itself, and the id-access census and the id seeding
-	 * don't check the methods missing there. Neither fails anything. The whole live mount is a
-	 * fine value: a declared method still runs once, from the declared surface.
+	 * surface. Left out, a `SURFACE_GATED_SPINE_SUITES` suite whose method isn't declared skips
+	 * itself, and the id-access census and the id seeding don't check the methods missing there.
+	 * Neither fails anything. The whole live mount is a fine value: a declared method still runs
+	 * once, from the declared surface. A factory is called with a stub context, whose cookie name
+	 * is the backend's.
 	 */
 	readonly live_rpc_endpoints?: RpcEndpointsSuiteOption;
 	/**
@@ -661,7 +656,7 @@ export interface SpineCrossSuitesOptions {
 	readonly rate_limit_exemptions: Readonly<Record<string, string>>;
 	/**
 	 * The backend's own id-access exemptions, `method.field` → non-empty reason, for each id
-	 * field of its mounted RPC specs (`rpc_endpoints` and `live_rpc_endpoints`) that declares
+	 * field of its mounted RPC specs (declared and `live_rpc_endpoints`) that declares
 	 * no `id_access`; `{}` when it has none. The spine's own (`SPINE_ID_ACCESS_EXEMPTIONS`)
 	 * are inherited, so list only yours (`testing/cross_backend/id_access_census.ts`).
 	 *
@@ -1302,10 +1297,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			surface_source: c.options.surface_source,
 			live_rpc_endpoints:
 				c.options.live_rpc_endpoints &&
-				resolve_rpc_endpoints_for_setup(
-					c.options.live_rpc_endpoints,
-					c.options.session_cookie_name
-				),
+				resolve_rpc_endpoints_for_setup(c.options.live_rpc_endpoints, c.config.cookie_name),
 			rpc_path: c.config.rpc_path,
 			capabilities: c.config.capabilities,
 			input_overrides: c.options.rpc_input_overrides
@@ -1366,8 +1358,6 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		derive: (c) => ({
 			setup_test: c.setup(),
 			surface_source: c.options.surface_source,
-			session_cookie_name: c.options.session_cookie_name,
-			rpc_endpoints: c.options.rpc_endpoints,
 			rpc_success_fixtures: c.options.rpc_success_fixtures,
 			rpc_input_overrides: c.options.rpc_input_overrides,
 			base_url: c.config.base_url,
@@ -1378,8 +1368,6 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 		required: {
 			setup_test: true,
 			surface_source: true,
-			session_cookie_name: true,
-			rpc_endpoints: true,
 			base_url: true
 		}
 	},
@@ -1392,8 +1380,7 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			}),
 			surface_source: c.options.surface_source,
 			capabilities: c.config.capabilities,
-			session_cookie_name: c.options.session_cookie_name,
-			rpc_endpoints: c.options.rpc_endpoints,
+			session_cookie_name: c.config.cookie_name,
 			roles: c.options.roles
 		}),
 		describe: describe_standard_auth_cross_tests,
@@ -1402,7 +1389,6 @@ const SUITE_ENTRIES: { readonly [K in SuiteName]: SuiteEntry<K> } = {
 			setup_test: true,
 			surface_source: true,
 			session_cookie_name: true,
-			rpc_endpoints: true,
 			capabilities: true
 		}
 	},
@@ -1595,7 +1581,7 @@ const to_backdoor_skips = (
 
 /**
  * The suites that drive one opt-in method, each with that method. A backend whose mounted
- * surface (`rpc_endpoints`, then `live_rpc_endpoints`) lacks the method has nothing for the
+ * surface (the declared one, then `live_rpc_endpoints`) lacks the method has nothing for the
  * suite to drive, so the suite skips itself.
  */
 export const SURFACE_GATED_SPINE_SUITES: Readonly<Partial<Record<SuiteName, string>>> =
@@ -1611,14 +1597,15 @@ export const SURFACE_GATED_SPINE_SUITES: Readonly<Partial<Record<SuiteName, stri
  */
 const to_surface_skips = (
 	options: SpineSuiteRegistrationOptions,
-	run: ReadonlySet<SuiteName>
+	run: ReadonlySet<SuiteName>,
+	cookie_name: string
 ): Map<SuiteName, string> => {
 	const skips: Map<SuiteName, string> = new Map();
 	const gated = Object.entries(SURFACE_GATED_SPINE_SUITES).filter(([name]) =>
 		run.has(name as SuiteName)
 	);
 	if (gated.length === 0) return skips;
-	const mounted = new Set(to_mounted_rpc_specs(options).map((spec) => spec.method));
+	const mounted = new Set(to_mounted_rpc_specs(options, cookie_name).map((spec) => spec.method));
 	for (const [name, method] of gated) {
 		if (!mounted.has(method)) {
 			skips.set(name as SuiteName, `the mounted surface declares no \`${method}\``);
@@ -1637,12 +1624,12 @@ const to_surface_skips = (
  */
 const validate_spine_cross_suites_options = (
 	options: SpineSuiteRegistrationOptions,
-	declared: ReadonlyArray<string>,
+	{ capabilities, cookie_name }: CrossSuiteHandleOptions,
 	backdoor_skips: ReadonlyMap<SuiteName, string>,
-	capabilities: BackendCapabilities,
 	run: ReadonlySet<SuiteName>,
 	surface_skips: ReadonlyMap<SuiteName, string> = new Map()
 ): void => {
+	const declared: ReadonlyArray<string> = capabilities.testing_backdoors;
 	const self_skip = (name: SuiteName): string | undefined =>
 		backdoor_skips.get(name) ?? surface_skips.get(name);
 	// an entry for a suite the registration neither runs nor reads beside one it
@@ -1671,10 +1658,7 @@ const validate_spine_cross_suites_options = (
 			for (const method of endpoint.methods) methods.add(method.name);
 		}
 		if (options.live_rpc_endpoints) {
-			const live = resolve_rpc_endpoints_for_setup(
-				options.live_rpc_endpoints,
-				options.session_cookie_name
-			);
+			const live = resolve_rpc_endpoints_for_setup(options.live_rpc_endpoints, cookie_name);
 			for (const endpoint of live) {
 				for (const action of endpoint.actions) methods.add(action.spec.method);
 			}
@@ -2198,15 +2182,8 @@ export const register_spine_suites = (
 	const config = to_cross_suite_options(handle);
 	const declared: ReadonlyArray<string> = config.capabilities.testing_backdoors;
 	const backdoor_skips = to_backdoor_skips(declared, run);
-	const surface_skips = to_surface_skips(options, run);
-	validate_spine_cross_suites_options(
-		options,
-		declared,
-		backdoor_skips,
-		config.capabilities,
-		run,
-		surface_skips
-	);
+	const surface_skips = to_surface_skips(options, run, config.cookie_name);
+	validate_spine_cross_suites_options(options, config, backdoor_skips, run, surface_skips);
 	const derived_setups: WeakSet<SetupTest> = new WeakSet();
 	const merged: Map<SuiteName, unknown> = new Map();
 	const context: SuiteContext = {
@@ -2266,11 +2243,11 @@ export const register_spine_suites = (
 		describe_rate_limit_census(handle, registration.rate_limit_exemptions);
 	}
 	if (registration.id_access !== undefined) {
-		describe_id_access_census(options, registration.id_access);
+		describe_id_access_census(options, config.cookie_name, registration.id_access);
 	}
 	if (registration.id_seeding !== undefined) {
 		register_id_seeding_tests({
-			specs: to_mounted_rpc_specs(options),
+			specs: to_mounted_rpc_specs(options, config.cookie_name),
 			seeders: registration.id_seeding.seeders,
 			skips: registration.id_seeding.skips,
 			overrides: registration.id_seeding.overrides,
@@ -2435,11 +2412,12 @@ export const ID_ACCESS_CENSUS_TEST_NAME =
  */
 const describe_id_access_census = (
 	options: SpineSuiteRegistrationOptions,
+	cookie_name: string,
 	tables: NonNullable<SpineSuiteRegistration['id_access']>
 ): void => {
 	describe(ID_ACCESS_CENSUS_TITLE, () => {
 		test(ID_ACCESS_CENSUS_TEST_NAME, () => {
-			assert_id_access_census(to_mounted_rpc_specs(options), {
+			assert_id_access_census(to_mounted_rpc_specs(options, cookie_name), {
 				exemptions: tables.exemptions,
 				overrides: tables.overrides,
 				inherited_exemptions: SPINE_ID_ACCESS_EXEMPTIONS
@@ -2449,15 +2427,16 @@ const describe_id_access_census = (
 };
 
 /**
- * The request-response specs of the mounted RPC surface: `rpc_endpoints`,
+ * The request-response specs of the mounted RPC surface: the declared ones,
  * then `live_rpc_endpoints`, each method once (the declared spec wins).
  */
 const to_mounted_rpc_specs = (
-	options: SpineSuiteRegistrationOptions
+	options: SpineSuiteRegistrationOptions,
+	cookie_name: string
 ): Array<RequestResponseActionSpec> =>
 	to_rpc_surface_specs(
-		options.rpc_endpoints,
-		options.session_cookie_name,
+		options.surface_source.rpc_endpoints,
+		cookie_name,
 		options.live_rpc_endpoints
 	);
 

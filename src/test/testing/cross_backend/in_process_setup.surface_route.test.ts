@@ -3,7 +3,9 @@
  * same inputs it hands the live `create_test_app` — including
  * `app_options.surface_route`, so the surface-derived suites probe
  * `GET /api/surface` exactly when the live app serves it, and the
- * `daemon_token` layer `create_test_app` always mounts.
+ * `daemon_token` layer `create_test_app` always mounts. An `rpc_endpoints`
+ * factory whose paths differ between calls is refused, since the surface and
+ * the live app would then disagree.
  *
  * @module
  */
@@ -40,4 +42,17 @@ test('surface_source lists the daemon_token layer create_test_app mounts', () =>
 
 test('the shared spine surface lists the daemon_token layer both spine binaries mount', () => {
 	assert.ok(create_spine_surface_spec().surface.middleware.some((m) => m.name === 'daemon_token'));
+});
+
+test('an rpc_endpoints factory whose paths differ between calls is refused', () => {
+	let calls = 0;
+	assert.throws(
+		() =>
+			default_in_process_suite_options({
+				session_cookie_name,
+				create_route_specs: () => [],
+				rpc_endpoints: () => [{ path: `/api/rpc_${calls++}`, actions: [] }]
+			}),
+		/not path-pure/
+	);
 });

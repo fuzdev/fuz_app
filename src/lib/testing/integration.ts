@@ -20,13 +20,7 @@ import {
 	is_standard_integration_route,
 	MIDDLEWARE_GATE_ERROR_CODES
 } from './integration_helpers.ts';
-import {
-	find_rpc_action,
-	rpc_call_for_spec,
-	require_rpc_endpoint_path,
-	resolve_rpc_endpoints_for_setup,
-	type RpcEndpointsSuiteOption
-} from './rpc_helpers.ts';
+import { find_rpc_action, rpc_call_for_spec, require_rpc_endpoint_path } from './rpc_helpers.ts';
 import {
 	ErrorCoverageCollector,
 	assert_error_coverage,
@@ -63,20 +57,15 @@ export interface StandardIntegrationTestOptions {
 	/**
 	 * The app's surface, whose route specs the tests find their routes in and whose error
 	 * maps the responses are checked against. Built in TS whatever the backend is written in.
+	 *
+	 * Its `rpc_endpoints` hold exactly one endpoint, for the account, session and token
+	 * methods the suite calls. They are read for its path and methods, and the backend behind
+	 * `setup_test` serves the calls.
 	 */
 	surface_source: AppSurfaceSpec;
 	/** The backend's capability flags. The suite reads `account_status`, whose test skips without it. */
 	capabilities: BackendCapabilities;
 	session_cookie_name: string;
-	/**
-	 * RPC endpoint specs, exactly one endpoint, for the account, session and token methods the
-	 * suite calls.
-	 *
-	 * Read at setup for the endpoint's path and methods. A factory is called there with stub
-	 * contexts and must give the same path and methods whatever the context
-	 * (`resolve_rpc_endpoints_for_setup`). The backend behind `setup_test` serves the calls.
-	 */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * The least share of the declared error paths the suite must observe on the routes it
 	 * counts (`is_standard_integration_route`), less `MIDDLEWARE_GATE_ERROR_CODES`. `0` skips
@@ -110,17 +99,13 @@ export interface StandardIntegrationTestOptions {
  *   the admin role, and `open_signup` off. Without the route or the method they skip, with
  *   the reason.
  *
- * @throws Error at collection when `options.rpc_endpoints` doesn't hold exactly one endpoint
+ * @throws Error at collection when `options.surface_source` doesn't hold exactly one RPC endpoint
  */
 export const describe_standard_integration_tests = (
 	options: StandardIntegrationTestOptions
 ): void => {
-	const route_specs = options.surface_source.route_specs;
-	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
-		options.rpc_endpoints,
-		options.session_cookie_name
-	);
-	const rpc_path = require_rpc_endpoint_path(rpc_endpoints_for_setup);
+	const { route_specs, rpc_endpoints } = options.surface_source;
+	const rpc_path = require_rpc_endpoint_path(rpc_endpoints);
 
 	describe('standard_integration', () => {
 		const cookie_name = options.session_cookie_name;
@@ -1346,7 +1331,7 @@ export const describe_standard_integration_tests = (
 			(s) => s.method === 'POST' && s.path.endsWith('/signup') && is_public_auth(s.auth)
 		);
 		const invite_create_wired =
-			find_rpc_action(rpc_endpoints_for_setup, invite_create_action_spec.method) !== undefined;
+			find_rpc_action(rpc_endpoints, invite_create_action_spec.method) !== undefined;
 		const signup_invite_skip_reason = !signup_route
 			? 'no public `POST .../signup` route on the surface (signup is optional)'
 			: `no \`${invite_create_action_spec.method}\` RPC action wired, so invites can't be created`;

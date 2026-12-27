@@ -26,9 +26,7 @@ import {
 	find_rpc_action,
 	rpc_call_for_spec,
 	require_rpc_endpoint_path,
-	resolve_rpc_endpoints_for_setup,
-	type RpcCallArgs,
-	type RpcEndpointsSuiteOption
+	type RpcCallArgs
 } from './rpc_helpers.ts';
 import {
 	role_grant_offer_create_action_spec,
@@ -74,7 +72,11 @@ const AUDIT_FAILURE_ROW_POLL_INTERVAL = 20;
 export interface StandardAdminIntegrationTestOptions {
 	/** Makes the fixture. Each test calls it once, for a fresh keeper. */
 	setup_test: SetupTest;
-	/** The app surface, read for its auth routes and for the 401 probe's routes and error schemas. */
+	/**
+	 * The app surface, read for its auth routes, for the 401 probe's routes and error
+	 * schemas, and for its RPC endpoint, exactly one, which the suite drives the admin
+	 * actions on.
+	 */
 	surface_source: AppSurfaceSpec;
 	/** The session cookie's name, the one the app under test uses. */
 	session_cookie_name: string;
@@ -83,11 +85,6 @@ export interface StandardAdminIntegrationTestOptions {
 	 * admin aside, that admins may grant, or admin when there is none.
 	 */
 	roles: RoleRegistry;
-	/**
-	 * RPC endpoint specs, exactly one endpoint. The suite drives the admin actions
-	 * on it.
-	 */
-	rpc_endpoints: RpcEndpointsSuiteOption;
 	/**
 	 * Path prefix where the admin routes are mounted. The 401 probe sends nothing
 	 * to an admin-gated route outside it, since an app's own may use stub deps.
@@ -124,19 +121,14 @@ const pick_grantable_role = (
  * - The 401 test is registered only when an admin route under `admin_prefix` has no
  *   params and no required query.
  *
- * @throws Error at collection when `options.rpc_endpoints` doesn't hold exactly
- *   one endpoint (`require_rpc_endpoint_path`), or its factory form isn't pure
- *   (`resolve_rpc_endpoints_for_setup`)
+ * @throws Error at collection when `options.surface_source` doesn't hold exactly
+ *   one RPC endpoint (`require_rpc_endpoint_path`)
  */
 export const describe_standard_admin_integration_tests = (
 	options: StandardAdminIntegrationTestOptions
 ): void => {
-	const route_specs = options.surface_source.route_specs;
-	const rpc_endpoints_for_setup = resolve_rpc_endpoints_for_setup(
-		options.rpc_endpoints,
-		options.session_cookie_name
-	);
-	const rpc_path = require_rpc_endpoint_path(rpc_endpoints_for_setup);
+	const { route_specs, rpc_endpoints } = options.surface_source;
+	const rpc_path = require_rpc_endpoint_path(rpc_endpoints);
 
 	describe('standard_admin_integration', () => {
 		const cookie_name = options.session_cookie_name;
@@ -770,7 +762,7 @@ export const describe_standard_admin_integration_tests = (
 				// a step whose actions are missing is skipped, and its event isn't
 				// expected.
 				const mounted = (...specs: Array<{ method: string }>): boolean =>
-					specs.every((spec) => find_rpc_action(rpc_endpoints_for_setup, spec.method));
+					specs.every((spec) => find_rpc_action(rpc_endpoints, spec.method));
 				const driven_types: Array<string> = [];
 
 				// 5a. revoke that token (RPC)
