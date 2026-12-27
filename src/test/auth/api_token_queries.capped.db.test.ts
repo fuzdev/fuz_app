@@ -37,7 +37,6 @@ import {
 	transaction_with_post_commit_rollback,
 	type RequestEffectsContext
 } from '#lib/http/pending_effects.ts';
-import type { Uuid } from '#lib/primitive_schemas.ts';
 import { install_audit_drift_guard } from '#lib/testing/audit_drift_guard.ts';
 import { create_recording_closer } from '#lib/testing/connection_closer_helpers.ts';
 
@@ -113,7 +112,8 @@ const setup = async (db: Db, username = 'minter') => {
 	};
 
 	return {
-		account_id: account.id as Uuid,
+		deps,
+		account_id: account.id,
 		session_hash,
 		request,
 		closes: recording.calls,
@@ -259,6 +259,21 @@ describe_db(
 				assert.strictEqual(await mint(), null);
 				await assert_minted_nothing();
 			});
+		});
+
+		test('a refused audit row throws, and the transaction keeps every token and closes none', async () => {
+			const { deps, mint, seed, token_ids, request, closes } = await setup(get_db());
+			const seeded = [await seed(3), await seed(2), await seed(1)];
+			deps.audit = {
+				...deps.audit,
+				emit: () => Promise.reject(new Error('the audit row is refused'))
+			};
+
+			await assert_rejects(() => mint({ max_tokens: 2 }), /the audit row is refused/);
+
+			assert.sameMembers(await token_ids(), seeded);
+			await flush_post_commit_effects(request.post_commit_effects, log);
+			assert.deepStrictEqual(closes, []);
 		});
 
 		test('a scope too large to store throws, and the transaction keeps nothing', async () => {
