@@ -4,8 +4,8 @@
  *
  * A handler that ends a credential closes the connections it opened, once its transaction
  * commits (`queue_connection_close`). That includes `account_token_create`, for the tokens
- * its cap evicts. `account_session_revoke_all` closes the account's connections in this
- * server process, those an API token opened included.
+ * its cap evicts (`create_capped_api_token`). `account_session_revoke_all` closes the
+ * account's connections in this server process, those an API token opened included.
  *
  * @module
  */
@@ -17,17 +17,15 @@ import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
 import { ERROR_AUTHENTICATION_REQUIRED } from '../http/error_schemas.ts';
 import { queue_connection_close } from '../actions/connection_closer.ts';
 import type { SessionAccountJson } from './account_schema.ts';
-import { query_account_lock_live, query_account_summary } from './account_queries.ts';
+import { query_account_summary } from './account_queries.ts';
 import {
-	query_session_is_live,
 	query_session_find_for_account,
 	query_session_revoke_for_account,
 	query_session_revoke_all_for_account
 } from './session_queries.ts';
 import {
-	query_api_token_enforce_limit,
+	create_capped_api_token,
 	query_api_token_find_for_account,
-	query_create_api_token,
 	query_revoke_api_token_for_account
 } from './api_token_queries.ts';
 import {
@@ -37,10 +35,8 @@ import {
 	token_scope_label
 } from './token_scope.ts';
 import { token_lifetime_to_expires_at } from './token_lifetime.ts';
-import { generate_api_token } from './api_token.ts';
 import { DEFAULT_MAX_TOKENS } from './account_route_schema.ts';
 import type { RevokingActionFactoryDeps } from './deps.ts';
-import { to_iso8601_seconds } from '../timestamp.ts';
 import {
 	account_verify_action_spec,
 	account_session_find_action_spec,
@@ -176,7 +172,6 @@ export const create_account_actions = (
 		input: TokenCreateInput,
 		ctx: ActionAuthContext
 	): Promise<TokenCreateOutput> => {
-		const { token, id, token_hash } = generate_api_token();
 		const scope = token_scope_from_input(input.scope);
 		// Over the stored-document cap is a malformed request, refused before
 		// any write (the insert would otherwise throw it as a 500), with the
@@ -189,55 +184,26 @@ export const create_account_actions = (
 				reason: ERROR_TOKEN_SCOPE_INVALID
 			});
 		}
-		const expires_at = token_lifetime_to_expires_at(input.lifetime);
-		// The session that authorized this was read before the transaction. If a
-		// delete, a password change, or a revoke has ended it since, nothing is
-		// minted. A delete or a password change still to commit waits on the
-		// account lock, then revokes the token.
-		const session_hash = ctx.session_hash;
-		if (
-			!(await query_account_lock_live(ctx, ctx.auth.account.id)) ||
-			session_hash === null ||
-			!(await query_session_is_live(ctx, session_hash, ctx.auth.account.id))
-		) {
+		const minted = await create_capped_api_token({
+			deps,
+			ctx,
+			account_id: ctx.auth.account.id,
+			name: input.name,
+			scope,
+			expires_at: token_lifetime_to_expires_at(input.lifetime),
+			max_tokens
+		});
+		if (!minted) {
 			throw jsonrpc_errors.unauthenticated('unauthenticated', {
 				reason: ERROR_AUTHENTICATION_REQUIRED
 			});
 		}
-		await query_create_api_token(
-			ctx,
-			id,
-			ctx.auth.account.id,
-			input.name,
-			token_hash,
-			scope,
-			expires_at
-		);
-		if (max_tokens != null) {
-			const evicted = await query_api_token_enforce_limit(ctx, ctx.auth.account.id, id, max_tokens);
-			// No audit row for an eviction: `token_create` records the mint that caused it.
-			for (const api_token_id of evicted) {
-				queue_connection_close(ctx, connection_closer, { kind: 'token', api_token_id });
-			}
-		}
-		await deps.audit.emit(ctx, {
-			event_type: 'token_create',
-			account_id: ctx.auth.account.id,
-			ip: ctx.client_ip,
-			metadata: {
-				token_id: id,
-				name: input.name,
-				credential_type: ctx.credential_type ?? undefined
-			}
-		});
 		return {
 			ok: true,
-			token,
-			id,
+			token: minted.token,
+			id: minted.id,
 			name: input.name,
-			// the canonical wire shape, matching what `token_find` reads back
-			// through `api_token`'s ISO-8601 projection
-			expires_at: expires_at === null ? null : to_iso8601_seconds(expires_at)
+			expires_at: minted.expires_at
 		};
 	};
 

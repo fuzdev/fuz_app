@@ -42,7 +42,7 @@ an error code, an audit row or a credential's format is made on both sides.
 ### Queries
 
 - `auth/account_queries.ts` — accounts and actors, and the locks on an account's row (§Row locks).
-- `auth/session_queries.ts` — sessions, minted only through `create_capped_session`. `auth/api_token_queries.ts` — API tokens.
+- `auth/session_queries.ts` — sessions, minted only through `create_capped_session`. `auth/api_token_queries.ts` — API tokens. Mint one for a signed-in user through `create_capped_api_token`, which also re-reads the session and writes the audit row.
 - `auth/role_grant_queries.ts` — role grants, and the scope locks. `auth/role_grant_offer_queries.ts` — offers, and `query_revoke_role_grant`, which is there because a revoke also ends offers. The offer module imports the grant module, never the reverse. SQL both need goes in `auth/role_grant_sql.ts` (liveness predicates) or `auth/role_grant_offer_sql.ts`.
 - `auth/audit_log_queries.ts` — reads and retention.
 - `auth/invite_queries.ts`, `auth/app_settings_queries.ts`, `auth/actor_lookup_queries.ts`, `auth/actor_search_queries.ts`.

@@ -2,7 +2,8 @@
  * API token queries, over rows that hold the token's blake3 hash and never the raw token.
  *
  * Deleting a token doesn't end the connections it opened. The caller closes them once the
- * transaction commits (`queue_connection_close`).
+ * transaction commits (`queue_connection_close`), except for the tokens
+ * `create_capped_api_token` evicts, whose closes it queues.
  *
  * Nothing sweeps expired tokens. One stays listed, and counts toward the cap, until it is
  * revoked or evicted, or its account is purged.
@@ -14,12 +15,20 @@
 
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
+import { queue_connection_close } from '../actions/connection_closer.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import { assert_row } from '../db/assert_row.ts';
 import { columns_sql, iso8601_timestamp_expr, omit_columns } from '../db/sql_columns.ts';
+import type { Uuid } from '../primitive_schemas.ts';
+import { query_account_lock_live } from './account_queries.ts';
+import { DEFAULT_MAX_TOKENS } from './account_route_schema.ts';
 import type { ApiToken } from './account_schema.ts';
-import { hash_api_token } from './api_token.ts';
+import { generate_api_token, hash_api_token } from './api_token.ts';
+import type { AuditEmitterContext } from './audit_emitter.ts';
 import { EXPIRES_IN_MS_SQL } from './credential_deadline.ts';
+import type { BuiltinCredentialType } from './credential_type_schema.ts';
+import type { RevokingActionFactoryDeps } from './deps.ts';
+import { query_session_is_live } from './session_queries.ts';
 import { type TokenScope, parse_stored_token_scope, serialize_token_scope } from './token_scope.ts';
 
 /** A live `api_token` row with its stored `scope` parsed. */
@@ -74,6 +83,8 @@ const API_TOKEN_IS_LIVE = '(expires_at IS NULL OR expires_at > NOW())';
 
 /**
  * Store a new API token. Pass the `id` and `token_hash` of one `generate_api_token`.
+ * `create_capped_api_token` is the mint to call for a signed-in user: it does what
+ * follows, and writes the audit row.
  *
  * First lock the account row in the same transaction, and store nothing when that answers
  * `false` (`query_account_lock_live`). A token stored for a tombstoned account would work
@@ -278,4 +289,115 @@ export const query_api_token_enforce_limit = async (
 		[account_id, keep_id, Math.max(max_tokens - 1, 0)]
 	);
 	return rows.map((row) => row.id);
+};
+
+/**
+ * What `create_capped_api_token` needs of a request. `ActionContext` satisfies it when its
+ * action has `side_effects: true`.
+ */
+export interface CreateCappedApiTokenContext extends AuditEmitterContext {
+	/** The audit row's `ip`. */
+	client_ip: string;
+	/** The credential the request authenticated with, for the audit row's metadata. */
+	credential_type: BuiltinCredentialType | null;
+	/** The session that authorizes the mint, by its token hash. `null` mints nothing. */
+	session_hash: string | null;
+}
+
+export interface CreateCappedApiTokenOptions {
+	deps: RevokingActionFactoryDeps;
+	/** The request, its `db` the transaction to mint in. */
+	ctx: CreateCappedApiTokenContext;
+	/** The account to mint for, which must be the session's own. */
+	account_id: Uuid;
+	name: string;
+	scope: TokenScope;
+	/** `null` for a token that never expires. */
+	expires_at: Date | null;
+	/**
+	 * The most tokens the account keeps, the new one included. `null` evicts nothing.
+	 *
+	 * @default DEFAULT_MAX_TOKENS
+	 */
+	max_tokens?: number | null;
+}
+
+/** What `create_capped_api_token` minted. Twin of the Rust `CappedApiToken`. */
+export interface CappedApiToken {
+	/** The raw token, a live credential. It can't be read back, so show it to the user now. */
+	token: string;
+	/** The public token id. */
+	id: string;
+	/** The stored expiry as a wire timestamp, `null` for a token that never expires. */
+	expires_at: string | null;
+}
+
+/**
+ * Mint an API token under the session that authorizes it: insert its hashed row, enforce
+ * the account's cap unless `max_tokens` is `null`, and write the `token_create` audit row.
+ * The connections of the tokens the cap evicts close once the transaction commits.
+ *
+ * It first locks the account row and reads the session again, since both were read before
+ * the transaction. If a delete, a password change, or a revoke has ended either since,
+ * nothing is minted. A delete or a password change still to commit waits on the lock, then
+ * revokes the token.
+ *
+ * It writes no audit row for an eviction: `token_create` records the mint that caused it.
+ *
+ * Twin of the Rust `fuz_auth::create_capped_api_token`.
+ *
+ * @returns `null` when the account or the session is no longer live, which a caller
+ *   answers as it does a dead credential
+ * @mutates `options.ctx.post_commit_effects` - appends the closes and the audit row's
+ *   listener fan-out
+ * @throws Error when the scope's document is too large to store (`serialize_token_scope`)
+ * @throws Error when `ctx.db` is no transaction, by then with the token stored
+ *   (`AuditEmitter.emit`)
+ */
+export const create_capped_api_token = async (
+	options: CreateCappedApiTokenOptions
+): Promise<CappedApiToken | null> => {
+	const {
+		deps,
+		ctx,
+		account_id,
+		name,
+		scope,
+		expires_at,
+		max_tokens = DEFAULT_MAX_TOKENS
+	} = options;
+	if (
+		!(await query_account_lock_live(ctx, account_id)) ||
+		ctx.session_hash === null ||
+		!(await query_session_is_live(ctx, ctx.session_hash, account_id))
+	) {
+		return null;
+	}
+
+	const { token, id, token_hash } = generate_api_token();
+	const row = await query_create_api_token(
+		ctx,
+		id,
+		account_id,
+		name,
+		token_hash,
+		scope,
+		expires_at
+	);
+
+	if (max_tokens !== null) {
+		const evicted = await query_api_token_enforce_limit(ctx, account_id, id, max_tokens);
+		for (const api_token_id of evicted) {
+			queue_connection_close(ctx, deps.connection_closer, { kind: 'token', api_token_id });
+		}
+	}
+
+	await deps.audit.emit(ctx, {
+		event_type: 'token_create',
+		account_id,
+		ip: ctx.client_ip,
+		metadata: { token_id: id, name, credential_type: ctx.credential_type ?? undefined }
+	});
+
+	return { token, id, expires_at: row.expires_at };
 };
