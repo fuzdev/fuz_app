@@ -64,7 +64,11 @@ import {
 
 /**
  * Refuse an eligible set that names a builtin role (`admin`, `keeper`), whose authority
- * is instance-wide. Twin of the Rust `validate_self_service_eligible_roles`.
+ * is instance-wide.
+ *
+ * The Rust spine has no such check and needs none: it takes no list, and reads
+ * eligibility from its role registry (`RoleRegistry::is_self_service_grantable`), where a
+ * builtin can't be redeclared with the self-service path.
  *
  * @throws Error on a builtin role or a name outside the role grammar
  */

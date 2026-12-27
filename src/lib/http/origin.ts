@@ -253,8 +253,9 @@ export const should_allow_origin = (
  * carries `Origin: null`, which no allowlist entry matches. A non-browser client
  * has no auto-attached session cookie, so its control is token auth.
  *
- * `create_app_server` mounts it on every path (`ORIGIN_MIDDLEWARE_PATH`). Twin of
- * the Rust `fuz_http` `origin_layer`.
+ * `create_app_server` mounts it on every path (`ORIGIN_MIDDLEWARE_PATH`). Its Rust
+ * twin is the origin check that `fuz_http::compose_stack` puts on every
+ * `RouteGroup` not carved out with `RouteGroup::origin_carve_out`.
  *
  * @param allowed_patterns - matchers from `parse_allowed_origins`
  * @param carve_outs - paths that pass unchecked, matched by `middleware_applies`

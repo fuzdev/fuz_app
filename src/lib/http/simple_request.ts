@@ -20,9 +20,9 @@
  * CORS middleware granting cross-origin requests reopens what this closes.
  *
  * Twin of the Rust spine's `fuz_http::simple_request`: the same predicates,
- * `is_json_content_type` checked in each spine JSON handler and
- * `is_cors_simple_content_type` by the `simple_request_layer` consumers mount
- * over routes with other bodies.
+ * applied elsewhere. Each spine JSON handler checks `is_json_content_type`, and a
+ * server sets `RouteGroup::refuse_simple_requests` on a group whose routes take
+ * other bodies, which checks `is_cors_simple_content_type`.
  *
  * @module
  */

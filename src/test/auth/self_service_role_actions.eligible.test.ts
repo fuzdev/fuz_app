@@ -1,8 +1,10 @@
 /**
- * Construction-time validation of the self-service eligible-role set — the
- * twin of the Rust `validate_self_service_eligible_roles`. A builtin role in
- * the set would let any account toggle itself instance-wide authority, so the
- * factory refuses it (and any name outside the role grammar) loudly at boot.
+ * Construction-time validation of the self-service eligible-role set. A builtin
+ * role in the set would let any account toggle itself instance-wide authority, so
+ * the factory refuses it (and any name outside the role grammar) loudly at boot.
+ *
+ * TS only: the Rust spine takes no such set, and reads eligibility from its role
+ * registry (`RoleRegistry::is_self_service_grantable`).
  *
  * @module
  */
