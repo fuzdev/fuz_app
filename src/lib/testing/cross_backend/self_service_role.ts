@@ -11,7 +11,7 @@ import '../assert_dev_env.ts';
  * `describe_spine_cross_suites` skips the suite (`SURFACE_GATED_SPINE_SUITES`).
  * The cases:
  *
- * - a registered role outside the eligible list is refused, and nothing is granted
+ * - a registered role without the self-service grant path is refused, and nothing is granted
  * - once an admin revokes a self-enabled role, the account's enable is refused and
  *   audited, until an admin assigns the role or the account accepts an admin's
  *   offer of it
@@ -93,7 +93,7 @@ export const describe_self_service_role_cross_tests = (
 	};
 
 	describe('self_service_role_set parity', () => {
-		test('a registered role outside the eligible list is refused, and nothing is granted', async () => {
+		test('a registered role without the self-service grant path is refused, and nothing is granted', async () => {
 			const fixture = await setup_test();
 			const account = await fixture.create_account({ username: 'ss_ineligible' });
 

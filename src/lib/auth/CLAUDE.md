@@ -32,7 +32,7 @@ an error code, an audit row or a credential's format is made on both sides.
 ### Schemas and registries
 
 - `auth/account_schema.ts` — accounts, actors, role grants, sessions, API tokens, as rows and as wire shapes (`*Json`), and the client-side grant predicates (`has_global_role`).
-- `auth/role_schema.ts` — `RoleSpec` and `create_role_registry`, which checks roles against the open registry of `auth/scope_kind_schema.ts` and the closed sets of `auth/grant_path_schema.ts` and `auth/credential_type_schema.ts`. `auth/name_schema.ts` is the name grammar they share.
+- `auth/role_schema.ts` — `RoleSpec` and `create_role_registry`, which checks roles against the open registry of `auth/scope_kind_schema.ts` and the closed sets of `auth/grant_path_schema.ts` and `auth/credential_type_schema.ts`. `auth/name_schema.ts` is the name grammar of roles, scope kinds and token surfaces.
 - `auth/grant_scope.ts` — the scope rules every grant verb holds, whatever a consumer's `authorize` says. `create_cell_scope_kind` declares a scope kind whose scopes are cells, which makes `cell_delete` its teardown.
 - `auth/audit_log_schema.ts` — the audit event types, their metadata schemas and what each revokes, and `create_audit_log_config` for a consumer's own events. Which ids a row carries is on `AuditLogEvent`.
 - `auth/role_grant_offer_schema.ts`, `auth/invite_schema.ts`, `auth/app_settings_schema.ts` — one table each.

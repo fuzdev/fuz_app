@@ -1152,20 +1152,21 @@ expiry, a raw row delete — is under
 | `account_token_create`, or an app's own verb over `create_capped_api_token`, when the token cap evicts | each evicted token's connections |
 | `role_grant_revoke` of a global grant, `self_service_role_set` disabling a role | the account's WebSockets and audit streams gated on that role |
 
-A cap eviction writes no audit row, so the minting path's close is the only one it
-has: `create_capped_api_token` queues an evicted token's, and the login handler
-closes an evicted session's. A role revocation closes a WebSocket with
-`WS_CLOSE_PERMISSION_REVOKED` (4006), not `WS_CLOSE_SESSION_REVOKED`: the credential is still good. It
-closes only connections an endpoint gated on the revoked role
-(`required_roles`), and only for a global grant — a role gate admits on global
-grants alone, so a scoped revoke closes nothing. An endpoint gated on several
-roles closes on the loss of any of them, whether or not the account still
-holds another; its client may connect again, and the role gate decides.
-Nothing is sent on a socket after its close. On the Rust spine a role
+A cap eviction writes no audit row, so the minting path's close is the only one
+it has: `create_capped_api_token` queues an evicted token's, and the login
+handler closes an evicted session's. A role revocation closes a WebSocket with
+`WS_CLOSE_PERMISSION_REVOKED` (4006), not `WS_CLOSE_SESSION_REVOKED`: the
+credential is still good. It closes only connections an endpoint gated on the
+revoked role (`required_roles`), and only for a global grant — a role gate
+admits on global grants alone, so a scoped revoke closes nothing. An endpoint
+gated on several roles closes on the loss of any of them, whether or not the
+account still holds another; its client may connect again, and the role gate
+decides. Nothing is sent on a socket after its close. On the Rust spine a role
 revocation's handler queues no close of its own: its audit row, emitted in the
-transaction, queues the close its revocation scope names, which a failed
-commit step keeps as it keeps a handler's. A failed revocation (`revoked: false` — the id was wrong, or another
-account's) closes nothing: it carries a caller-supplied id.
+transaction, queues the close its revocation scope names, which a failed commit
+step keeps as it keeps a handler's. A failed revocation (`revoked: false` — the
+id was wrong, or another account's) closes nothing: it carries a
+caller-supplied id.
 
 **Work already in flight finishes.** An action past its gate, or a WebSocket
 dispatch under way when the revocation commits, completes on the credential it
@@ -2116,8 +2117,9 @@ Three ways a role grant is written, each with its own gate:
 - **Direct grant** (`query_create_role_grant`) — the low-level write, with no
   consent step. Process-gated callers (keeper bootstrap, dev seeding, test
   fixtures) are not network-reachable, and a consent step there would itself
-  be the vulnerability. Two network actions call it too:
-  `self_service_role_set` (self-target only, so consent is structural) and
+  be the vulnerability. Network actions call it too: `self_service_role_set`
+  (self-target only, so consent is structural), `role_grant_offer_accept`
+  (through `query_accept_offer`, once the recipient has agreed) and
   `role_grant_assign` (below). "Direct" names the write, not an off-network
   boundary; the authorization comes from each caller's own gate.
 - **Offer flow** (`role_grant_offer_create` → recipient

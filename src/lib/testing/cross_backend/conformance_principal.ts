@@ -104,7 +104,7 @@ const mint_scoped_token = async (
 		throw new Error(
 			`conformance: principal 'scoped_token' needs '${account_token_create_action_spec.method}' ` +
 				`on the surface to mint its narrowed token, but the method is not registered on ` +
-				`rpc_endpoints.`
+				`surface_source.rpc_endpoints or live_rpc_endpoints.`
 		);
 	}
 	const admitted = find_rpc_action(resolved_rpc_endpoints, SCOPED_TOKEN_ADMITTED_METHOD);
@@ -112,7 +112,7 @@ const mint_scoped_token = async (
 		throw new Error(
 			`conformance: principal 'scoped_token' needs '${SCOPED_TOKEN_ADMITTED_METHOD}' on the ` +
 				`surface to prove its narrowed token live, but the method is not registered on ` +
-				`rpc_endpoints.`
+				`surface_source.rpc_endpoints or live_rpc_endpoints.`
 		);
 	}
 	const token = await mint_narrowed_api_token({

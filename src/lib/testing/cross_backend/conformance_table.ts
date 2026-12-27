@@ -454,7 +454,7 @@ export const send_conformance_case = async (
 	if (!found) {
 		throw new Error(
 			`conformance: RPC method '${c.request.method}' not found on the surface — ` +
-				`check the method name or that the action is registered on rpc_endpoints ` +
+				`check the method name or that the action is registered on surface_source.rpc_endpoints ` +
 				`(or, for a method off the declared surface, on live_rpc_endpoints).`
 		);
 	}

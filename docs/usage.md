@@ -721,8 +721,8 @@ and add it to the closer. A role-gated route registers its streams with
 **Event specs** declare SSE event types with `EventSpec` (its `params` a
 `@fuzdev/fuz_schema` schema). The `event_specs` option of `create_app_server`
 lists them on the surface, and `describe_sse_route_tests` holds the frame a
-test triggers to them (./testing.md). Nothing checks a broadcast against its
-spec at runtime.
+test triggers to the `event_specs` its route entry is given (./testing.md).
+Nothing checks a broadcast against its spec at runtime.
 
 ```typescript
 import type { EventSpec } from '@fuzdev/fuz_app/realtime/sse.ts';

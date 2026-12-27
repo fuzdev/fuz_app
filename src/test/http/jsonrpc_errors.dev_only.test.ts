@@ -7,7 +7,9 @@
  * nothing. Vitest runs with `DEV=true`, so the production branch — the one that
  * actually closes the leaks — is never hit incidentally. This forces `DEV=false` via a
  * scoped `esm-env` mock + a fresh module graph and asserts the value is dropped and
- * never built, pinning the production short-circuit nothing else exercises.
+ * never built. What the dispatchers send with it is
+ * `src/test/actions/perform_action.prod.test.ts` and
+ * `src/test/http/route_spec.prod.test.ts`.
  *
  * @module
  */

@@ -383,8 +383,10 @@ export const query_orphan_facts_find = async (
  *   check it against the row's `hash` with `file_fact_url_addresses`. The column is
  *   free text, and one that names another fact's file would delete that fact's bytes.
  *
- * Read just before unlinking, since a put writes its file before its row: the same
- * bytes put in between can still lose their file, until a later put writes it back.
+ * Make that read just before unlinking, to keep the window short. One stays open: a put
+ * writes its file before its row, so the same bytes put again lose their file when it
+ * lands before the unlink and their row commits after the read. A later put of those
+ * bytes writes the file back.
  *
  * Run it in a `READ COMMITTED` transaction, PostgreSQL's default. Its locks
  * have to outlive the statement that took them, and its last statement needs a

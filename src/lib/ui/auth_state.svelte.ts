@@ -272,7 +272,9 @@ export class AuthState {
 
 	/**
 	 * True while a `check_session`, `login`, `bootstrap`, or `signup` is in
-	 * flight. A `recheck_session` or a `logout` leaves it alone.
+	 * flight. A `recheck_session` or a `logout` leaves it alone. A gate in front of
+	 * the auth forms must wait on `session_checked` instead, since unmounting a form
+	 * mid-submit loses the error of a refusal.
 	 */
 	get verifying(): boolean {
 		return this.#verifying;

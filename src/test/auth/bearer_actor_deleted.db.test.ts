@@ -5,8 +5,9 @@
  * `ResolvedAuth` only — actor + role_grant resolution lives in the
  * dispatcher's authorization phase. When the actor list is empty the
  * authorization phase surfaces `ERROR_NO_ACTORS_ON_ACCOUNT` (500), and the
- * dispatcher logs the account. It is the phase's one 500: the phase builds on the account the bearer leg read and the actor
- * the account's actor list returned, reading neither again.
+ * dispatcher logs the account. That refusal is the phase's one 500: the phase
+ * builds on the account the bearer leg read and the actor the account's actor
+ * list returned, reading neither again.
  *
  * Companion to `role_grant_offer.multi_actor.*.db.test.ts` which exercises
  * the `actor_not_on_account` / `actor_required` (400) branches via the
