@@ -458,31 +458,6 @@ ${lines}
 export type ${name} = Infer<typeof ${name}>;`;
 };
 
-/** Discriminator for `generate_action_method_enums` — which method-set enums to emit. */
-export type ActionMethodEnumKind =
-	| 'all'
-	| 'request_response'
-	| 'remote_notification'
-	| 'local_call'
-	| 'frontend'
-	| 'backend'
-	| 'frontend_handled'
-	| 'backend_handled'
-	| 'broadcast';
-
-/** Default emit set — every enum kind. */
-const action_method_enum_kinds_all: ReadonlySet<ActionMethodEnumKind> = new Set([
-	'all',
-	'request_response',
-	'remote_notification',
-	'local_call',
-	'frontend',
-	'backend',
-	'frontend_handled',
-	'backend_handled',
-	'broadcast'
-]);
-
 /**
  * Leave out the protocol actions unless the consumer opts back in. They ship from
  * fuz_app and join a consumer's `actions` at registration (`protocol_actions` in
@@ -513,98 +488,40 @@ const resolve_spec_qualifier = (
 };
 
 /**
- * Emit a `@fuzdev/fuz_schema` `literals([...])` of method names for each kind, with an
- * `Infer` type of the same name. In the order of `ActionMethodEnumKind`:
- * `ActionMethod`, `RequestResponseActionMethod`, `RemoteNotificationActionMethod`,
- * `LocalCallActionMethod`, `FrontendActionMethod`, `BackendActionMethod`,
- * `FrontendRequestResponseMethod`, `BackendRequestResponseMethod`,
- * `BroadcastActionMethod`.
+ * Emit the enums of method names: `ActionMethod` for every spec, then
+ * `RemoteNotificationActionMethod` for the `remote_notification` ones and
+ * `LocalCallActionMethod` for the `local_call` ones. Each is a `@fuzdev/fuz_schema`
+ * `literals([...])` with an `Infer` type of the same name.
  *
- * A kind with no methods is skipped, and the result is `''` when every one is. The
- * module comment of `actions/action_registry.ts` says which specs each set holds.
- *
- * @param options.emit - subset of enums to emit; defaults to every kind
+ * An enum with no methods is skipped, and the result is `''` when every one is.
  */
 export const generate_action_method_enums = (
 	specs: ReadonlyArray<ActionSpecUnion>,
 	imports: ImportBuilder,
-	options?: { emit?: ReadonlySet<ActionMethodEnumKind>; include_protocol_actions?: boolean }
+	options?: { include_protocol_actions?: boolean }
 ): string => {
-	const emit = options?.emit ?? action_method_enum_kinds_all;
 	const filtered = filter_protocol_actions(specs, options?.include_protocol_actions);
 	const registry = new ActionRegistry([...filtered]);
 
 	const blocks: Array<string> = [];
-	const emit_block = (
-		kind: ActionMethodEnumKind,
-		name: string,
-		methods: ReadonlyArray<string>,
-		jsdoc: string
-	): void => {
-		if (!emit.has(kind)) return;
-		// skip empty kinds: an enum of no methods types as `never`, which no
-		// consumer wants. Consumers that need a kind to exist should check their
+	const emit_block = (name: string, methods: ReadonlyArray<string>, jsdoc: string): void => {
+		// skip empty enums: one of no methods types as `never`, which no
+		// consumer wants. Consumers that need an enum to exist should check their
 		// spec set, not the helper
 		if (methods.length === 0) return;
 		blocks.push(format_method_enum_block(name, jsdoc, methods));
 	};
 
+	emit_block('ActionMethod', registry.methods, 'Names of all actions.');
 	emit_block(
-		'all',
-		'ActionMethod',
-		registry.methods,
-		'All action method names. Request/response actions have two types per method.'
-	);
-	emit_block(
-		'request_response',
-		'RequestResponseActionMethod',
-		registry.request_response_methods,
-		'Names of all request_response actions.'
-	);
-	emit_block(
-		'remote_notification',
 		'RemoteNotificationActionMethod',
 		registry.remote_notification_methods,
 		'Names of all remote_notification actions.'
 	);
 	emit_block(
-		'local_call',
 		'LocalCallActionMethod',
 		registry.local_call_methods,
 		'Names of all local_call actions.'
-	);
-	// Loose: by kind alone, so more than `FrontendActionsApi` has methods for.
-	emit_block(
-		'frontend',
-		'FrontendActionMethod',
-		registry.methods_relevant_to_frontend,
-		'Names of all actions in the typed FrontendActionsApi surface — every spec the frontend may encounter (call, receive, or execute locally).'
-	);
-	emit_block(
-		'backend',
-		'BackendActionMethod',
-		registry.methods_relevant_to_backend,
-		'Names of all actions the backend may encounter — request_response and remote_notification (local_call is frontend-only).'
-	);
-	// Narrow: request_response actions this side handles (receives).
-	emit_block(
-		'frontend_handled',
-		'FrontendRequestResponseMethod',
-		registry.frontend_handled_methods,
-		'Names of request_response actions the frontend handles (initiator excludes frontend).'
-	);
-	emit_block(
-		'backend_handled',
-		'BackendRequestResponseMethod',
-		registry.backend_handled_methods,
-		'Names of request_response actions the backend handles (initiator excludes backend).'
-	);
-	// Broadcast: backend-initiated remote_notification, excluding `streams` targets.
-	emit_block(
-		'broadcast',
-		'BroadcastActionMethod',
-		registry.broadcast_methods,
-		"Names of remote_notification actions exposed by the broadcast API (backend-initiated, excluding request-scoped progress notifications named by another action's `streams`)."
 	);
 
 	if (blocks.length === 0) return '';

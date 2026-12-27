@@ -1055,6 +1055,7 @@ import from. The generators and their invariants are
 
 - **`ActionInputs`** / **`ActionOutputs`** — method→`Infer<typeof spec.input|output>` maps, the parsed values handlers and receivers read (`action_collections.ts`)
 - **`ActionCallInputs`** — method→`InferInput<typeof spec.input>`, what a caller passes before the parse (a `with_default` field optional), which `FrontendActionsApi` and `BackendActionsApi` take (`action_collections.ts`)
+- **`ActionMethod`**, **`RemoteNotificationActionMethod`**, **`LocalCallActionMethod`** — enums of the method names, all of them and by kind, each a schema and its type; one with no methods is left out, as are the protocol actions unless `include_protocol_actions` is set (`action_metatypes.ts`)
 - **`FrontendActionsApi`** — typed interface with `(input, options?) => Promise<Result<...>>` signatures (`action_metatypes.ts`)
 
 ```typescript

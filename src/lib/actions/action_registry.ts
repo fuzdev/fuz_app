@@ -74,7 +74,6 @@ export class ActionRegistry {
 	}
 
 	// --- Loose "relevant to side" getters ---
-	// Backs the `FrontendActionMethod` / `BackendActionMethod` enums.
 
 	get specs_relevant_to_frontend(): Array<ActionSpecUnion> {
 		return this.specs.slice();
@@ -93,8 +92,6 @@ export class ActionRegistry {
 	}
 
 	// --- Narrow handler-side getters (request_response only) ---
-	// Drives the `FrontendRequestResponseMethod` / `BackendRequestResponseMethod`
-	// enums.
 
 	get frontend_handled_specs(): Array<RequestResponseActionSpec> {
 		return this.request_response_specs.filter((spec) => spec.initiator !== 'frontend');

@@ -745,169 +745,69 @@ describe('is_protocol_action_method', () => {
 });
 
 describe('generate_action_method_enums', () => {
-	test('emits all nine enums by default', () => {
+	/** The generated text of each exported enum, by name. */
+	const to_enum_sections = (result: string): Map<string, string> =>
+		new Map(
+			[...result.matchAll(/^export const (\w+) = literals\(\[\n([^\]]*)\]\);$/gm)].map((m) => [
+				m[1]!,
+				m[2]!
+			])
+		);
+
+	test('emits the three enums, each with a type of the same name', () => {
 		const imports = new ImportBuilder();
 		const result = generate_action_method_enums(fixture_specs, imports);
-		// Each enum const + matching `type` alias, one per `ActionMethodEnumKind`.
-		for (const name of [
+		const names = [...to_enum_sections(result).keys()];
+		assert.deepStrictEqual(names, [
 			'ActionMethod',
-			'RequestResponseActionMethod',
 			'RemoteNotificationActionMethod',
-			'LocalCallActionMethod',
-			'FrontendActionMethod',
-			'BackendActionMethod',
-			'BackendRequestResponseMethod'
-		]) {
-			assert.ok(result.includes(`export const ${name} = literals([`), `missing const ${name}`);
+			'LocalCallActionMethod'
+		]);
+		for (const name of names) {
 			assert.ok(
 				result.includes(`export type ${name} = Infer<typeof ${name}>;`),
 				`missing type ${name}`
 			);
 		}
-		// FrontendRequestResponseMethod and BroadcastActionMethod are kind-narrow;
-		// fixture_specs has no backend-initiated request_response and the only
-		// backend-initiated remote_notification is `thing_changed` — so the
-		// broadcast enum exists but FrontendRequestResponseMethod is empty
-		// (skipped). Pin both behaviors.
-		assert.ok(result.includes('export const BroadcastActionMethod = literals(['));
-		assert.ok(!result.includes('export const FrontendRequestResponseMethod'));
 		// Registers the fuz_schema import on the builder, and nothing else.
-		const built = imports.build();
-		assert.strictEqual(built, "import {literals, type Infer} from '@fuzdev/fuz_schema/schema.ts';");
+		assert.strictEqual(
+			imports.build(),
+			"import {literals, type Infer} from '@fuzdev/fuz_schema/schema.ts';"
+		);
 	});
 
-	test('BackendRequestResponseMethod selects request_response specs the backend handles', () => {
-		const imports = new ImportBuilder();
-		const result = generate_action_method_enums(fixture_specs, imports, {
-			emit: new Set(['backend_handled'])
+	test('each enum holds the methods of its kind, the protocol actions left out by default', () => {
+		const sections = to_enum_sections(
+			generate_action_method_enums(fixture_specs, new ImportBuilder())
+		);
+		assert.deepStrictEqual(Object.fromEntries(sections), {
+			ActionMethod: "\t'thing_create',\n\t'thing_changed',\n\t'menu_toggle',\n",
+			RemoteNotificationActionMethod: "\t'thing_changed',\n",
+			LocalCallActionMethod: "\t'menu_toggle',\n"
 		});
-		const section = result.slice(
-			result.indexOf('export const BackendRequestResponseMethod'),
-			result.indexOf('export type BackendRequestResponseMethod')
-		);
-		// thing_create: request_response + initiator: 'frontend' → backend handles.
-		assert.ok(section.includes("'thing_create'"));
-		// thing_changed: remote_notification → not in this set.
-		assert.ok(!section.includes("'thing_changed'"));
-		// menu_toggle: local_call → not in this set.
-		assert.ok(!section.includes("'menu_toggle'"));
-	});
-
-	test('BroadcastActionMethod excludes streams targets', () => {
-		// Pin the new filter: the parent action declaring `streams: '<method>'`
-		// causes the named method to be excluded from the broadcast set.
-		const specs: ReadonlyArray<ActionSpecUnion> = [
-			{
-				method: 'completion_create',
-				kind: 'request_response',
-				initiator: 'frontend',
-				auth: { account: 'required', actor: 'none' },
-				side_effects: true,
-				input: object({}),
-				output: object({}),
-				async: true,
-				description: 'create',
-				streams: 'completion_progress'
-			},
-			{
-				method: 'completion_progress',
-				kind: 'remote_notification',
-				initiator: 'backend',
-				auth: null,
-				side_effects: true,
-				input: object({}),
-				output: fuz_void,
-				async: true,
-				description: 'progress'
-			},
-			{
-				method: 'filer_change',
-				kind: 'remote_notification',
-				initiator: 'backend',
-				auth: null,
-				side_effects: true,
-				input: object({}),
-				output: fuz_void,
-				async: true,
-				description: 'change'
-			}
-		];
-		const imports = new ImportBuilder();
-		const result = generate_action_method_enums(specs, imports, {
-			emit: new Set(['broadcast'])
-		});
-		assert.ok(result.includes("'filer_change'"));
-		assert.ok(!result.includes("'completion_progress'"));
-	});
-
-	test('correctly partitions methods by kind (protocol actions filtered by default)', () => {
-		const imports = new ImportBuilder();
-		const result = generate_action_method_enums(fixture_specs, imports);
-
-		// `RequestResponseActionMethod` contains thing_create only — heartbeat
-		// (protocol action) is filtered out by default.
-		const rr_section = result.slice(
-			result.indexOf('export const RequestResponseActionMethod'),
-			result.indexOf('export type RequestResponseActionMethod')
-		);
-		assert.ok(rr_section.includes("'thing_create'"));
-		assert.ok(!rr_section.includes("'heartbeat'"));
-		assert.ok(!rr_section.includes("'cancel'"));
-		assert.ok(!rr_section.includes("'menu_toggle'"));
-
-		// `RemoteNotificationActionMethod` contains thing_changed only —
-		// cancel (protocol action) is filtered out by default.
-		const rn_section = result.slice(
-			result.indexOf('export const RemoteNotificationActionMethod'),
-			result.indexOf('export type RemoteNotificationActionMethod')
-		);
-		assert.ok(rn_section.includes("'thing_changed'"));
-		assert.ok(!rn_section.includes("'cancel'"));
-		assert.ok(!rn_section.includes("'thing_create'"));
 	});
 
 	test('include_protocol_actions: true retains heartbeat + cancel', () => {
-		const imports = new ImportBuilder();
-		const result = generate_action_method_enums(fixture_specs, imports, {
-			include_protocol_actions: true
-		});
-		const rr_section = result.slice(
-			result.indexOf('export const RequestResponseActionMethod'),
-			result.indexOf('export type RequestResponseActionMethod')
+		const sections = to_enum_sections(
+			generate_action_method_enums(fixture_specs, new ImportBuilder(), {
+				include_protocol_actions: true
+			})
 		);
-		assert.ok(rr_section.includes("'heartbeat'"));
-		assert.ok(rr_section.includes("'thing_create'"));
-		const rn_section = result.slice(
-			result.indexOf('export const RemoteNotificationActionMethod'),
-			result.indexOf('export type RemoteNotificationActionMethod')
-		);
-		assert.ok(rn_section.includes("'cancel'"));
-		assert.ok(rn_section.includes("'thing_changed'"));
+		const all = sections.get('ActionMethod')!;
+		assert.ok(all.includes("'heartbeat'"));
+		assert.ok(all.includes("'cancel'"));
+		assert.ok(all.includes("'thing_create'"));
+		const notifications = sections.get('RemoteNotificationActionMethod')!;
+		assert.ok(notifications.includes("'cancel'"));
+		assert.ok(notifications.includes("'thing_changed'"));
+		assert.ok(!notifications.includes("'heartbeat'"));
 	});
 
-	test('emit option restricts to a subset', () => {
-		const imports = new ImportBuilder();
-		const result = generate_action_method_enums(fixture_specs, imports, {
-			emit: new Set(['all', 'request_response'])
-		});
-		assert.ok(result.includes('export const ActionMethod'));
-		assert.ok(result.includes('export const RequestResponseActionMethod'));
-		assert.ok(!result.includes('export const RemoteNotificationActionMethod'));
-		assert.ok(!result.includes('export const FrontendActionMethod'));
-		assert.ok(!result.includes('export const BackendActionMethod'));
-	});
-
-	test('skips empty kinds rather than emitting `literals([])`', () => {
-		// Spec set with no local_call + no remote_notification → those enums
-		// would be `literals([])`, which types as `never`.
+	test('skips an enum with no methods rather than emitting `literals([])`', () => {
+		// `literals([])` types as `never`
 		const only_rr: ReadonlyArray<ActionSpecUnion> = [create_rr('frontend')];
-		const imports = new ImportBuilder();
-		const result = generate_action_method_enums(only_rr, imports);
-
-		assert.ok(result.includes('export const ActionMethod'));
-		assert.ok(result.includes('export const RequestResponseActionMethod'));
-		assert.ok(!result.includes('export const RemoteNotificationActionMethod'));
-		assert.ok(!result.includes('export const LocalCallActionMethod'));
+		const result = generate_action_method_enums(only_rr, new ImportBuilder());
+		assert.deepStrictEqual([...to_enum_sections(result).keys()], ['ActionMethod']);
 		// No `literals([\n\n])` artifact anywhere.
 		assert.ok(!/literals\(\[\s*\]\)/.test(result));
 	});

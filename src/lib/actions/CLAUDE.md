@@ -177,7 +177,7 @@ with `compose_gen_file`. The options they share are the module comment of
 
 - **Two typed surfaces, one per direction**: `FrontendActionsApi` types the client of `create_rpc_client`, and `BackendActionsApi` that of `create_broadcast_api`.
 - A new call surface takes `ActionCallInputs`, and a handler or receiver `ActionInputs`. `generate_action_inputs_outputs` says how they differ.
-- A method set in a generated enum is a getter of `ActionRegistry`, whose module comment defines the names (`*_handled`, `*_relevant_to_*`, `broadcast_*`).
+- `generate_action_method_enums` emits three enums: `ActionMethod`, `RemoteNotificationActionMethod` and `LocalCallActionMethod`. Their methods come from getters of `ActionRegistry`, whose module comment defines its other names (`*_handled`, `*_relevant_to_*`, `broadcast_*`).
 - A change to the output fails ../../test/actions/action_codegen.fixture.test.ts, which compares it to a frozen text. When the change is meant, regenerate the fixture as that test's comment says.
 
 ## Client
