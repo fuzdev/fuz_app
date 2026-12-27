@@ -95,7 +95,7 @@ const setup = async (project: TestProject): Promise<() => Promise<void>> => {
 					}),
 					[
 						{
-							pattern: 'role snapshot reconfirm error=db error: ERROR: deadlock detected',
+							pattern: 'sqlstate="40P01" context="role snapshot reconfirm"',
 							reason: MUTUAL_REVOKE_DEADLOCK_REASON
 						}
 					]
