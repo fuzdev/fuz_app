@@ -4,8 +4,8 @@
  * Tests for `AdminSessionsState` — admin session overview UI state.
  *
  * Listing and the two revoke-all mutations both flow through the shared
- * `AdminAccountsRpc` adapter (`find_sessions` / `session_revoke_all` /
- * `token_revoke_all`).
+ * `AdminAccountsRpc` adapter (`find_sessions` / `revoke_all_sessions` /
+ * `revoke_all_tokens`).
  *
  * @module
  */
@@ -105,7 +105,7 @@ describe('AdminSessionsState.fetch', () => {
 });
 
 describe('AdminSessionsState.submit_revoke_sessions', () => {
-	test("calls rpc.session_revoke_all with {account_id} and drops the account's rows", async () => {
+	test("calls rpc.revoke_all_sessions with {account_id} and drops the account's rows", async () => {
 		const other = 'acct-2' as Uuid;
 		const sessions = [
 			make_session({ id: 'a', account_id: acct_1 }),
@@ -119,9 +119,12 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 
 		await state.submit_revoke_sessions(acct_1);
 
-		assert.deepStrictEqual((rpc.session_revoke_all as ReturnType<typeof vi.fn>).mock.calls[0]![0], {
-			account_id: acct_1
-		});
+		assert.deepStrictEqual(
+			(rpc.revoke_all_sessions as ReturnType<typeof vi.fn>).mock.calls[0]![0],
+			{
+				account_id: acct_1
+			}
+		);
 		assert.deepStrictEqual(
 			state.pages.rows.map((s) => s.id),
 			['b']
@@ -133,7 +136,7 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 
 	test('sets error on revoke_sessions slot when rpc rejects, does not refetch', async () => {
 		const rpc = make_admin_accounts_rpc();
-		(rpc.session_revoke_all as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+		(rpc.revoke_all_sessions as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
 			rpc_error('server_error')
 		);
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
@@ -148,7 +151,7 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 	test('tracks revoking state via revoke_sessions.loading(account_id)', async () => {
 		let resolve_fn: (v: { ok: true; count: number }) => void;
 		const rpc = make_admin_accounts_rpc();
-		(rpc.session_revoke_all as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+		(rpc.revoke_all_sessions as ReturnType<typeof vi.fn>).mockReturnValueOnce(
 			new Promise<{ ok: true; count: number }>((resolve) => {
 				resolve_fn = resolve;
 			})
@@ -164,13 +167,13 @@ describe('AdminSessionsState.submit_revoke_sessions', () => {
 });
 
 describe('AdminSessionsState.submit_revoke_tokens', () => {
-	test('calls rpc.token_revoke_all with {account_id}, leaving the sessions listed', async () => {
+	test('calls rpc.revoke_all_tokens with {account_id}, leaving the sessions listed', async () => {
 		const rpc = make_admin_accounts_rpc();
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
 
 		await state.submit_revoke_tokens(acct_1);
 
-		assert.deepStrictEqual((rpc.token_revoke_all as ReturnType<typeof vi.fn>).mock.calls[0]![0], {
+		assert.deepStrictEqual((rpc.revoke_all_tokens as ReturnType<typeof vi.fn>).mock.calls[0]![0], {
 			account_id: acct_1
 		});
 		assert.strictEqual(
@@ -183,7 +186,7 @@ describe('AdminSessionsState.submit_revoke_tokens', () => {
 
 	test('sets error on revoke_tokens slot when rpc rejects', async () => {
 		const rpc = make_admin_accounts_rpc();
-		(rpc.token_revoke_all as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+		(rpc.revoke_all_tokens as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
 			rpc_error('server_error')
 		);
 		const state = new AdminSessionsState({ get_rpc: () => rpc });
@@ -197,7 +200,7 @@ describe('AdminSessionsState.submit_revoke_tokens', () => {
 	test('tracks revoking state via revoke_tokens.loading(account_id)', async () => {
 		let resolve_fn: (v: { ok: true; count: number }) => void;
 		const rpc = make_admin_accounts_rpc();
-		(rpc.token_revoke_all as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+		(rpc.revoke_all_tokens as ReturnType<typeof vi.fn>).mockReturnValueOnce(
 			new Promise<{ ok: true; count: number }>((resolve) => {
 				resolve_fn = resolve;
 			})

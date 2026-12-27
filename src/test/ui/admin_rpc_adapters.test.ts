@@ -156,20 +156,20 @@ describe('create_admin_rpc_adapters — admin_accounts mappings', () => {
 		assert_called_with(calls, { method: 'role_grant_offer_retract', input: { offer_id } });
 	});
 
-	test('session_revoke_all maps to admin_session_revoke_all', async () => {
+	test('revoke_all_sessions maps to admin_session_revoke_all', async () => {
 		const { api, calls } = make_admin_api();
 		const { admin_accounts } = create_admin_rpc_adapters(api);
-		await admin_accounts.session_revoke_all({ account_id: acct_id });
+		await admin_accounts.revoke_all_sessions({ account_id: acct_id });
 		assert_called_with(calls, {
 			method: 'admin_session_revoke_all',
 			input: { account_id: acct_id }
 		});
 	});
 
-	test('token_revoke_all maps to admin_token_revoke_all', async () => {
+	test('revoke_all_tokens maps to admin_token_revoke_all', async () => {
 		const { api, calls } = make_admin_api();
 		const { admin_accounts } = create_admin_rpc_adapters(api);
-		await admin_accounts.token_revoke_all({ account_id: acct_id });
+		await admin_accounts.revoke_all_tokens({ account_id: acct_id });
 		assert_called_with(calls, {
 			method: 'admin_token_revoke_all',
 			input: { account_id: acct_id }

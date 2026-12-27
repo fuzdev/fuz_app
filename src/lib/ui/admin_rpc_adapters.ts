@@ -118,8 +118,8 @@ export const create_admin_rpc_adapters = (api: AdminRpcApi): AdminRpcAdapters =>
 		create_role_grant: (params) => api.role_grant_offer_create(params),
 		revoke_role_grant: (params) => api.role_grant_revoke(params),
 		retract_offer: (params) => api.role_grant_offer_retract(params),
-		session_revoke_all: (params) => api.admin_session_revoke_all(params),
-		token_revoke_all: (params) => api.admin_token_revoke_all(params)
+		revoke_all_sessions: (params) => api.admin_session_revoke_all(params),
+		revoke_all_tokens: (params) => api.admin_token_revoke_all(params)
 	},
 	admin_invites: {
 		find: (params) => api.invite_find(params),

@@ -42,7 +42,7 @@ export class AdminSessionsState {
 	/** Revoke every session of an account and drop its rows, keeping the loaded pages. */
 	async submit_revoke_sessions(account_id: Uuid): Promise<void> {
 		await this.revoke_sessions.run(account_id, async () => {
-			await this.#get_rpc().session_revoke_all({ account_id });
+			await this.#get_rpc().revoke_all_sessions({ account_id });
 		});
 		if (this.revoke_sessions.succeeded(account_id)) {
 			this.pages.remove((s) => s.account_id === account_id);
@@ -52,7 +52,7 @@ export class AdminSessionsState {
 	/** Revoke every API token of an account; its sessions, the listed rows, stay. */
 	async submit_revoke_tokens(account_id: Uuid): Promise<void> {
 		await this.revoke_tokens.run(account_id, async () => {
-			await this.#get_rpc().token_revoke_all({ account_id });
+			await this.#get_rpc().revoke_all_tokens({ account_id });
 		});
 	}
 }
