@@ -26,8 +26,12 @@ Needs `auth_state_context`.
 	const {
 		redirect_on_bootstrap = resolve('/')
 	}: {
-		/** Where to go once the account is created, base path included. */
-		redirect_on_bootstrap?: string;
+		/**
+		 * Where to go once the account is created, base path included. `null` stays at the current
+		 * URL, for a form shown in place of the page it gates.
+		 * @default the app's root
+		 */
+		redirect_on_bootstrap?: string | null;
 	} = $props();
 
 	const auth_state = auth_state_context.get();
@@ -69,7 +73,7 @@ Needs `auth_state_context`.
 		const success = await auth_state.bootstrap(token.trim(), username.trim(), password);
 		if (success) {
 			form_state.reset();
-			await goto(redirect_on_bootstrap);
+			if (redirect_on_bootstrap !== null) await goto(redirect_on_bootstrap);
 		}
 	};
 </script>

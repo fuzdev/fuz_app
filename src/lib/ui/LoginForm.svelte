@@ -26,8 +26,12 @@ Needs `auth_state_context`.
 		 * @default the texts' `username_or_email` (`fuz_app_texts_context`)
 		 */
 		username_label?: string;
-		/** Where to go after a login, base path included. */
-		redirect_on_login?: string;
+		/**
+		 * Where to go after a login, base path included. `null` stays at the current
+		 * URL, for a form shown in place of the page it gates.
+		 * @default the app's root
+		 */
+		redirect_on_login?: string | null;
 	} = $props();
 
 	const auth_state = auth_state_context.get();
@@ -62,7 +66,7 @@ Needs `auth_state_context`.
 			form_state.reset();
 			username = '';
 			password = '';
-			await goto(redirect_on_login);
+			if (redirect_on_login !== null) await goto(redirect_on_login);
 		}
 	};
 </script>
