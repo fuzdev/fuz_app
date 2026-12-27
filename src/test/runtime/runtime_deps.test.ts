@@ -3,7 +3,6 @@ import { test } from 'vitest';
 import type {
 	RuntimeDeps,
 	EnvDeps,
-	FetchDeps,
 	FsReadDeps,
 	FsWriteDeps,
 	FsRemoveDeps,
@@ -41,11 +40,6 @@ test('RuntimeDeps satisfies ProcessProbeDeps', () => {
 
 test('RuntimeDeps satisfies ProcessDeps', () => {
 	const _check: ProcessDeps = {} as RuntimeDeps;
-	_check;
-});
-
-test('RuntimeDeps satisfies FetchDeps', () => {
-	const _check: FetchDeps = {} as RuntimeDeps;
 	_check;
 });
 

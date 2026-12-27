@@ -54,7 +54,7 @@ const SPINE_ENV: Record<string, string> = {
 
 test('the Node-built spine surface lists its WS endpoints and passes the surface invariants', async () => {
 	const dir = await mkdtemp(join(tmpdir(), 'fuz_app_spine_surface_'));
-	const runtime = { ...create_node_runtime([]), env_get: (name: string) => SPINE_ENV[name] };
+	const runtime = { ...create_node_runtime(), env_get: (name: string) => SPINE_ENV[name] };
 	const adapter = create_node_testing_adapter();
 	const built = await build_spine_app({
 		runtime,
@@ -89,7 +89,7 @@ test('the method budget knob stacks a budget on its method', async () => {
 		[ACTION_RATE_LIMIT_MAX_ATTEMPTS_ENV]: '4',
 		[ACTION_METHOD_RATE_LIMIT_MAX_ATTEMPTS_ENV]: '2'
 	};
-	const runtime = { ...create_node_runtime([]), env_get: (name: string) => env[name] };
+	const runtime = { ...create_node_runtime(), env_get: (name: string) => env[name] };
 	const adapter = create_node_testing_adapter();
 	const built = await build_spine_app({
 		runtime,

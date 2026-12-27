@@ -1,5 +1,4 @@
-import { Buffer } from 'node:buffer';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import { stat, mkdir, readFile, readdir, writeFile, rename, rm, open } from 'node:fs/promises';
 import process from 'node:process';
 import { Readable } from 'node:stream';
@@ -11,19 +10,14 @@ import { burn_secure_file_node, load_secure_file_node } from './secure_file.ts';
 import { assert_process_id } from './process_id.ts';
 
 /** Create a `RuntimeDeps` backed by Node.js APIs. It also runs on Bun. */
-export const create_node_runtime = (
-	args: ReadonlyArray<string> = process.argv.slice(2)
-): RuntimeDeps => ({
+export const create_node_runtime = (): RuntimeDeps => ({
 	// === Environment ===
 	env_get: (name) => process.env[name],
 	env_set: (name, value) => {
 		process.env[name] = value;
 	},
-	env_all: () => ({ ...process.env }) as Record<string, string>,
 
 	// === Process ===
-	args,
-	cwd: () => process.cwd(),
 	exit: (code) => process.exit(code),
 	probe_process: (pid) => {
 		assert_process_id(pid);
@@ -59,39 +53,13 @@ export const create_node_runtime = (
 	read_file: (path) => readFile(path).then((buf) => new Uint8Array(buf)),
 	read_secure_file: load_secure_file_node,
 	burn_secure_file: burn_secure_file_node,
-	// `Readable.toWeb` / `fromWeb` bridge Node streams to the web stream shape
-	// the interface speaks. The casts cross Node's `stream/web` ReadableStream
-	// and the global DOM `ReadableStream` (structurally identical here).
-	read_file_stream: async (path) => {
-		// `createReadStream` is lazy — a missing file surfaces as a stream `error`
-		// event at consume time, not at the call. `stat` first so we honor the
-		// interface's eager-throw contract (matching the mock).
-		await stat(path);
-		return Readable.toWeb(createReadStream(path)) as unknown as ReadableStream<Uint8Array>;
-	},
 	write_file_stream: async (path, data) => {
+		// The cast crosses Node's `stream/web` `ReadableStream` and the global DOM one
+		// (structurally identical here).
 		await pipeline(
 			Readable.fromWeb(data as unknown as NodeWebReadableStream<Uint8Array>),
 			createWriteStream(path)
 		);
-	},
-	read_text_from_offset: async (path, offset) => {
-		const s = await stat(path);
-		const file_size = s.size;
-		const bytes_to_read = Math.max(0, file_size - offset);
-		if (bytes_to_read === 0) return { content: '', bytes_read: 0, file_size };
-		const handle = await open(path, 'r');
-		try {
-			const buffer = Buffer.alloc(bytes_to_read);
-			const { bytesRead } = await handle.read(buffer, 0, bytes_to_read, offset);
-			return {
-				content: buffer.toString('utf-8', 0, bytesRead),
-				bytes_read: bytesRead,
-				file_size
-			};
-		} finally {
-			await handle.close();
-		}
 	},
 	readdir: (path) => readdir(path),
 	write_text_file: (path, content, options) =>
@@ -113,9 +81,6 @@ export const create_node_runtime = (
 		}
 	},
 	remove: (path, options) => rm(path, options),
-
-	// === HTTP ===
-	fetch: globalThis.fetch,
 
 	// === Logging ===
 	warn: (...args) => console.warn(...args)

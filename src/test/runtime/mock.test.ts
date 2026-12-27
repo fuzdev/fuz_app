@@ -16,26 +16,17 @@ import {
 	MockExitError
 } from '#lib/runtime/mock.ts';
 
-import { collect_stream, stream_of } from './byte_stream.ts';
+import { stream_of } from './byte_stream.ts';
 
 describe('create_mock_runtime', () => {
 	test('creates a runtime with default empty state', () => {
 		const rt = create_mock_runtime();
 
-		assert.strictEqual(rt.args.length, 0);
 		assert.strictEqual(rt.mock_env.size, 0);
 		assert.strictEqual(rt.mock_fs.size, 0);
 		assert.strictEqual(rt.mock_dirs.size, 0);
 		assert.strictEqual(rt.exit_calls.length, 0);
 		assert.strictEqual(rt.mock_processes.size, 0);
-	});
-
-	test('accepts CLI args', () => {
-		const rt = create_mock_runtime(['apply', 'config.ts']);
-
-		assert.strictEqual(rt.args.length, 2);
-		assert.strictEqual(rt.args[0], 'apply');
-		assert.strictEqual(rt.args[1], 'config.ts');
 	});
 });
 
@@ -47,17 +38,6 @@ describe('environment', () => {
 
 		assert.strictEqual(rt.env_get('HOME'), '/home/test');
 		assert.strictEqual(rt.env_get('MISSING'), undefined);
-	});
-
-	test('env_all returns all variables', () => {
-		const rt = create_mock_runtime();
-		rt.env_set('A', '1');
-		rt.env_set('B', '2');
-
-		const all = rt.env_all();
-
-		assert.strictEqual(all.A, '1');
-		assert.strictEqual(all.B, '2');
 	});
 });
 
@@ -277,7 +257,6 @@ describe('file system', () => {
 		await rt.write_file('/bom', new Uint8Array([0xef, 0xbb, 0xbf, 0x41]));
 
 		assert.strictEqual(await rt.read_text_file('/bom'), '\uFEFFA');
-		assert.strictEqual((await rt.read_text_from_offset('/bom', 0)).content, '\uFEFFA');
 	});
 
 	test('changing the bytes written or read leaves the file as it was', async () => {
@@ -292,12 +271,7 @@ describe('file system', () => {
 
 		const reads: Record<string, () => Promise<Uint8Array>> = {
 			read_file: () => rt.read_file('/a'),
-			read_secure_file: () => rt.read_secure_file('/a'),
-			read_file_stream: async () => {
-				const { value } = await (await rt.read_file_stream('/a')).getReader().read();
-				assert.ok(value);
-				return value;
-			}
+			read_secure_file: () => rt.read_secure_file('/a')
 		};
 		for (const [name, read] of Object.entries(reads)) {
 			(await read())[0] = 9;
@@ -373,32 +347,6 @@ describe('burn_secure_file', () => {
 });
 
 describe('streaming file system', () => {
-	test('read_file_stream yields the stored bytes', async () => {
-		const rt = create_mock_runtime();
-		const bytes = new Uint8Array([10, 20, 30]);
-		rt.mock_fs_bytes.set('/data.bin', bytes);
-
-		const result = await collect_stream(await rt.read_file_stream('/data.bin'));
-
-		assert.deepStrictEqual(result, bytes);
-	});
-
-	test('read_file_stream reads text-stored files as UTF-8 bytes', async () => {
-		const rt = create_mock_runtime();
-		rt.mock_fs.set('/note.txt', 'hi');
-
-		const result = await collect_stream(await rt.read_file_stream('/note.txt'));
-
-		assert.deepStrictEqual(result, new TextEncoder().encode('hi'));
-	});
-
-	test('read_file_stream throws ENOENT for missing files', async () => {
-		const rt = create_mock_runtime();
-
-		const err = await assert_rejects(() => rt.read_file_stream('/missing'));
-		assert.strictEqual((err as NodeJS.ErrnoException).code, 'ENOENT');
-	});
-
 	test('write_file_stream drains a multi-chunk stream into one file', async () => {
 		const rt = create_mock_runtime();
 
@@ -415,7 +363,7 @@ describe('streaming file system', () => {
 		const bytes = new Uint8Array([255, 0, 128, 64]);
 
 		await rt.write_file_stream('/rt.bin', stream_of([bytes]));
-		const result = await collect_stream(await rt.read_file_stream('/rt.bin'));
+		const result = await rt.read_file('/rt.bin');
 
 		assert.deepStrictEqual(result, bytes);
 	});
@@ -428,7 +376,7 @@ describe('streaming file system', () => {
 		await rt.rename('/final.bin.tmp', '/final.bin');
 
 		assert.strictEqual(rt.mock_fs_bytes.has('/final.bin.tmp'), false);
-		const result = await collect_stream(await rt.read_file_stream('/final.bin'));
+		const result = await rt.read_file('/final.bin');
 		assert.deepStrictEqual(result, bytes);
 	});
 });
@@ -447,12 +395,6 @@ describe('process', () => {
 			return;
 		}
 		assert.fail('should have thrown');
-	});
-
-	test('cwd returns mock path', () => {
-		const rt = create_mock_runtime();
-
-		assert.strictEqual(rt.cwd(), '/mock/cwd');
 	});
 });
 

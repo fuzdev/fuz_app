@@ -1,15 +1,14 @@
 /**
  * Tests for runtime/node.ts - the Node.js `RuntimeDeps`, focused on the file
- * I/O that touches a real disk (stream bridging + `stat().size`). The casts in
- * `read_file_stream` / `write_file_stream` cross Node's `stream/web` and the
- * global DOM stream types, so they only pay off if a real round-trip works —
- * and `probe_process`, against real processes.
+ * I/O that touches a real disk (`write_file_stream` + `stat().size`), and
+ * `probe_process`, against real processes. The cast in `write_file_stream`
+ * crosses Node's `stream/web` and the global DOM stream types, so only a real
+ * write shows that it holds.
  *
  * @module
  */
 
 import { describe, assert, test, beforeEach, afterEach } from 'vitest';
-import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,9 +16,9 @@ import { join } from 'node:path';
 
 import { create_node_runtime } from '#lib/runtime/node.ts';
 
-import { collect_stream, stream_of } from './byte_stream.ts';
+import { stream_of } from './byte_stream.ts';
 
-const rt = create_node_runtime([]);
+const rt = create_node_runtime();
 
 let dir: string;
 
@@ -54,20 +53,15 @@ describe('create_node_runtime streaming + size', () => {
 		assert.strictEqual(typeof result.size, 'number');
 	});
 
-	test('write_file_stream then read_file_stream round-trips a multi-chunk stream', async () => {
+	test('write_file_stream writes a multi-chunk stream', async () => {
 		const path = join(dir, 'rt.bin');
 		const chunks = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5]), new Uint8Array([6])];
 
 		await rt.write_file_stream(path, stream_of(chunks));
-		const result = await collect_stream(await rt.read_file_stream(path));
+		const result = await rt.read_file(path);
 
 		assert.deepStrictEqual(result, new Uint8Array([1, 2, 3, 4, 5, 6]));
 		assert.strictEqual((await rt.stat(path))?.size, 6);
-	});
-
-	test('read_file_stream throws eagerly for a missing file', async () => {
-		const err = await assert_rejects(() => rt.read_file_stream(join(dir, 'nope.bin')));
-		assert.strictEqual((err as NodeJS.ErrnoException).code, 'ENOENT');
 	});
 });
 

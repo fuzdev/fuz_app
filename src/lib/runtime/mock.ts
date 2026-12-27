@@ -57,12 +57,6 @@ export interface MockRuntime extends RuntimeDeps {
 	 * `'not_found'`.
 	 */
 	mock_processes: Map<number, Exclude<ProcessProbe, 'not_found'>>;
-	fetch_calls: Array<{ input: string | URL | Request; init?: RequestInit }>;
-	/**
-	 * Fetch responses by a substring of the URL. The first match in insertion order
-	 * answers, with a clone.
-	 */
-	mock_fetch_responses: Map<string, Response>;
 }
 
 /**
@@ -84,9 +78,8 @@ const delete_under_prefix = (
  * Create a mock `RuntimeDeps` for testing.
  *
  * The mock `exit` records the code on `exit_calls` and throws `MockExitError`
- * (so the never-returning contract holds in tests). `fetch` throws `TypeError`
- * when no `mock_fetch_responses` pattern matches the request URL. `warn` discards
- * its arguments.
+ * (so the never-returning contract holds in tests). `warn` discards its
+ * arguments.
  *
  * The file system is looser than a disk, so a test can pass where a real runtime
  * throws. A write needs no parent directory, `mkdir` accepts a directory that
@@ -96,7 +89,7 @@ const delete_under_prefix = (
  *
  * @example
  * ```ts
- * const runtime = create_mock_runtime(['apply', 'zap.ts']);
+ * const runtime = create_mock_runtime();
  * runtime.mock_env.set('HOME', '/home/test');
  * runtime.mock_fs.set('/home/test/.app/config.json', '{}');
  *
@@ -106,7 +99,7 @@ const delete_under_prefix = (
  * assert.deepStrictEqual(runtime.exit_calls, [0]);
  * ```
  */
-export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
+export const create_mock_runtime = (): MockRuntime => {
 	const mock_env: Map<string, string> = new Map();
 	const mock_fs: Map<string, string> = new Map();
 	const mock_fs_bytes: Map<string, Uint8Array> = new Map();
@@ -116,8 +109,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	const mock_dirs: Set<string> = new Set();
 	const exit_calls: Array<number> = [];
 	const mock_processes: Map<number, Exclude<ProcessProbe, 'not_found'>> = new Map();
-	const fetch_calls: Array<{ input: string | URL | Request; init?: RequestInit }> = [];
-	const mock_fetch_responses: Map<string, Response> = new Map();
 
 	const is_file = (path: string): boolean => mock_fs.has(path) || mock_fs_bytes.has(path);
 
@@ -132,7 +123,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 	};
 
 	const runtime: MockRuntime = {
-		args,
 		mock_env,
 		mock_fs,
 		mock_fs_bytes,
@@ -142,18 +132,14 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 		mock_dirs,
 		exit_calls,
 		mock_processes,
-		fetch_calls,
-		mock_fetch_responses,
 
 		// === Environment ===
 		env_get: (name) => mock_env.get(name),
 		env_set: (name, value) => {
 			mock_env.set(name, value);
 		},
-		env_all: () => Object.fromEntries(mock_env),
 
 		// === Process ===
-		cwd: () => '/mock/cwd',
 		exit: (code) => {
 			exit_calls.push(code);
 			throw new MockExitError(code);
@@ -249,53 +235,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 			mock_fs_links.delete(path);
 			mock_fs_owners.delete(path);
 			return present ? 'burned' : 'already_gone';
-		},
-		read_file_stream: async (path) => {
-			let bytes = mock_fs_bytes.get(path);
-			if (bytes === undefined) {
-				const content = mock_fs.get(path);
-				if (content !== undefined) bytes = new TextEncoder().encode(content);
-			}
-			if (bytes === undefined) {
-				const error: NodeJS.ErrnoException = new Error(
-					`ENOENT: no such file or directory: ${path}`
-				);
-				error.code = 'ENOENT';
-				throw error;
-			}
-			const data = new Uint8Array(bytes);
-			return new ReadableStream<Uint8Array>({
-				start(controller) {
-					controller.enqueue(data);
-					controller.close();
-				}
-			});
-		},
-		read_text_from_offset: async (path, offset) => {
-			let bytes: Uint8Array;
-			const stored_bytes = mock_fs_bytes.get(path);
-			if (stored_bytes !== undefined) {
-				bytes = stored_bytes;
-			} else {
-				const content = mock_fs.get(path);
-				if (content === undefined) {
-					const error: NodeJS.ErrnoException = new Error(
-						`ENOENT: no such file or directory: ${path}`
-					);
-					error.code = 'ENOENT';
-					throw error;
-				}
-				bytes = new TextEncoder().encode(content);
-			}
-			const file_size = bytes.length;
-			const bytes_to_read = Math.max(0, file_size - offset);
-			if (bytes_to_read === 0) return { content: '', bytes_read: 0, file_size };
-			const slice = bytes.subarray(offset, offset + bytes_to_read);
-			return {
-				content: new TextDecoder('utf-8', { ignoreBOM: true }).decode(slice),
-				bytes_read: slice.length,
-				file_size
-			};
 		},
 		readdir: async (path) => {
 			const prefix = path.endsWith('/') ? path : path + '/';
@@ -431,16 +370,6 @@ export const create_mock_runtime = (args: Array<string> = []): MockRuntime => {
 					delete_under_prefix(entries, prefix);
 				}
 			}
-		},
-
-		// === HTTP ===
-		fetch: async (input, init) => {
-			fetch_calls.push({ input, init });
-			const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-			for (const [pattern, response] of mock_fetch_responses) {
-				if (url.includes(pattern)) return response.clone();
-			}
-			throw new TypeError(`fetch failed (no mock for ${url})`);
 		},
 
 		// === Logging ===

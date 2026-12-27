@@ -35,14 +35,6 @@ export interface EnvDeps {
 	env_set: (name: string, value: string) => void;
 }
 
-export interface ReadTextFromOffsetResult {
-	/** The bytes from the offset to the end of the file, decoded as UTF-8. */
-	content: string;
-	bytes_read: number;
-	/** Size of the whole file in bytes, taken just before the read. */
-	file_size: number;
-}
-
 export interface WriteFileOptions {
 	/**
 	 * POSIX mode of a file the write creates (e.g. `0o600`), less the umask. An
@@ -96,16 +88,6 @@ export interface FsReadDeps {
 	/** Read a file as bytes. Throws if the file does not exist. */
 	read_file: (path: string) => Promise<Uint8Array>;
 	/**
-	 * Read a file as text from a byte offset to its end. Throws if the file does
-	 * not exist. An offset at or past the end reads nothing.
-	 *
-	 * To tail a file, continue from `offset + bytes_read`. A `file_size` below
-	 * `offset` means the file was truncated. When a read ends partway through a
-	 * character, that part decodes to U+FFFD and its bytes are counted, so
-	 * continuing from there loses the character.
-	 */
-	read_text_from_offset: (path: string, offset: number) => Promise<ReadTextFromOffsetResult>;
-	/**
 	 * The names, not full paths, of a directory's entries, in no promised order.
 	 * Throws if the directory does not exist.
 	 */
@@ -139,16 +121,8 @@ export interface FsWriteDeps {
 	fsync: (path: string) => Promise<void>;
 }
 
-/** Streaming file I/O, for files too large to hold in memory. */
+/** Streaming file writes, for files too large to hold in memory. */
 export interface FsStreamDeps {
-	/**
-	 * Open a file as a stream of its bytes, read as it is consumed. Throws if the
-	 * file does not exist. A later failure errors the stream.
-	 *
-	 * Cancel a stream you don't read to its end: on node its file stays open until
-	 * then.
-	 */
-	read_file_stream: (path: string) => Promise<ReadableStream<Uint8Array>>;
 	/**
 	 * Write a stream of bytes to a file, consuming it with backpressure. Creates or
 	 * truncates `path`. Throws on any I/O error, and a partially written file may
@@ -219,10 +193,6 @@ export interface Program {
  */
 export type ProgramFactory = (env: Readonly<Record<string, string>>) => Program | null;
 
-export interface FetchDeps {
-	fetch: typeof globalThis.fetch;
-}
-
 export interface LogDeps {
 	warn: (...args: Array<unknown>) => void;
 }
@@ -260,12 +230,6 @@ export interface RuntimeDeps
 		FsWriteDeps,
 		FsStreamDeps,
 		FsRemoveDeps,
-		FetchDeps,
 		ProcessDeps,
 		ProcessProbeDeps,
-		LogDeps {
-	env_all: () => Record<string, string>;
-	/** CLI arguments passed to the program. */
-	readonly args: ReadonlyArray<string>;
-	cwd: () => string;
-}
+		LogDeps {}

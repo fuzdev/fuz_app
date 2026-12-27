@@ -237,6 +237,6 @@ describe('is_daemon_running', () => {
 	});
 
 	test('the node runtime finds this process running', () => {
-		assert.strictEqual(is_daemon_running(create_node_runtime([]), process.pid), true);
+		assert.strictEqual(is_daemon_running(create_node_runtime(), process.pid), true);
 	});
 });
