@@ -58,7 +58,7 @@ and a `FindPager` for a keyset-paged find. `AuthState` holds none. Rules the
 others share:
 
 - **The payload lives on the class**, in `$state.raw` fields that are replaced and never mutated. A slot's `data` is for a result that belongs to the one operation, such as the offer in `AdminAccountsState.grant`.
-- **Check `signal.aborted` after the await, before writing to the class.** The slot drops a superseded run's result, not what its callback writes. `RoleGrantOffersState` and `AppSettingsState.update_open_signup` leave it out on purpose, and their comments say why.
+- **Check `signal.aborted` after the await, before writing to the class.** The slot drops a superseded run's result, not what its callback writes. `RoleGrantOffersState` and `AppSettingsState.submit_update` leave it out on purpose, and their comments say why.
 - **Name a write method `submit_*`**, which leaves the bare verb to its slot: `submit_revoke` runs the `revoke` slot.
 - **Methods don't throw.** A caller reads the slot's `succeeded` or `error`.
 

@@ -5,7 +5,7 @@
  * the echo and returns it, so the outcome of the round trip is the answer to the
  * one call.
  *
- * The `REASON_PEER_*` values and the shape of `PingResponse` are the wire contract
+ * The `ERROR_PEER_*` values and the shape of `PingResponse` are the wire contract
  * shared with the Rust twin (`fuz_actions/src/peer_ping.rs`).
  *
  * Safe to import in a frontend: it never imports the dispatch core
@@ -47,17 +47,17 @@ export const PEER_PROTOCOL_VERSION = 1;
 // --- `data.reason` discriminators (cross-impl wire contract) ---
 
 /** The peer did not reply within the deadline. */
-export const REASON_PEER_TIMEOUT = 'peer_timeout';
+export const ERROR_PEER_TIMEOUT = 'peer_timeout';
 /** The connection ended before the peer replied, or the request couldn't be sent. */
-export const REASON_PEER_CONNECTION_GONE = 'peer_connection_gone';
+export const ERROR_PEER_CONNECTION_GONE = 'peer_connection_gone';
 /** No return socket — the action ran over a transport that can't initiate a server→client request (HTTP RPC). */
-export const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
+export const ERROR_PEER_NO_TRANSPORT = 'peer_no_transport';
 /** The per-connection in-flight server→client request cap was hit. */
-export const REASON_PEER_TOO_MANY_IN_FLIGHT = 'peer_too_many_in_flight';
+export const ERROR_PEER_TOO_MANY_IN_FLIGHT = 'peer_too_many_in_flight';
 /** The peer replied, but the payload failed `PingResponse` validation. */
-export const REASON_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
+export const ERROR_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
 /** The peer replied with a `PingResponse` whose nonce didn't echo the issued one. */
-export const REASON_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
+export const ERROR_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
 
 /**
  * Input to the client→server `peer/ping` invocation. Both fields optional
@@ -128,19 +128,19 @@ const peer_request_error_to_jsonrpc = (error: PeerRequestError): ThrownJsonrpcEr
 	switch (error.kind) {
 		case 'timeout':
 			return new ThrownJsonrpcError(JSONRPC_ERROR_CODES.timeout, 'peer request timed out', {
-				reason: REASON_PEER_TIMEOUT
+				reason: ERROR_PEER_TIMEOUT
 			});
 		case 'connection_gone':
 			return new ThrownJsonrpcError(
 				JSONRPC_ERROR_CODES.service_unavailable,
 				'peer connection gone',
-				{ reason: REASON_PEER_CONNECTION_GONE }
+				{ reason: ERROR_PEER_CONNECTION_GONE }
 			);
 		case 'too_many_in_flight':
 			return new ThrownJsonrpcError(
 				JSONRPC_ERROR_CODES.queue_overflow,
 				'too many in-flight peer requests',
-				{ reason: REASON_PEER_TOO_MANY_IN_FLIGHT }
+				{ reason: ERROR_PEER_TOO_MANY_IN_FLIGHT }
 			);
 		case 'client_error':
 			// the client's error, already read to a base-set code and a string
@@ -168,7 +168,7 @@ export const peer_ping_handler = async (
 		throw new ThrownJsonrpcError(
 			JSONRPC_ERROR_CODES.invalid_request,
 			'peer/ping has no return transport',
-			{ reason: REASON_PEER_NO_TRANSPORT }
+			{ reason: ERROR_PEER_NO_TRANSPORT }
 		);
 	}
 
@@ -190,14 +190,14 @@ export const peer_ping_handler = async (
 		throw new ThrownJsonrpcError(
 			JSONRPC_ERROR_CODES.validation_error,
 			'peer/ping reply failed validation',
-			{ reason: REASON_PEER_PING_INVALID_REPLY }
+			{ reason: ERROR_PEER_PING_INVALID_REPLY }
 		);
 	}
 	if (parsed.value.nonce !== nonce) {
 		throw new ThrownJsonrpcError(
 			JSONRPC_ERROR_CODES.validation_error,
 			'peer/ping reply nonce mismatch',
-			{ reason: REASON_PEER_PING_NONCE_MISMATCH }
+			{ reason: ERROR_PEER_PING_NONCE_MISMATCH }
 		);
 	}
 	return parsed.value;

@@ -42,7 +42,7 @@ export class AppSettingsState {
 
 	/** The slot of `fetch`. */
 	readonly load = new AsyncSlot<void>();
-	/** The slot of `update_open_signup`. */
+	/** The slot of `submit_update`. */
 	readonly update = new AsyncSlot<void>();
 
 	/** `null` until a `fetch` or an update succeeds. */
@@ -68,7 +68,7 @@ export class AppSettingsState {
 		});
 	}
 
-	async update_open_signup(value: boolean): Promise<void> {
+	async submit_update(value: boolean): Promise<void> {
 		const seq = ++this.#updates_sent;
 		await this.update.run(async () => {
 			const { settings } = await this.#get_rpc().update({ open_signup: value });

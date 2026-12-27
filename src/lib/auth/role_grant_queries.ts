@@ -492,7 +492,7 @@ export const query_role_grant_find_unrevoked_for_actor_roles = async (
  * the dispatcher loaded for the request, as a room authorizer inside its
  * reserve window (`actions/room_actions.ts`). Another actor of the same account
  * holding the role doesn't count. Twin of the Rust
- * `query_active_actor_holds_any_global_role` for one role.
+ * `query_actor_has_any_active_global_role` for one role.
  */
 export const query_actor_has_active_global_role = async (
 	deps: QueryDeps,

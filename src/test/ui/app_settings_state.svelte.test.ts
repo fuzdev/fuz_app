@@ -77,8 +77,8 @@ describe('superseded answers', () => {
 				.mockResolvedValueOnce({ ok: true, settings: settings(false) })
 		});
 		const state = new AppSettingsState({ get_rpc: () => rpc });
-		const stale = state.update_open_signup(true);
-		await state.update_open_signup(false);
+		const stale = state.submit_update(true);
+		await state.submit_update(false);
 		first.resolve({ ok: true, settings: settings(true) });
 		await stale;
 
@@ -91,8 +91,8 @@ describe('superseded answers', () => {
 			update: vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('refused'))
 		});
 		const state = new AppSettingsState({ get_rpc: () => rpc });
-		const stale = state.update_open_signup(true);
-		await state.update_open_signup(false);
+		const stale = state.submit_update(true);
+		await state.submit_update(false);
 		first.resolve({ ok: true, settings: settings(true) });
 		await stale;
 
@@ -106,7 +106,7 @@ describe('a fetch and an update in flight together', () => {
 		const rpc = make_rpc({ get: vi.fn().mockReturnValueOnce(got.promise) });
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		const fetching = state.fetch();
-		await state.update_open_signup(true);
+		await state.submit_update(true);
 		got.resolve({ settings: settings(false) });
 		await fetching;
 
@@ -122,7 +122,7 @@ describe('a fetch and an update in flight together', () => {
 		});
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		const fetching = state.fetch();
-		await state.update_open_signup(true);
+		await state.submit_update(true);
 		got.resolve({ settings: settings(false) });
 		await fetching;
 
@@ -131,20 +131,20 @@ describe('a fetch and an update in flight together', () => {
 
 	test('a fetch sent after an update answered counts', async () => {
 		const state = new AppSettingsState({ get_rpc: () => make_rpc() });
-		await state.update_open_signup(true);
+		await state.submit_update(true);
 		await state.fetch();
 
 		assert.isFalse(state.settings?.open_signup);
 	});
 });
 
-describe('AppSettingsState.update_open_signup', () => {
+describe('AppSettingsState.submit_update', () => {
 	test('sends the value and takes the server answer', async () => {
 		const rpc = make_rpc();
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		await state.fetch();
 
-		await state.update_open_signup(true);
+		await state.submit_update(true);
 
 		assert.deepStrictEqual(vi.mocked(rpc.update).mock.calls[0]?.[0], { open_signup: true });
 		assert.isTrue(state.settings?.open_signup);
@@ -158,7 +158,7 @@ describe('AppSettingsState.update_open_signup', () => {
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		await state.fetch();
 
-		await state.update_open_signup(true);
+		await state.submit_update(true);
 		assert.isFalse(state.settings?.open_signup);
 	});
 
@@ -167,7 +167,7 @@ describe('AppSettingsState.update_open_signup', () => {
 		const state = new AppSettingsState({ get_rpc: () => rpc });
 		await state.fetch();
 
-		await state.update_open_signup(true);
+		await state.submit_update(true);
 
 		assert.isFalse(state.settings?.open_signup, 'still the fetched value');
 		assert.strictEqual(request_error_code(state.update.error), 'refused');

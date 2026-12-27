@@ -35,7 +35,7 @@ import type { SetupTest, TestFixture } from './setup.ts';
 import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 
 // The wire literals below are deliberate independent copies of the
-// producers' constants (`actions/peer_ping.ts` on TS, `REASON_PEER_*` /
+// producers' constants (`actions/peer_ping.ts` on TS, `ERROR_PEER_*` /
 // `PEER_PING_METHOD` on Rust) — parity by test, not codegen. The harness
 // asserts the bytes on the wire: with the producer imported, a value renamed on
 // TS would still pass the TS spine's run. Names track the producers'.
@@ -44,9 +44,9 @@ import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
 const PEER_PING_METHOD = 'peer/ping';
 
 // `data.reason` discriminators
-const REASON_PEER_TIMEOUT = 'peer_timeout';
-const REASON_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
-const REASON_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
+const ERROR_PEER_TIMEOUT = 'peer_timeout';
+const ERROR_PEER_PING_INVALID_REPLY = 'peer_ping_invalid_reply';
+const ERROR_PEER_PING_NONCE_MISMATCH = 'peer_ping_nonce_mismatch';
 
 /**
  * The server-side deadline of the per-connection isolation case — generous,
@@ -140,7 +140,7 @@ export const describe_peer_ping_ws_cross_tests = (options: PeerPingWsCrossTestOp
 					// Short server-side deadline so the negative runs fast.
 					const frame = await ping_raw(ws, 2, { nonce: 1, timeout_ms: 300 });
 					assert.ok('error' in frame, 'a swallowed ping must error, not succeed');
-					assert.strictEqual(error_reason(frame), REASON_PEER_TIMEOUT);
+					assert.strictEqual(error_reason(frame), ERROR_PEER_TIMEOUT);
 				} finally {
 					await ws.close();
 				}
@@ -160,7 +160,7 @@ export const describe_peer_ping_ws_cross_tests = (options: PeerPingWsCrossTestOp
 				try {
 					const frame = await ping_raw(ws, 3, { nonce: 1, timeout_ms: 2000 });
 					assert.ok('error' in frame, 'a malformed reply must error, not return garbage');
-					assert.strictEqual(error_reason(frame), REASON_PEER_PING_INVALID_REPLY);
+					assert.strictEqual(error_reason(frame), ERROR_PEER_PING_INVALID_REPLY);
 				} finally {
 					await ws.close();
 				}
@@ -179,7 +179,7 @@ export const describe_peer_ping_ws_cross_tests = (options: PeerPingWsCrossTestOp
 				try {
 					const frame = await ping_raw(ws, 4, { nonce: 1, timeout_ms: 2000 });
 					assert.ok('error' in frame, 'a mismatched echo must error, not succeed');
-					assert.strictEqual(error_reason(frame), REASON_PEER_PING_NONCE_MISMATCH);
+					assert.strictEqual(error_reason(frame), ERROR_PEER_PING_NONCE_MISMATCH);
 				} finally {
 					await ws.close();
 				}
@@ -355,7 +355,7 @@ export const describe_peer_ping_ws_cross_tests = (options: PeerPingWsCrossTestOp
 
 					const frame = await ping_promise;
 					assert.ok('error' in frame, "B's cross-connection reply must not resolve A's request");
-					assert.strictEqual(error_reason(frame), REASON_PEER_TIMEOUT);
+					assert.strictEqual(error_reason(frame), ERROR_PEER_TIMEOUT);
 					assert.ok(
 						!answered_before_barrier,
 						`A's ${ISOLATION_DEADLINE_MS}ms deadline ran out before B's forged reply was ` +

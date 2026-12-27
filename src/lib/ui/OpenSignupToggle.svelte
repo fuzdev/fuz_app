@@ -18,7 +18,7 @@ Needs `app_settings_rpc_context`.
 	void app_settings.fetch();
 
 	const toggle = async (input: HTMLInputElement): Promise<void> => {
-		await app_settings.update_open_signup(input.checked);
+		await app_settings.submit_update(input.checked);
 		// the browser flipped the box before the write, so after a refusal it has to be put back
 		if (app_settings.settings) input.checked = app_settings.settings.open_signup;
 	};

@@ -79,7 +79,7 @@ import { expected_invalid_reason, type InputTestCase } from '../adversarial_inpu
 // The wire bytes, not the producer's constants (`actions/peer_ping.ts`), so a
 // renamed value fails here.
 const PEER_PING_METHOD = 'peer/ping';
-const REASON_PEER_NO_TRANSPORT = 'peer_no_transport';
+const ERROR_PEER_NO_TRANSPORT = 'peer_no_transport';
 
 export interface RpcAdversarialCrossTestOptions extends RpcPathCapabilityGatedCrossSuiteOptions {
 	/** The declared surface; the endpoint at `rpc_path` supplies the methods and their input schemas. */
@@ -463,7 +463,7 @@ export const describe_rpc_adversarial_cross_tests = (
 						error: {
 							code: JSONRPC_ERROR_CODES.invalid_request,
 							message: 'peer/ping has no return transport',
-							data: { reason: REASON_PEER_NO_TRANSPORT }
+							data: { reason: ERROR_PEER_NO_TRANSPORT }
 						}
 					},
 					principal

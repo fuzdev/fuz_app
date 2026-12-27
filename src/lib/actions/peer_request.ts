@@ -227,7 +227,7 @@ export class PendingPeerRequests {
 	}
 }
 
-// Module-scope sampling counter for unmatched-response auditing.
+// Module-scope sampling counter for the unmatched-response warning.
 let unmatched_peer_responses = 0;
 
 /**
