@@ -42,7 +42,7 @@ import {
 	cell_field_set_action_spec,
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
-import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find_with_usernames } from '#lib/auth/audit_log_queries.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -480,7 +480,10 @@ describe_db('cell_clone', (get_db) => {
 			// The dropped item is NOT reported anywhere — no skipped-child count
 			// in the audit envelope, so the source's hidden-child count can't
 			// leak to the cloner (who owns and can audit the clone).
-			const audit = await query_audit_log_find({ db: get_db() }, { event_type: 'cell_clone' });
+			const audit = await query_audit_log_find_with_usernames(
+				{ db: get_db() },
+				{ event_type: 'cell_clone' }
+			);
 			const meta = audit[0]!.metadata as { new_id: Uuid; skipped_item_count?: number };
 			assert.strictEqual(meta.new_id, clone_id);
 			assert.strictEqual(meta.skipped_item_count, undefined);
@@ -521,7 +524,10 @@ describe_db('cell_clone', (get_db) => {
 			const items = await raw_item_children(get_db(), res.result.cell.id);
 			assert.strictEqual(items.length, 1, 'only the viewable child cloned');
 
-			const audit = await query_audit_log_find({ db: get_db() }, { event_type: 'cell_clone' });
+			const audit = await query_audit_log_find_with_usernames(
+				{ db: get_db() },
+				{ event_type: 'cell_clone' }
+			);
 			const meta = audit[0]!.metadata as {
 				deep: boolean;
 				item_count: number;

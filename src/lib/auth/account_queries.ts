@@ -10,8 +10,8 @@
  * A lock lasts until its transaction ends, so one taken outside the write's transaction
  * orders nothing.
  *
- * Every query but `query_account_has_any` and `query_actor_by_id` has a Rust twin of its
- * name, in `fuz_auth/src/account_queries.rs` or `fuz_auth/src/actor_queries.rs`.
+ * Every query but `query_actor_by_id` has a Rust twin of its name, in
+ * `fuz_auth/src/account_queries.rs` or `fuz_auth/src/actor_queries.rs`.
  *
  * @module
  */
@@ -665,14 +665,6 @@ export const query_actor_undelete = async (deps: QueryDeps, id: string): Promise
 		[id]
 	);
 	return row !== undefined;
-};
-
-/** Whether any account exists, tombstoned ones included. */
-export const query_account_has_any = async (deps: QueryDeps): Promise<boolean> => {
-	const row = await deps.db.query_one<{ exists: boolean }>(
-		`SELECT EXISTS(SELECT 1 FROM account) AS exists`
-	);
-	return row?.exists ?? false;
 };
 
 export const query_create_actor = async (

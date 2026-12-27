@@ -54,7 +54,6 @@ const {
 	mock_api_token_revoke_for_account,
 	mock_api_token_find_for_account,
 	mock_audit_log,
-	mock_audit_log_find,
 	mock_audit_log_find_with_usernames,
 	mock_audit_log_find_role_grant_history
 } = vi.hoisted(() => ({
@@ -76,7 +75,6 @@ const {
 		Promise.resolve([] as Array<any>)
 	),
 	mock_audit_log: vi.fn((..._args: Array<any>) => Promise.resolve()),
-	mock_audit_log_find: vi.fn((..._args: Array<any>) => Promise.resolve([] as Array<any>)),
 	mock_audit_log_find_with_usernames: vi.fn((..._args: Array<any>) =>
 		Promise.resolve([] as Array<any>)
 	),
@@ -135,7 +133,6 @@ vi.mock('#lib/auth/audit_log_queries.ts', async (importOriginal) => {
 	return {
 		...actual,
 		query_audit_log: mock_audit_log,
-		query_audit_log_find: mock_audit_log_find,
 		query_audit_log_find_with_usernames: mock_audit_log_find_with_usernames,
 		query_audit_log_find_role_grant_history: mock_audit_log_find_role_grant_history
 	};

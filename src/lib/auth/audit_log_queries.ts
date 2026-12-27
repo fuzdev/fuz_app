@@ -157,55 +157,7 @@ export const query_audit_log = async <T extends string>(
 	return assert_row(rows[0], 'INSERT INTO audit_log');
 };
 
-/** List audit log entries, newest first. */
-export const query_audit_log_find = async (
-	deps: QueryDeps,
-	options?: AuditLogFindOptions
-): Promise<Array<AuditLogEvent>> => {
-	const conditions: Array<string> = [];
-	const params: Array<unknown> = [];
-	let param_index = 1;
-
-	if (options?.event_type) {
-		conditions.push(`event_type = $${param_index++}`);
-		params.push(options.event_type);
-	}
-
-	if (options?.event_type_in && options.event_type_in.length > 0) {
-		const placeholders = options.event_type_in.map(() => `$${param_index++}`);
-		conditions.push(`event_type IN (${placeholders.join(', ')})`);
-		params.push(...options.event_type_in);
-	}
-
-	if (options?.account_id) {
-		conditions.push(`(account_id = $${param_index} OR target_account_id = $${param_index})`);
-		param_index++;
-		params.push(options.account_id);
-	}
-
-	if (options?.outcome) {
-		conditions.push(`outcome = $${param_index++}`);
-		params.push(options.outcome);
-	}
-
-	if (options?.since_seq != null) {
-		conditions.push(`seq > $${param_index++}`);
-		params.push(options.since_seq);
-	}
-
-	const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-	const limit = options?.limit ?? AUDIT_LOG_FIND_LIMIT_DEFAULT;
-	const offset = options?.offset ?? 0;
-
-	return deps.db.query<AuditLogEvent>(
-		`SELECT ${columns_sql(AUDIT_LOG_COLUMNS, audit_log_expr(''))} FROM audit_log ${where} ORDER BY seq DESC LIMIT $${param_index++} OFFSET $${
-			param_index
-		}`,
-		[...params, limit, offset]
-	);
-};
-
-/** `query_audit_log_find` with each row's `username` and `target_username` resolved. */
+/** List audit log entries, newest first, each with its `username` and `target_username` resolved. */
 export const query_audit_log_find_with_usernames = async (
 	deps: QueryDeps,
 	options?: AuditLogFindOptions
@@ -276,24 +228,12 @@ export const query_audit_log_find_role_grant_history = async (
 	deps: QueryDeps,
 	limit = AUDIT_LOG_FIND_LIMIT_DEFAULT,
 	offset = 0
-): Promise<Array<RoleGrantHistoryEventJson>> => {
-	// the actor-chained JOIN of `query_audit_log_find_with_usernames`
-	return deps.db.query<RoleGrantHistoryEventJson>(
-		`SELECT ${qualify_columns(AUDIT_LOG_COLUMNS, 'al', audit_log_expr('al'))},
-			COALESCE(origin_act_acc.username, origin_acc.username) AS username,
-			COALESCE(target_act_acc.username, target_acc.username) AS target_username
-		 FROM audit_log al
-		 LEFT JOIN actor origin_act ON origin_act.id = al.actor_id
-		 LEFT JOIN account origin_act_acc ON origin_act_acc.id = origin_act.account_id
-		 LEFT JOIN account origin_acc ON origin_acc.id = al.account_id
-		 LEFT JOIN actor target_act ON target_act.id = al.target_actor_id
-		 LEFT JOIN account target_act_acc ON target_act_acc.id = target_act.account_id
-		 LEFT JOIN account target_acc ON target_acc.id = al.target_account_id
-		 WHERE al.event_type IN ('role_grant_create', 'role_grant_revoke')
-		 ORDER BY al.seq DESC LIMIT $1 OFFSET $2`,
-		[limit, offset]
-	);
-};
+): Promise<Array<RoleGrantHistoryEventJson>> =>
+	query_audit_log_find_with_usernames(deps, {
+		event_type_in: ['role_grant_create', 'role_grant_revoke'],
+		limit,
+		offset
+	});
 
 /**
  * Delete up to `limit` audit rows of one outcome older than `max_age_days` by

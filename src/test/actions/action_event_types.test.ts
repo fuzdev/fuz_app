@@ -11,7 +11,6 @@ import {
 	ActionExecutor,
 	ActionEventStep,
 	action_event_step_transitions,
-	action_event_phase_by_kind,
 	action_event_phase_transitions
 } from '#lib/actions/action_event_types.ts';
 
@@ -45,20 +44,6 @@ describe('action_event_step_transitions', () => {
 	test('handled and failed are terminal', () => {
 		assert.deepStrictEqual(action_event_step_transitions.handled, []);
 		assert.deepStrictEqual(action_event_step_transitions.failed, []);
-	});
-});
-
-describe('action_event_phase_by_kind', () => {
-	test('request_response has 6 phases', () => {
-		assert.strictEqual(action_event_phase_by_kind.request_response.length, 6);
-	});
-
-	test('remote_notification has send and receive', () => {
-		assert.deepStrictEqual(action_event_phase_by_kind.remote_notification, ['send', 'receive']);
-	});
-
-	test('local_call has only execute', () => {
-		assert.deepStrictEqual(action_event_phase_by_kind.local_call, ['execute']);
 	});
 });
 

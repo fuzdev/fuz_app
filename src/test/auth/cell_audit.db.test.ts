@@ -54,7 +54,7 @@ import {
 } from '#lib/auth/cell_audit_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { cell_audit_events } from '#lib/auth/cell_audit_events.ts';
-import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find_with_usernames } from '#lib/auth/audit_log_queries.ts';
 import { fractional_index_between } from '@fuzdev/fuz_util/fractional_index.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
@@ -169,7 +169,7 @@ describe_db('cell audit', (get_db) => {
 			// cell_delete
 			assert.ok((await call(app, cell_delete_action_spec, { cell_id: child_b }, h)).ok);
 
-			const rows = await query_audit_log_find({ db: get_db() }, { limit: 200 });
+			const rows = await query_audit_log_find_with_usernames({ db: get_db() }, { limit: 200 });
 			const emitted = new Set(rows.map((r) => r.event_type));
 			const registered = new Set(Object.keys(cell_audit_events));
 
@@ -206,7 +206,7 @@ describe_db('cell audit', (get_db) => {
 			);
 			assert.ok(itd.ok && !itd.result.removed, JSON.stringify(itd));
 
-			const rows = await query_audit_log_find({ db: get_db() }, { limit: 50 });
+			const rows = await query_audit_log_find_with_usernames({ db: get_db() }, { limit: 50 });
 			const types = rows.map((r) => r.event_type);
 			assert.ok(!types.includes('cell_field_remove'), 'no field-remove event');
 			assert.ok(!types.includes('cell_item_remove'), 'no item-remove event');

@@ -23,7 +23,7 @@ import {
 	type CreateCappedApiTokenOptions
 } from '#lib/auth/api_token_queries.ts';
 import { create_audit_emitter } from '#lib/auth/audit_emitter.ts';
-import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find_with_usernames } from '#lib/auth/audit_log_queries.ts';
 import {
 	generate_session_token,
 	hash_session_token,
@@ -108,7 +108,7 @@ const setup = async (db: Db, username = 'minter') => {
 
 	const assert_minted_nothing = async (): Promise<void> => {
 		assert.deepStrictEqual(await token_ids(), []);
-		assert.deepStrictEqual(await query_audit_log_find({ db }), []);
+		assert.deepStrictEqual(await query_audit_log_find_with_usernames({ db }), []);
 		assert.strictEqual(request.post_commit_effects.length, 0);
 	};
 
@@ -164,7 +164,7 @@ describe_db(
 				const { mint, account_id } = await setup(db);
 				const minted = await mint();
 				assert.ok(minted);
-				const events = await query_audit_log_find({ db });
+				const events = await query_audit_log_find_with_usernames({ db });
 				assert.strictEqual(events.length, 1);
 				const event = events[0]!;
 				assert.strictEqual(event.event_type, 'token_create');

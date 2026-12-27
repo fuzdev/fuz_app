@@ -21,7 +21,6 @@ import {
 	query_actor_soft_delete,
 	query_actor_undelete,
 	query_purge_account,
-	query_account_has_any,
 	query_create_actor,
 	query_actor_by_id,
 	query_create_account_with_actor,
@@ -265,19 +264,6 @@ describe_db(
 
 				// Undelete is a no-op on an already-active account.
 				assert.strictEqual(await query_account_undelete(deps, account.id), undefined);
-			});
-
-			test('has_any returns false when empty', async () => {
-				const db = get_db();
-				const deps = { db };
-				assert.strictEqual(await query_account_has_any(deps), false);
-			});
-
-			test('has_any returns true after creating an account', async () => {
-				const db = get_db();
-				const deps = { db };
-				await query_create_account(deps, { username: 'grace', password_hash: 'hash' });
-				assert.strictEqual(await query_account_has_any(deps), true);
 			});
 
 			test('with_password_hash finds by username, case-insensitively', async () => {

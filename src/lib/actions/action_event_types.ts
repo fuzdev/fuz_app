@@ -7,7 +7,7 @@
 import { literals, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
-import type { ActionEventPhase, ActionKind, ActionSpecUnion } from './action_spec.ts';
+import type { ActionEventPhase, ActionSpecUnion } from './action_spec.ts';
 
 export const ActionExecutor = literals(['frontend', 'backend']);
 export type ActionExecutor = Infer<typeof ActionExecutor>;
@@ -31,19 +31,6 @@ export const action_event_step_transitions: Record<
 	handling: ['handled', 'failed'],
 	handled: [],
 	failed: []
-};
-
-export const action_event_phase_by_kind: Record<ActionKind, ReadonlyArray<ActionEventPhase>> = {
-	request_response: [
-		'send_request',
-		'receive_request',
-		'send_response',
-		'receive_response',
-		'send_error',
-		'receive_error'
-	],
-	remote_notification: ['send', 'receive'],
-	local_call: ['execute']
 };
 
 /**

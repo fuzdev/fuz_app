@@ -545,13 +545,9 @@ describe_db(
 			assert.include(errors[0], 'write a new token');
 		});
 
-		// The belt-and-suspenders `query_account_has_any` check that previously
-		// fired on the "lock reset but accounts exist" scenario was removed.
-		// `bootstrap_lock` is the single signal now — both production
-		// (`bootstrap_account`) and test (`bootstrap_test_keeper`) writers flip
-		// it, so the divergent test/prod state that check guarded against is
-		// no longer reachable from normal code paths. DB tampering is out of
-		// scope for the production write contract.
+		// `bootstrap_lock` is the single signal: production (`bootstrap_account`) and tests
+		// (`bootstrap_test_keeper`) both flip it, so no write path leaves an account behind an
+		// unflipped lock. DB tampering is out of scope for the production write contract.
 
 		// NOTE: a concurrent bootstrap test requires multiple DB connections (real Postgres).
 		// The in-memory drivers (pglet, PGlite) have one connection and run one transaction at a

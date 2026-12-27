@@ -30,7 +30,7 @@ import {
 	type CellFieldName
 } from '#lib/auth/cell_field_action_specs.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
-import { query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
+import { query_audit_log_find_with_usernames } from '#lib/auth/audit_log_queries.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
@@ -174,7 +174,10 @@ describe_db('cell_item_move over a hidden child slot', (get_db) => {
 		assert.strictEqual(empty_free.status, 404);
 
 		assert.deepStrictEqual(await slots(w), before, 'a refused move changed a slot');
-		const audit = await query_audit_log_find({ db: get_db() }, { event_type: 'cell_item_move' });
+		const audit = await query_audit_log_find_with_usernames(
+			{ db: get_db() },
+			{ event_type: 'cell_item_move' }
+		);
 		assert.strictEqual(audit.length, 0, 'a refused move wrote an audit row');
 	});
 

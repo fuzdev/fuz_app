@@ -31,7 +31,10 @@ import {
 	query_create_role_grant,
 	query_role_grant_find_active_for_actor
 } from '#lib/auth/role_grant_queries.ts';
-import { query_audit_log, query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
+import {
+	query_audit_log,
+	query_audit_log_find_with_usernames
+} from '#lib/auth/audit_log_queries.ts';
 import { ROLE_ADMIN, ROLE_KEEPER } from '#lib/auth/role_schema.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
@@ -284,8 +287,12 @@ describe_db('CrossAccountIsolation', (get_db) => {
 			metadata: { username: 'iso_bob_audit' }
 		});
 
-		const alice_events = await query_audit_log_find(deps, { account_id: alice.account_id });
-		const bob_events = await query_audit_log_find(deps, { account_id: bob.account_id });
+		const alice_events = await query_audit_log_find_with_usernames(deps, {
+			account_id: alice.account_id
+		});
+		const bob_events = await query_audit_log_find_with_usernames(deps, {
+			account_id: bob.account_id
+		});
 
 		assert.strictEqual(alice_events.length, 1);
 		assert.strictEqual(alice_events[0]!.event_type, 'password_change');
@@ -311,8 +318,12 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		});
 
 		// event visible to both admin (as actor) and target (as target)
-		const admin_events = await query_audit_log_find(deps, { account_id: admin.account_id });
-		const target_events = await query_audit_log_find(deps, { account_id: target.account_id });
+		const admin_events = await query_audit_log_find_with_usernames(deps, {
+			account_id: admin.account_id
+		});
+		const target_events = await query_audit_log_find_with_usernames(deps, {
+			account_id: target.account_id
+		});
 
 		assert.strictEqual(admin_events.length, 1);
 		assert.strictEqual(target_events.length, 1);
@@ -335,8 +346,12 @@ describe_db('CrossAccountIsolation', (get_db) => {
 			metadata: { role: 'admin', role_grant_id: create_uuid(), scope_id: null, reason: 'cleanup' }
 		});
 
-		const admin_events = await query_audit_log_find(deps, { account_id: admin.account_id });
-		const target_events = await query_audit_log_find(deps, { account_id: target.account_id });
+		const admin_events = await query_audit_log_find_with_usernames(deps, {
+			account_id: admin.account_id
+		});
+		const target_events = await query_audit_log_find_with_usernames(deps, {
+			account_id: target.account_id
+		});
 
 		assert.strictEqual(admin_events.length, 1);
 		assert.strictEqual(target_events.length, 1);
@@ -362,14 +377,16 @@ describe_db('CrossAccountIsolation', (get_db) => {
 		// Alice also has a logout, to verify the event_type filter is doing work
 		await query_audit_log(deps, { event_type: 'logout', account_id: alice.account_id });
 
-		const alice_logins = await query_audit_log_find(deps, {
+		const alice_logins = await query_audit_log_find_with_usernames(deps, {
 			event_type: 'login',
 			account_id: alice.account_id
 		});
 		assert.strictEqual(alice_logins.length, 1, 'only Alice’s login matches both filters');
 		assert.strictEqual(alice_logins[0]!.account_id, alice.account_id);
 
-		const alice_all = await query_audit_log_find(deps, { account_id: alice.account_id });
+		const alice_all = await query_audit_log_find_with_usernames(deps, {
+			account_id: alice.account_id
+		});
 		assert.strictEqual(alice_all.length, 2, 'event_type filter dropped to 2 (login + logout)');
 		for (const e of alice_all) {
 			assert.notStrictEqual(e.account_id, bob.account_id);

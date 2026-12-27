@@ -30,7 +30,10 @@ import {
 	RoleGrantOfferExpiredError,
 	query_revoke_role_grant
 } from '#lib/auth/role_grant_offer_queries.ts';
-import { query_audit_log, query_audit_log_find } from '#lib/auth/audit_log_queries.ts';
+import {
+	query_audit_log,
+	query_audit_log_find_with_usernames
+} from '#lib/auth/audit_log_queries.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 
 import { describe_db } from '../db_fixture.ts';
@@ -497,7 +500,9 @@ describe_db('role_grant_offer_queries.supersede', (get_db) => {
 		// Audit chain: role_grant_offer_accept(A) → role_grant_create(source_offer_id=A)
 		// → role_grant_offer_supersede(B, reason sibling_accepted, cause_id=A)
 		// → role_grant_revoke.
-		const events = await query_audit_log_find(deps, { account_id: recipient.account_id });
+		const events = await query_audit_log_find_with_usernames(deps, {
+			account_id: recipient.account_id
+		});
 		const by_type = new Map<string, typeof events>();
 		for (const e of events) {
 			const list = by_type.get(e.event_type) ?? [];
