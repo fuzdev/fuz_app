@@ -27,12 +27,7 @@ import {
 	filter_routes_with_query,
 	format_route_key
 } from '../http/surface_query.ts';
-import {
-	ERROR_INVALID_REQUEST_BODY,
-	ERROR_INVALID_JSON_BODY,
-	ERROR_INVALID_ROUTE_PARAMS,
-	ERROR_INVALID_QUERY_PARAMS
-} from '../http/error_schemas.ts';
+import { ERROR_INVALID_ROUTE_PARAMS, ERROR_INVALID_QUERY_PARAMS } from '../http/error_schemas.ts';
 import { create_auth_test_apps, create_route_skip_filter, select_auth_app } from './auth_apps.ts';
 import type { AdversarialTestOptions } from './attack_surface.ts';
 import { assert_error_schema_valid } from './assertions.ts';
@@ -171,38 +166,25 @@ export const describe_adversarial_input = (options: AdversarialTestOptions): voi
 
 					const app = select_auth_app(apps, route.auth);
 					const base_url = resolve_valid_path(route.path, spec.params, options.param_values?.[key]);
-					// TODO dead: `apply_route_specs` refuses a `GET` with an input
-					const is_get = route.method === 'GET';
 
 					describe(key, () => {
 						for (const tc of test_cases) {
 							test(tc.label, async () => {
-								let res: Response;
-								if (is_get) {
-									const params_json = JSON.stringify(tc.body);
-									const url = `${base_url}?params=${encodeURIComponent(params_json)}`;
-									res = await app.request(url, { method: 'GET' });
-								} else {
-									res = await app.request(base_url, {
-										method: route.method,
-										headers: { 'Content-Type': 'application/json' },
-										body: JSON.stringify(tc.body)
-									});
-								}
+								const res = await app.request(base_url, {
+									method: route.method,
+									headers: { 'Content-Type': 'application/json' },
+									body: JSON.stringify(tc.body)
+								});
 								assert.strictEqual(
 									res.status,
 									400,
 									`Expected 400 for ${key} [${tc.label}], got ${res.status}`
 								);
 								const body = await res.json();
-								const expected_error =
-									is_get && tc.expected_error === ERROR_INVALID_JSON_BODY
-										? ERROR_INVALID_REQUEST_BODY
-										: tc.expected_error;
 								assert.strictEqual(
 									body.error,
-									expected_error,
-									`Expected ${expected_error} for ${key} [${tc.label}], got: ${body.error}`
+									tc.expected_error,
+									`Expected ${tc.expected_error} for ${key} [${tc.label}], got: ${body.error}`
 								);
 								assert_error_schema_valid(route_error_maps, route, 400, body);
 							});
