@@ -3,8 +3,9 @@
  * `create_rpc_endpoint` over HTTP and `register_action_ws` over WebSocket. The first
  * that fails throws an error naming the problem.
  *
- * - On every spec: a `method` no other spec has, whatever the kind and with or without a
- *   handler, and an `input` and `output` that are `@fuzdev/fuz_schema` schemas.
+ * - On every spec: a `method` that isn't empty and that no other spec has, whatever the
+ *   kind and with or without a handler, and an `input` and `output` that are
+ *   `@fuzdev/fuz_schema` schemas.
  * - On a spec whose `auth` isn't `null`: the invariants of `RouteAuth`, no
  *   `auth.required_scope`, `auth.account: 'required'` for a `rate_limit` other than
  *   `'ip'`, and no `side_effects` when `account` and `actor` are both `'optional'`.
@@ -37,7 +38,7 @@ export interface ActionRegistryCompileResult {
  *
  * @param actions - any kind, with or without a handler
  * @param ctx_label - what a thrown message calls the action, such as `'RPC action'`
- * @throws Error on the first spec that fails a check, naming its method
+ * @throws Error on the first spec that fails a check, naming its method unless that is empty
  */
 export const compile_action_registry = (
 	actions: ReadonlyArray<Action>,
@@ -48,6 +49,9 @@ export const compile_action_registry = (
 	for (const action of actions) {
 		const { spec } = action;
 		const ctx = `${ctx_label} "${spec.method}"`;
+		if (spec.method === '') {
+			throw new Error(`${ctx_label} has an empty method name`);
+		}
 		if (seen_methods.has(spec.method)) {
 			throw new Error(`Duplicate ${ctx_label} method: ${spec.method}`);
 		}

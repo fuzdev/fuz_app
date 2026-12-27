@@ -2,10 +2,11 @@
  * `compile_action_registry` refuses an `ActionSpec` whose `input` or `output`
  * holds a value that is not a schema at registration, naming the action and the
  * slot — on every spec, a handler-less or notification spec included — and
- * admits a `@fuzdev/fuz_schema` schema in each; refuses a null `input` on a
- * dispatched request and on a notification; and refuses an identity-optional
- * auth (`account: 'optional', actor: 'optional'`) with side effects, while
- * admitting that auth read-only and the anonymous write that resolves no actor.
+ * admits a `@fuzdev/fuz_schema` schema in each; refuses an empty method name;
+ * refuses a null `input` on a dispatched request and on a notification; and
+ * refuses an identity-optional auth (`account: 'optional', actor: 'optional'`)
+ * with side effects, while admitting that auth read-only and the anonymous
+ * write that resolves no actor.
  *
  * @module
  */
@@ -77,6 +78,16 @@ describe('compile_action_registry refuses a value that is not a schema', () => {
 		// the acting biconditional reads input; without the slot check first,
 		// this threw a TypeError naming nothing
 		assert.throws(() => compile({ input: {} }), refusal('input'));
+	});
+});
+
+describe('compile_action_registry refuses an empty method name', () => {
+	test('on a dispatched request', () => {
+		assert.throws(() => compile({ method: '' }), /^RPC action has an empty method name$/);
+	});
+
+	test('on a handler-less spec', () => {
+		assert.throws(() => compile({ method: '' }, false), /^RPC action has an empty method name$/);
 	});
 });
 
