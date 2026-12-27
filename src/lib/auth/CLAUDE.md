@@ -128,9 +128,9 @@ errors: a metadata schema, and a revocation scope. A type that revokes also goes
 in the table of `src/test/actions/connection_closer.revocation_guard.test.ts`.
 Every new type goes in the covered set of `testing/audit_completeness.ts`, or in
 its excluded set with a reason: no type error asks for it, and consumers run
-that suite. Then the Rust `AUDIT_EVENT_SPECS`, and the list in
-../../../docs/security.md §Audit Logging. The column is plain text, so it takes
-no migration.
+that suite. Then the Rust `AuditEventType`, with its arm in `revocation_scope`,
+and the list in ../../../docs/security.md §Audit Logging. The column is plain
+text, so it takes no migration.
 
 ### Row locks
 

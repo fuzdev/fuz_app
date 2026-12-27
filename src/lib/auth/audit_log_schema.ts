@@ -119,8 +119,7 @@ export type RevocationScope = 'none' | 'session' | 'token' | 'account' | 'role';
  * listener reads. Typed over `AuditEventType`, so a new event type does not
  * compile until it declares its scope here.
  *
- * Twin of the `revocation_scope` column of the Rust spine's
- * `AUDIT_EVENT_SPECS`.
+ * Twin of the Rust spine's `AuditEventType::revocation_scope`.
  */
 export const audit_event_revocation_scopes: Readonly<Record<AuditEventType, RevocationScope>> =
 	Object.freeze({

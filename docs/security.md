@@ -729,8 +729,8 @@ enforcement:
 - **Revocation guard**: `create_revocation_guard(closer, log)` repeats those
   closes when the audit row is announced, through the same closer, by the
   `RevocationScope` each event declares (`audit_event_revocation_scopes`, twin
-  of the Rust `AUDIT_EVENT_SPECS` column): a session-scoped event closes the
-  stream whose `scope` is that session's hash, a token-scoped one the stream
+  of the Rust `AuditEventType::revocation_scope`): a session-scoped event closes
+  the stream whose `scope` is that session's hash, a token-scoped one the stream
   registered under that token id, an account-scoped one the account's streams,
   and a revoke of a global grant the account's streams gated on that role. The
   per-revocation table is under [Closing on Revocation](#closing-on-revocation)

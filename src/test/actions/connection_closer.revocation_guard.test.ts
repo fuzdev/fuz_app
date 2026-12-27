@@ -89,8 +89,8 @@ const TOKEN_B = 'token_id_b';
 
 describe('audit_event_revocation_scopes', () => {
 	// The events whose success invalidates a live connection, and what each
-	// invalidates — the twin of the `revocation_scope` column of the Rust
-	// spine's `AUDIT_EVENT_SPECS`. Everything else is `none`.
+	// invalidates — the twin of the Rust spine's
+	// `AuditEventType::revocation_scope`. Everything else is `none`.
 	const revoking: Record<string, RevocationScope> = {
 		password_change: 'account',
 		session_revoke_all: 'account',
