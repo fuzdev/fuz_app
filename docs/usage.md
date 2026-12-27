@@ -978,7 +978,7 @@ A closed socket doesn't say whether its session ended. Revoking every API token
 of an account closes the sockets of its live sessions too, and a session that
 expired while the socket was down shows only as reconnects that keep failing.
 `bind_session_socket` keeps one client in step with `AuthState` and rechecks the
-session in both cases:
+session in both cases, and after a close for a lost role:
 
 ```svelte
 <script lang="ts">
@@ -1007,11 +1007,15 @@ session in both cases:
   makes it recheck the session. A session that is gone signs the tab out. One that
   is live, or that the server couldn't answer for, reopens the revoked socket, on
   a backoff when it is soon revoked again.
-- It leaves a socket closed for the connection limit or a lost role as it is.
+- A socket closed for a lost role makes it recheck the session too, which brings
+  `auth.is_admin` and the other role grants up to date. The socket stays closed.
+- It leaves a socket closed for the connection limit as it is.
 
 To open the socket for some accounts only, call it in an `$effect.pre` behind the
 condition. A plain `$effect` runs after those of the pages under it, and the
-requests they queued at sign-in would be rejected:
+requests they queued at sign-in would be rejected. Let the condition read
+`auth.is_admin` or another value that stays equal from one status read to the
+next: one that reads `auth.account` reruns on every read and reopens the socket.
 
 ```ts
 $effect.pre(() => {
@@ -1375,9 +1379,13 @@ grant or offer write, takes `query_scope_lock_shared` before that row
 (./security.md §Row Locks).
 
 `role_grant_revoked` is a subscribed notification but is a no-op in
-the offer cache — it belongs to whatever state class owns role_grants
-(typically an auth or role_grants refresh), and the state class ignores it
-silently.
+the offer cache, which holds no role grants. `AuthState` holds the tab's, and a
+`valid` answer from `recheck_session` refreshes them, so give the notification a
+handler among the client's `action_handlers`:
+
+```ts
+role_grant_revoked: { receive: () => void auth.recheck_session() },
+```
 
 ## Admin UI
 

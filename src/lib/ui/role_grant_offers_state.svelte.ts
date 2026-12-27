@@ -370,7 +370,8 @@ export class RoleGrantOffersState {
 			}
 			case ROLE_GRANT_REVOKED_NOTIFICATION_METHOD:
 				// role_grant_revoked is a role-grant-lifecycle event — the offer cache
-				// is unaffected. Consumers handle it in an auth/role_grants state.
+				// is unaffected. The app's handler runs `AuthState.recheck_session`,
+				// whose `valid` answer refreshes the role grants.
 				return;
 			default:
 				// unrelated notifications — ignore silently.

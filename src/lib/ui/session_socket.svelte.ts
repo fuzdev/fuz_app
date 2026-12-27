@@ -7,8 +7,9 @@
  * also closes sockets whose session is still live, as when every API token of
  * the account is revoked. An upgrade refused for a dead session reads to the
  * browser as a dropped connection, so a session that ended while the socket was
- * down shows only as reconnects that keep failing. Either one puts the session
- * in doubt, and `AuthState.recheck_session` settles it.
+ * down shows only as reconnects that keep failing. A close for a lost role
+ * (`WS_CLOSE_PERMISSION_REVOKED`) leaves the session live and the role grants the tab
+ * holds stale. `AuthState.recheck_session` settles all three.
  *
  * @example
  * ```svelte
@@ -30,6 +31,7 @@ import {
 	DEFAULT_RECONNECT_DELAY_MAX,
 	type FrontendWebsocketClient
 } from '../actions/socket.svelte.ts';
+import { WS_CLOSE_PERMISSION_REVOKED } from '../actions/transports.ts';
 import { create_session_recheck, type AuthState } from './auth_state.svelte.ts';
 
 /**
@@ -82,6 +84,10 @@ const to_reopen_delay = (repeats: number): number =>
  * });
  * ```
  *
+ * Have the condition read a value that a status read leaves equal, as `is_admin`
+ * is. One that reads `auth.account` itself reruns on every read, a recheck's
+ * included, and each run closes the socket and opens it again.
+ *
  * - **An account signs in**: it rejects, as `service_unavailable`, whatever was
  *   queued on the client while `auth.account` was null, then connects. That takes
  *   in the wait for the first status read, and the one after a `login`, when
@@ -98,13 +104,16 @@ const to_reopen_delay = (repeats: number): number =>
  * - **Reconnects keep failing** (`SESSION_SOCKET_RECHECK_RECONNECT_COUNT`): it rechecks
  *   in the same way, again after each further failure. A session still live, or a
  *   recheck that couldn't tell, leaves the socket to its own reconnects.
+ * - **The socket is closed for a lost role**: it rechecks in the same way, since a
+ *   session still live brings the role grants the app's gate reads up to date. The
+ *   socket stays closed.
  *
  * The first reopen after a revocation is immediate. A socket revoked again within
  * `SESSION_SOCKET_REOPEN_WINDOW_MS` of one waits, longer each time, on the client's
  * default reconnect delays, so a server that keeps closing it isn't met with a loop.
  *
- * A socket closed for the connection limit or a lost role stays closed: neither
- * says anything about the session.
+ * A socket closed for the connection limit stays closed too, with no recheck, since
+ * that says nothing about the session.
  *
  * A reconnect, like an HTTP request, goes as whoever the browser's cookie names.
  * When another tab signed in as someone else, one that succeeds at once is that
@@ -114,7 +123,10 @@ const to_reopen_delay = (repeats: number): number =>
  */
 export const bind_session_socket = (
 	auth: Pick<AuthState, 'account' | 'recheck_session'>,
-	socket: Pick<FrontendWebsocketClient, 'revoked' | 'reconnect_count' | 'connect' | 'disconnect'>,
+	socket: Pick<
+		FrontendWebsocketClient,
+		'revoked' | 'reconnect_count' | 'last_close_code' | 'last_close_time' | 'connect' | 'disconnect'
+	>,
 	options: SessionSocketOptions = {}
 ): void => {
 	const {
@@ -178,14 +190,25 @@ export const bind_session_socket = (
 			}, delay);
 		};
 
-		untrack(() => {
+		// the client keeps its last close, which can be one of the last account's
+		const earlier_close_time = untrack(() => {
 			// a request queued while no one was signed in would go out as this account
 			socket.disconnect();
+			const time = socket.last_close_time;
 			socket.connect();
+			return time;
 		});
 
 		$effect(() => {
-			if (socket.revoked || socket.reconnect_count >= SESSION_SOCKET_RECHECK_RECONNECT_COUNT) {
+			// the time too, since a second close for a lost role leaves the code as it was
+			const { last_close_code, last_close_time } = socket;
+			const lost_role =
+				last_close_code === WS_CLOSE_PERMISSION_REVOKED && last_close_time !== earlier_close_time;
+			if (
+				lost_role ||
+				socket.revoked ||
+				socket.reconnect_count >= SESSION_SOCKET_RECHECK_RECONNECT_COUNT
+			) {
 				void untrack(settle_doubt);
 			}
 		});

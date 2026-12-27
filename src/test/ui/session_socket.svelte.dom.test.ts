@@ -47,10 +47,12 @@ const to_account = (id: string): SessionAccount => ({ id, username: id }) as Ses
 const ADA = 'acct-ada';
 const BEA = 'acct-bea';
 
-/** The two flags the binding reads, and a log of the calls it makes. */
+/** The state the binding reads, and a log of the calls it makes. */
 class FakeSocket {
 	revoked: boolean = $state.raw(false);
 	reconnect_count: number = $state.raw(0);
+	last_close_code: number | null = $state.raw(null);
+	last_close_time: number | null = $state.raw(null);
 	readonly calls: Array<'connect' | 'disconnect'> = [];
 
 	connect(): void {
@@ -64,15 +66,29 @@ class FakeSocket {
 		this.reconnect_count = 0;
 	}
 
+	#close(code: number): void {
+		this.last_close_code = code;
+		this.last_close_time = (this.last_close_time ?? 0) + 1;
+	}
+
 	/** The server closes the socket as revoked. */
 	revoke(): void {
+		this.#close(WS_CLOSE_SESSION_REVOKED);
 		this.revoked = true;
+		this.reconnect_count = 0;
+		flushSync();
+	}
+
+	/** The server closes the socket for a lost role. */
+	lose_role(): void {
+		this.#close(WS_CLOSE_PERMISSION_REVOKED);
 		this.reconnect_count = 0;
 		flushSync();
 	}
 
 	/** The socket closes, or a reconnect fails. */
 	fail(): void {
+		this.#close(1006);
 		this.reconnect_count++;
 		flushSync();
 	}
@@ -331,6 +347,40 @@ describe('a socket whose reconnects keep failing', () => {
 	});
 });
 
+describe('a socket closed for a lost role', () => {
+	for (const answer of ['valid', 'unknown'] as const) {
+		test(`rechecks the session and does not reopen when the answer is ${answer}`, async () => {
+			const { auth, socket, timers } = setup_signed_in();
+			socket.lose_role();
+			assert.strictEqual(auth.rechecks.length, 1);
+			await auth.rechecks[0]!.answer(answer);
+			assert.deepEqual(socket.calls, []);
+			assert.deepEqual(timers.pending(), []);
+			assert.strictEqual(auth.rechecks.length, 1);
+		});
+	}
+
+	test('a second lost-role close rechecks again', async () => {
+		const { auth, socket } = setup_signed_in();
+		socket.lose_role();
+		await auth.rechecks[0]!.answer('valid');
+		// the app's own `connect()`, which the server refuses for the role again
+		socket.connect();
+		socket.lose_role();
+		assert.strictEqual(auth.rechecks.length, 2);
+	});
+
+	test('one from before the sign-in is not asked about', () => {
+		const { auth, socket } = setup_signed_in();
+		socket.lose_role();
+		assert.strictEqual(auth.rechecks.length, 1);
+		auth.sign_in(BEA);
+		assert.strictEqual(auth.rechecks.length, 1);
+		socket.lose_role();
+		assert.strictEqual(auth.rechecks.length, 2);
+	});
+});
+
 describe('the backoff', () => {
 	/** Revoke the socket and have the recheck find the session live. */
 	const revoke_live = async ({ auth, socket }: ReturnType<typeof setup>): Promise<void> => {
@@ -495,13 +545,15 @@ describe('over FrontendWebsocketClient', () => {
 		assert.strictEqual(sockets.instances.length, 1);
 	});
 
-	test('a client closed for a lost role is left closed', () => {
+	test('a client closed for a lost role rechecks the session and is left closed', async () => {
 		const { auth, client } = setup_client();
 		sockets.last().fire_open();
 		sockets.last().fire_close(WS_CLOSE_PERMISSION_REVOKED);
 		flushSync();
+		assert.strictEqual(auth.rechecks.length, 1);
+		await auth.rechecks[0]!.answer('valid');
 		assert.strictEqual(client.status, 'closed');
-		assert.strictEqual(auth.rechecks.length, 0);
+		assert.strictEqual(auth.rechecks.length, 1);
 		assert.strictEqual(sockets.instances.length, 1);
 	});
 

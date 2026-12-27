@@ -232,7 +232,8 @@ interface TeardownOptions {
  *   none of the endpoint's roles.
  *
  * `bind_session_socket` (`ui/session_socket.svelte.ts`) opens and closes a client with the tab's
- * session, and reopens it after a revocation that left the session live.
+ * session, reopens it after a revocation that left the session live, and rechecks the session after a
+ * close for a lost role.
  */
 export class FrontendWebsocketClient implements WebsocketConnection, Disposable {
 	readonly #url: string;
