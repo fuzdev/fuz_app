@@ -1720,6 +1720,19 @@ upload handler passes `holder: ctx.auth.actor.id`, and a fact a system put
 stored is referenced through a cell an admin writes, or by an actor that puts
 the same bytes itself.
 
+### Upkeep
+
+fuz_app schedules none of the store's upkeep, and no delete unlinks a file. The
+app does each part:
+
+- **Sweeps the temp files of interrupted writes**: `sweep_orphan_temps`
+  (`db/fact_disk_storage.ts`), on startup and on an interval.
+- **Deletes the facts nothing references**: `query_orphan_facts_delete`
+  (`db/fact_queries.ts`), given every `FactReferenceColumn` of its own tables,
+  since it looks for references only in cells and in the columns it is given.
+- **Unlinks a deleted fact's file**, after the delete commits and under the
+  checks the TSDoc of `query_orphan_facts_delete` lists.
+
 ### Serving facts
 
 ```typescript
