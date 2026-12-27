@@ -1,7 +1,7 @@
 /**
  * The audit rows of the admin mutations with no suite of their own for it name the
- * acting admin's actor: the two revoke-alls and the lockout clear, refused and
- * accepted, a refused undelete, and the settings update. The invite and account
+ * acting admin's actor: the two revoke-alls, the lockout clear and the undelete,
+ * refused and accepted, and the settings update. The invite and account
  * removal rows have suites of their own.
  *
  * The self-service `account_session_revoke_all` writes the same event type as the
@@ -13,6 +13,7 @@
 import { describe, test, assert } from 'vitest';
 
 import {
+	account_delete_action_spec,
 	account_lockout_clear_action_spec,
 	account_undelete_action_spec,
 	admin_session_revoke_all_action_spec,
@@ -79,7 +80,7 @@ describe_db('admin_actions — the acting actor on the audit row', (get_db) => {
 	});
 
 	describe('another account', () => {
-		// an accepted undelete needs a tombstoned account, which this suite doesn't make
+		// an accepted undelete needs an account deleted first, in the test below
 		const verbs = ACCOUNT_VERBS.filter((v) => v.event_type !== 'account_undelete');
 		test.each(verbs)('$spec.method', async ({ spec, event_type }) => {
 			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
@@ -93,6 +94,31 @@ describe_db('admin_actions — the acting actor on the audit row', (get_db) => {
 			});
 			assert.ok(res.ok, JSON.stringify(res));
 			assert.deepStrictEqual(await read_rows(get_db(), event_type), [
+				{
+					outcome: 'success',
+					actor_id: test_app.backend.actor.id,
+					account_id: test_app.backend.account.id,
+					target_account_id: target.account.id
+				}
+			]);
+		});
+
+		test('account_undelete, of an account deleted before it', async () => {
+			const test_app = await create_test_app({ ...admin_test_app_options, db: get_db() });
+			const target = await test_app.create_account({ username: 'target' });
+			const params = { account_id: target.account.id };
+			const headers = test_app.create_session_headers();
+			for (const spec of [account_delete_action_spec, account_undelete_action_spec]) {
+				const res = await rpc_call_for_spec({
+					app: test_app.app,
+					path: RPC_PATH,
+					spec,
+					params,
+					headers
+				});
+				assert.ok(res.ok, JSON.stringify(res));
+			}
+			assert.deepStrictEqual(await read_rows(get_db(), 'account_undelete'), [
 				{
 					outcome: 'success',
 					actor_id: test_app.backend.actor.id,
