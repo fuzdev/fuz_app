@@ -4,6 +4,8 @@
  * @module
  */
 
+import { inspect } from 'node:util';
+
 import { describe, test, assert, vi } from 'vitest';
 import {
 	check,
@@ -94,15 +96,14 @@ describe('load_env', () => {
 		assert.strictEqual(set.MAYBE, 'X');
 	});
 
-	test('an unset var stays in raw as undefined', () => {
+	test('an unset var is an issue at its key', () => {
 		const schema = object({ SET: string, UNSET: string });
 		try {
 			load_env(schema, (key) => (key === 'SET' ? 'v' : undefined));
 			assert.fail('should have thrown');
 		} catch (e) {
 			assert.instanceOf(e, EnvValidationError);
-			assert.deepStrictEqual(e.raw, { SET: 'v', UNSET: undefined });
-			assert.isTrue('UNSET' in e.raw);
+			assert.isFalse(e.all_undefined);
 			assert.deepStrictEqual(
 				e.issues.map((i) => i.path),
 				[['UNSET']]
@@ -160,11 +161,28 @@ describe('EnvValidationError', () => {
 		assert.isTrue(has_node_env);
 	});
 
-	test('raw contains the values that were read', () => {
-		const partial_env = new Map([['PORT', '4040']]);
-		const err = catch_env_error((key) => partial_env.get(key));
-		assert.strictEqual(err.raw.PORT, '4040');
-		assert.strictEqual(err.raw.NODE_ENV, undefined);
+	test('an inspected error holds no env value', () => {
+		const env: Record<string, string> = {
+			...VALID_ENV,
+			DATABASE_URL: 'postgres://user:database-url-marker@localhost/db',
+			SECRET_FUZ_COOKIE_KEYS: 'cookie-keys-marker'.repeat(4),
+			PORT: 'port-marker'
+		};
+		const err = catch_env_error((key) => env[key]);
+		assert.deepStrictEqual(
+			err.issues.map((i) => i.path),
+			[['PORT']]
+		);
+		const printed = [
+			inspect(err, { depth: null, showHidden: true }),
+			JSON.stringify(err),
+			...Object.getOwnPropertyNames(err).map((k) => inspect((err as any)[k], { depth: null }))
+		];
+		for (const text of printed) {
+			for (const marker of ['database-url-marker', 'cookie-keys-marker', 'port-marker']) {
+				assert.notInclude(text, marker);
+			}
+		}
 	});
 });
 

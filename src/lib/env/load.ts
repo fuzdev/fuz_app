@@ -15,21 +15,18 @@ import {
 
 /**
  * Thrown by `load_env` when validation fails, with what an app needs to write
- * its own message.
+ * its own message. It holds no env value, so printing the error shows none.
  */
 export class EnvValidationError extends Error {
-	/** The raw env values that were read, secrets included: every key of the schema, unset ones as `undefined`. */
-	readonly raw: Record<string, string | undefined>;
-	/** The validation issues, which hold no env value, only the keys in their paths. */
+	/** The validation issues, which name keys in their paths and hold no env value. */
 	readonly issues: Array<SchemaIssue>;
 	/** True if every env var was undefined (nothing loaded). */
 	readonly all_undefined: boolean;
 
-	constructor(raw: Record<string, string | undefined>, issues: Array<SchemaIssue>) {
+	constructor(issues: Array<SchemaIssue>, all_undefined: boolean) {
 		super('Environment validation failed');
-		this.raw = raw;
 		this.issues = issues;
-		this.all_undefined = Object.values(raw).every((v) => v === undefined);
+		this.all_undefined = all_undefined;
 	}
 
 	/** Each issue as text, like `"PORT: expected decimal digits, received string"`. */
@@ -74,18 +71,16 @@ export const load_env = <T extends Schema<Record<string, unknown>, any>>(
 ): Infer<T> => {
 	const entries = get_schema_entries(schema);
 	if (!entries) throw new TypeError(`load_env requires an object schema, got '${schema.kind}'`);
-	const raw: Record<string, string | undefined> = {};
 	const present: Record<string, string> = {};
 	for (const key in entries) {
 		const value = get_env(key);
-		raw[key] = value;
 		if (value !== undefined) present[key] = value;
 	}
 
 	const result = parse(schema, present);
 
 	if (!result.ok) {
-		throw new EnvValidationError(raw, result.issues);
+		throw new EnvValidationError(result.issues, Object.keys(present).length === 0);
 	}
 
 	return result.value;
