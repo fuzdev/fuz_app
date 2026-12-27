@@ -359,7 +359,7 @@ export const create_presence_actions = (
 				`[${method}] a presence authorizer answered a verdict count other than the batch's`,
 				{ sets: set_ids.length, verdicts: verdicts.length }
 			);
-			throw jsonrpc_errors.internal_error('presence authorization failed');
+			throw jsonrpc_errors.internal_error();
 		}
 		// a client `cancel`, or its socket closing, while the authorizer read
 		if (ctx.signal.aborted) throw request_cancelled();

@@ -273,10 +273,17 @@ describe('the presence verbs around the authorizer', () => {
 	test('a wrong verdict count is a bug: internal_error, nothing admitted', async () => {
 		const { registry, connect, run } = setup();
 		const a = connect();
-		await assert_thrown(
-			run('presence_hold', ['short:x', 'ok:g:y'], { id: a.id, signal: a.controller.signal }),
-			JSONRPC_ERROR_CODES.internal_error
+		const refused = run('presence_hold', ['short:x', 'ok:g:y'], {
+			id: a.id,
+			signal: a.controller.signal
+		});
+		await assert_thrown(refused, JSONRPC_ERROR_CODES.internal_error);
+		// the text of any unexpected failure, with the cause in the log alone
+		const error = await refused.then(
+			() => null,
+			(thrown: Error) => thrown
 		);
+		assert.strictEqual(error?.message, 'internal server error');
 		assert.isNull(registry.snapshot('ok:g:y'));
 		assert.strictEqual(registry.in_flight, 0);
 	});
