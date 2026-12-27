@@ -1134,10 +1134,10 @@ per-action wire format.
 ## Typed Client Codegen
 
 Consumers that hand-write `src/lib/action_specs.ts` (a spec array) generate the
-typed surface `create_rpc_client` consumes from it. Under `gro gen`, each
-`.gen.ts` generator emits a sibling `.ts` — the committed artifact consumers
-import from. The generators and their invariants are
-`src/lib/actions/CLAUDE.md` §Registry + codegen. The baseline output:
+types of their RPC client from it. Under `gro gen`, each `.gen.ts` generator
+emits a sibling `.ts` — the committed artifact consumers import from. The
+generators and their invariants are `src/lib/actions/CLAUDE.md`
+§Registry + codegen. The baseline output:
 
 - **`ActionInputs`** / **`ActionOutputs`** — method→`Infer<typeof spec.input|output>` maps, the parsed values handlers and receivers read (`action_collections.ts`)
 - **`ActionCallInputs`** — method→`InferInput<typeof spec.input>`, what a caller passes before the parse (a `with_default` field optional), which `FrontendActionsApi` and `BackendActionsApi` take (`action_collections.ts`)
@@ -1197,24 +1197,9 @@ export const gen: Gen = ({ origin_path }) => {
 reaches `FrontendWebsocketClient.request` through the typed Proxy, and how
 per-call transport selection and durable-queue opt-outs flow through.
 
-Wire the generated surface into `create_rpc_client`:
-
-```typescript
-import { create_rpc_client } from '@fuzdev/fuz_app/actions/rpc_client.ts';
-import { ActionDispatcher } from '@fuzdev/fuz_app/actions/action_dispatcher.ts';
-import type { FrontendActionsApi } from './action_metatypes.ts';
-
-const peer = new ActionDispatcher({ environment, transports });
-const api_result = create_rpc_client<FrontendActionsApi>({ peer, environment });
-
-const r = await api_result.thing_create({ name: 'foo' }, { signal: abort_controller.signal });
-if (!r.ok) throw new Error(r.error.message);
-```
-
-Pair it with `create_throwing_api` when call sites want unwrapped values. For
-a frontend that just needs the typed Proxy over the default HTTP transport,
-`create_frontend_rpc_client` bundles the registry, transports, dispatcher and
-both Proxy shapes into one call:
+Wire the generated surface into `create_frontend_rpc_client`, which bundles the
+registry, transports, dispatcher and both Proxy shapes into one call, over HTTP
+by default:
 
 ```typescript
 import { create_frontend_rpc_client } from '@fuzdev/fuz_app/actions/frontend_rpc_client.ts';
@@ -1274,6 +1259,23 @@ replace the built-in transports, or `on_action_event` to observe every
 (`generate_action_event_datas`, `generate_typed_action_event_alias`,
 `generate_frontend_action_handlers`); zzz is the reference, and the baseline
 above is enough for typed `app.api.X(input, options?)` calls.
+
+For a peer you build by hand, wire the surface into `create_rpc_client` over
+your own `ActionDispatcher`:
+
+```typescript
+import { create_rpc_client } from '@fuzdev/fuz_app/actions/rpc_client.ts';
+import { ActionDispatcher } from '@fuzdev/fuz_app/actions/action_dispatcher.ts';
+import type { FrontendActionsApi } from './action_metatypes.ts';
+
+const peer = new ActionDispatcher({ environment, transports });
+const api_result = create_rpc_client<FrontendActionsApi>({ peer, environment });
+
+const r = await api_result.thing_create({ name: 'foo' }, { signal: abort_controller.signal });
+if (!r.ok) throw new Error(r.error.message);
+```
+
+Pair it with `create_throwing_api` when call sites want unwrapped values.
 
 ## Client-authoritative vs server-authoritative dispatch
 
