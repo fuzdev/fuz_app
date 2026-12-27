@@ -940,9 +940,10 @@ completes, and a revocation closes it after its commit
 rejects its pending and queued requests:
 
 - **`WS_CLOSE_SESSION_REVOKED`** — sent for a revoked or expired credential, or
-  a deleted acting actor. `revoked` is `true` for good: `connect()` does
-  nothing, and every request rejects as `unauthenticated`. A new login needs a
-  new client.
+  a deleted acting actor. `revoked` is `true` until the next `connect()`, and
+  until then every request rejects as `unauthenticated`, so the reopened socket
+  sends nothing asked for before it. The session may still be live
+  (§A socket that follows the session).
 - **`WS_CLOSE_PERMISSION_REVOKED`** — it stays closed until `connect()` is
   called (the role gate may refuse a reconnect), and the requests reject as
   `forbidden`; `last_close_code` says why.

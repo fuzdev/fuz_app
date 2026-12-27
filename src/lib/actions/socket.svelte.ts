@@ -107,8 +107,7 @@ export const DEFAULT_QUEUE_MAX_SIZE = 100;
  *   reads `connected`.
  * - `reconnecting` — waiting out the backoff before the next attempt, after a close or a
  *   `WebSocket` that couldn't be constructed.
- * - `closed` — not open, and nothing is scheduled to reopen it. `connect()` does, unless the client
- *   is `revoked`.
+ * - `closed` — not open, and nothing is scheduled to reopen it. `connect()` does.
  */
 export type SocketStatus = 'initial' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
 
@@ -222,14 +221,18 @@ interface TeardownOptions {
  * in flight with `service_unavailable` and keeps the queued ones for the next socket. With
  * auto-reconnect off, it leaves the client `closed` and rejects both.
  *
- * Three closes never reconnect, and reject the requests in flight and the queued ones:
+ * Three closes never reconnect. They reject the requests in flight and the queued ones, and leave
+ * the client `closed` until a `connect()`:
  *
- * - `WS_CLOSE_SESSION_REVOKED` sets `revoked`, for good. They reject as `unauthenticated`.
- * - `WS_CLOSE_CONNECTION_LIMIT` sets `superseded` and leaves the client `closed` until a
- *   `connect()`. They reject as `service_unavailable`.
- * - `WS_CLOSE_PERMISSION_REVOKED` leaves the client `closed` until a `connect()`, which the server
- *   refuses while the account holds none of the endpoint's roles. Neither flag is set, so
- *   `last_close_code` is what tells it. They reject as `forbidden`.
+ * - `WS_CLOSE_SESSION_REVOKED` sets `revoked`. The requests reject as `unauthenticated`, as every
+ *   request does while it is set, so a `connect()` sends nothing asked for before it.
+ * - `WS_CLOSE_CONNECTION_LIMIT` sets `superseded`. The requests reject as `service_unavailable`.
+ * - `WS_CLOSE_PERMISSION_REVOKED` sets neither flag, so `last_close_code` is what tells it. The
+ *   requests reject as `forbidden`, and the server refuses a `connect()` while the account holds
+ *   none of the endpoint's roles.
+ *
+ * `bind_session_socket` (`ui/session_socket.svelte.ts`) opens and closes a client with the tab's
+ * session, and reopens it after a revocation that left the session live.
  */
 export class FrontendWebsocketClient implements WebsocketConnection, Disposable {
 	readonly #url: string;
@@ -309,7 +312,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	/**
 	 * The sockets `connect()` tore down whose close event hasn't arrived, each
 	 * with its late-close listener (`#handle_late_close`) and whether a
-	 * supersede there is still heeded; `disconnect()` drops them all.
+	 * supersede there is still heeded; `disconnect()` drops them all, as does a
+	 * `connect()` that clears `revoked`.
 	 */
 	readonly #late_watched: Map<WebSocket, LateWatch> = new Map();
 	/**
@@ -450,8 +454,12 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 
 	/**
 	 * Whether the server closed the socket with `WS_CLOSE_SESSION_REVOKED`, as for a revoked or expired
-	 * credential. Nothing resets it: `connect()` is then a no-op and `request` rejects
-	 * `unauthenticated`, so a new login needs a new client.
+	 * credential. The client is then `closed` and schedules no reconnect, since the server refuses the
+	 * upgrade while the credential is dead, and `request` rejects as `unauthenticated`.
+	 *
+	 * It doesn't say whether the session ended: revoking every API token of an account closes the
+	 * sockets of its live sessions too. `connect()` clears it and reopens, for after a new login, or a
+	 * recheck that found the session live. `disconnect()` leaves it set.
 	 */
 	get revoked(): boolean {
 		return this.#revoked;
@@ -463,9 +471,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	 * reconnecting on its own would close a newer socket in turn, and clients past the cap would close
 	 * each other in a loop.
 	 *
-	 * Not terminal, unlike `revoked`: `connect()` clears it and reopens, so a UI can say why the
-	 * connection is closed and offer that. `disconnect()` leaves it set. A revocation that arrives late
-	 * clears it and sets `revoked`.
+	 * `connect()` clears it and reopens, so a UI can say why the connection is closed and offer that.
+	 * `disconnect()` leaves it set. A revocation that arrives late clears it and sets `revoked`.
 	 *
 	 * An app that connects on its own when `socket_status_to_async_status` reads `initial` must check
 	 * this first, or it rebuilds the loop.
@@ -475,20 +482,22 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	}
 
 	/**
-	 * Open the WebSocket, replacing the current one if there is one. No-op off the browser, or once
-	 * `revoked`.
+	 * Open the WebSocket, replacing the current one if there is one. No-op off the browser.
 	 *
 	 * Replacing a socket closes it with `DEFAULT_CLOSE_CODE` and rejects its requests in flight with
 	 * `service_unavailable`. Queued requests stay, and are sent when the new socket opens. A pending
-	 * reconnect is cancelled and `superseded` is cleared.
+	 * reconnect is cancelled, and `revoked` and `superseded` are cleared.
 	 *
 	 * Never throws: a `WebSocket` that can't be constructed is logged, and retried as a close is, or
 	 * leaves the client `closed` with auto-reconnect off.
 	 */
 	connect(): void {
 		if (!BROWSER) return;
-		if (this.#revoked) return;
 
+		// the reconnect asked for after a revocation: another still on its way to
+		// a socket dropped before is that same news, and would close the new one
+		if (this.#revoked) this.#drop_late_watches();
+		this.#revoked = false;
 		if (this.#superseded) {
 			// the reconnect asked for after a supersede: a supersede still on its
 			// way to a socket dropped before it is stale, though a revocation is not
@@ -538,8 +547,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		this.#teardown(code);
 		// a close that reaches a socket `connect()` dropped earlier is ignored
 		// now too
-		for (const [ws, watch] of this.#late_watched) ws.removeEventListener('close', watch.listener);
-		this.#late_watched.clear();
+		this.#drop_late_watches();
 		this.status = 'closed';
 		this.#reset_reconnect_counters();
 		this.#reject_all('client disconnected', jsonrpc_errors.service_unavailable);
@@ -927,6 +935,12 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		this.ws = null;
 	}
 
+	/** Stop listening to every socket torn down before, whatever closes it. */
+	#drop_late_watches(): void {
+		for (const [ws, watch] of this.#late_watched) ws.removeEventListener('close', watch.listener);
+		this.#late_watched.clear();
+	}
+
 	#record_close(code: number, reason: string): void {
 		this.last_close_time = Date.now();
 		this.last_close_code = code;
@@ -987,7 +1001,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 		this.#cancel_heartbeat();
 		if (event.code === WS_CLOSE_SESSION_REVOKED) {
 			this.#revoked = true;
-			// terminal, so not also superseded: a supersede that came first is moot
+			// a revocation outranks a supersede that came first
 			this.#superseded = false;
 			this.status = 'closed';
 			this.#cancel_reconnect();
@@ -1035,7 +1049,7 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	 * (`WS_CLOSE_SESSION_REVOKED`), or a supersede (`WS_CLOSE_CONNECTION_LIMIT`)
 	 * on a socket that was already closing at the teardown — the client takes
 	 * it as if the socket it has now had heard it: that socket is torn down,
-	 * and the client stays closed, revoked or superseded, instead of
+	 * and the client is closed, revoked or superseded, instead of
 	 * reconnecting into a 401 or a connection-limit loop. Every other code is
 	 * the dropped socket's own business.
 	 *
@@ -1051,7 +1065,8 @@ export class FrontendWebsocketClient implements WebsocketConnection, Disposable 
 	 * A heartbeat-timeout close is the client's own, so a supersede on that
 	 * socket is treated as crossing it; and once a `connect()` clears a
 	 * supersede, a supersede still on its way to a socket dropped before is
-	 * stale, so only a revocation there is heeded.
+	 * stale, so only a revocation there is heeded. A `connect()` that clears a
+	 * revocation stops listening to those sockets, so neither is.
 	 *
 	 * @param event - the dropped socket's close
 	 * @param supersede - whether a supersede on it is heeded: it was closing

@@ -183,7 +183,7 @@ describe('auto-reconnect', () => {
 });
 
 describe('session revocation', () => {
-	test('WS_CLOSE_SESSION_REVOKED prevents reconnect permanently', () => {
+	test('WS_CLOSE_SESSION_REVOKED schedules no reconnect', () => {
 		vi.useFakeTimers();
 		const client = new FrontendWebsocketClient(TEST_URL);
 		client.connect();
@@ -195,14 +195,78 @@ describe('session revocation', () => {
 		assert.strictEqual(sockets.instances.length, 1);
 	});
 
-	test('subsequent connect() is a no-op after revocation', () => {
+	test('an explicit connect() reopens and clears revoked', () => {
+		vi.useFakeTimers();
 		const client = new FrontendWebsocketClient(TEST_URL);
 		client.connect();
+		last_ws().fire_open();
 		last_ws().fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
 
 		client.connect();
-		assert.strictEqual(sockets.instances.length, 1);
-		assert.strictEqual(client.status, 'closed');
+		assert.strictEqual(sockets.instances.length, 2);
+		assert.strictEqual(client.revoked, false);
+		assert.strictEqual(client.status, 'connecting');
+		last_ws().fire_open();
+		assert.strictEqual(client.status, 'connected');
+
+		// the reconnect policy is intact — an ordinary close retries again
+		last_ws().fire_close(1006);
+		assert.strictEqual(client.status, 'reconnecting');
+		vi.advanceTimersByTime(DEFAULT_RECONNECT_DELAY);
+		assert.strictEqual(sockets.instances.length, 3);
+
+		// and so is the revocation's own rule
+		last_ws().fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
+		vi.advanceTimersByTime(DEFAULT_RECONNECT_DELAY_MAX * 2);
+		assert.strictEqual(sockets.instances.length, 3);
+	});
+
+	test('a connect() after a revocation sends nothing asked for before it', async () => {
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		last_ws().fire_open();
+		const in_flight = client.request('in_flight', {});
+		last_ws().fire_close(1006);
+		const queued = client.request('queued', {});
+		client.connect();
+		// closes before it opens, so the queue was never flushed
+		last_ws().fire_close(WS_CLOSE_SESSION_REVOKED);
+		const while_revoked = client.request('while_revoked', {});
+
+		client.connect();
+		last_ws().fire_open();
+		assert.strictEqual(client.status, 'connected');
+		assert.deepEqual(last_ws().sent, []);
+
+		await assert_rejects(() => in_flight, /connection closed/);
+		for (const promise of [queued, while_revoked]) {
+			const error = await assert_rejects(() => promise, /session revoked/);
+			assert.instanceOf(error, ThrownJsonrpcError);
+			assert.strictEqual(error.code, JSONRPC_ERROR_CODES.unauthenticated);
+		}
+
+		const after = client.request<string>('after', {});
+		assert.strictEqual(last_ws().sent.length, 1);
+		const frame = JSON.parse(last_ws().sent[0]!);
+		assert.strictEqual(frame.method, 'after');
+		last_ws().fire_message(make_response(frame.id, 'ok'));
+		assert.strictEqual(await after, 'ok');
+	});
+
+	test('disconnect() leaves revoked set — only connect() clears it', async () => {
+		const client = new FrontendWebsocketClient(TEST_URL);
+		client.connect();
+		last_ws().fire_open();
+		last_ws().fire_close(WS_CLOSE_SESSION_REVOKED);
+
+		client.disconnect();
+		assert.strictEqual(client.revoked, true);
+		await assert_rejects(() => client.request('echo', {}), /session revoked/);
+
+		client.connect();
+		assert.strictEqual(client.revoked, false);
 	});
 
 	test('revocation during reconnect loop cancels it', () => {
@@ -284,7 +348,7 @@ describe('permission revoked', () => {
 		assert.strictEqual(sockets.instances.length, 1);
 		assert.strictEqual(client.status, 'closed');
 
-		// an explicit connect() reopens — `connect` is not a no-op as after 4001
+		// an explicit connect() reopens
 		client.connect();
 		assert.strictEqual(sockets.instances.length, 2);
 		assert.strictEqual(client.status, 'connecting');
@@ -506,7 +570,8 @@ describe('a close that lands after its socket was torn down', () => {
 		vi.advanceTimersByTime(DEFAULT_RECONNECT_DELAY_MAX * 2);
 		assert.strictEqual(sockets.instances.length, 2, 'nothing reconnects');
 		client.connect();
-		assert.strictEqual(sockets.instances.length, 2, 'a revoked client never reopens');
+		assert.strictEqual(sockets.instances.length, 3, 'an explicit connect() reopens');
+		assert.strictEqual(client.revoked, false);
 	});
 
 	test("a server's supersede stops the socket opened since, and connect() reopens", () => {
@@ -713,6 +778,25 @@ describe('a close that lands after its socket was torn down', () => {
 		assert.strictEqual(client.revoked, true);
 		assert.strictEqual(client.superseded, false);
 		assert.strictEqual(client.last_close_code, WS_CLOSE_SESSION_REVOKED);
+	});
+
+	test('a stale revocation does not end the connect() asked for after a revocation', () => {
+		const { client, a, b } = two_closing();
+		a.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
+		client.connect();
+		const revived = last_ws();
+		revived.fire_open();
+		// B's revocation, sent before, arrives only now
+		b.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, false);
+		assert.isNull(revived.close_code);
+		assert.strictEqual(client.status, 'connected');
+		// a socket dropped after the revival is still heard
+		client.connect();
+		revived.fire_close(WS_CLOSE_SESSION_REVOKED);
+		assert.strictEqual(client.revoked, true);
+		assert.strictEqual(client.status, 'closed');
 	});
 
 	test('a close after disconnect() of a socket already closing is ignored too', () => {

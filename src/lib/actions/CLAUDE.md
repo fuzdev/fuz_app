@@ -104,7 +104,8 @@ test that reads the audit log after a WebSocket reply calls the
 The `WS_CLOSE_*` constants are in `transports.ts`. A new code gets its reason
 constant beside it, and the same number and text in the Rust spine when that sends
 it. If a reconnect would be wrong, it also gets a branch in
-`FrontendWebsocketClient`, whose comment lists the closes that never reconnect.
+`FrontendWebsocketClient`, whose comment lists the closes that never reconnect on
+their own. An explicit `connect()` reopens after any of them.
 
 ## `ConnectionRegistry`
 

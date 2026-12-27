@@ -17,7 +17,8 @@ import type {
 /**
  * WebSocket close code for a revoked credential, such as a session or an API token, and for one
  * that expired while the socket was open (`WS_CLOSE_CREDENTIAL_EXPIRED_REASON`).
- * `FrontendWebsocketClient` then stays closed for good (`revoked`), as it does for no other code.
+ * `FrontendWebsocketClient` then stays closed until `connect()` (`revoked`). Reconnecting on its own
+ * would be refused for as long as the credential is dead.
  *
  * Also the close for an upgrade refused at admission because its credential
  * was revoked, or its acting actor deleted, while the upgrade was in flight
