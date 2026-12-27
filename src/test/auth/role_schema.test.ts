@@ -1,6 +1,7 @@
 /**
  * Tests for `role_schema.ts` — extensible role registry factory with
- * RoleSpec and cross-axis registry validation.
+ * RoleSpec, and the check of each role's credential types, scope kinds and
+ * grant paths.
  *
  * @module
  */
@@ -20,8 +21,11 @@ import {
 	ROLE_NAME_PATTERN_MESSAGE,
 	RoleName
 } from '#lib/auth/role_schema.ts';
-import { create_credential_type_registry } from '#lib/auth/credential_type_schema.ts';
-import { create_grant_path_registry } from '#lib/auth/grant_path_schema.ts';
+import {
+	BUILTIN_CREDENTIAL_TYPES,
+	type BuiltinCredentialType
+} from '#lib/auth/credential_type_schema.ts';
+import { BUILTIN_GRANT_PATHS, type BuiltinGrantPath } from '#lib/auth/grant_path_schema.ts';
 import { NAME_LENGTH_MAX } from '#lib/auth/name_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { test_scope_kind } from './scope_kind_test_helpers.ts';
@@ -164,35 +168,28 @@ describe('create_role_registry', () => {
 		);
 	});
 
-	describe('cross-axis registry validation', () => {
-		test('credential_types: unknown entry throws', () => {
-			const credential_types = create_credential_type_registry();
+	describe('role spec vocabularies', () => {
+		test('credential_types: an entry outside the builtins throws', () => {
 			assert.throws(
 				() =>
-					create_role_registry([{ name: 'agent', required_credential_types: ['agent_token'] }], {
-						credential_types
-					}),
-				/required_credential_type/
+					create_role_registry([
+						{
+							name: 'agent',
+							// as an untyped caller would pass it
+							required_credential_types: ['agent_token' as BuiltinCredentialType]
+						}
+					]),
+				/^Role "agent" declares required_credential_types="agent_token" which is not one of session, api_token, daemon_token$/
 			);
 		});
 
-		test('credential_types: known entry passes', () => {
-			const credential_types = create_credential_type_registry();
-			assert.ok(
-				create_role_registry([{ name: 'agent', required_credential_types: ['daemon_token'] }], {
-					credential_types
-				})
-			);
-		});
-
-		test('credential_types: consumer-declared entry passes', () => {
-			const credential_types = create_credential_type_registry({
-				sso_assertion: { description: 'OIDC SSO assertion.' }
-			});
-			assert.ok(
-				create_role_registry([{ name: 'sso_user', required_credential_types: ['sso_assertion'] }], {
-					credential_types
-				})
+		test('credential_types: every builtin passes', () => {
+			const { role_specs } = create_role_registry([
+				{ name: 'agent', required_credential_types: BUILTIN_CREDENTIAL_TYPES }
+			]);
+			assert.deepStrictEqual(
+				role_specs.get('agent')!.required_credential_types,
+				BUILTIN_CREDENTIAL_TYPES
 			);
 		});
 
@@ -233,45 +230,43 @@ describe('create_role_registry', () => {
 			);
 		});
 
-		test('grant_paths: unknown entry throws', () => {
-			const grant_paths = create_grant_path_registry();
+		test('grant_paths: an entry outside the builtins throws', () => {
 			assert.throws(
 				() =>
-					create_role_registry([{ name: 'teacher', grant_paths: ['invite_only'] }], {
-						grant_paths
-					}),
-				/grant_path/
+					create_role_registry([
+						// as an untyped caller would pass it
+						{ name: 'teacher', grant_paths: ['invite_only' as BuiltinGrantPath] }
+					]),
+				/^Role "teacher" declares grant_paths="invite_only" which is not one of admin, self_service, system, bootstrap$/
 			);
 		});
 
-		test('grant_paths: builtin entry passes', () => {
-			const grant_paths = create_grant_path_registry();
-			assert.ok(
-				create_role_registry([{ name: 'teacher', grant_paths: ['admin', 'self_service'] }], {
-					grant_paths
-				})
+		test('grant_paths: every builtin passes', () => {
+			const { role_specs } = create_role_registry([
+				{ name: 'teacher', grant_paths: BUILTIN_GRANT_PATHS }
+			]);
+			assert.deepStrictEqual(role_specs.get('teacher')!.grant_paths, BUILTIN_GRANT_PATHS);
+		});
+
+		test('both fields are typed by the builtin unions', () => {
+			assert.throws(() =>
+				create_role_registry([
+					{
+						name: 'teacher',
+						// @ts-expect-error - no such grant path
+						grant_paths: ['selfservice']
+					}
+				])
 			);
-		});
-
-		test('grant_paths: consumer-declared entry passes', () => {
-			const grant_paths = create_grant_path_registry({ invite_only: {} });
-			assert.ok(
-				create_role_registry([{ name: 'teacher', grant_paths: ['invite_only'] }], { grant_paths })
+			assert.throws(() =>
+				create_role_registry([
+					{
+						name: 'teacher',
+						// @ts-expect-error - no such credential type
+						required_credential_types: ['cookie']
+					}
+				])
 			);
-		});
-
-		test('builtins always pass against any registry permutation', () => {
-			const credential_types = create_credential_type_registry();
-			const scope_kinds = create_scope_kind_registry({ classroom: test_scope_kind });
-			const grant_paths = create_grant_path_registry();
-			assert.ok(create_role_registry([], { credential_types, scope_kinds, grant_paths }));
-		});
-
-		test('omitting registry skips its membership check', () => {
-			// no `grant_paths` registry → `grant_paths: ['anything']` is not
-			// validated. Useful for incremental adoption; production
-			// configurations should pass all four registries.
-			assert.ok(create_role_registry([{ name: 'editor', grant_paths: ['anything_goes_here'] }]));
 		});
 	});
 });

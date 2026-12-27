@@ -13,13 +13,15 @@
 import { format_issue, parse, type Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
+	BUILTIN_CREDENTIAL_TYPES,
 	CREDENTIAL_TYPE_DAEMON_TOKEN,
-	type CredentialTypeRegistry
+	type BuiltinCredentialType
 } from './credential_type_schema.ts';
 import {
+	BUILTIN_GRANT_PATHS,
 	GRANT_PATH_ADMIN,
 	GRANT_PATH_BOOTSTRAP,
-	type GrantPathRegistry
+	type BuiltinGrantPath
 } from './grant_path_schema.ts';
 import {
 	create_name_schema,
@@ -85,11 +87,10 @@ export interface RoleSpec {
 	 * Credential types meant to exercise this role. Informative only: no
 	 * middleware or dispatcher reads it, so a non-empty list restricts nothing. A
 	 * route or action gates credentials with its own `auth.credential_types` (the
-	 * keeper verbs declare `['daemon_token']` there). Each entry is checked at
-	 * construction when `create_role_registry` is passed a `credential_types`
-	 * registry.
+	 * keeper verbs declare `['daemon_token']` there). `create_role_registry` throws
+	 * on an entry outside `BUILTIN_CREDENTIAL_TYPES`.
 	 */
-	required_credential_types?: ReadonlyArray<string>;
+	required_credential_types?: ReadonlyArray<BuiltinCredentialType>;
 	/**
 	 * Scope kinds at which this role's role_grants may be granted, besides
 	 * the global scope. Empty or omitted, the role is global-only. Each entry must
@@ -103,9 +104,8 @@ export interface RoleSpec {
 	 */
 	applicable_scope_kinds?: ReadonlyArray<string>;
 	/**
-	 * Grant paths through which this role can be granted. Each entry is checked at
-	 * construction when `create_role_registry` is passed a `grant_paths` registry.
-	 * Two of them gate something:
+	 * Grant paths through which this role can be granted. `create_role_registry`
+	 * throws on an entry outside `BUILTIN_GRANT_PATHS`. Two of them gate something:
 	 *
 	 * - `'admin'`: `role_grant_offer_create`, `role_grant_assign`, and
 	 *   `role_grant_revoke` refuse a role without it.
@@ -113,7 +113,7 @@ export interface RoleSpec {
 	 *   toggles, unless `SelfServiceRoleActionsOptions.eligible_roles` replaces that
 	 *   default.
 	 */
-	grant_paths?: ReadonlyArray<string>;
+	grant_paths?: ReadonlyArray<BuiltinGrantPath>;
 	/**
 	 * The role this one is revoked with: when an admin's `role_grant_revoke`
 	 * ends an actor's **global** grant of that role, the same transaction
@@ -174,10 +174,8 @@ export const builtin_role_specs: ReadonlyMap<string, RoleSpec> = new Map<string,
 	]
 ]);
 
-/** The registries `create_role_registry` checks `RoleSpec` entries against. */
+/** What `create_role_registry` takes besides the roles. */
 export interface CreateRoleRegistryOptions {
-	/** Pass `create_credential_type_registry()` to validate `RoleSpec.required_credential_types` entries. */
-	credential_types?: CredentialTypeRegistry;
 	/**
 	 * The scope kinds the roles apply at (`create_scope_kind_registry()`).
 	 * Every `RoleSpec.applicable_scope_kinds` entry must be registered here,
@@ -186,8 +184,6 @@ export interface CreateRoleRegistryOptions {
 	 * omitted, every role is global-only.
 	 */
 	scope_kinds?: ScopeKindRegistry;
-	/** Pass `create_grant_path_registry()` to validate `RoleSpec.grant_paths` entries. */
-	grant_paths?: GrantPathRegistry;
 }
 
 /** The result of `create_role_registry` — the spec map for all roles, and the scope kinds they apply at. */
@@ -208,20 +204,19 @@ export const builtin_role_registry: RoleRegistry = {
 	scope_kinds: new Map()
 };
 
-const validate_registry_membership = (
+// The types refuse the same entries at compile time. This is for a caller that
+// casts, or that isn't typechecked.
+const validate_builtin_membership = (
 	role_name: string,
-	field: 'required_credential_types' | 'applicable_scope_kinds' | 'grant_paths',
+	field: 'required_credential_types' | 'grant_paths',
 	values: ReadonlyArray<string> | undefined,
-	registry: ReadonlyMap<string, unknown> | null
+	builtins: ReadonlyArray<string>
 ): void => {
-	if (!registry || !values) return;
+	if (!values) return;
 	for (const value of values) {
-		if (!registry.has(value)) {
+		if (!builtins.includes(value)) {
 			throw new Error(
-				`Role "${role_name}" declares ${field}="${value}" which is not a registered ${field.replace(
-					/s$/,
-					''
-				)}`
+				`Role "${role_name}" declares ${field}="${value}" which is not one of ${builtins.join(', ')}`
 			);
 		}
 	}
@@ -232,18 +227,16 @@ const validate_registry_membership = (
  * Call once at server init, and pass the result as the `roles` option of the
  * action factories.
  *
- * @throws Error on a name that fails `RoleName`, repeats, or is a builtin's; on a credential type, scope kind, or grant path missing from the registry passed for it; on a scope kind when `options.scope_kinds` is omitted; or on a `revoked_with` that breaks its rules (`RoleSpec.revoked_with`)
+ * @throws Error on a name that fails `RoleName`, repeats, or is a builtin's; on a credential type or grant path that is no builtin; on a scope kind missing from `options.scope_kinds`, or listed with that option omitted; or on a `revoked_with` that breaks its rules (`RoleSpec.revoked_with`)
  *
  * @example
  * ```ts
- * const credential_types = create_credential_type_registry();
  * const scope_kinds = create_scope_kind_registry({
  *   classroom: {
  *     description: 'A classroom — teacher and student role_grants scope here.',
  *     exists: (deps, scope_id) => query_classroom_exists(deps, scope_id),
  *   },
  * });
- * const grant_paths = create_grant_path_registry();
  *
  * const roles = create_role_registry(
  *   [
@@ -254,7 +247,7 @@ const validate_registry_membership = (
  *       applicable_scope_kinds: ['classroom'],
  *     },
  *   ],
- *   {credential_types, scope_kinds, grant_paths},
+ *   {scope_kinds},
  * );
  * ```
  */
@@ -262,9 +255,7 @@ export const create_role_registry = (
 	consumer_roles: ReadonlyArray<RoleSpec>,
 	options: CreateRoleRegistryOptions = {}
 ): RoleRegistry => {
-	const credential_types_registry = options.credential_types?.credential_types ?? null;
 	const scope_kinds_registry = options.scope_kinds?.scope_kinds ?? null;
-	const grant_paths_registry = options.grant_paths?.grant_paths ?? null;
 
 	const seen: Set<string> = new Set();
 	for (const spec of consumer_roles) {
@@ -280,24 +271,25 @@ export const create_role_registry = (
 		}
 		seen.add(spec.name);
 
-		validate_registry_membership(
+		validate_builtin_membership(
 			spec.name,
 			'required_credential_types',
 			spec.required_credential_types,
-			credential_types_registry
+			BUILTIN_CREDENTIAL_TYPES
 		);
 		if (spec.applicable_scope_kinds?.length && !scope_kinds_registry) {
 			throw new Error(
 				`Role "${spec.name}" declares applicable_scope_kinds but no scope_kinds registry was passed`
 			);
 		}
-		validate_registry_membership(
-			spec.name,
-			'applicable_scope_kinds',
-			spec.applicable_scope_kinds,
-			scope_kinds_registry
-		);
-		validate_registry_membership(spec.name, 'grant_paths', spec.grant_paths, grant_paths_registry);
+		for (const scope_kind of spec.applicable_scope_kinds ?? []) {
+			if (!scope_kinds_registry?.has(scope_kind)) {
+				throw new Error(
+					`Role "${spec.name}" declares applicable_scope_kinds="${scope_kind}" which is not a registered applicable_scope_kind`
+				);
+			}
+		}
+		validate_builtin_membership(spec.name, 'grant_paths', spec.grant_paths, BUILTIN_GRANT_PATHS);
 	}
 
 	const role_specs: Map<string, RoleSpec> = new Map(builtin_role_specs);
@@ -344,7 +336,7 @@ export const list_roles_revoked_with = (
 export const role_has_grant_path = (
 	role_specs: ReadonlyMap<string, RoleSpec>,
 	role: string,
-	grant_path: string
+	grant_path: BuiltinGrantPath
 ): boolean => {
 	const spec = role_specs.get(role);
 	return !!spec?.grant_paths?.includes(grant_path);
@@ -353,7 +345,7 @@ export const role_has_grant_path = (
 /** The roles whose `grant_paths` includes `grant_path`, in registry order. */
 export const list_roles_with_grant_path = (
 	role_specs: ReadonlyMap<string, RoleSpec>,
-	grant_path: string
+	grant_path: BuiltinGrantPath
 ): Array<string> => {
 	const out: Array<string> = [];
 	for (const [name, spec] of role_specs) {

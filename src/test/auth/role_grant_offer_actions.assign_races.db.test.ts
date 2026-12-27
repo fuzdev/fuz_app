@@ -47,7 +47,7 @@ import {
 import { create_standard_rpc_actions } from '#lib/auth/standard_rpc_actions.ts';
 import { create_self_service_role_actions } from '#lib/auth/self_service_role_actions.ts';
 import { rpc_call } from '#lib/testing/rpc_helpers.ts';
-import { create_role_registry, ROLE_ADMIN } from '#lib/auth/role_schema.ts';
+import { create_role_registry, ROLE_ADMIN, type RoleSpec } from '#lib/auth/role_schema.ts';
 import { ERROR_ROLE_GRANT_OFFER_ACTOR_ACCOUNT_MISMATCH } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import type { DbInvariantExclusions } from '#lib/testing/db_invariant_queries.ts';
@@ -70,7 +70,7 @@ const SELF_ROLE = 'race_self_role';
 
 const roles = create_role_registry([
 	{ name: ROLE, grant_paths: ['admin'] },
-	...OTHER_ROLES.map((name) => ({ name, grant_paths: ['admin'] })),
+	...OTHER_ROLES.map((name): RoleSpec => ({ name, grant_paths: ['admin'] })),
 	{ name: SELF_ROLE, grant_paths: ['self_service'] }
 ]);
 

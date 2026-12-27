@@ -32,7 +32,7 @@
 
 import { assert, test } from 'vitest';
 
-import { create_role_registry } from '#lib/auth/role_schema.ts';
+import { create_role_registry, type RoleSpec } from '#lib/auth/role_schema.ts';
 import { create_scope_kind_registry } from '#lib/auth/scope_kind_schema.ts';
 import { create_cell_scope_kind } from '#lib/auth/grant_scope.ts';
 import { query_cell_live_of_kind } from '#lib/db/cell_queries.ts';
@@ -63,7 +63,7 @@ const SCOPE_KIND = 'space';
 /** Admin-grantable at a `space`. */
 const ROLE = 'member';
 
-const role_specs = [
+const role_specs: Array<RoleSpec> = [
 	{ name: ROLE, grant_paths: [GRANT_PATH_ADMIN], applicable_scope_kinds: [SCOPE_KIND] }
 ];
 

@@ -46,7 +46,7 @@ const OTHER_KIND = 'note';
 /** The role granted and offered at the scopes. */
 const ROLE = 'member';
 
-const role_specs = [
+const role_specs: Array<RoleSpec> = [
 	{ name: ROLE, grant_paths: [GRANT_PATH_ADMIN], applicable_scope_kinds: [SCOPE_KIND] }
 ];
 

@@ -1,8 +1,9 @@
 /**
- * Grant-path registry: the surfaces through which a role can be granted to an
- * actor, which `RoleSpec.grant_paths` lists for each role.
+ * Grant paths: the surfaces through which a role can be granted to an actor,
+ * which `RoleSpec.grant_paths` lists for each role. `BuiltinGrantPath` is the
+ * closed set.
  *
- * Two builtins gate something:
+ * Two of them gate something:
  *
  * - `admin` — `role_grant_offer_create`, `role_grant_assign`, and
  *   `role_grant_revoke` refuse a role without it.
@@ -14,13 +15,10 @@
  * - `system` — granted by server code, such as automation.
  * - `bootstrap` — granted by the one-time bootstrap flow.
  *
- * The registry is open: a consumer can declare more, such as `invite_only`. Like
- * `system`, one of those gates nothing until the consumer's own code reads it.
- *
  * @module
  */
 
-import { format_issue, parse, type Infer } from '@fuzdev/fuz_schema/schema.ts';
+import type { Infer } from '@fuzdev/fuz_schema/schema.ts';
 
 import { create_name_schema } from './name_schema.ts';
 
@@ -58,13 +56,7 @@ export interface GrantPathMeta {
 	description?: string;
 }
 
-/**
- * Builtin grant-path metadata. Not overridable by consumers.
- *
- * Every `create_grant_path_registry` call copies it, so mutating it would change
- * the registries built afterward. Only the `ReadonlyMap` type prevents that:
- * `Object.freeze` doesn't stop a `Map`'s `set`.
- */
+/** Each grant path's metadata, by name. */
 export const builtin_grant_path_meta: ReadonlyMap<string, GrantPathMeta> = new Map([
 	[
 		GRANT_PATH_ADMIN,
@@ -89,55 +81,3 @@ export const builtin_grant_path_meta: ReadonlyMap<string, GrantPathMeta> = new M
 		{ description: 'Bootstrap grant — one-shot flow during the keep’s first-run bootstrap.' }
 	]
 ]);
-
-export interface GrantPathRegistry {
-	/**
-	 * Every registered grant path's metadata by name, builtins included.
-	 * `create_role_registry` checks each `RoleSpec.grant_paths` entry against it.
-	 */
-	grant_paths: ReadonlyMap<string, GrantPathMeta>;
-}
-
-/**
- * Create a grant-path registry from the builtin set plus optional
- * consumer-declared additions.
- *
- * Pass the result as `create_role_registry`'s `grant_paths` option, which then
- * refuses a role that lists an unregistered path.
- *
- * @throws Error if any `consumer_paths` key fails `GrantPathName` (its grammar or its length cap) or collides with a builtin name
- *
- * @example
- * ```ts
- * const {grant_paths} = create_grant_path_registry({
- *   invite_only: {description: 'Granted by claiming a consumer-issued invite.'},
- * });
- * ```
- */
-export const create_grant_path_registry = (
-	consumer_paths: Record<string, GrantPathMeta> = {}
-): GrantPathRegistry => {
-	const consumer_names = Object.keys(consumer_paths);
-
-	const seen: Set<string> = new Set();
-	for (const name of consumer_names) {
-		const parsed = parse(GrantPathName, name);
-		if (!parsed.ok) {
-			throw new Error(`Invalid grant-path name "${name}": ${format_issue(parsed.issues[0]!)}`);
-		}
-		if (builtin_grant_path_meta.has(name)) {
-			throw new Error(`Consumer grant-path "${name}" collides with builtin grant-path`);
-		}
-		if (seen.has(name)) {
-			throw new Error(`Duplicate grant-path name "${name}"`);
-		}
-		seen.add(name);
-	}
-
-	const grant_paths: Map<string, GrantPathMeta> = new Map(builtin_grant_path_meta);
-	for (const name of consumer_names) {
-		grant_paths.set(name, consumer_paths[name]!);
-	}
-
-	return { grant_paths };
-};
