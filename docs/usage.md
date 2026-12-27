@@ -1577,8 +1577,9 @@ factories' deps, each a TSDoc'd type (`authorize_create` is required,
 - `authorize_grant_revoke` (`CellGrantRevokeAuthorize`) — lets a scope's
   steward revoke a role-shaped grant shared into the scope.
 
-`create_cell_grant_actions` also takes `roles` (a `create_role_registry()`
-result), so role-shaped grants validate against the app's role vocabulary.
+The factories' `roles` option is a `create_role_registry()` result.
+`create_cell_grant_actions` holds role-shaped grants to its roles, and
+`create_cell_actions` reads its scope kinds.
 `create_all_cell_actions` passes every hook on from its deps.
 
 ### Revision

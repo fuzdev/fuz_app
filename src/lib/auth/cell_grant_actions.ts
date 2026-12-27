@@ -165,8 +165,6 @@ export type CellGrantRevokeAuthorize = (
 ) => boolean | Promise<boolean>;
 
 export type CellGrantActionDeps = ActionFactoryDeps & {
-	/** The registry a role-shaped principal's role has to be in. */
-	roles: RoleRegistry;
 	/**
 	 * Narrows the grants a manager may make (`CellGrantCreateAuthorize`). Omitted, only
 	 * `cell_grant_create`'s own checks apply.
@@ -178,6 +176,11 @@ export type CellGrantActionDeps = ActionFactoryDeps & {
 	 */
 	authorize_grant_revoke?: CellGrantRevokeAuthorize;
 };
+
+export interface CellGrantActionsOptions {
+	/** The registry a role-shaped principal's role has to be in. */
+	readonly roles: RoleRegistry;
+}
 
 export const to_cell_grant_json = (row: CellGrantRow): CellGrantJson => ({
 	id: row.id,
@@ -254,8 +257,12 @@ const steward_admits_revoke = async (
 };
 
 /** Create the three `cell_grant_*` RPC actions. */
-export const create_cell_grant_actions = (deps: CellGrantActionDeps): Array<RpcAction> => {
-	const { roles, authorize_grant_create, authorize_grant_revoke } = deps;
+export const create_cell_grant_actions = (
+	deps: CellGrantActionDeps,
+	options: CellGrantActionsOptions
+): Array<RpcAction> => {
+	const { authorize_grant_create, authorize_grant_revoke } = deps;
+	const { roles } = options;
 
 	const create_handler = async (
 		input: CellGrantCreateInput,

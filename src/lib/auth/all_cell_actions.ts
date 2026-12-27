@@ -44,7 +44,7 @@ export const create_all_cell_actions = (
 	options: AllCellActionsOptions
 ): Array<RpcAction> => [
 	...create_cell_actions(deps, options),
-	...create_cell_grant_actions({ ...deps, roles: options.roles }),
+	...create_cell_grant_actions(deps, options),
 	...create_cell_field_actions(deps),
 	...create_cell_item_actions(deps),
 	...create_cell_audit_actions()
