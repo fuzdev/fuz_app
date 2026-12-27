@@ -647,6 +647,9 @@ export const app_settings_get_action_spec = {
 	output: AppSettingsGetOutput,
 	async: true,
 	description: 'Read global app settings. Admin-only.'
+	// no `rate_limit`, as on the Rust twin: it reads one row behind the admin role, and the
+	// rate census asks a class only of a write or an anonymous call. The admin listings
+	// carry `'account'` to bound scraping.
 } satisfies RequestResponseActionSpec;
 
 export const app_settings_update_action_spec = {
