@@ -476,26 +476,26 @@ signal exits `1` at once. The backstop for the whole shutdown is `timeout_ms`
 (`DEFAULT_SHUTDOWN_TIMEOUT_MS`), after which the process exits `1` whatever is
 still running: keep it longer than `shutdown_drain_timeout_ms`.
 
-`AppServer.close` stops the auth cleanup schedule, closes every live connection (each WebSocket
-with `WS_CLOSE_GOING_AWAY`, so clients reconnect rather than treat their session
-as revoked), waits for the work still in flight — the auth cleanup's pass in
-progress, every request and WS message accepted, until its handler has returned
-and its effects have flushed, each WebSocket still opening (its admission
-re-read and `on_socket_open`), and the audit emitter's writes — bounded by
-`shutdown_drain_timeout_ms` (`DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS`), one bound for
-all of it, logging what it gives up on — then releases what assembly acquired
-and closes the database. It resolves what it gave up on, a
+`AppServer.close` stops the auth cleanup schedule, closes every live connection
+(each WebSocket with `WS_CLOSE_GOING_AWAY`, so clients reconnect rather than
+treat their session as revoked), waits for the work still in flight — the auth
+cleanup's pass in progress, every request and WS message accepted, until its
+handler has returned and its effects have flushed, each WebSocket still opening
+(its admission re-read and `on_socket_open`), and the audit emitter's writes —
+bounded by `shutdown_drain_timeout_ms` (`DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS`),
+one bound for all of it, logging what it gives up on — then releases what
+assembly acquired and closes the database. It resolves what it gave up on, a
 `ShutdownDrainGivenUp` (`requests`, `audit_writes`, `upkeep`), every count `0`
-when it drained everything. The handler reports a give-up as a failed exit, as the
-Rust spine does (`StartupError::ShutdownGivenUp` exits `1`). Code that calls
+when it drained everything. The handler reports a give-up as a failed exit, as
+the Rust spine does (`StartupError::ShutdownGivenUp` exits `1`). Code that calls
 `close` itself reads the report with `shutdown_gave_up(report)` (test apps:
-./testing.md §Test apps close when their test finishes).
-From the drain on, an arriving HTTP request is refused with 503
-`{"error": "service_unavailable"}`. The release leaves the backend's emitter,
-closer and sender as they were before assembly, so a backend whose `close` you
-own (a test harness) can host another server; a closed connection registry hosts
-nothing more. `close` is idempotent — a second call resolves the same report.
-Each step is in the `AppServer.close` TSDoc (`server/app_server.ts`).
+./testing.md §Test apps close when their test finishes). From the drain on, an
+arriving HTTP request is refused with 503 `{"error": "service_unavailable"}`.
+The release leaves the backend's emitter, closer and sender as they were before
+assembly, so a backend whose `close` you own (a test harness) can host another
+server; a closed connection registry hosts nothing more. `close` is idempotent —
+a second call resolves the same report. Each step is in the `AppServer.close`
+TSDoc (`server/app_server.ts`).
 
 ### Auth cleanup
 
