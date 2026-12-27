@@ -281,8 +281,9 @@ export class AuthState {
 	}
 
 	/**
-	 * Whether the tab is signed in, as the last applied status read, successful
-	 * sign-in, or `logout` left it. A sign-in sets it before its own check fills
+	 * Whether the tab is signed in, as the last applied status read or `logout`
+	 * left it. A successful `login`, `bootstrap`, or `signup` turns it false, over a
+	 * tab already signed in too, and its own check then turns it true together with
 	 * `account`.
 	 */
 	get verified(): boolean {
@@ -300,8 +301,8 @@ export class AuthState {
 
 	/**
 	 * The signed-in account, as the last applied status read named it; `null`
-	 * signed out, and from a successful `login`, `bootstrap`, or `signup`
-	 * until its own check lands.
+	 * whenever `verified` is false, so from a successful `login`, `bootstrap`, or
+	 * `signup` until its own check applies.
 	 */
 	get account(): Readonly<SessionAccount> | null {
 		return this.#account;
@@ -348,8 +349,8 @@ export class AuthState {
 
 	/**
 	 * Whether the server's bootstrap window is open, as the last 401 of a status
-	 * read said. A signed-in read or a successful `bootstrap` makes it false.
-	 * Anything else leaves it, a `logout` included.
+	 * read said. A signed-in read makes it false, and so does a successful `bootstrap`
+	 * once its own check settles. Anything else leaves it, a `logout` included.
 	 */
 	get needs_bootstrap(): boolean {
 		return this.#needs_bootstrap;
@@ -379,7 +380,7 @@ export class AuthState {
 	/**
 	 * Order of the identity's sources: every status read takes the next
 	 * number when it is sent, and every other write of the identity (a
-	 * `login`/`bootstrap`/`signup` setting `verified`, a `logout`) takes one
+	 * `login`/`bootstrap`/`signup` or a `logout` clearing it) takes one
 	 * when it lands, recorded in `#identity_written_by`. A read applies only
 	 * when nothing numbered after it has written, so the newest source wins
 	 * whatever order the answers land in. Every write but an applied read
@@ -391,11 +392,12 @@ export class AuthState {
 
 	/**
 	 * Record a write of the identity, not a read, that no read sent before it
-	 * may undo, and clear the identity it supersedes: a sign-in's own check
-	 * says whose the new cookie is, and a logout leaves no one.
+	 * may undo, and sign the tab out of the identity it supersedes: a sign-in's
+	 * own check says whose the new cookie is, and a logout leaves no one.
 	 */
 	#stamp_identity_write(): void {
 		this.#identity_written_by = ++this.#reads_sent;
+		this.#verified = false;
 		this.#clear_identity();
 	}
 
@@ -548,7 +550,6 @@ export class AuthState {
 			});
 
 			if (response.ok) {
-				this.#verified = true;
 				this.#stamp_identity_write();
 				// Fetch account info
 				await this.check_session();
@@ -586,10 +587,11 @@ export class AuthState {
 			});
 
 			if (response.ok) {
-				this.#verified = true;
 				this.#stamp_identity_write();
-				this.#needs_bootstrap = false;
 				await this.check_session();
+				// after the read, or a gate would swap this form for the login form while it
+				// is out
+				this.#needs_bootstrap = false;
 				return true;
 			}
 
@@ -631,7 +633,6 @@ export class AuthState {
 			});
 
 			if (response.ok) {
-				this.#verified = true;
 				this.#stamp_identity_write();
 				await this.check_session();
 				return true;
@@ -668,7 +669,6 @@ export class AuthState {
 			return false;
 		}
 		if (!response.ok && response.status !== 401) return false;
-		this.#verified = false;
 		this.#stamp_identity_write();
 		return true;
 	}

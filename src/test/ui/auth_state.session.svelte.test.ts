@@ -116,18 +116,50 @@ describe('check_session', () => {
 		const state = await signed_in();
 		fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
 		await state.check_session();
-		// the login succeeds, and its own check is still in flight when it sets `verified`
+		// the login succeeds, and its own check is still in flight
 		let release!: (response: Response) => void;
 		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
 		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
 		const login = state.login('bob', 'password');
 		await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 4));
-		assert.strictEqual(state.verified, true);
+		assert.strictEqual(state.verified, false);
 		assert.strictEqual(state.account, null);
 		assert.strictEqual(state.is_admin, false);
 		release(json_response({ account: { id: 'acct-2', username: 'bob' }, role_grants: [] }));
 		assert.strictEqual(await login, true);
+		assert.strictEqual(state.verified, true);
 		assert.strictEqual(state.account?.id, 'acct-2');
+	});
+
+	test('a bootstrap keeps needs_bootstrap until its read applies', async () => {
+		const state = new AuthState();
+		fetch_mock.mockResolvedValueOnce(json_response({ bootstrap_available: true }, 401));
+		await state.check_session();
+		assert.strictEqual(state.needs_bootstrap, true);
+		const read = Promise.withResolvers<Response>();
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		fetch_mock.mockReturnValueOnce(read.promise);
+		const bootstrap = state.bootstrap('token', 'alice', 'password');
+		await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
+		assert.strictEqual(state.needs_bootstrap, true);
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+		read.resolve(json_response({ account: ACCOUNT, role_grants: [] }));
+		assert.strictEqual(await bootstrap, true);
+		assert.strictEqual(state.needs_bootstrap, false);
+		assert.strictEqual(state.verified, true);
+		assert.deepEqual(state.account, ACCOUNT);
+	});
+
+	test('a bootstrap whose read fails still closes needs_bootstrap', async () => {
+		const state = new AuthState();
+		fetch_mock.mockResolvedValueOnce(json_response({ bootstrap_available: true }, 401));
+		await state.check_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Network error'));
+		assert.strictEqual(await state.bootstrap('token', 'alice', 'password'), true);
+		assert.strictEqual(state.needs_bootstrap, false);
+		assert.strictEqual(state.verified, false);
 	});
 });
 
@@ -394,9 +426,10 @@ describe('recheck_session', () => {
 		);
 		const login = state.login('alice', 'password');
 		await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
-		release_check(json_response({}, 401));
+		// applied, its flag would show
+		release_check(json_response({ bootstrap_available: true }, 401));
 		await check;
-		assert.strictEqual(state.verified, true);
+		assert.strictEqual(state.needs_bootstrap, false);
 		release_login_check(json_response({ account: ACCOUNT, role_grants: [] }));
 		assert.strictEqual(await login, true);
 		assert.deepEqual(state.account, ACCOUNT);
@@ -433,9 +466,10 @@ describe('recheck_session', () => {
 					: state.signup('alice', 'password');
 			await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
 			assert.ok(String(fetch_mock.mock.calls[1]![0]).endsWith(name));
-			release_check(json_response({}, 401));
+			// applied, its flag would show
+			release_check(json_response({ bootstrap_available: true }, 401));
 			await check;
-			assert.strictEqual(state.verified, true);
+			assert.strictEqual(state.needs_bootstrap, false);
 			release_follow(json_response({ account: ACCOUNT, role_grants: [] }));
 			assert.strictEqual(await done, true);
 			assert.deepEqual(state.account, ACCOUNT);
@@ -443,7 +477,7 @@ describe('recheck_session', () => {
 	}
 
 	for (const name of ['login', 'bootstrap', 'signup'] as const) {
-		test(`a ${name} while signed in shows no account or grants until its own check lands`, async () => {
+		test(`a ${name} over a signed-in tab reads signed out until its read applies`, async () => {
 			const state = await signed_in();
 			fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
 			let release_check!: (response: Response) => void;
@@ -455,13 +489,14 @@ describe('recheck_session', () => {
 						? state.bootstrap('token', 'bob', 'password')
 						: state.signup('bob', 'password');
 			await vi.waitFor(() => assert.strictEqual(fetch_mock.mock.calls.length, 3));
-			assert.strictEqual(state.verified, true);
+			assert.strictEqual(state.verified, false);
 			assert.strictEqual(state.account, null);
 			assert.strictEqual(state.actor, null);
 			assert.deepEqual(state.role_grants, []);
 			assert.strictEqual(state.is_admin, false);
 			release_check(json_response({ account: BOB, actor: BOB_ACTOR, role_grants: [] }));
 			assert.strictEqual(await done, true);
+			assert.strictEqual(state.verified, true);
 			assert.deepEqual(state.account, BOB);
 		});
 	}

@@ -1000,9 +1000,9 @@ session in both cases, and after a close for a lost role:
   of account does both, which drops whatever was queued for the last one. Signing
   in also rejects whatever was queued on the client while `auth.account` was null:
   before the first `check_session` answers, and after a `login` until its own
-  check does, when `auth.verified` is already true. A page that calls
-  `socket.request` waits for `auth.account`. The typed RPC client isn't affected:
-  with the socket closed, its requests go over HTTP.
+  check does. A page that calls `socket.request` waits for `auth.account`. The
+  typed RPC client isn't affected: with the socket closed, its requests go over
+  HTTP.
 - A revoked socket, or one that closed twice in a row without opening between,
   makes it recheck the session. A session that is gone signs the tab out. One that
   is live, or that the server couldn't answer for, reopens the revoked socket, on

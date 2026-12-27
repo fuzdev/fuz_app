@@ -90,11 +90,10 @@ const to_reopen_delay = (repeats: number): number =>
  *
  * - **An account signs in**: it rejects, as `service_unavailable`, whatever was
  *   queued on the client while `auth.account` was null, then connects. That takes
- *   in the wait for the first status read, and the one after a `login`, when
- *   `auth.verified` is already true. So a page that queues requests waits for
- *   `account`, not `verified`. Behind a gate, the same goes for what was queued
- *   while the gate was closed. A status read that finds the same account again
- *   changes nothing.
+ *   in the wait for the first status read, and for the one after a `login`. So a
+ *   page that queues requests waits for `account`. Behind a gate, the same goes for
+ *   what was queued while the gate was closed. A status read that finds the same
+ *   account again changes nothing.
  * - **It signs out, or another takes its place**: it disconnects, which rejects
  *   every request in flight or queued, then connects for the new account.
  * - **The socket is `revoked`**: it rechecks the session. When that has ended, or is
