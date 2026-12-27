@@ -158,23 +158,33 @@ The choices that most affect consumers:
 
 ## Direct grant vs offer flow
 
-fuz_app's two main paths for creating a role_grant are semantically
-distinct — one is an administrative fiat, the other is a consented
-transfer — and the split maps directly onto how recipients learn they
-have a new role.
+Every role_grant is written by one query, `query_create_role_grant`. The
+paths to it differ in who consented, and so in how recipients learn they
+have a new role: the write follows the recipient's own act directly, the
+recipient accepts an offer, or an admin assigns the role.
 
 ### Direct grant
 
 `query_create_role_grant` writes a role_grant row immediately. The recipient
 receives no prompt; the role is active the moment the transaction
-commits. Reserved for legitimate override paths where waiting on consent
-would be a footgun:
+commits. The query asks nobody, so its caller answers for the consent.
+What makes a call legitimate is one of:
 
+- **The recipient's own act** — toggling a role with `self_service_role_set`, or
+  in an app's own verbs redeeming an invite link or creating the scope. The act
+  is the consent, so an offer would ask twice. (An accepted offer is written by
+  the same query: §Offer flow.)
+- **An admin's assign** — `role_grant_assign`, for a capability rather than a
+  membership.
 - **Keeper bootstrap** — the first account created through
   `bootstrap_account` grants itself keeper + admin with `granted_by = null`
   (root of trust).
-- **Migrations and test fixtures** — seeding role_grants that represent
-  "already accepted" state.
+- **Dev seeding and test fixtures** — role_grants that represent "already
+  accepted" state.
+
+A verb that brings someone into a scope they did nothing to join, and isn't an
+admin's assign, goes through an offer. Changing the role of someone already in
+it is the app's own rule.
 
 ### Offer flow
 
@@ -189,15 +199,15 @@ it (`role_grant_offer_decline`; an actor-targeted offer only as its target
 actor, as with accept), or let it expire — by default 30 days
 (`ROLE_GRANT_OFFER_DEFAULT_TTL_MS`).
 
-Offers replace direct grants wherever the recipient would be surprised
-to acquire a role without having agreed to it. Rule of thumb: if the
-role models membership, collaboration, or social attachment, it's an
-offer; if it models unilateral administrative authority, it's a direct
-grant.
+An offer is the path wherever the recipient would be surprised
+to acquire a role without having agreed to it. Rule of thumb: if someone
+else confers a role that models membership, collaboration, or social
+attachment, it's an offer; if an admin unilaterally confers a capability,
+it's an assign.
 
 | Path             | How                                | Consent model                 | Typical use                                                     |
 | ---------------- | ---------------------------------- | ----------------------------- | --------------------------------------------------------------- |
-| Direct grant     | `query_create_role_grant`          | None — immediate              | bootstrap, migrations, test fixtures                            |
+| Direct grant     | `query_create_role_grant`          | The recipient's own act       | a self-service toggle, an invite link, a new scope's creator    |
 | Offer            | `role_grant_offer_create` + accept | Recipient accepts or declines | role_grants the recipient should opt into, classroom membership |
 | Immediate assign | `role_grant_assign`                | None — admin confers directly | unlocking a capability for a known account ("you may now post") |
 
@@ -216,9 +226,10 @@ and idempotent `query_create_role_grant` write, no offer for the grantee to
 accept (no WS notification; the grantee picks the capability up on its next
 authenticated request). Admin revoke
 runs through the `role_grant_revoke` RPC action, which also supersedes any
-sibling pending offers for the same `(account, role, scope)`. App-level
-social roles (classroom membership, workspace invites, future org
-features) start on the offer flow from day one.
+sibling pending offers for the same `(account, role, scope)`. An app-level
+social role that someone else confers (adding an account to a classroom or a
+workspace) goes through the offer flow; one the recipient takes by their own
+act, such as redeeming an invite link, is written directly.
 
 `role_grant.source_offer_id` preserves provenance: direct-grant rows have
 `source_offer_id IS NULL`, offer-accepted rows point back at the offer
@@ -227,7 +238,7 @@ that produced them. It is a provenance stamp, like `granted_by` and
 actor a stamp names, leaves the id as written. Authorization reads (the
 in-memory `has_*` helpers on `RequestContext`, and the SQL
 `query_role_grant_find_active_for_actor` for arbitrary-actor checks) do not
-discriminate between the two paths — a role_grant is a role_grant. The offer
+discriminate between the paths — a role_grant is a role_grant. The offer
 table stores the "how we got here" story; the role_grant table stores the
 live capability.
 
