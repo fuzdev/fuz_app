@@ -294,6 +294,11 @@ interface Site {
 	event_type: string;
 	/** Default `'in_transaction'`. */
 	audit_write?: AuditWrite;
+	/**
+	 * Whether that event names the revocation, so that an audit listener can close for it.
+	 * `false` for a cap eviction, whose event is the login's or the mint's. Default `true`.
+	 */
+	audits_revocation?: boolean;
 	max_sessions?: number;
 	max_tokens?: number;
 	/** Which credential of the account the revocation ends. */
@@ -352,6 +357,7 @@ const sites: Array<Site> = [
 	{
 		name: 'account_token_create (cap eviction)',
 		event_type: 'token_create',
+		audits_revocation: false,
 		revokes: 'token',
 		max_tokens: 1,
 		arrange: (h) =>
@@ -475,6 +481,7 @@ const sites: Array<Site> = [
 		name: 'POST /login (cap eviction)',
 		event_type: 'login',
 		audit_write: 'after_commit',
+		audits_revocation: false,
 		revokes: 'session',
 		max_sessions: 1,
 		arrange: (h) =>
@@ -600,9 +607,9 @@ describe_pg('a connection admitted while its revocation is uncommitted', (get_db
 				assert.strictEqual(endpoint.registry.connection_count(), 0);
 			});
 
-			// A cap eviction writes no audit row, so no listener can close for it —
-			// the handler's close above is the only one.
-			test.skipIf(site.name.includes('cap eviction'))(
+			// With no audit event for the revocation no listener can close for it — the
+			// handler's close above is the only one.
+			test.skipIf(site.audits_revocation === false)(
 				'a WebSocket only the audit listener reaches is closed at the commit too',
 				async () => {
 					const h = await create_harness(get_db(), site);
