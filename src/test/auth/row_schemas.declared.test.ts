@@ -57,8 +57,8 @@ import {
 } from '#lib/auth/audit_log_schema.ts';
 import { audit_log_event_specs } from '#lib/realtime/audit_log_sse.ts';
 import {
-	SessionFindOutput,
-	SessionRevokeInput,
+	AccountSessionFindOutput,
+	AccountSessionRevokeInput,
 	account_verify_action_spec
 } from '#lib/auth/account_action_specs.ts';
 import { AccountStatusOutput } from '#lib/auth/account_route_schema.ts';
@@ -171,8 +171,12 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 		[ENTRY, { ...ENTRY, actor: null, role_grants: [], pending_offers: [] }]
 	],
 	['AdminSessionJson', AdminSessionJson, [ADMIN_SESSION]],
-	['SessionFindOutput', SessionFindOutput, [{ sessions: [] }, { sessions: [SESSION] }]],
-	['SessionRevokeInput', SessionRevokeInput, [{ session_id: HASH }]],
+	[
+		'AccountSessionFindOutput',
+		AccountSessionFindOutput,
+		[{ sessions: [] }, { sessions: [SESSION] }]
+	],
+	['AccountSessionRevokeInput', AccountSessionRevokeInput, [{ session_id: HASH }]],
 	[
 		'AccountStatusOutput',
 		AccountStatusOutput,
@@ -257,7 +261,7 @@ describe('the row schemas', () => {
 				[['regex', `id: ${BLAKE3_HASH_MESSAGE}`]]
 			);
 			assert.deepStrictEqual(
-				issues_of(SessionRevokeInput, { session_id: id })?.map((i) => [i.kind, i.message]),
+				issues_of(AccountSessionRevokeInput, { session_id: id })?.map((i) => [i.kind, i.message]),
 				[['regex', `session_id: ${BLAKE3_HASH_MESSAGE}`]]
 			);
 		}
@@ -293,7 +297,7 @@ describe('the declared differences, pinned', () => {
 			[AuditLogEventJson, { ...AUDIT_EVENT, created_at: bad }, ['created_at']],
 			[InviteJson, { ...INVITE, claimed_at: bad }, ['claimed_at']],
 			[
-				SessionFindOutput,
+				AccountSessionFindOutput,
 				{ sessions: [{ ...SESSION, created_at: bad }] },
 				['sessions', 0, 'created_at']
 			],

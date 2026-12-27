@@ -38,8 +38,8 @@ import {
 	account_session_revoke_all_action_spec,
 	account_token_create_action_spec,
 	account_token_revoke_action_spec,
-	TokenCreateOutput,
-	TokenRevokeOutput
+	AccountTokenCreateOutput,
+	AccountTokenRevokeOutput
 } from '../../auth/account_action_specs.ts';
 import { DEFAULT_MAX_TOKENS } from '../../auth/account_route_schema.ts';
 import { account_delete_action_spec } from '../../auth/admin_action_specs.ts';
@@ -505,7 +505,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 			fixture: TestFixture,
 			account: TestAccount,
 			name: string
-		): Promise<TokenCreateOutput> =>
+		): Promise<AccountTokenCreateOutput> =>
 			expect_output(
 				await cross_rpc_call(
 					fixture.fresh_transport(),
@@ -514,7 +514,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 					{ name, scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
 					account.create_session_headers()
 				),
-				TokenCreateOutput
+				AccountTokenCreateOutput
 			);
 
 		// `account_token_revoke` closes the revoked token's connections and no
@@ -540,7 +540,7 @@ export const describe_cross_process_ws_tests = (options: CrossProcessWsTestOptio
 								{ token_id: minted.id },
 								target.create_session_headers()
 							),
-							TokenRevokeOutput
+							AccountTokenRevokeOutput
 						);
 						assert.strictEqual(res.revoked, true);
 						await assert_revoked_close(revoked, 'account_token_revoke');

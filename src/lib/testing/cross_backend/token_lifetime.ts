@@ -41,8 +41,8 @@ import {
 	account_token_find_action_spec,
 	API_TOKEN_NAME_LENGTH_MAX,
 	ERROR_TOKEN_SCOPE_INVALID,
-	TokenCreateOutput,
-	TokenFindOutput
+	AccountTokenCreateOutput,
+	AccountTokenFindOutput
 } from '../../auth/account_action_specs.ts';
 import { MAX_TOKEN_SCOPE_BYTES } from '../../auth/token_scope.ts';
 import { token_scope_methods_at_bytes } from '../token_scope_fixtures.ts';
@@ -116,7 +116,7 @@ export const describe_token_lifetime_cross_tests = (
 				},
 				fixture.create_session_headers()
 			);
-			const created = expect_output(create_res, TokenCreateOutput);
+			const created = expect_output(create_res, AccountTokenCreateOutput);
 			assert.ok(
 				created.expires_at !== null,
 				'a ttl mint must return a non-null expires_at — null means the spine dropped the field'
@@ -143,7 +143,7 @@ export const describe_token_lifetime_cross_tests = (
 				undefined,
 				fixture.create_session_headers()
 			);
-			const listed = expect_output(find_res, TokenFindOutput);
+			const listed = expect_output(find_res, AccountTokenFindOutput);
 			const row = listed.tokens.find((t) => t.id === created.id);
 			assert.ok(row, 'the minted token must appear in account_token_find');
 			assert.ok(
@@ -163,7 +163,7 @@ export const describe_token_lifetime_cross_tests = (
 				{ name: 'eternal-token', scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
 				fixture.create_session_headers()
 			);
-			const created = expect_output(create_res, TokenCreateOutput);
+			const created = expect_output(create_res, AccountTokenCreateOutput);
 			assert.strictEqual(created.expires_at, null, 'an eternal mint must return expires_at: null');
 
 			const find_res = await cross_rpc_call(
@@ -173,7 +173,7 @@ export const describe_token_lifetime_cross_tests = (
 				undefined,
 				fixture.create_session_headers()
 			);
-			const listed = expect_output(find_res, TokenFindOutput);
+			const listed = expect_output(find_res, AccountTokenFindOutput);
 			const row = listed.tokens.find((t) => t.id === created.id);
 			assert.ok(row, 'the minted token must appear in account_token_find');
 			assert.strictEqual(row.expires_at, null, 'the stored token must be eternal');
@@ -196,7 +196,7 @@ export const describe_token_lifetime_cross_tests = (
 			];
 			const listed_labels = new Map<string, string>();
 			for (const [name, methods] of admitted) {
-				const minted = expect_output(await mint(name, methods), TokenCreateOutput);
+				const minted = expect_output(await mint(name, methods), AccountTokenCreateOutput);
 				// the resolve path reads the stored scope: the token lists its account's tokens
 				const listed = expect_output(
 					await cross_rpc_call(
@@ -206,7 +206,7 @@ export const describe_token_lifetime_cross_tests = (
 						undefined,
 						{ authorization: `Bearer ${minted.token}` }
 					),
-					TokenFindOutput
+					AccountTokenFindOutput
 				);
 				for (const t of listed.tokens) listed_labels.set(t.id, t.scope);
 				assert.strictEqual(
@@ -228,7 +228,7 @@ export const describe_token_lifetime_cross_tests = (
 		test('a token sent beside a winning daemon token is never used', async () => {
 			const fixture = await setup_test();
 			/** Mint a token on the keeper over its session. */
-			const mint = async (name: string): Promise<TokenCreateOutput> =>
+			const mint = async (name: string): Promise<AccountTokenCreateOutput> =>
 				expect_output(
 					await cross_rpc_call(
 						fixture.transport,
@@ -237,7 +237,7 @@ export const describe_token_lifetime_cross_tests = (
 						{ name, scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
 						fixture.create_session_headers()
 					),
-					TokenCreateOutput
+					AccountTokenCreateOutput
 				);
 			/** The keeper's tokens' `last_used_at`, by id. */
 			const read_last_used = async (): Promise<Map<string, string | null>> => {
@@ -249,7 +249,7 @@ export const describe_token_lifetime_cross_tests = (
 						undefined,
 						fixture.create_session_headers()
 					),
-					TokenFindOutput
+					AccountTokenFindOutput
 				);
 				return new Map(listed.tokens.map((t) => [t.id, t.last_used_at]));
 			};
@@ -299,7 +299,7 @@ export const describe_token_lifetime_cross_tests = (
 			const session_account = await fixture.create_account({ username: 'lifetime_by_session' });
 			const bearer_account = await fixture.create_account({ username: 'lifetime_by_bearer' });
 			/** Mint a token on the bearer account over its session. */
-			const mint = async (name: string): Promise<TokenCreateOutput> =>
+			const mint = async (name: string): Promise<AccountTokenCreateOutput> =>
 				expect_output(
 					await cross_rpc_call(
 						fixture.fresh_transport(),
@@ -308,7 +308,7 @@ export const describe_token_lifetime_cross_tests = (
 						{ name, scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
 						bearer_account.create_session_headers()
 					),
-					TokenCreateOutput
+					AccountTokenCreateOutput
 				);
 			/** The bearer account's tokens' `last_used_at`, by id. */
 			const read_last_used = async (): Promise<Map<string, string | null>> => {
@@ -320,7 +320,7 @@ export const describe_token_lifetime_cross_tests = (
 						undefined,
 						bearer_account.create_session_headers()
 					),
-					TokenFindOutput
+					AccountTokenFindOutput
 				);
 				return new Map(listed.tokens.map((t) => [t.id, t.last_used_at]));
 			};
@@ -399,7 +399,7 @@ export const describe_token_lifetime_cross_tests = (
 					{ name: 'beside-bad-daemon', scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
 					fixture.create_session_headers()
 				),
-				TokenCreateOutput
+				AccountTokenCreateOutput
 			);
 			/** The minted token's `last_used_at`, read over the keeper's session. */
 			const read_last_used = async (): Promise<string | null | undefined> =>
@@ -411,7 +411,7 @@ export const describe_token_lifetime_cross_tests = (
 						undefined,
 						fixture.create_session_headers()
 					),
-					TokenFindOutput
+					AccountTokenFindOutput
 				).tokens.find((t) => t.id === minted.id)?.last_used_at;
 			assert.strictEqual(await read_last_used(), null, 'a fresh token is unused');
 
@@ -485,7 +485,7 @@ export const describe_token_lifetime_cross_tests = (
 			const minted_ids: Array<string> = [];
 			for (const name of admitted) {
 				assert.strictEqual(name.length, API_TOKEN_NAME_LENGTH_MAX);
-				minted_ids.push(expect_output(await mint(name), TokenCreateOutput).id);
+				minted_ids.push(expect_output(await mint(name), AccountTokenCreateOutput).id);
 			}
 			const listed = expect_output(
 				await cross_rpc_call(
@@ -495,7 +495,7 @@ export const describe_token_lifetime_cross_tests = (
 					undefined,
 					fixture.create_session_headers()
 				),
-				TokenFindOutput
+				AccountTokenFindOutput
 			);
 			for (const [index, id] of minted_ids.entries()) {
 				assert.strictEqual(

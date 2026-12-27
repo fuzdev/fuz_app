@@ -33,10 +33,10 @@ import '../assert_dev_env.ts';
 import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 
 import {
-	SessionFindOutput,
-	SessionRevokeOutput,
-	TokenCreateOutput,
-	TokenRevokeOutput
+	AccountSessionFindOutput,
+	AccountSessionRevokeOutput,
+	AccountTokenCreateOutput,
+	AccountTokenRevokeOutput
 } from '../../auth/account_action_specs.ts';
 import type { SessionAccountJson } from '../../auth/account_schema.ts';
 import { AccountDeleteOutput, InviteCreateOutput } from '../../auth/admin_action_specs.ts';
@@ -227,7 +227,7 @@ const create_token = (config: BackendConfig, cookies: ReadonlyArray<string>) =>
 		cookies,
 		'account_token_create',
 		{ scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
-		TokenCreateOutput
+		AccountTokenCreateOutput
 	);
 
 /** Assert a credential authenticates as `account_id` on both backends. */
@@ -576,7 +576,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 							target,
 							'account_session_find',
 							undefined,
-							SessionFindOutput
+							AccountSessionFindOutput
 						);
 						const current = sessions.find((s) => s.is_current);
 						assert.ok(current, 'the session list names the caller');
@@ -587,7 +587,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 							revoker,
 							'account_session_revoke',
 							{ session_id: current.id },
-							SessionRevokeOutput
+							AccountSessionRevokeOutput
 						);
 						assert.isTrue(revoked.revoked, `${second.name} revokes the session`);
 						await assert_refused(live.a, { cookies: target }, 'the revoked session');
@@ -627,7 +627,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 							cookies,
 							'account_token_revoke',
 							{ token_id: token.id },
-							TokenRevokeOutput
+							AccountTokenRevokeOutput
 						);
 						assert.isTrue(revoked.revoked, `${second.name} revokes the token`);
 						await assert_refused(live.a, { bearer: token.token }, 'the revoked token');
@@ -878,7 +878,7 @@ export const describe_backend_both_live_tests = (options: BackendBothLiveTestOpt
 									session,
 									'account_token_revoke',
 									{ token_id: token.id },
-									TokenRevokeOutput
+									AccountTokenRevokeOutput
 								);
 								assert.isTrue(revoked.revoked);
 								await assert_refused(live.a, { bearer: token.token }, 'the revoked token');

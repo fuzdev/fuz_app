@@ -17,7 +17,7 @@ import {
 	type AccountSessionsRpc
 } from '#lib/ui/account_sessions_state.svelte.ts';
 import type { SessionId } from '#lib/auth/account_schema.ts';
-import type { SessionFindOutput } from '#lib/auth/account_action_specs.ts';
+import type { AccountSessionFindOutput } from '#lib/auth/account_action_specs.ts';
 
 import { make_auth_session as make_session } from './session_fixtures.ts';
 import { rpc_error } from '#lib/testing/stub_api.ts';
@@ -54,7 +54,7 @@ describe('AccountSessionsState.fetch', () => {
 	test('a superseded fetch does not overwrite the newer list', async () => {
 		const kept = make_session({ id: 'sess-1' });
 		const revoked = make_session({ id: 'sess-2' });
-		const answers: Array<(output: SessionFindOutput) => void> = [];
+		const answers: Array<(output: AccountSessionFindOutput) => void> = [];
 		const rpc = make_rpc({ find: () => new Promise((resolve) => answers.push(resolve)) });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
@@ -142,7 +142,7 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 	});
 
 	test('a fetch in flight does not refill the list with revoked sessions', async () => {
-		const listed = Promise.withResolvers<SessionFindOutput>();
+		const listed = Promise.withResolvers<AccountSessionFindOutput>();
 		const rpc = make_rpc({ find: () => listed.promise });
 		const state = new AccountSessionsState({ get_rpc: () => rpc });
 
@@ -155,7 +155,7 @@ describe('AccountSessionsState.submit_revoke_all', () => {
 	});
 
 	test('a revoke-all that fails leaves a fetch in flight running', async () => {
-		const listed = Promise.withResolvers<SessionFindOutput>();
+		const listed = Promise.withResolvers<AccountSessionFindOutput>();
 		const rpc = make_rpc({
 			find: () => listed.promise,
 			revoke_all: vi.fn().mockRejectedValueOnce(rpc_error('server_error'))

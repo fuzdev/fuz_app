@@ -39,7 +39,7 @@ import '../assert_dev_env.ts';
 
 import { describe, test, assert } from 'vitest';
 
-import { SessionFindOutput } from '../../auth/account_action_specs.ts';
+import { AccountSessionFindOutput } from '../../auth/account_action_specs.ts';
 import { DEFAULT_MAX_SESSIONS } from '../../auth/account_route_schema.ts';
 import { ERROR_RATE_LIMIT_EXCEEDED } from '../../http/error_schemas.ts';
 import { raw_http_request, raw_http_send } from '../transports/raw_http.ts';
@@ -426,7 +426,7 @@ export const describe_login_security_cross_tests = (
 						undefined,
 						account.create_bearer_headers()
 					),
-					SessionFindOutput
+					AccountSessionFindOutput
 				);
 				assert.strictEqual(
 					sessions.length,

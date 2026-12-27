@@ -6,11 +6,11 @@
  * verdicts that tightened when they were ported, pinned case by case.
  *
  * - **the strict timestamp**: a `ClientApiTokenJson` timestamp and
- *   `TokenCreateOutput`'s `expires_at` are `Timestamp`, an RFC 3339 date and
+ *   `AccountTokenCreateOutput`'s `expires_at` are `Timestamp`, an RFC 3339 date and
  *   time in UTC. Both spines write `YYYY-MM-DDTHH:MM:SSZ`.
  * - **the token id**: a `ClientApiTokenJson`'s `id` is an `ApiTokenId`. Both
  *   spines mint every id as `tok_` and twelve base64url characters.
- * - **the count**: `SessionRevokeAllOutput`'s `count` and
+ * - **the count**: `AccountSessionRevokeAllOutput`'s `count` and
  *   `PasswordChangeOutput`'s `sessions_revoked` and `tokens_revoked` are
  *   non-negative integers.
  * - **the canonical username**: the output `username` of logout, signup and
@@ -29,15 +29,15 @@ import { is, is_schema, parse, type AnySchema } from '@fuzdev/fuz_schema/schema.
 import { ClientApiTokenJson } from '#lib/auth/account_schema.ts';
 import {
 	API_TOKEN_NAME_LENGTH_MAX,
-	SessionFindInput,
-	SessionRevokeAllInput,
-	SessionRevokeAllOutput,
-	SessionRevokeOutput,
-	TokenCreateInput,
-	TokenCreateOutput,
-	TokenFindInput,
-	TokenFindOutput,
-	VerifyInput
+	AccountSessionFindInput,
+	AccountSessionRevokeAllInput,
+	AccountSessionRevokeAllOutput,
+	AccountSessionRevokeOutput,
+	AccountTokenCreateInput,
+	AccountTokenCreateOutput,
+	AccountTokenFindInput,
+	AccountTokenFindOutput,
+	AccountVerifyInput
 } from '#lib/auth/account_action_specs.ts';
 import { API_TOKEN_ID_REGEX, ApiTokenId } from '#lib/auth/api_token.ts';
 import { TokenScope, TokenScopeInput } from '#lib/auth/token_scope.ts';
@@ -113,25 +113,25 @@ const declared = (
 };
 
 const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
-	['VerifyInput', VerifyInput, [undefined]],
-	['SessionFindInput', SessionFindInput, [undefined]],
-	['SessionRevokeAllInput', SessionRevokeAllInput, [undefined]],
-	['TokenFindInput', TokenFindInput, [undefined]],
-	['SessionRevokeOutput', SessionRevokeOutput, [{ ok: true, revoked: false }]],
-	['SessionRevokeAllOutput', SessionRevokeAllOutput, [{ ok: true, count: 0 }]],
+	['AccountVerifyInput', AccountVerifyInput, [undefined]],
+	['AccountSessionFindInput', AccountSessionFindInput, [undefined]],
+	['AccountSessionRevokeAllInput', AccountSessionRevokeAllInput, [undefined]],
+	['AccountTokenFindInput', AccountTokenFindInput, [undefined]],
+	['AccountSessionRevokeOutput', AccountSessionRevokeOutput, [{ ok: true, revoked: false }]],
+	['AccountSessionRevokeAllOutput', AccountSessionRevokeAllOutput, [{ ok: true, count: 0 }]],
 	['ClientApiTokenJson', ClientApiTokenJson, [client_token]],
-	['TokenFindOutput', TokenFindOutput, [{ tokens: [] }, { tokens: [client_token] }]],
+	['AccountTokenFindOutput', AccountTokenFindOutput, [{ tokens: [] }, { tokens: [client_token] }]],
 	[
-		'TokenCreateInput',
-		TokenCreateInput,
+		'AccountTokenCreateInput',
+		AccountTokenCreateInput,
 		[
 			{ name: 'x', scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
 			{ scope: { kind: 'methods', methods: ['a'] }, lifetime: { kind: 'ttl', days: 30 } }
 		]
 	],
 	[
-		'TokenCreateOutput',
-		TokenCreateOutput,
+		'AccountTokenCreateOutput',
+		AccountTokenCreateOutput,
 		[{ ok: true, token: 't', id: 'tok_abcdefghijkl', name: 'n', expires_at: null }]
 	],
 	['ApiTokenId', ApiTokenId, ['tok_abcdefghijkl', 'tok_ab-_EFGHIJKL']],
@@ -234,25 +234,27 @@ describe('the declared tightenings, pinned', () => {
 			['regex', ['id'], String(API_TOKEN_ID_REGEX)]
 		]);
 		assert.deepStrictEqual(
-			shape_of(TokenFindOutput, { tokens: [{ ...client_token, created_at: 'x' }] }),
+			shape_of(AccountTokenFindOutput, { tokens: [{ ...client_token, created_at: 'x' }] }),
 			[['iso_datetime', ['tokens', 0, 'created_at'], 'iso_datetime']]
 		);
 	});
 
 	test("token_create's expires_at is a Timestamp or null", () => {
 		const output = { ok: true, token: 't', id: 'tok_abcdefghijkl', name: 'n', expires_at: TS };
-		assert.ok(is(TokenCreateOutput, output));
-		assert.ok(is(TokenCreateOutput, { ...output, expires_at: null }));
-		assert.ok(!is(TokenCreateOutput, { ...output, expires_at: 'never' }));
-		assert.ok(!is(TokenCreateOutput, { ...output, expires_at: '2026-01-02T03:04:05+00:00' }));
-		assert.ok(!is(TokenCreateOutput, { ...output, expires_at: '2026-02-30T03:04:05Z' }));
+		assert.ok(is(AccountTokenCreateOutput, output));
+		assert.ok(is(AccountTokenCreateOutput, { ...output, expires_at: null }));
+		assert.ok(!is(AccountTokenCreateOutput, { ...output, expires_at: 'never' }));
+		assert.ok(
+			!is(AccountTokenCreateOutput, { ...output, expires_at: '2026-01-02T03:04:05+00:00' })
+		);
+		assert.ok(!is(AccountTokenCreateOutput, { ...output, expires_at: '2026-02-30T03:04:05Z' }));
 	});
 
 	test('the revoke counts are non-negative integers', () => {
-		assert.ok(is(SessionRevokeAllOutput, { ok: true, count: 0 }));
-		assert.ok(is(SessionRevokeAllOutput, { ok: true, count: 2 ** 53 - 1 }));
-		assert.ok(!is(SessionRevokeAllOutput, { ok: true, count: -1 }));
-		assert.ok(!is(SessionRevokeAllOutput, { ok: true, count: 0.5 }));
+		assert.ok(is(AccountSessionRevokeAllOutput, { ok: true, count: 0 }));
+		assert.ok(is(AccountSessionRevokeAllOutput, { ok: true, count: 2 ** 53 - 1 }));
+		assert.ok(!is(AccountSessionRevokeAllOutput, { ok: true, count: -1 }));
+		assert.ok(!is(AccountSessionRevokeAllOutput, { ok: true, count: 0.5 }));
 		const change = { ok: true, sessions_revoked: 2, tokens_revoked: 0 };
 		assert.ok(is(PasswordChangeOutput, change));
 		assert.ok(!is(PasswordChangeOutput, { ...change, sessions_revoked: -1 }));
@@ -304,8 +306,8 @@ describe('the declared tightenings, pinned', () => {
 	test('the API token name is bounded in code units', () => {
 		const at_max = 'a'.repeat(API_TOKEN_NAME_LENGTH_MAX);
 		const base = { scope: { kind: 'full' }, lifetime: { kind: 'eternal' } };
-		assert.ok(is(TokenCreateInput, { ...base, name: at_max }));
-		assert.ok(!is(TokenCreateInput, { ...base, name: `${at_max}a` }));
+		assert.ok(is(AccountTokenCreateInput, { ...base, name: at_max }));
+		assert.ok(!is(AccountTokenCreateInput, { ...base, name: `${at_max}a` }));
 	});
 
 	test('a stored scope parses to the document itself, in its stored order', () => {

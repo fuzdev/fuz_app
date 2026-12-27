@@ -46,19 +46,19 @@ import {
 	account_token_find_action_spec,
 	account_token_revoke_action_spec,
 	ERROR_TOKEN_SCOPE_INVALID,
-	type VerifyInput,
-	type SessionFindInput,
-	type SessionFindOutput,
-	type SessionRevokeInput,
-	type SessionRevokeOutput,
-	type SessionRevokeAllInput,
-	type SessionRevokeAllOutput,
-	type TokenCreateInput,
-	type TokenCreateOutput,
-	type TokenFindInput,
-	type TokenFindOutput,
-	type TokenRevokeInput,
-	type TokenRevokeOutput
+	type AccountVerifyInput,
+	type AccountSessionFindInput,
+	type AccountSessionFindOutput,
+	type AccountSessionRevokeInput,
+	type AccountSessionRevokeOutput,
+	type AccountSessionRevokeAllInput,
+	type AccountSessionRevokeAllOutput,
+	type AccountTokenCreateInput,
+	type AccountTokenCreateOutput,
+	type AccountTokenFindInput,
+	type AccountTokenFindOutput,
+	type AccountTokenRevokeInput,
+	type AccountTokenRevokeOutput
 } from './account_action_specs.ts';
 
 export interface AccountActionOptions {
@@ -94,7 +94,7 @@ export const create_account_actions = (
 	 * Rust verify's summary read.
 	 */
 	const verify_handler = async (
-		_input: VerifyInput,
+		_input: AccountVerifyInput,
 		ctx: ActionAuthContext
 	): Promise<SessionAccountJson> => {
 		const account = await query_account_summary(ctx, ctx.auth.account.id);
@@ -107,9 +107,9 @@ export const create_account_actions = (
 	};
 
 	const session_find_handler = async (
-		_input: SessionFindInput,
+		_input: AccountSessionFindInput,
 		ctx: ActionAuthContext
-	): Promise<SessionFindOutput> => {
+	): Promise<AccountSessionFindOutput> => {
 		const sessions = await query_session_find_for_account(ctx, ctx.auth.account.id);
 		// no column holds it: the caller's own session is the one its credential hashes to
 		return {
@@ -121,9 +121,9 @@ export const create_account_actions = (
 	};
 
 	const session_revoke_handler = async (
-		input: SessionRevokeInput,
+		input: AccountSessionRevokeInput,
 		ctx: ActionAuthContext
-	): Promise<SessionRevokeOutput> => {
+	): Promise<AccountSessionRevokeOutput> => {
 		const revoked = await query_session_revoke_for_account(
 			ctx,
 			input.session_id,
@@ -149,9 +149,9 @@ export const create_account_actions = (
 	};
 
 	const session_revoke_all_handler = async (
-		_input: SessionRevokeAllInput,
+		_input: AccountSessionRevokeAllInput,
 		ctx: ActionAuthContext
-	): Promise<SessionRevokeAllOutput> => {
+	): Promise<AccountSessionRevokeAllOutput> => {
 		const count = await query_session_revoke_all_for_account(ctx, ctx.auth.account.id);
 		// Queued whatever `count` is: it is 0 when a concurrent revoke ended the
 		// caller's last session first.
@@ -169,9 +169,9 @@ export const create_account_actions = (
 	};
 
 	const token_create_handler = async (
-		input: TokenCreateInput,
+		input: AccountTokenCreateInput,
 		ctx: ActionAuthContext
-	): Promise<TokenCreateOutput> => {
+	): Promise<AccountTokenCreateOutput> => {
 		const scope = token_scope_from_input(input.scope);
 		// Over the stored-document cap is a malformed request, refused before
 		// any write (the insert would otherwise throw it as a 500), with the
@@ -208,9 +208,9 @@ export const create_account_actions = (
 	};
 
 	const token_find_handler = async (
-		_input: TokenFindInput,
+		_input: AccountTokenFindInput,
 		ctx: ActionAuthContext
-	): Promise<TokenFindOutput> => {
+	): Promise<AccountTokenFindOutput> => {
 		const rows = await query_api_token_find_for_account(ctx, ctx.auth.account.id);
 		// Project the stored document down to its display label. Display-only, so
 		// an unreadable document degrades to a marker rather than failing the
@@ -224,9 +224,9 @@ export const create_account_actions = (
 	};
 
 	const token_revoke_handler = async (
-		input: TokenRevokeInput,
+		input: AccountTokenRevokeInput,
 		ctx: ActionAuthContext
-	): Promise<TokenRevokeOutput> => {
+	): Promise<AccountTokenRevokeOutput> => {
 		const revoked = await query_revoke_api_token_for_account(
 			ctx,
 			input.token_id,

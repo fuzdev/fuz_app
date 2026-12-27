@@ -1577,9 +1577,9 @@ factories' deps, each a TSDoc'd type (`authorize_create` is required,
 - `authorize_grant_revoke` (`CellGrantRevokeAuthorize`) — lets a scope's
   steward revoke a role-shaped grant shared into the scope.
 
-The factories' `roles` option is a `create_role_registry()` result.
-`create_cell_grant_actions` holds role-shaped grants to its roles, and
-`create_cell_actions` reads its scope kinds.
+`create_cell_actions` and `create_cell_grant_actions` take `roles` in their
+options, a `create_role_registry()` result: the first reads its scope kinds, and
+the second holds role-shaped grants to its roles.
 `create_all_cell_actions` passes every hook on from its deps.
 
 ### Revision

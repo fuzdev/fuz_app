@@ -22,7 +22,10 @@ import '../assert_dev_env.ts';
 
 import { afterAll, afterEach, assert, beforeAll, describe, test } from 'vitest';
 
-import { TokenCreateOutput, TokenRevokeOutput } from '../../auth/account_action_specs.ts';
+import {
+	AccountTokenCreateOutput,
+	AccountTokenRevokeOutput
+} from '../../auth/account_action_specs.ts';
 import { InviteCreateOutput } from '../../auth/admin_action_specs.ts';
 import {
 	RoleGrantOfferAcceptOutput,
@@ -160,7 +163,7 @@ const mint_swap_credentials = async (
 		keeper.cookies,
 		'account_token_create',
 		{ scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
-		TokenCreateOutput
+		AccountTokenCreateOutput
 	);
 
 	expect_output(
@@ -186,7 +189,7 @@ const mint_swap_credentials = async (
 		member_cookies,
 		'account_token_create',
 		{ scope: { kind: 'full' }, lifetime: { kind: 'eternal' } },
-		TokenCreateOutput
+		AccountTokenCreateOutput
 	);
 
 	const offer = async (params: object): Promise<string> =>
@@ -337,7 +340,7 @@ const use_swap_credentials = async (
 		minted.keeper_cookies,
 		'account_token_revoke',
 		{ token_id: minted.keeper_token_id },
-		TokenRevokeOutput
+		AccountTokenRevokeOutput
 	);
 	assert.isTrue(revoked.revoked, "the first spine's keeper token is revoked");
 	assert.isNull(

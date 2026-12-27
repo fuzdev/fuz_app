@@ -30,7 +30,10 @@ import {
 import { get_schema_entries } from '@fuzdev/fuz_schema/introspect.ts';
 
 import { WireIssue } from '#lib/schema_issues.ts';
-import { TokenRevokeInput, TokenRevokeOutput } from '#lib/auth/account_action_specs.ts';
+import {
+	AccountTokenRevokeInput,
+	AccountTokenRevokeOutput
+} from '#lib/auth/account_action_specs.ts';
 import { ActorSearchInput, ActorSearchOutput } from '#lib/auth/actor_search_action_specs.ts';
 import {
 	SelfServiceRoleSetInput,
@@ -171,8 +174,8 @@ const create_app = async (dev: boolean) => {
 							initiator: 'frontend',
 							auth: { account: 'none', actor: 'none' },
 							side_effects: true,
-							input: TokenRevokeInput,
-							output: TokenRevokeOutput,
+							input: AccountTokenRevokeInput,
+							output: AccountTokenRevokeOutput,
 							async: true,
 							description: 'Revokes a thing.'
 						},
@@ -376,7 +379,7 @@ const ACTOR_SEARCH_ISSUES = [
 	}
 ];
 
-// the issue `tok_short` gets from `TokenRevokeInput`
+// the issue `tok_short` gets from `AccountTokenRevokeInput`
 const TOKEN_ID_ISSUE = {
 	kind: 'regex',
 	path: ['token_id'],

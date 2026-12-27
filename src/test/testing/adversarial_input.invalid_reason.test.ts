@@ -19,7 +19,7 @@ import { generate_rpc_params_test_cases } from '#lib/testing/rpc_envelope_cases.
 import {
 	ERROR_TOKEN_LIFETIME_INVALID,
 	ERROR_TOKEN_SCOPE_INVALID,
-	TokenCreateInput
+	AccountTokenCreateInput
 } from '#lib/auth/account_action_specs.ts';
 import { AuditLogFindInput } from '#lib/auth/admin_action_specs.ts';
 import {
@@ -105,7 +105,7 @@ describe('expected_invalid_reason', () => {
 	});
 
 	test('account_token_create owes its scope and lifetime reasons', () => {
-		const cases = owed(TokenCreateInput);
+		const cases = owed(AccountTokenCreateInput);
 		assert.strictEqual(cases.get('missing: scope'), ERROR_TOKEN_SCOPE_INVALID);
 		assert.strictEqual(cases.get('null: scope'), ERROR_TOKEN_SCOPE_INVALID);
 		assert.strictEqual(cases.get('missing: lifetime'), ERROR_TOKEN_LIFETIME_INVALID);

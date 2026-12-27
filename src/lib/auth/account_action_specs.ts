@@ -39,41 +39,41 @@ import { ApiTokenId } from './api_token.ts';
 
 // -- Input/output schemas ---------------------------------------------------
 
-export const VerifyInput = fuz_void;
-export type VerifyInput = Infer<typeof VerifyInput>;
+export const AccountVerifyInput = fuz_void;
+export type AccountVerifyInput = Infer<typeof AccountVerifyInput>;
 
-export const SessionFindInput = fuz_void;
-export type SessionFindInput = Infer<typeof SessionFindInput>;
+export const AccountSessionFindInput = fuz_void;
+export type AccountSessionFindInput = Infer<typeof AccountSessionFindInput>;
 
-export const SessionFindOutput = object({
+export const AccountSessionFindOutput = object({
 	sessions: array(AuthSessionJson)
 });
-export type SessionFindOutput = Infer<typeof SessionFindOutput>;
+export type AccountSessionFindOutput = Infer<typeof AccountSessionFindOutput>;
 
-export const SessionRevokeInput = object({
+export const AccountSessionRevokeInput = object({
 	session_id: meta(SessionId, {
 		id_access: { kind: 'own', grain: 'account' },
 		description: 'Session id (blake3 hash) to revoke.'
 	})
 });
-export type SessionRevokeInput = Infer<typeof SessionRevokeInput>;
+export type AccountSessionRevokeInput = Infer<typeof AccountSessionRevokeInput>;
 
 /** Output for `account_session_revoke`. `revoked` is `false` when the account has no such session, whether or not another account does. */
-export const SessionRevokeOutput = object({
+export const AccountSessionRevokeOutput = object({
 	ok: literal(true),
 	revoked: boolean
 });
-export type SessionRevokeOutput = Infer<typeof SessionRevokeOutput>;
+export type AccountSessionRevokeOutput = Infer<typeof AccountSessionRevokeOutput>;
 
-export const SessionRevokeAllInput = fuz_void;
-export type SessionRevokeAllInput = Infer<typeof SessionRevokeAllInput>;
+export const AccountSessionRevokeAllInput = fuz_void;
+export type AccountSessionRevokeAllInput = Infer<typeof AccountSessionRevokeAllInput>;
 
 /** Output for `account_session_revoke_all`. `count` is the number of sessions revoked, the caller's own included. */
-export const SessionRevokeAllOutput = object({
+export const AccountSessionRevokeAllOutput = object({
 	ok: literal(true),
 	count: pipe(number, integer, min_value(0))
 });
-export type SessionRevokeAllOutput = Infer<typeof SessionRevokeAllOutput>;
+export type AccountSessionRevokeAllOutput = Infer<typeof AccountSessionRevokeAllOutput>;
 
 /**
  * Maximum length of an API token's `name`, in UTF-16 code units (what
@@ -102,7 +102,7 @@ export const ERROR_TOKEN_LIFETIME_INVALID = 'token_lifetime_invalid' as const;
  * no caller gets full authority or a token that never expires by omission. One who wants
  * them spells `{kind: 'full'}` and `{kind: 'eternal'}`.
  */
-export const TokenCreateInput = object({
+export const AccountTokenCreateInput = object({
 	name: meta(with_default(bounded_string({ max: API_TOKEN_NAME_LENGTH_MAX }), 'CLI token'), {
 		description: `Human-friendly label; shown in the token list. At most ${API_TOKEN_NAME_LENGTH_MAX} characters.`
 	}),
@@ -121,9 +121,9 @@ export const TokenCreateInput = object({
 		invalid_reason: ERROR_TOKEN_LIFETIME_INVALID
 	})
 });
-export type TokenCreateInput = Infer<typeof TokenCreateInput>;
+export type AccountTokenCreateInput = Infer<typeof AccountTokenCreateInput>;
 
-export const TokenCreateOutput = object({
+export const AccountTokenCreateOutput = object({
 	ok: literal(true),
 	token: meta(string, { description: 'Raw token — shown once, store securely.' }),
 	id: ApiTokenId,
@@ -132,30 +132,30 @@ export const TokenCreateOutput = object({
 		description: 'ISO 8601 expiry, or `null` for an eternal token.'
 	})
 });
-export type TokenCreateOutput = Infer<typeof TokenCreateOutput>;
+export type AccountTokenCreateOutput = Infer<typeof AccountTokenCreateOutput>;
 
-export const TokenFindInput = fuz_void;
-export type TokenFindInput = Infer<typeof TokenFindInput>;
+export const AccountTokenFindInput = fuz_void;
+export type AccountTokenFindInput = Infer<typeof AccountTokenFindInput>;
 
-export const TokenFindOutput = object({
+export const AccountTokenFindOutput = object({
 	tokens: array(ClientApiTokenJson)
 });
-export type TokenFindOutput = Infer<typeof TokenFindOutput>;
+export type AccountTokenFindOutput = Infer<typeof AccountTokenFindOutput>;
 
-export const TokenRevokeInput = object({
+export const AccountTokenRevokeInput = object({
 	token_id: meta(ApiTokenId, {
 		id_access: { kind: 'own', grain: 'account' },
 		description: 'Public API token id (e.g. `tok_<12 chars>`).'
 	})
 });
-export type TokenRevokeInput = Infer<typeof TokenRevokeInput>;
+export type AccountTokenRevokeInput = Infer<typeof AccountTokenRevokeInput>;
 
 /** Output for `account_token_revoke`. `revoked` is `false` when the account has no such token, whether or not another account does. */
-export const TokenRevokeOutput = object({
+export const AccountTokenRevokeOutput = object({
 	ok: literal(true),
 	revoked: boolean
 });
-export type TokenRevokeOutput = Infer<typeof TokenRevokeOutput>;
+export type AccountTokenRevokeOutput = Infer<typeof AccountTokenRevokeOutput>;
 
 // -- Action specs -----------------------------------------------------------
 
@@ -165,7 +165,7 @@ export const account_verify_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none' },
 	side_effects: false,
-	input: VerifyInput,
+	input: AccountVerifyInput,
 	output: SessionAccountJson,
 	async: true,
 	description: 'Verify the current session and echo the caller account.'
@@ -177,8 +177,8 @@ export const account_session_find_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none' },
 	side_effects: false,
-	input: SessionFindInput,
-	output: SessionFindOutput,
+	input: AccountSessionFindInput,
+	output: AccountSessionFindOutput,
 	async: true,
 	description: 'List auth sessions for the current account.'
 } satisfies RequestResponseActionSpec;
@@ -193,8 +193,8 @@ export const account_session_revoke_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none', credential_types: ['session'] },
 	side_effects: true,
-	input: SessionRevokeInput,
-	output: SessionRevokeOutput,
+	input: AccountSessionRevokeInput,
+	output: AccountSessionRevokeOutput,
 	async: true,
 	description: 'Revoke a single auth session for the current account (IDOR-guarded).',
 	rate_limit: 'account'
@@ -207,8 +207,8 @@ export const account_session_revoke_all_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none', credential_types: ['session'] },
 	side_effects: true,
-	input: SessionRevokeAllInput,
-	output: SessionRevokeAllOutput,
+	input: AccountSessionRevokeAllInput,
+	output: AccountSessionRevokeAllOutput,
 	async: true,
 	description: 'Revoke every auth session for the current account.',
 	rate_limit: 'account'
@@ -227,8 +227,8 @@ export const account_token_create_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none', credential_types: ['session'] },
 	side_effects: true,
-	input: TokenCreateInput,
-	output: TokenCreateOutput,
+	input: AccountTokenCreateInput,
+	output: AccountTokenCreateOutput,
 	async: true,
 	description: 'Create an API token for the current account. Raw token is returned once.',
 	rate_limit: 'account'
@@ -240,8 +240,8 @@ export const account_token_find_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none' },
 	side_effects: false,
-	input: TokenFindInput,
-	output: TokenFindOutput,
+	input: AccountTokenFindInput,
+	output: AccountTokenFindOutput,
 	async: true,
 	description: 'List API tokens for the current account. Hashes are never returned.'
 } satisfies RequestResponseActionSpec;
@@ -253,8 +253,8 @@ export const account_token_revoke_action_spec = {
 	initiator: 'frontend',
 	auth: { account: 'required', actor: 'none', credential_types: ['session'] },
 	side_effects: true,
-	input: TokenRevokeInput,
-	output: TokenRevokeOutput,
+	input: AccountTokenRevokeInput,
+	output: AccountTokenRevokeOutput,
 	async: true,
 	description: 'Revoke an API token for the current account (IDOR-guarded).',
 	rate_limit: 'account'

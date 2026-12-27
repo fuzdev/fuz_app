@@ -26,7 +26,10 @@ import {
 	CELL_KIND_LENGTH_MAX,
 	CELL_PATH_LENGTH_MAX
 } from '#lib/auth/cell_json_schema.ts';
-import { TokenCreateInput, API_TOKEN_NAME_LENGTH_MAX } from '#lib/auth/account_action_specs.ts';
+import {
+	AccountTokenCreateInput,
+	API_TOKEN_NAME_LENGTH_MAX
+} from '#lib/auth/account_action_specs.ts';
 import {
 	RoleGrantOfferCreateInput,
 	RoleGrantOfferDeclineInput,
@@ -58,7 +61,7 @@ const capped: Array<[name: string, schema: AnySchema, max: number]> = [
 	['CellPath', CellPath, CELL_PATH_LENGTH_MAX],
 	['cell_create kind', CellCreateInput.def.kind, CELL_KIND_LENGTH_MAX],
 	['cell_find kind', CellFindInput.def.schema.def.kind, CELL_KIND_LENGTH_MAX],
-	['token_create name', TokenCreateInput.def.name, API_TOKEN_NAME_LENGTH_MAX],
+	['token_create name', AccountTokenCreateInput.def.name, API_TOKEN_NAME_LENGTH_MAX],
 	[
 		'role_grant_offer_create message',
 		get_schema_entries(RoleGrantOfferCreateInput)!.message!,

@@ -38,7 +38,7 @@ import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import {
 	ERROR_TOKEN_LIFETIME_INVALID,
 	ERROR_TOKEN_SCOPE_INVALID,
-	TokenCreateInput
+	AccountTokenCreateInput
 } from '#lib/auth/account_action_specs.ts';
 import {
 	AdminAccountFindInput,
@@ -298,7 +298,7 @@ describe('the spine inputs declare the reasons the Rust twin sends', () => {
 			{ scope: { kind: 'full', version: 1 }, lifetime },
 			{ scope: { kind: 'methods', methods: null }, lifetime }
 		]) {
-			assert.strictEqual(reason_for(TokenCreateInput, params), ERROR_TOKEN_SCOPE_INVALID);
+			assert.strictEqual(reason_for(AccountTokenCreateInput, params), ERROR_TOKEN_SCOPE_INVALID);
 		}
 		for (const params of [
 			{ scope },
@@ -306,8 +306,11 @@ describe('the spine inputs declare the reasons the Rust twin sends', () => {
 			{ scope, lifetime: { kind: 'ttl', days: 0 } },
 			{ scope, lifetime: { kind: 'forever' } }
 		]) {
-			assert.strictEqual(reason_for(TokenCreateInput, params), ERROR_TOKEN_LIFETIME_INVALID);
+			assert.strictEqual(reason_for(AccountTokenCreateInput, params), ERROR_TOKEN_LIFETIME_INVALID);
 		}
-		assert.strictEqual(reason_for(TokenCreateInput, { name: 4, scope, lifetime }), undefined);
+		assert.strictEqual(
+			reason_for(AccountTokenCreateInput, { name: 4, scope, lifetime }),
+			undefined
+		);
 	});
 });

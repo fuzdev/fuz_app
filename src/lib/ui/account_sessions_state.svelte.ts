@@ -12,17 +12,17 @@ import { AsyncSlot } from './async_slot.svelte.ts';
 import { KeyedAsyncSlot } from './keyed_async_slot.svelte.ts';
 import type { AuthSessionJson, SessionId } from '../auth/account_schema.ts';
 import type {
-	SessionFindOutput,
-	SessionRevokeAllOutput,
-	SessionRevokeInput,
-	SessionRevokeOutput
+	AccountSessionFindOutput,
+	AccountSessionRevokeAllOutput,
+	AccountSessionRevokeInput,
+	AccountSessionRevokeOutput
 } from '../auth/account_action_specs.ts';
 
 /** The RPC methods `AccountSessionsState` calls. `create_account_sessions_rpc_adapter` builds one. */
 export interface AccountSessionsRpc {
-	find: () => Promise<SessionFindOutput>;
-	revoke: (params: SessionRevokeInput) => Promise<SessionRevokeOutput>;
-	revoke_all: () => Promise<SessionRevokeAllOutput>;
+	find: () => Promise<AccountSessionFindOutput>;
+	revoke: (params: AccountSessionRevokeInput) => Promise<AccountSessionRevokeOutput>;
+	revoke_all: () => Promise<AccountSessionRevokeAllOutput>;
 }
 
 /**
@@ -36,9 +36,9 @@ export const account_sessions_rpc_context = create_context<() => AccountSessions
  * `create_frontend_rpc_client` has them when its specs include the account actions.
  */
 export interface AccountSessionsRpcApi {
-	account_session_find: () => Promise<SessionFindOutput>;
-	account_session_revoke: (input: SessionRevokeInput) => Promise<SessionRevokeOutput>;
-	account_session_revoke_all: () => Promise<SessionRevokeAllOutput>;
+	account_session_find: () => Promise<AccountSessionFindOutput>;
+	account_session_revoke: (input: AccountSessionRevokeInput) => Promise<AccountSessionRevokeOutput>;
+	account_session_revoke_all: () => Promise<AccountSessionRevokeAllOutput>;
 }
 
 /**

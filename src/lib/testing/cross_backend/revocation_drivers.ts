@@ -20,8 +20,8 @@ import { assert } from 'vitest';
 import {
 	account_session_find_action_spec,
 	account_session_revoke_action_spec,
-	SessionFindOutput,
-	SessionRevokeOutput
+	AccountSessionFindOutput,
+	AccountSessionRevokeOutput
 } from '../../auth/account_action_specs.ts';
 import {
 	account_purge_action_spec,
@@ -66,7 +66,7 @@ export const cross_session_revoke_current = async (
 			undefined,
 			headers
 		),
-		SessionFindOutput
+		AccountSessionFindOutput
 	);
 	const current = sessions.filter((session) => session.is_current);
 	assert.strictEqual(current.length, 1, `exactly one current session: ${JSON.stringify(sessions)}`);
@@ -78,7 +78,7 @@ export const cross_session_revoke_current = async (
 			{ session_id: current[0]!.id },
 			headers
 		),
-		SessionRevokeOutput
+		AccountSessionRevokeOutput
 	);
 	assert.strictEqual(output.revoked, true, 'account_session_revoke revoked the current session');
 };

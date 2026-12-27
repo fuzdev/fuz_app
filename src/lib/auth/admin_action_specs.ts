@@ -100,27 +100,11 @@ const SafeCount = optional(
 	nullable(pipe(number, integer, min_value(0), max_value(Number.MAX_SAFE_INTEGER)))
 );
 
-export const InviteFindCursorSchema = find_page_cursor_schema(INVITE_FIND_CURSOR_GRAMMAR);
+export const InviteFindCursor = find_page_cursor_schema(INVITE_FIND_CURSOR_GRAMMAR);
+export type InviteFindCursor = Infer<typeof InviteFindCursor>;
 
-export const AdminSessionFindCursorSchema = find_page_cursor_schema(
-	ADMIN_SESSION_FIND_CURSOR_GRAMMAR
-);
-
-const InviteFindCursor = meta(optional(nullable(InviteFindCursorSchema)), {
-	description: "The previous page's `next_cursor`; absent or null for the first page.",
-	invalid_reason: ERROR_CURSOR_INVALID
-});
-
-/**
- * The cursor names a session by its hash, which the id-access census detects as an id
- * field, so it declares its `id_access`. The census doesn't detect the uuid in
- * `InviteFindCursor`, since that schema is a `regex`.
- */
-const AdminSessionFindCursor = meta(optional(nullable(AdminSessionFindCursorSchema)), {
-	description: "The previous page's `next_cursor`; absent or null for the first page.",
-	invalid_reason: ERROR_CURSOR_INVALID,
-	id_access: { kind: 'admin', gate: 'role' }
-});
+export const AdminSessionFindCursor = find_page_cursor_schema(ADMIN_SESSION_FIND_CURSOR_GRAMMAR);
+export type AdminSessionFindCursor = Infer<typeof AdminSessionFindCursor>;
 
 const PageOffset = meta(SafeCount, {
 	description: 'Pagination offset.',
@@ -165,17 +149,21 @@ export const AdminSessionFindInput = with_default_fn(
 				ADMIN_SESSION_FIND_LIMIT_MAX
 			}).`
 		),
-		cursor: AdminSessionFindCursor
+		// The cursor names a session by its hash, which the id-access census detects as
+		// an id field, so it declares its `id_access`. The census doesn't detect the uuid
+		// in an `InviteFindCursor`, since that schema is a `regex`.
+		cursor: meta(optional(nullable(AdminSessionFindCursor)), {
+			description: "The previous page's `next_cursor`; absent or null for the first page.",
+			invalid_reason: ERROR_CURSOR_INVALID,
+			id_access: { kind: 'admin', gate: 'role' }
+		})
 	}),
 	() => ({})
 );
 export type AdminSessionFindInput = Infer<typeof AdminSessionFindInput>;
 
 /** A page of the unexpired sessions of every account, newest first. */
-export const AdminSessionFindOutput = find_page_output(
-	AdminSessionJson,
-	AdminSessionFindCursorSchema
-);
+export const AdminSessionFindOutput = find_page_output(AdminSessionJson, AdminSessionFindCursor);
 export type AdminSessionFindOutput = Infer<typeof AdminSessionFindOutput>;
 
 export const AdminSessionRevokeAllInput = object({
@@ -303,14 +291,17 @@ export const InviteFindInput = with_default_fn(
 			INVITE_FIND_LIMIT_MAX,
 			`Max invites to return (default ${INVITE_FIND_LIMIT_DEFAULT}, max ${INVITE_FIND_LIMIT_MAX}).`
 		),
-		cursor: InviteFindCursor
+		cursor: meta(optional(nullable(InviteFindCursor)), {
+			description: "The previous page's `next_cursor`; absent or null for the first page.",
+			invalid_reason: ERROR_CURSOR_INVALID
+		})
 	}),
 	() => ({})
 );
 export type InviteFindInput = Infer<typeof InviteFindInput>;
 
 /** A page of invites, newest first, the claimed ones included. */
-export const InviteFindOutput = find_page_output(InviteWithUsernamesJson, InviteFindCursorSchema);
+export const InviteFindOutput = find_page_output(InviteWithUsernamesJson, InviteFindCursor);
 export type InviteFindOutput = Infer<typeof InviteFindOutput>;
 
 export const InviteDeleteInput = object({
