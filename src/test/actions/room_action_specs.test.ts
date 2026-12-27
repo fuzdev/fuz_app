@@ -12,7 +12,7 @@ import { is } from '@fuzdev/fuz_schema/schema.ts';
 
 import {
 	JSON_ESCAPE_MAX_EXPANSION,
-	ROOM_ID_MAX_LENGTH,
+	ROOM_ID_LENGTH_MAX,
 	RoomId,
 	RoomJoinInput,
 	RoomSendInput,
@@ -78,13 +78,13 @@ describe('json_escaped_len', () => {
 });
 
 describe('RoomId', () => {
-	test('is 1 to ROOM_ID_MAX_LENGTH printable ASCII characters', () => {
-		for (const id of ['r', 'open:a', '!~', 'x'.repeat(ROOM_ID_MAX_LENGTH), '"'.repeat(8)]) {
+	test('is 1 to ROOM_ID_LENGTH_MAX printable ASCII characters', () => {
+		for (const id of ['r', 'open:a', '!~', 'x'.repeat(ROOM_ID_LENGTH_MAX), '"'.repeat(8)]) {
 			assert.ok(is(RoomId, id), id);
 		}
 		for (const id of [
 			'',
-			'x'.repeat(ROOM_ID_MAX_LENGTH + 1),
+			'x'.repeat(ROOM_ID_LENGTH_MAX + 1),
 			'has space',
 			'tab\there',
 			'café',

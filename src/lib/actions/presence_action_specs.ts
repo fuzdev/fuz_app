@@ -47,7 +47,7 @@ import type {
 } from './action_spec.ts';
 import type { Action } from './action_types.ts';
 import { hub_key_schema } from './hub_key.ts';
-import { ROOM_ID_MAX_LENGTH } from './room_action_specs.ts';
+import { ROOM_ID_LENGTH_MAX } from './room_action_specs.ts';
 import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_action_spec.ts';
 
 // -- Bounds -------------------------------------------------------------------
@@ -56,7 +56,7 @@ import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_acti
  * The longest `PresenceSetId`, in characters (and bytes: the id is ASCII), the
  * same bound as a room id's.
  */
-export const PRESENCE_SET_ID_MAX_LENGTH = ROOM_ID_MAX_LENGTH;
+export const PRESENCE_SET_ID_LENGTH_MAX = ROOM_ID_LENGTH_MAX;
 
 /**
  * Default `PresenceRegistryOptions.max_present_per_set`: actors, not tabs, so
@@ -88,11 +88,11 @@ export const ERROR_PRESENCE_HOLD_LIMIT = 'presence_hold_limit' as const;
 /**
  * A presence set's key — an opaque string the consumer chooses and parses (a
  * group keyed by its id, say), bounded as a room id is: 1 to
- * `PRESENCE_SET_ID_MAX_LENGTH` printable ASCII characters. Twin of the Rust
+ * `PRESENCE_SET_ID_LENGTH_MAX` printable ASCII characters. Twin of the Rust
  * `PresenceSetId::parse`.
  */
-export const PresenceSetId = meta(hub_key_schema(PRESENCE_SET_ID_MAX_LENGTH), {
-	description: `A presence set key: 1 to ${PRESENCE_SET_ID_MAX_LENGTH} printable ASCII characters, no spaces.`
+export const PresenceSetId = meta(hub_key_schema(PRESENCE_SET_ID_LENGTH_MAX), {
+	description: `A presence set key: 1 to ${PRESENCE_SET_ID_LENGTH_MAX} printable ASCII characters, no spaces.`
 });
 export type PresenceSetId = Infer<typeof PresenceSetId>;
 

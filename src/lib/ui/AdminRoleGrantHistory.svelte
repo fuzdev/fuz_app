@@ -43,10 +43,12 @@ Needs `audit_log_rpc_context`. Labels scopes through `format_scope_context`.
 <section>
 	<h1>{texts.admin_role_grant_history()}</h1>
 
-	{#if audit_log.role_grant_history.loading}
+	{#if audit_log.load_role_grant_history.loading}
 		<p class="text_50">{texts.admin_loading_role_grant_history()}</p>
-	{:else if audit_log.role_grant_history.error}
-		<p class="negative_60">{format_request_error(audit_log.role_grant_history.error, texts)}</p>
+	{:else if audit_log.load_role_grant_history.error}
+		<p class="negative_60">
+			{format_request_error(audit_log.load_role_grant_history.error, texts)}
+		</p>
 	{:else}
 		<Datatable
 			{columns}

@@ -90,7 +90,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 	// the security slots read as loading until their fetch starts on mount
 	const security_log_pending = $derived(security_log.load.initial || security_log.load.loading);
 	const role_grant_history_pending = $derived(
-		security_log.role_grant_history.initial || security_log.role_grant_history.loading
+		security_log.load_role_grant_history.initial || security_log.load_role_grant_history.loading
 	);
 
 	onMount(() => {
@@ -336,9 +336,9 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 		{/if}
 		{#if role_grant_history_pending}
 			<p class="text_50">{texts.admin_loading()}</p>
-		{:else if security_log.role_grant_history.error}
+		{:else if security_log.load_role_grant_history.error}
 			<p class="negative_60">
-				{format_request_error(security_log.role_grant_history.error, texts)}
+				{format_request_error(security_log.load_role_grant_history.error, texts)}
 			</p>
 		{:else}
 			<div class="baseline-row gap_xs">

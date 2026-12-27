@@ -56,9 +56,9 @@ import { to_admit_action_spec, type AdmitActionSpecsOptions } from './admit_acti
 
 /**
  * The longest `RoomId`, in characters — and bytes, since a room id is ASCII.
- * Twin of the Rust `ROOM_ID_MAX_LENGTH`.
+ * Twin of the Rust `ROOM_ID_LENGTH_MAX`.
  */
-export const ROOM_ID_MAX_LENGTH = 128;
+export const ROOM_ID_LENGTH_MAX = 128;
 
 /**
  * Default `RoomRegistryOptions.max_members_per_room`: generous for a
@@ -155,12 +155,12 @@ export const json_escaped_len = (text: string): number => {
 
 /**
  * A room's key — an opaque string the consumer chooses and parses (a voice
- * room keyed by a space id, say): 1 to `ROOM_ID_MAX_LENGTH` printable ASCII
+ * room keyed by a space id, say): 1 to `ROOM_ID_LENGTH_MAX` printable ASCII
  * characters (`!` through `~`, so no whitespace). Twin of the Rust
  * `RoomId::parse`.
  */
-export const RoomId = meta(hub_key_schema(ROOM_ID_MAX_LENGTH), {
-	description: `A room key: 1 to ${ROOM_ID_MAX_LENGTH} printable ASCII characters, no spaces.`
+export const RoomId = meta(hub_key_schema(ROOM_ID_LENGTH_MAX), {
+	description: `A room key: 1 to ${ROOM_ID_LENGTH_MAX} printable ASCII characters, no spaces.`
 });
 export type RoomId = Infer<typeof RoomId>;
 

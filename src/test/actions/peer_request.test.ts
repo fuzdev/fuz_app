@@ -6,7 +6,7 @@ import { create_uuid } from '#lib/primitive_schemas.ts';
 import {
 	DEFAULT_MAX_IN_FLIGHT_PEER_REQUESTS_PER_CONNECTION,
 	PendingPeerRequests,
-	audit_unmatched_peer_response
+	log_unmatched_peer_response
 } from '#lib/actions/peer_request.ts';
 import {
 	create_jsonrpc_response,
@@ -184,7 +184,7 @@ describe('PendingPeerRequests', () => {
 	});
 });
 
-describe('audit_unmatched_peer_response', () => {
+describe('log_unmatched_peer_response', () => {
 	test('warns on the first 8 then samples out the rest (bounded — DoS-safe)', () => {
 		const calls: Array<ReadonlyArray<unknown>> = [];
 		const log = {
@@ -193,9 +193,9 @@ describe('audit_unmatched_peer_response', () => {
 		const conn = create_uuid();
 		// This is the only caller of the module-scope counter in this file, so it
 		// starts at 0: the first 8 (n=0..7) warn, the 9th (n=8) is sampled out.
-		for (let i = 0; i < 8; i++) audit_unmatched_peer_response(log, conn, `s${i}`);
+		for (let i = 0; i < 8; i++) log_unmatched_peer_response(log, conn, `s${i}`);
 		assert.strictEqual(calls.length, 8, 'first 8 unmatched responses warn');
-		audit_unmatched_peer_response(log, conn, 's8');
+		log_unmatched_peer_response(log, conn, 's8');
 		assert.strictEqual(calls.length, 8, 'the 9th is sampled out (1-in-256 thereafter)');
 	});
 });

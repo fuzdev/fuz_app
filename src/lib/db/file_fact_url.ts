@@ -59,7 +59,7 @@ export const parse_file_fact_url = (
  * facts directory; this says it names `hash`'s own file. A reader checks both
  * before it serves the file as `hash`'s bytes: a row whose `external_url` names
  * another fact's file would otherwise serve those bytes under this hash, past
- * this hash's admission. Twin of the Rust `ParsedFactUrl::addresses`
+ * this hash's admission. Twin of the Rust `ParsedFileFactUrl::addresses`
  * (`fuz_fact`).
  */
 export const file_fact_url_addresses = (

@@ -81,7 +81,7 @@ export const ERROR_INSUFFICIENT_PERMISSIONS = 'insufficient_permissions' as cons
  * transaction rolled back. The pre-commit reconfirm (`confirm_role_grants_active`)
  * checks every role grant the actor held when the request was authorized, not only
  * the one a gate read. A handler's own re-read refuses the same way
- * (`role_revoked_refusal`). The Rust spine's `fuz_http::ROLE_REVOKED_REASON`.
+ * (`role_revoked_refusal`). The Rust spine's `fuz_http::ERROR_ROLE_REVOKED`.
  */
 export const ERROR_ROLE_REVOKED = 'role_revoked' as const;
 
@@ -116,7 +116,7 @@ export const ERROR_PAYLOAD_TOO_LARGE = 'payload_too_large' as const;
  * The server can't serve the request for now (503), such as when the database is
  * unavailable or a capability is at capacity (`is_service_unavailable_error`), the
  * in-flight budget for inbound JSON is full, or the server is shutting down. The Rust
- * spine's `fuz_http::SERVICE_UNAVAILABLE_REASON`.
+ * spine's `fuz_http::ERROR_SERVICE_UNAVAILABLE`.
  */
 export const ERROR_SERVICE_UNAVAILABLE = 'service_unavailable' as const;
 
@@ -128,14 +128,14 @@ export const ERROR_INVALID_CONTENT_LENGTH = 'invalid_content_length' as const;
 /**
  * A request whose method its path doesn't serve (405, with `Allow` naming
  * the methods it does) — `server/unmatched_route.ts`; the Rust spine's
- * `fuz_http::METHOD_NOT_ALLOWED_REASON`.
+ * `fuz_http::ERROR_METHOD_NOT_ALLOWED`.
  */
 export const ERROR_METHOD_NOT_ALLOWED = 'method_not_allowed' as const;
 
 /**
  * A path under the auth scope that no route serves (404) —
  * `server/unmatched_route.ts`; the Rust spine's
- * `fuz_http::ROUTE_NOT_FOUND_REASON`. Distinct from a handler's own
+ * `fuz_http::ERROR_ROUTE_NOT_FOUND`. Distinct from a handler's own
  * `not_found`, so a client — or a test asking whether a route is mounted —
  * can tell a missing route from a missing row.
  */
@@ -157,7 +157,7 @@ export const ERROR_FORBIDDEN_ORIGIN = 'forbidden_origin' as const;
 /**
  * The request's `Host` names a host the server doesn't answer to — the
  * DNS-rebinding gate (`http/host.ts`, the Rust spine's `host_gate`, its
- * `FORBIDDEN_HOST_REASON`).
+ * `ERROR_FORBIDDEN_HOST`).
  */
 export const ERROR_FORBIDDEN_HOST = 'forbidden_host' as const;
 

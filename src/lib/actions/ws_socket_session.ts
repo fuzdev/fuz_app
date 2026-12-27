@@ -116,7 +116,7 @@ import {
 	utf8_length_over
 } from './transports.ts';
 import type { ConnectionRegistry, ConnectionIdentity } from './connection_registry.ts';
-import { audit_unmatched_peer_response, type RequestClient } from './peer_request.ts';
+import { log_unmatched_peer_response, type RequestClient } from './peer_request.ts';
 import { perform_action, serialize_action_result } from './perform_action.ts';
 import { json_text_charge, parse_json_text } from '../http/json_text.ts';
 import type { InboundBytesBudget } from '../http/inbound_budget.ts';
@@ -856,7 +856,7 @@ export const create_ws_socket_events = (
 				// read loop survives a junk frame.
 				const { response } = classified;
 				const matched = registry.resolve_peer_response(connection_id, response);
-				if (!matched) audit_unmatched_peer_response(log, connection_id, response.id);
+				if (!matched) log_unmatched_peer_response(log, connection_id, response.id);
 				return;
 			}
 			case 'notification': {

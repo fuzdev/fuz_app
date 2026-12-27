@@ -236,7 +236,7 @@ let unmatched_peer_responses = 0;
  * junk flood can't flood the log. Twin of the Rust
  * `fuz_realtime::peer::log_unmatched_response`.
  */
-export const audit_unmatched_peer_response = (
+export const log_unmatched_peer_response = (
 	log: Logger,
 	connection_id: Uuid,
 	id: JsonrpcRequestId | null

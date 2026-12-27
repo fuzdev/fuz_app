@@ -195,7 +195,7 @@ describe('AuditLogState.fetch_role_grant_history', () => {
 		const state = new AuditLogState({ get_rpc: () => rpc });
 		await state.fetch_role_grant_history();
 
-		assert.strictEqual(request_error_code(state.role_grant_history.error), 'forbidden');
+		assert.strictEqual(request_error_code(state.load_role_grant_history.error), 'forbidden');
 	});
 });
 
