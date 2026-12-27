@@ -10,6 +10,7 @@ import { literal, object, type Infer, type Schema } from '@fuzdev/fuz_schema/sch
 
 import { define_route_shape, type RouteShape } from '../http/route_spec.ts';
 import { ActingActor } from '../primitive_schemas.ts';
+import type { BuiltinCredentialType } from './credential_type_schema.ts';
 import { ROLE_ADMIN } from './role_schema.ts';
 
 /**
@@ -30,7 +31,7 @@ export interface AuditStreamAuth {
 	account: 'required';
 	actor: 'required';
 	roles: ReadonlyArray<string>;
-	credential_types: ReadonlyArray<string>;
+	credential_types: ReadonlyArray<BuiltinCredentialType>;
 	required_scope: 'surface:audit_stream';
 }
 

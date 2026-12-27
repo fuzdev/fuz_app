@@ -47,7 +47,8 @@ import {
 import {
 	CREDENTIAL_TYPE_API_TOKEN,
 	CREDENTIAL_TYPE_DAEMON_TOKEN,
-	CREDENTIAL_TYPE_SESSION
+	CREDENTIAL_TYPE_SESSION,
+	type BuiltinCredentialType
 } from '../../auth/credential_type_schema.ts';
 import { PROTOCOL_ACTION_METHODS } from '../../actions/action_codegen.ts';
 import { generate_valid_body } from '../schema_generators.ts';
@@ -63,7 +64,7 @@ export const RPC_AUTH_ANONYMOUS_EQUIVALENCE_GROUP = 'generated_rpc_auth_anonymou
 /** The keeper on each builtin credential channel. */
 const CREDENTIAL_PRINCIPALS: ReadonlyArray<{
 	readonly as: ConformancePrincipal;
-	readonly credential_type: string;
+	readonly credential_type: BuiltinCredentialType;
 }> = [
 	{ as: 'keeper', credential_type: CREDENTIAL_TYPE_SESSION },
 	{ as: 'token', credential_type: CREDENTIAL_TYPE_API_TOKEN },

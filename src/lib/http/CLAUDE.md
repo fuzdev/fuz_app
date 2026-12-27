@@ -11,7 +11,8 @@ Read next, by task:
 - Changing a gate or a limit: ../../../docs/security.md §CSRF Protection, §DNS Rebinding (Host Gate), §Trusted Proxy / Client IP, §Body Size Limiting, §Inbound JSON Bounds.
 - The order `create_app_server` mounts the middleware in: ../../../CLAUDE.md §Middleware Ordering.
 
-**No auth logic lives here.** Modules import the auth domain's types only, and
+**No auth logic lives here.** Modules import the auth domain's types only, but
+for the credential type names `http/auth_shape.ts` checks a spec against, and
 `apply_route_specs` is handed its guards and authorization phase
 (`AuthGuardResolver`, `ApplyRouteSpecsOptions.authorize`). What needs to look up
 an account, a session or a role goes in `auth/`.

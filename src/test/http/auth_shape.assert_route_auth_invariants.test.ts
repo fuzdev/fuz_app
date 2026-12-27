@@ -1,7 +1,7 @@
 /**
- * Tests for `assert_route_auth_invariants` — the cross-axis `RouteAuth`
- * invariants 1, 3, 4, and 5, checked at registration on every route and action
- * spec: directly, through `compile_action_registry` (the loop behind
+ * Tests for `assert_route_auth_invariants` — the `RouteAuth` invariants 1, 3,
+ * 4, 5, and 6, checked at registration on every route and action spec:
+ * directly, through `compile_action_registry` (the loop behind
  * `create_rpc_endpoint` and `register_action_ws`), through
  * `apply_route_specs`, and through the assembled app — and the predicates
  * over the shape that every reader branches on.
@@ -29,6 +29,7 @@ import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
 import { apply_route_specs, define_route, type RouteSpec } from '#lib/http/route_spec.ts';
 import { route_ok } from '#lib/http/route_result.ts';
 import { fuz_auth_guard_resolver } from '#lib/auth/auth_guard_resolver.ts';
+import type { BuiltinCredentialType } from '#lib/auth/credential_type_schema.ts';
 import { create_stub_app_backend, create_stub_db } from '#lib/testing/stubs.ts';
 import { create_loopback_app_server_options } from '#lib/testing/app_server.ts';
 import { create_app_server } from '#lib/server/app_server.ts';
@@ -43,6 +44,9 @@ const INVARIANT_4_CREDENTIAL_TYPES = /unrestricted auth .* cannot declare creden
 
 const INVARIANT_5_ROLES = /auth\.roles is empty/;
 const INVARIANT_5_CREDENTIAL_TYPES = /auth\.credential_types is empty/;
+
+const INVARIANT_6 =
+	/auth\.credential_types="sesion" is not one of session, api_token, daemon_token \(/;
 
 /** Each invariant's breaking shapes, with the message the check names. */
 const VIOLATIONS: Array<{ name: string; auth: RouteAuth; message: RegExp }> = [
@@ -90,6 +94,24 @@ const VIOLATIONS: Array<{ name: string; auth: RouteAuth; message: RegExp }> = [
 		name: 'invariant 5: empty lists on unrestricted auth',
 		auth: { account: 'none', actor: 'none', roles: [], credential_types: [] },
 		message: INVARIANT_5_ROLES
+	},
+	{
+		name: 'invariant 6: a credential type that is no builtin',
+		auth: {
+			account: 'required',
+			actor: 'none',
+			credential_types: ['sesion'] as unknown as Array<BuiltinCredentialType>
+		},
+		message: INVARIANT_6
+	},
+	{
+		name: 'invariant 6: one beside a builtin',
+		auth: {
+			account: 'required',
+			actor: 'none',
+			credential_types: ['daemon_token', 'sesion'] as unknown as Array<BuiltinCredentialType>
+		},
+		message: INVARIANT_6
 	}
 ];
 

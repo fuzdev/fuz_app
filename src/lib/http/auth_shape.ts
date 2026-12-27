@@ -10,6 +10,10 @@ import { literals, parse, type AnySchema, type Infer } from '@fuzdev/fuz_schema/
 import { get_schema_entries } from '@fuzdev/fuz_schema/introspect.ts';
 
 import { ActingActor } from '../primitive_schemas.ts';
+import {
+	BUILTIN_CREDENTIAL_TYPES,
+	type BuiltinCredentialType
+} from '../auth/credential_type_schema.ts';
 
 /**
  * Read an `acting` selector out of an unvalidated value: the actor id,
@@ -49,21 +53,21 @@ export const parse_acting = (value: unknown): string | undefined => {
 export const AuthAxisState = literals(['none', 'optional', 'required']);
 export type AuthAxisState = Infer<typeof AuthAxisState>;
 
-/** One broken cross-axis invariant: the offending field and why. */
+/** One broken invariant: the offending field and why. */
 interface RouteAuthInvariantViolation {
 	path: 'roles' | 'actor' | 'credential_types';
 	message: string;
 }
 
 /**
- * The cross-axis invariants 1, 3, 4, and 5 an auth shape breaks, in that order —
- * the implementation behind `assert_route_auth_invariants`.
+ * The invariants 1, 3, 4, 5, and 6 an auth shape breaks, in that order — the
+ * implementation behind `assert_route_auth_invariants`.
  */
 const route_auth_invariant_violations = (auth: {
 	account: AuthAxisState;
 	actor: AuthAxisState;
 	roles?: ReadonlyArray<string>;
-	credential_types?: ReadonlyArray<string>;
+	credential_types?: ReadonlyArray<BuiltinCredentialType>;
 }): Array<RouteAuthInvariantViolation> => {
 	const violations: Array<RouteAuthInvariantViolation> = [];
 	// invariant 1: roles imply actor
@@ -113,6 +117,16 @@ const route_auth_invariant_violations = (auth: {
 				'auth.credential_types is empty, which reads as a gate and checks nothing — omit it instead'
 		});
 	}
+	// invariant 6: only builtin credential types. The type refuses the same entries, so
+	// this is for a caller that casts, or that isn't typechecked.
+	for (const credential_type of auth.credential_types ?? []) {
+		if (!BUILTIN_CREDENTIAL_TYPES.includes(credential_type)) {
+			violations.push({
+				path: 'credential_types',
+				message: `auth.credential_types="${credential_type}" is not one of ${BUILTIN_CREDENTIAL_TYPES.join(', ')}`
+			});
+		}
+	}
 	return violations;
 };
 
@@ -136,6 +150,9 @@ const route_auth_invariant_violations = (auth: {
  * 5. **No empty gate.** An empty `roles` or `credential_types` is refused. The
  *    guards read a list's length, so an empty one, which a list built at
  *    runtime could be, would open the spec while looking like a gate.
+ * 6. **Credential types are builtin.** Each entry of `credential_types` is one of
+ *    `BUILTIN_CREDENTIAL_TYPES`. No request authenticates as any other, so a
+ *    misspelled entry would refuse the callers it meant to admit.
  *
  * An identity-optional shape (`account` and `actor` both `'optional'`) is for
  * reads: registration also refuses it on an action with `side_effects: true` and on
@@ -147,7 +164,7 @@ export interface RouteAuth {
 	/** The roles that admit: the actor must hold one of them globally. Absent is no role check. */
 	roles?: ReadonlyArray<string> | undefined;
 	/** The credential types that admit, such as `'session'`. Absent admits any. */
-	credential_types?: ReadonlyArray<string> | undefined;
+	credential_types?: ReadonlyArray<BuiltinCredentialType> | undefined;
 	/**
 	 * Refuses every scope-narrowed api token, whatever methods its scope lists.
 	 * The value is `surface:<name>`. The name only labels the refusal (403
@@ -202,7 +219,7 @@ export const is_plain_authenticated_auth = (auth: RouteAuth): boolean =>
 	auth.account === 'required' && !is_role_auth(auth) && !is_credential_gated_auth(auth);
 
 /**
- * Check an auth shape against invariants 1, 3, 4, and 5 of `RouteAuth`, as
+ * Check an auth shape against invariants 1, 3, 4, 5, and 6 of `RouteAuth`, as
  * registration does for every spec.
  *
  * @param auth - the route or action's auth shape
