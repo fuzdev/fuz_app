@@ -26,6 +26,8 @@ import {
 	room_notification_action_specs,
 	room_notification_actions
 } from '#lib/actions/room_action_specs.ts';
+import { to_room_jsonrpc_error } from '#lib/actions/room_actions.ts';
+import type { RoomError } from '#lib/actions/room_registry.ts';
 import { EvictReason } from '#lib/actions/realtime_scope.ts';
 import { utf8_length } from '#lib/actions/transports.ts';
 import { compile_action_registry } from '#lib/actions/compile_action_registry.ts';
@@ -163,6 +165,37 @@ describe('the room specs', () => {
 			]
 		);
 		assert.strictEqual(all_room_specs.length, 12);
+	});
+});
+
+// the family's lists as one: that each verb declares what it throws isn't checked
+describe('error_reasons', () => {
+	test('the verbs together declare exactly the reasons to_room_jsonrpc_error gives', () => {
+		// a `Record`, so the compiler refuses a `RoomError` this leaves out
+		const room_errors: Record<RoomError, true> = {
+			connection_closed: true,
+			revoked: true,
+			join_superseded: true,
+			seat_moved: true,
+			full: true,
+			not_joined: true,
+			member_not_found: true,
+			payload_too_large: true,
+			state_too_large: true,
+			watch_limit: true
+		};
+		const answered = new Set<string>();
+		for (const error of Object.keys(room_errors) as Array<RoomError>) {
+			// answered `request_cancelled`, a standard error with no reason
+			if (error === 'connection_closed') continue;
+			const { reason } = to_room_jsonrpc_error(error).data as { reason: string };
+			assert.isString(reason, error);
+			answered.add(reason);
+		}
+		const declared = new Set(
+			all_room_action_specs.flatMap((spec) => ('error_reasons' in spec ? spec.error_reasons : []))
+		);
+		assert.deepStrictEqual([...declared].sort(), [...answered].sort());
 	});
 });
 

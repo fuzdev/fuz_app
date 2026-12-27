@@ -19,8 +19,10 @@
  * - Matches `reason: ERROR_*` anywhere in the slab — comment and
  *   string-literal occurrences count as throws.
  *
- * Only this registry is checked. The room and presence specs declare
- * `error_reasons` too: to check them, lift this into a shared helper.
+ * Only this registry is scanned. The room and presence handlers throw their
+ * registry's refusals through one error map per family, so the scan would credit
+ * every reason to every verb. `actions/room_action_specs.test.ts` and
+ * `actions/presence_actions.test.ts` hold a family's reasons to its map instead.
  */
 
 import { readFileSync } from 'node:fs';

@@ -132,6 +132,30 @@ describe('the batch bound and to_presence_jsonrpc_error', () => {
 			'presence_hold_limit'
 		]);
 	});
+
+	// the family's lists as one: that each verb declares what it throws isn't checked
+	test('the verbs together declare exactly the reasons to_presence_jsonrpc_error gives', () => {
+		// a `Record`, so the compiler refuses a `PresenceError` this leaves out
+		const presence_errors: Record<PresenceError, true> = {
+			connection_closed: true,
+			watch_limit: true,
+			hold_limit: true
+		};
+		const answered = new Set<string>();
+		for (const error of Object.keys(presence_errors) as Array<PresenceError>) {
+			// answered `request_cancelled`, a standard error with no reason
+			if (error === 'connection_closed') continue;
+			const { reason } = to_presence_jsonrpc_error(error).data as { reason: string };
+			assert.isString(reason, error);
+			answered.add(reason);
+		}
+		const declared = new Set(
+			all_presence_action_specs.flatMap((spec) =>
+				'error_reasons' in spec ? spec.error_reasons : []
+			)
+		);
+		assert.deepStrictEqual([...declared].sort(), [...answered].sort());
+	});
 });
 
 /**
