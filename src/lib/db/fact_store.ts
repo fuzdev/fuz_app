@@ -248,8 +248,9 @@ export class PgFactStore implements HeldFactStore {
 
 	/**
 	 * Insert the `fact` row, then — in the same transaction — its refs (fresh
-	 * insert only) and the holder row (every put, a dedup hit included). Shared
-	 * by `put` and `put_stream`; twin of the Rust `PgFactStore::insert_row`.
+	 * insert only) and, when the put names a holder, the holder row (a dedup hit
+	 * included). Shared by `put` and `put_stream`; twin of the Rust
+	 * `PgFactStore::insert_row`.
 	 */
 	async #insert_row(row: PutFactInput, refs: Array<FactHash>, holder: Uuid | null): Promise<void> {
 		await this.#deps.db.transaction(async (db: Db) => {
