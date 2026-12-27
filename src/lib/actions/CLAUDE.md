@@ -55,7 +55,7 @@ Client:
 - **What announces a write waits for its commit**: `emit_after_commit` for a notification, and for a revocation the `queue_*` helper of what it ends (§Connection closer, §Rooms, §Presence).
 - **An input that accepts `{}` while its handler refuses it with a reason** is marked `empty_input_handler_guarded` (`schema_meta.ts`), or the generated client types the input as optional.
 - **A refusal's reason goes in the spec's `error_reasons`.** A source scan holds the offer actions' lists to their handlers, ../../test/auth/role_grant_offer_actions.error_reasons.test.ts. For the room and presence verbs a test holds each family's declared reasons, taken together, to what its error map (`to_room_jsonrpc_error`, `to_presence_jsonrpc_error`) can produce. Nothing checks which verb throws which, so change a verb's list by hand with its handler. The admin, account, self-service role and cell specs declare none, so don't take one as the model for this.
-- **One of fuz_app's own actions needs a Rust twin** with the same declarations (`ActionManifestEntry` lists them), and ../../test/cross_backend/action_manifest_parity.cross.test.ts compares the two spines. A plain `gro test` skips it: run `npm run test:cross:parity`, which needs PostgreSQL (`FUZ_TEST_POSTGRES_URL`).
+- **One of fuz_app's own actions needs a Rust twin** with the same declarations (`ActionManifestEntry` lists them), and ../../test/cross_backend/action_manifest_parity.cross.test.ts compares the two spines. A plain `gro test` skips it: run `npm run test:cross:parity`, which needs PostgreSQL (`FUZ_TEST_POSTGRES_URL`). The twin's steps are in the `fuz` repo's `docs/crates.md` §Adding an action.
 - **It also declares an `id_access` on each id in its input** (`id_access.ts`), and an RPC action takes a row in ../../test/cross_backend/spine_method_coverage.ts. `auth/CLAUDE.md` §RPC action surfaces has what else an account or admin action owes.
 
 ### Registry compile
@@ -111,6 +111,7 @@ their own. An explicit `connect()` reopens after any of them.
 
 - **An upgrade registers in two phases** ("Two-phase registration" in `connection_registry.ts`), never with `add_connection`.
 - **Server→client requests** are `ctx.request_client` in a handler (../../../docs/usage.md §Server→client requests) and `request_connection` for a connection of your choice. `ActionDispatcher` has no part in them on the server.
+- **`request_connection` checks no auth.** It asks that the connection is registered and admitted, and nothing about its account, roles or credential, so a caller whose request needs one of those checks it first. What does hold: a reply settles only a request sent on its own connection, the requests waiting on one connection are capped, and each ends at its deadline or with its connection if no reply comes. The Rust twin, `ActionPeer::request`, checks no auth either.
 - A new way to name connections for closing is a field of `ConnectionIdentity` and a `ConnectionCloseTarget` kind, matched in `connection_identity_matches` and, for streams, `create_sse_connection_closer` (`realtime/audit_log_sse.ts`).
 
 ## Connection closer

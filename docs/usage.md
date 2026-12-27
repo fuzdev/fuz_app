@@ -1094,7 +1094,9 @@ whose `id` is a string or number, and routes any other inbound request through
 `peer.receive`. Correlation, the
 in-flight cap, the timeout, and the targeted
 `ConnectionRegistry.request_connection` are in `actions/peer_request.ts` and
-`src/lib/actions/CLAUDE.md` §`ConnectionRegistry`.
+`src/lib/actions/CLAUDE.md` §`ConnectionRegistry`. `request_connection` takes any
+connection id and checks no auth: a caller whose request needs an account, a role
+or a credential type checks that first.
 
 ### Cooperating with `ctx.signal`
 

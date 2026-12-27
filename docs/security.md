@@ -2,9 +2,10 @@
 
 NOTE: AI-generated
 
-Security reference for fuz_app's auth stack. For design rationale and
-identity model, see ./identity.md. For error schemas, DB, and session
-internals, see ./architecture.md.
+Security reference for fuz_app's auth stack, cells and facts, and for their
+Rust twin, the spine crates in [fuz](https://github.com/fuzdev/fuz). For design
+rationale and identity model, see ./identity.md. For error schemas, DB, and
+session internals, see ./architecture.md.
 
 Where to look:
 
@@ -42,7 +43,7 @@ Where to look:
 
 ## Security Posture
 
-fuz_app's auth stack is designed to protect against:
+The auth stack, on both spines, is designed to protect against:
 
 - **Network attackers without credentials** — all sensitive routes require auth
 - **Password brute force** — rate limiting + account enumeration prevention
@@ -91,8 +92,9 @@ keeper routes; only a daemon token can.
 | Daemon token   | Test harness only (§Daemon Token)             | keeper        |
 
 Session cookies and API tokens can grant admin-level access. Only a daemon token
-can reach the keeper-only surfaces (the db-admin browser and `account_purge`,
-§Daemon Token), and only the cross-process test harness holds one.
+can reach the keeper-only surfaces (`account_purge` and, on the TS spine's default
+mount, the db-admin browser; §Daemon Token), and only the cross-process test
+harness holds one.
 
 Each credential has one accepted spelling in its header, read by one strict
 reader per spine (`auth/credential_headers.ts`, the Rust
@@ -107,8 +109,9 @@ an HTTP/2 client's split cookie means.
 
 ### Credential-channel gating
 
-Ten endpoints declare `credential_types: ['session']` on their `auth`
-axis, and so do the realtime verbs that admit (after the list). The
+Ten endpoints declare `credential_types: ['session']` on their `auth` axis: those
+in the list below, `POST /logout` and `GET /audit/stream`. So do the realtime
+verbs that admit (after the list). The
 dispatcher rejects non-session credentials with 403
 `ERROR_CREDENTIAL_TYPE_REQUIRED` + `required_credential_types: ['session']`
 before the handler runs. Most close a credential-minting, lockout, or
@@ -395,7 +398,8 @@ legitimate operator.
   on `create_app_server`, required — `{every_ms, audit_retention}` in production) deletes
   expired session rows and closes any connection still open on them; see
   [Connection Admission](#connection-admission), "What remains"
-- **Session limits**: Per-account cap (default 5, configurable). A login at
+- **Session limits**: Per-account cap (5 by default, configurable on the TS
+  spine and fixed on the Rust one). A login at
   the cap evicts the oldest other sessions, never the one it mints, and the
   connections they opened are closed once the login commits. Logins of one
   account take turns on the account row, so concurrent logins never overshoot
@@ -490,7 +494,8 @@ minted under the old one stop working at the relay once it drops the old secret.
   errors without leaking token-specific information (`invalid_token`,
   `account_not_found`). The bearer middleware has no hard-fail at all — it
   never returns a status of its own
-- **Token limits**: Per-account cap (default 10, configurable). A creation at
+- **Token limits**: Per-account cap (10 by default, configurable on the TS
+  spine; the Rust spine's `account_token_create` fixes it). A creation at
   the cap evicts the oldest other tokens, never the one it mints, and the
   connections they opened are closed once the creation commits. Token
   creations take turns with each other and with logins (§Row Locks)
@@ -549,9 +554,9 @@ rather than answering as if they had sent none.
 
 One opt-in route answers a narrowed token as it answers any authenticated
 credential: the server status read (`GET /api/server/status`, from
-`create_server_status_route_spec`) declares no `required_scope`, so the token
-reads the server's version and uptime. That is non-account metadata — no
-account data, no authority.
+`create_server_status_route_spec`, TS spine only) declares no `required_scope`,
+so the token reads the server's version and uptime. That is non-account
+metadata — no account data, no authority.
 
 Refusals sit at two kinds of site, both ahead of the role gate (the two
 anonymous answers above read the credential through `get_public_account`,
@@ -665,7 +670,9 @@ The keeper credential, `X-Daemon-Token`:
   (`http/db_routes.ts`) and `account_purge` (`auth/admin_action_specs.ts`)
   need a daemon-token credential and the keeper role, so they stay mounted but
   no request passes their gates unless the server was given a
-  `daemon_token_state`, which only the test-only producer makes
+  `daemon_token_state`, which only the test-only producer makes. On the Rust
+  spine the browser's credential gate and role have no default: the mounting
+  server names both (`DbAdminRouteState`)
 - **Mode `0600` is applied at creation.** The test-only producer writes the
   file via `write_file_atomic` with a unique exclusive temp and mode `0600`,
   so it never exists group/other-readable, whatever the umask
@@ -926,9 +933,9 @@ connection, with one rule:
 **WebSocket.** The budget is `outbound_queue_bytes`, default
 `DEFAULT_WS_OUTBOUND_QUEUE_BYTES` (4 MiB, its own value, not derived from the
 inbound message cap; on `ConnectionRegistry`, or on `WsEndpointSpec` for the
-registry `create_app_server` creates). Every frame fuz_app sends a connection
-goes through it — responses, error frames, notifications, broadcasts,
-server-initiated requests.
+registry `create_app_server` creates; on the Rust spine, on `ActionWsOptions`).
+Every frame the spine sends a connection goes through it — responses, error
+frames, notifications, broadcasts, server-initiated requests.
 
 - **Overflow closes the connection**: a frame that does not fit is not
   delivered, and the socket closes with `WS_CLOSE_OUTBOUND_OVERFLOW` (4005,
@@ -948,7 +955,8 @@ server-initiated requests.
   relied on with it.
   The deadlines and the pump are `actions/ws_outbound_writer.ts`'s TSDoc.
 
-What the WebSocket bound leaves:
+What the WebSocket bound leaves, the first two on the TS spine alone (the Rust
+spine's endpoint hands out no socket, and waits on each write itself):
 
 - **The raw socket.** An `on_socket_open` hook receives the socket itself
   (`SocketOpenContext.ws`). A frame a consumer sends on it directly goes around
@@ -964,7 +972,8 @@ What the WebSocket bound leaves:
   64 KiB, plus one frame and the close frame, as the runtime counts them) and cut at the close deadline on
   Node's `ws` and Bun; a socket with no way to be cut (no `terminate`) whose
   client isn't reading stays in the runtime until the runtime or the client
-  ends it.
+  ends it. On the Rust spine it is the write in progress, the close frame and,
+  at a revocation, the replies still owed (below), cut at the same deadline.
 - **One frame of any size.** A frame is accepted when nothing is waiting,
   whatever its size.
 
@@ -985,9 +994,10 @@ overflow and its close on both. What each implementation decides for itself:
   synchronous run waits, as does anything sent while the runtime's own socket
   buffer is backed up. The Rust spine queues every frame for its connection's
   writer.
-- **Frames accepted before an overflow.** The Rust spine discards them all. The
-  TS spine discards what was still waiting; frames already handed to the socket
-  may reach the client ahead of the close frame.
+- **Frames accepted before an overflow.** Both spines discard what was still
+  waiting; a frame already handed to the socket may reach the client ahead of the
+  close frame. On the TS spine that includes the first frame of a burst to an
+  idle connection, which never waits.
 - **Frames waiting at any other close.** At a revocation, a cap eviction, the
   shutdown, or `close_connection`, the TS spine hands its waiting frames to the
   socket ahead of the close frame while the socket's buffer is below
@@ -1002,9 +1012,11 @@ overflow and its close on both. What each implementation decides for itself:
   with `WS_CLOSE_OUTBOUND_OVERFLOW` instead — removed from the registry and its
   handlers cancelled all the same — and a stalled or closed socket whose client
   is not reading stays in the runtime until the runtime or the client ends it.
-- **A stalled SSE stream.** The budget bounds memory, not the connection: a
-  stream whose client stopped reading stays open on its socket, holding nothing
-  more, until the client goes away or the server shuts down.
+- **A stalled SSE stream.** The budget bounds memory, not the connection. On the
+  TS spine a stream whose client stopped reading stays open on its socket,
+  holding nothing more, until the client goes away or the server shuts down. The
+  Rust spine drops the connection once a write to it has waited 60 s
+  (`WRITE_PROGRESS_TIMEOUT`) with no byte accepted.
 
 ## Connection Admission
 
@@ -1075,7 +1087,8 @@ dropped unread on a refusal, so nothing is dispatched on a credential that
 hasn't been re-read. The queue is bounded in frames and bytes
 (`MAX_PRE_ADMISSION_FRAMES`, `PRE_ADMISSION_QUEUE_BYTES_FACTOR`); past either
 the socket closes with `WS_CLOSE_POLICY_VIOLATION` (1008), which a client
-flushing a large durable queue on reopen can meet.
+flushing a large durable queue on reopen can meet. The Rust spine keeps no such
+queue and sends no such close: the frames wait in the socket.
 
 **What a client must not assume.** A server-initiated message sent between the
 handshake and admission is not delivered, just as one sent before the
@@ -1106,10 +1119,12 @@ revocation the re-read sees.
   process serving the same database keeps its connections on a credential this
   one revoked.
 - When the commit step itself fails — the `COMMIT` refused, or its answer
-  lost with the connection — a revocation's closes run anyway, and nothing
-  else it queued does: a commit with no answer may have landed, and a close
-  for a refused one only drops connections that reconnect on a credential
-  still good. A handler throw, a refused statement (a swallowed one
+  lost with the connection — a revocation's closes run anyway, as does whatever
+  else was queued as a revocation (room and presence evictions, presence
+  withdrawals, a consumer's own `emit_revocation`, or `push_revocation` on the
+  Rust spine), and no other queued effect does: a commit with no answer may have
+  landed, and a close for a refused one only drops connections that reconnect on
+  a credential still good. A handler throw, a refused statement (a swallowed one
   included: the pg adapter reads the `COMMIT` answered `ROLLBACK`, and the
   pglet and PGlite adapters probe the transaction before their engine's own
   `COMMIT`), or a refused audit row rolls back for certain and closes nothing. The adapters throw a
@@ -1162,17 +1177,19 @@ expiry, a raw row delete — is under
   request's post-commit queue (`queue_connection_close(ctx,
   deps.connection_closer, target)`), run once its transaction commits and
   discarded when it throws — but kept when the commit step itself fails
-  (`TransactionCommitError`), the one queued effect that runs then; `/login`
-  and `/password`, which open their own transaction, close straight after
-  that commit (`close_connections_after_commit`), and both close on a failed
-  commit step too, before their 500. The close depends on no audit row: a
-  revocation's success row is in its transaction, so a failed audit INSERT
-  rolls the revocation back and no close runs, and the queue runs before the
-  request's failure rows are awaited.
+  (`TransactionCommitError`), as a room or presence eviction queued beside it
+  is; `/login` and `/password`, and `/logout` on the Rust spine, open their own
+  transaction and close straight after that commit
+  (`close_connections_after_commit` on the TS spine), and on a failed commit step
+  too, before their 500. The close depends on no audit row: a revocation's
+  success row is in its transaction, so a failed audit INSERT rolls the
+  revocation back and no close runs, and no close waits on the request's failure
+  rows.
 - **The audit listener.** `create_revocation_guard`, registered once on the
   backend's closer when `create_app_server` mounts a WebSocket endpoint or the
-  audit stream, repeats the close on every transport when the audit row is
-  announced. The emitter announces a
+  audit stream (`register_revocation_guard` on the Rust spine, at every boot),
+  repeats the close on every transport when the audit row is announced. The
+  emitter announces a
   **success** row from the same post-commit queue, waiting for the write — so
   a listener's close is post-commit too, and a rolled-back revocation is never
   announced. A **failure** row is announced as soon as it is written; the
@@ -1210,17 +1227,20 @@ step keeps as it keeps a handler's. A failed revocation (`revoked: false` — th
 id was wrong, or another account's) closes nothing: it carries a
 caller-supplied id.
 
-**Work already in flight finishes.** An action past its gate, or a WebSocket
-dispatch under way when the revocation commits, completes on the credential it
-was admitted with. Minting a credential and changing the password are the
-exceptions: each re-reads the caller's under the account's row lock.
+**Work already in flight.** An HTTP action past its gate completes on the
+credential it was admitted with. So does a WebSocket dispatch on the TS spine,
+where the close only aborts its `ctx.signal`. The Rust spine drops the closed
+socket's dispatches, so one in a transaction rolls back unless its commit has
+started. Minting a credential and changing the password don't rest on the
+credential as admitted: each re-reads it under the account's row lock.
 
 **Expired sessions.** One close is not a revocation: the auth cleanup's
 session sweep closes the connections of each expired session it deletes,
 through the same `deps.connection_closer`, after its delete commits, and
 writes no audit row (nobody performed an expiry), so no listener repeats it.
 It runs only where the cleanup is scheduled (`auth_cleanup` on
-`create_app_server`, a required `{every_ms, audit_retention}` or `'off'`).
+`create_app_server`, a required `{every_ms, audit_retention}` or `'off'`;
+`AuthCleanupSchedule` on the Rust spine's backend, required too).
 
 **One closer for every transport.** `deps.connection_closer` is a
 `RealtimeCloser`: each close fans out to every member added to it, and one
@@ -1229,7 +1249,9 @@ and `create_app_server` adds each WebSocket registry it mounts and its audit
 stream registry, so the standard assembly needs no wiring; the factories whose
 handlers revoke require it on their `deps`. Assembling by hand, and joining a
 consumer's own `SseRegistry` (`create_sse_connection_closer`):
-`src/lib/actions/CLAUDE.md` §Connection closer.
+`src/lib/actions/CLAUDE.md` §Connection closer. On the Rust spine
+`AppBackend::connection_closer` covers two registries, the backend's WebSocket
+one and its audit stream's where that is mounted, and nothing joins it later.
 
 **A socket that revokes itself is answered first.** When a WebSocket request
 revokes the credential its own socket runs on, the response is sent before the
@@ -1238,16 +1260,17 @@ post-commit queue runs, so the caller reads its reply and then the
 `WS_WRITE_HIGH_WATER_BYTES` or more unwritten at that instant — a client that
 stopped reading, or one just sent a large frame the runtime is still writing: a
 reply waiting behind it is discarded with the close, and the caller's request
-rejects on the `WS_CLOSE_SESSION_REVOKED` close as it does on the Rust spine
+rejects on the `WS_CLOSE_SESSION_REVOKED` close
 ([Outbound Bounds](#outbound-bounds)).
 
 The Rust spine closes after commit at every site as well (`ConnectionCloser`,
 `queue_connection_close`, `RealtimeCloser`), and answers the self-revoking socket
 the same way: the dispatcher marks the request's reply owed before its
-post-commit drain closes the connection, and the socket loop writes that reply
-ahead of the close, within a short bounded wait (everything else queued is
-discarded). The cross-backend
-WebSocket suite holds both spines to the reply-then-close order.
+post-commit drain closes the connection, and the socket loop waits up to 500 ms
+for that reply and writes it ahead of the close, discarding what else was queued
+but the replies [Outbound Bounds](#outbound-bounds) names. A reply that misses
+the wait is dropped, and the caller's request rejects on the close. The
+cross-backend WebSocket suite holds both spines to the reply-then-close order.
 
 ## Rate Limiting
 
@@ -1297,12 +1320,14 @@ never replaces it, and is keyed as the class keys: the client IP's
 limiter, then the method budget; a refusal at any step records nothing on any
 of them, and when all pass, all record. A refusal is the class refusal's
 `rate_limited` with `retry_after` (429 over HTTP RPC); nothing says which
-budget refused. Assembly throws on a budget naming a method no RPC or WS
-endpoint mounts, on a spec with no class or `'both'`, or on a method its
-endpoints mount with specs of different classes, in either `rate_limiters`
-mode. Options build no limiter under `'disabled_for_testing'`;
-a passed instance is used as given. One instance per method, shared across
-both transports. The Rust spine's twin is `ActionRateLimits::with_method`.
+budget refused. Assembly refuses a budget naming a method no RPC or WS endpoint
+mounts, or one on a spec with no class or `'both'`, in either `rate_limiters`
+mode. The TS spine also refuses a method its endpoints mount with specs of
+different classes; the Rust spine, whose transports share one registry, a method
+given two budgets. Options build no limiter under `'disabled_for_testing'`; the
+TS spine also takes a `RateLimiter` instance, used as given. One instance per
+method, shared across both transports. The Rust spine's twin is
+`ActionRateLimits::with_method`.
 
 **An IPv6 client is keyed by its `/64`.** Every IP-keyed limiter — the three
 listed above and the action dispatcher's — buckets by `rate_limit_ip_key`
@@ -1359,16 +1384,17 @@ same instance across both); signup and bootstrap each get their own. Consumers
 wanting one budget across these surfaces pass the same `RateLimiter` to
 `login_ip_rate_limiter` / `signup_ip_rate_limiter` / `bootstrap_ip_rate_limiter`.
 
-**Turning a limiter off is loud.** An explicit `null` disables one limiter, and
-`rate_limiters: 'disabled_for_testing'` every one not passed explicitly — for
-test apps and test binaries that drive many round-trips from one address
-(./usage.md §Rate limiters). Each explicit `null` (under `'enforced'`) and the
-mode are startup-logged surface warnings, and the
-mode also prints a stderr banner a silenced logger can't hide. Nothing refuses
-the mode at runtime: the Rust spine keeps its twin out of production by
-construction (only its `testing_*` crates build
-`RateLimiterMode::DisabledForTesting`, and its release audit forbids linking
-them), while the TS side has only the warning and the banner.
+**Turning a limiter off is loud.** On the TS spine an explicit `null` disables one
+limiter, and `rate_limiters: 'disabled_for_testing'` every one not passed
+explicitly — for test apps and test binaries that drive many round-trips from one
+address (./usage.md §Rate limiters). Each explicit `null` (under `'enforced'`)
+and the mode are startup-logged surface warnings. On the Rust spine
+`RateLimiterMode::DisabledForTesting` leaves off every limiter built through it,
+each login, signup or bootstrap limiter that is `None` logs a startup warning,
+and an action limiter is off only with the mode. On both, the mode also prints a
+stderr banner a silenced logger can't hide, and nothing refuses it at runtime.
+The Rust spine keeps it to test code by convention: its release audit checks
+crates and features, not which mode a server picks.
 
 Costs to accept, bounded by the split but not eliminated by it:
 
@@ -1386,7 +1412,7 @@ Costs to accept, bounded by the split but not eliminated by it:
 Pinned on both spines by the `login_security` cross-backend suite (interleaved
 successes must still 429 within a bounded request budget, a concurrent burst
 of wrong logins gets at most the cap past the limiter, and the success budget
-is charged by successes alone) and, in-process, by
+is charged by successes alone) and, in-process on the TS spine, by
 `rate_limiter.handlers.test.ts` (login + signup), `password_change.test.ts`, and
 `rate_limiter.bootstrap.db.test.ts`.
 
@@ -1406,12 +1432,12 @@ record equally on the per-account limiter. The 429 response shape is identical
 across paths, even though account-found buckets and account-missing buckets
 differ. A regression test verifies the response is indistinguishable.
 
-**Ordering**: IP rate limit check runs first — blocked requests pay no DB or
-crypto cost. Per-account rate limit check runs **after** an indexed
-`query_account_with_password_hash` lookup so the bucket can be keyed by canonical
-`account.id`. Blocked requests therefore still pay one indexed DB lookup, but
-skip the expensive Argon2 verification. This is a deliberate tradeoff to close
-the username/email alternation bypass.
+**Ordering**: On login the IP rate limit check runs before the account lookup
+and the hash, so a request it refuses pays for neither. Per-account rate limit check
+runs **after** an indexed `query_account_with_password_hash` lookup so the bucket
+can be keyed by canonical `account.id`. A request refused there therefore still
+pays one indexed DB lookup, but skips the expensive Argon2 verification. This is
+a deliberate tradeoff to close the username/email alternation bypass.
 
 Client IP is resolved by trusted proxy middleware (see [Trusted Proxy](#trusted-proxy--client-ip)) before rate limiting.
 
@@ -1501,8 +1527,9 @@ indexed lookup. Either way the request soft-fails to "no credential".
   admitting it and counting it in flight in one synchronous step — and settles
   it after the Argon2 work, so each attempt admitted from a concurrent burst
   counts against the cap before its outcome is known. The Rust spine reserves
-  the same way, except that a request whose client disconnects mid-verify is
-  recorded there.
+  the same way, except that a login or password change whose client disconnects
+  mid-verify, and a signup whose client disconnects between the start of its hash
+  and its commit, are recorded there.
 - **Excess concurrent attempts wait briefly.** An in-flight attempt might be a
   correct one, so when the cap is reached only by attempts in flight a request
   waits up to `RESERVATION_WAIT_MAX_MS` (5 s) for a slot instead of refusing,
@@ -1614,10 +1641,12 @@ twice the bound.
 
 Audit rows written on the pool (failure rows) wait longer: `FUZ_DB_AUDIT_CHECKOUT_TIMEOUT_MS`
 (default 30000), so saturating the pool to shed requests does not also drop
-the forensic rows recording them; a row dropped anyway is logged in full,
-secret-sensitive metadata masked, as one `audit row dropped` error line. In
-production no response waits for a failure row; with
-`await_pending_effects: true` (tests) the flush awaits it.
+the forensic rows recording them; a row dropped anyway is logged in full, as one
+`audit row dropped` error line. No builtin event declares a secret metadata
+field. In an app's own events, the TS spine masks a top-level field whose schema
+is marked `sensitivity: 'secret'` and the Rust spine masks nothing, so keep
+secrets out of audit metadata. In production no response waits for a failure row;
+with `await_pending_effects: true` (tests) the flush awaits it.
 
 On the TS spine the app passes both vars to `create_app_backend`
 (./usage.md §Server Assembly); one it leaves out keeps its default whatever the
@@ -1799,27 +1828,29 @@ masks (the cell and conformance cross suites), and
 unviewable cell, a view-but-not-edit cell (`cell_update`), an
 edit-but-not-manage cell (`cell_delete`), and a genuine miss.
 
-**Every id field an action takes declares how its access is checked.** A
-field carrying an id — a uuid, a hash, an API token id, or a string named
-`id`, `ids`, `*_id` or `*_ids` — declares an `id_access` kind on its spec
-(`id_access.ts`): `view`, `edit` or `manage` of the row, `member` of the scope,
-`own` (the caller's account, actor or connection), `self_or_admin`, `admin`,
-`target`, `public`, `bound` to another field, `possession`, or `delegated` to
-a predicate the mounting injects. The id-access census
+**Every id field an action takes declares how its access is checked.** A field
+carrying an id — a uuid, a hash, an API token id, or a string named `id`, `ids`,
+`*_id` or `*_ids` — declares an `id_access` kind on its spec (`id_access.ts`):
+`view`, `edit` or `manage` of the row, `member` of the scope, `own` (the
+caller's account, actor or connection), `self_or_admin`, `admin`, `target`,
+`public`, `bound` to another field, `possession`, or `delegated` to a predicate
+the mounting injects. The id-access census
 (`testing/cross_backend/id_access_census.ts`) holds a backend's specs to it:
 every id field declares one kind or carries an exemption with its reason, a
 `delegated` field is restated by the mounting in an override with its reason
-(`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer
-predicate), `admin:role` sits only on an admin-gated method (every role
-`admin` or `keeper`, since a role gate admits any of its roles), and a `bound`
-field names another declared field. It runs in-process over the specs and in
+(`DEFAULT_OFFER_AUTHORIZE_ID_ACCESS_OVERRIDES` for the default offer predicate),
+`admin:role` sits only on an admin-gated method (every role `admin` or `keeper`,
+since a role gate admits any of its roles), and a `bound` field names another
+declared field. It runs in-process over the specs and in
 `describe_spine_cross_suites` over the mounted RPC surface (its
 `id_access_exemptions` and `id_access_overrides` options), and the action
-manifest carries each spec's declarations, so the manifest parity gates hold
-the Rust spine's to the TS spine's. WS-only verbs (the room verbs, say) are
-not on the RPC surface the cross call checks; the in-process census covers
-them, and a consumer mounting room verbs restates its own room authorizer's
-kind there. The census guarantees a declaration, not the handler's behavior.
+manifest carries each spec's declarations, so the manifest parity gates hold the
+Rust spine's to the TS spine's. Rust specs carry no input schema, so the Rust
+census (`fuz_testing::assert_id_access_census`) checks the declarations a spec
+makes and can't find an undeclared field. WS-only verbs (the room verbs, say)
+are not on the RPC surface the cross call checks; the in-process census covers
+them, and a consumer mounting room verbs restates its own room authorizer's kind
+there. The census guarantees a declaration, not the handler's behavior.
 
 **A masked id answers a real row the caller can't reach as it answers a nil
 id.** The id seeding runner (`testing/cross_backend/id_seeding.ts`, in
@@ -2052,21 +2083,21 @@ later waits for the request's commit.
   start, so it refuses (but for one begun the same microsecond). Expiry is
   judged at `NOW()` too.
 
-Where it runs: the action dispatcher (`perform_action`) on every
-`side_effects: true` action, over HTTP RPC and per WebSocket message alike;
-the REST route runner (`apply_route_specs`, through `AuthGuards.before_commit`,
-which `fuz_auth_guard_resolver` sets on every route with
-`auth.actor !== 'none'`) on every non-`GET` route in its transaction; and a
-transaction a `transaction: false` mutation opens through
-`transaction_with_post_commit_rollback`, which runs `route.before_commit` last
-before that commit. On the Rust spine, `dispatch_in_tx` runs it between the
-handler's `Ok` and `commit_checked`, and a REST route — `fuz_db_admin`'s
-delete, a consumer's own transactional route — calls
-`route_helpers::reconfirm_route_role_snapshot` last before its commit. It
-does not run on a read (a `side_effects: false` action, a `GET` route), an
-account-grain context (no actor, no grants), a `route_fail` (which rolls back
-regardless), a test harness's preset context (its grants have no rows), or a
-route writing on the pool outside a transaction.
+Where it runs: the action dispatcher (`perform_action`) on every `side_effects:
+true` action, over HTTP RPC and per WebSocket message alike; the REST route
+runner (`apply_route_specs`, through `AuthGuards.before_commit`, which
+`fuz_auth_guard_resolver` sets on every route with `auth.actor !== 'none'`) on
+every non-`GET` route in its transaction; and a transaction a `transaction:
+false` mutation opens through `transaction_with_post_commit_rollback`, which
+runs `route.before_commit` last before that commit. On the Rust spine,
+`dispatch_in_tx` runs it between the handler's `Ok` and `commit_checked` (an
+`ActionSpec::no_db` action opens no transaction and isn't reconfirmed, whatever
+its `side_effects`), and a REST route — `fuz_db_admin`'s delete, a consumer's
+own transactional route — calls `route_helpers::reconfirm_route_role_snapshot`
+last before its commit. It does not run on a read (a `side_effects: false`
+action, a `GET` route), an account-grain context (no actor, no grants), a
+`route_fail` (which rolls back regardless), a TS test harness's preset context
+(its grants have no rows), or a route writing on the pool outside a transaction.
 
 **Grant expiry is judged on the database's clock alone.** The snapshot's load
 keeps only grants with `expires_at > NOW()` (`role_grant_active_sql`), and
@@ -2078,22 +2109,21 @@ before its transaction began (its `NOW()`). The client's `is_role_grant_active`
 and `has_global_role` judge a stamp against the browser's clock, for the UI
 only.
 
-**The refusal is 403 `role_revoked` and one audit row.** Either check
-refuses 403 `role_revoked` (the JSON-RPC `forbidden` with
-`data.reason: 'role_revoked'`; on REST the flat `{"error": "role_revoked"}`)
-and rolls the transaction back — the handler's writes, its success audit
-rows, and the post-commit effects it queued. One `role_snapshot_refused`
-failure row is written on the pool: the acting actor and its account, the
-client IP, and `{surface, name, revoked_grant_ids}` — `surface` `action` with
-the method, or `route` with `<METHOD> <path pattern>`, and the snapshot's
-grants found no longer standing, in id order (empty when what ended was no
-grant: the caller's account or actor).
-Every non-`GET` route that resolves an acting actor declares the 403 in its
-derived errors. A handler's own re-read refuses the same way, through
-`role_revoked_refusal` (Rust `fuz_auth::refuse_role_snapshot`). **Twin
+**The refusal is 403 `role_revoked` and one audit row.** Either check refuses
+403 `role_revoked` (the JSON-RPC `forbidden` with `data.reason: 'role_revoked'`;
+on REST the flat `{"error": "role_revoked"}`) and rolls the transaction back —
+the handler's writes, its success audit rows, and the post-commit effects it
+queued. One `role_snapshot_refused` failure row is written on the pool: the
+acting actor and its account, the client IP, and `{surface, name,
+revoked_grant_ids}` — `surface` `action` with the method, or `route` with
+`<METHOD> <path pattern>`, and the snapshot's grants found no longer standing,
+in id order (empty when what ended was no grant: the caller's account or actor).
+On the TS spine, every non-`GET` route that resolves an acting actor declares
+the 403 in its derived errors. A handler's own re-read refuses the same way,
+through `role_revoked_refusal` (Rust `fuz_auth::refuse_role_snapshot`). **Twin
 difference:** the TS spine writes the row where a dispatcher — the action
-dispatcher, or the REST runner's outer catch — catches the refusal, so a
-handler that catches one and answers otherwise records none; the Rust
+dispatcher, or the REST runner's outer catch — catches the refusal, so a handler
+that catches one and answers otherwise records none; the Rust
 `refuse_role_snapshot` writes it where the refusal is built.
 
 **What it costs.**
@@ -2393,8 +2423,9 @@ GET /api/facts/:hash    # admin only
 ```
 
 It serves any stored fact, including one no cell references. Non-admin callers
-are refused before the handler. The handler additionally re-checks the admin
-role as fail-closed defense-in-depth. No fact is world-readable by hash.
+are refused before any fact is read. On the TS spine, whose guard refuses them
+ahead of the handler, the handler re-checks the admin role as fail-closed
+defense-in-depth. No fact is world-readable by hash.
 
 **External-fact paths are re-validated and bound to the hash.** External
 (filesystem-backed) facts are served by an `X-Accel-Redirect` into nginx's
@@ -2506,10 +2537,11 @@ response confirms the rest.
 
 **Fallback failure audit on internal errors**: an unclassified failure —
 before the transaction (the settings load, the hash, a refused `BEGIN`) or
-inside it (a session-create error, a DB outage) — writes a `signup` failure
-row with `reason: 'internal_error'` before the error propagates, so an
+inside it (a session-create error, a DB outage) — starts a `signup` failure
+row with `reason: 'internal_error'`, which the answer doesn't wait for, so an
 operator investigating "why did signup 500 for user X at time Y" has a row to
-start from. A 503 from the hash writes none.
+start from, or the log's `audit row dropped` line when that write fails too. A
+503 from the hash writes none.
 
 **Case-insensitive username uniqueness**: A `LOWER()` unique index on
 `account.username` prevents case-variant duplicates (`alice` vs `Alice`).
@@ -2569,7 +2601,9 @@ cross-origin without a preflight, cookie attached; any other type is
 preflighted, and fuz_app answers no preflight with CORS headers, so the
 request is never sent. `PUT`, `PATCH`, and `DELETE` are always preflighted. A
 consumer that adds CORS middleware granting cross-origin requests reopens
-this. The Rust spine checks the same in each JSON handler.
+this. The Rust spine checks the same in each JSON handler; for routes that take
+other bodies, a server opts their group in
+(`RouteGroup::refuse_simple_requests`).
 
 **Origin verification** (`origin.ts`) — an allowlist that refuses a
 disallowed `Origin` with 403 before any handler runs, and the only layer that
@@ -2901,14 +2935,15 @@ is required and each intermediate proxy must be in `trusted_proxies`.
   with `transaction: true` such as `/logout` and the db-admin row delete, and
   the transaction `/login`, `/password`, signup and bootstrap each open around
   their writes. A failed insert fails the request and rolls the change back,
-  and `emit` refuses a success row with no transaction open. The Rust spine
-  writes the same rows the same way.
+  and on the TS spine `emit` refuses a success row with no transaction open.
+  The Rust spine writes the same rows in the same transactions, but
+  `route_audit_emit` doesn't check that one is open.
 - **Failure rows are best-effort.** They are pool writes outside the
   request's transaction, so they survive its rollback; in production no
   response waits for one, and `AppServer.close` waits for those in flight,
-  bounded (`shutdown_drain_timeout_ms`). A failed insert is counted and logged, not
-  retried: the request's answer is unchanged and no row exists for that
-  attempt.
+  bounded (`shutdown_drain_timeout_ms`). A failed insert is logged (and
+  counted, on the TS spine), not retried: the request's answer is unchanged and
+  no row exists for that attempt.
 - **The listener path is not enforcement.** Listeners (the audit SSE stream,
   the revocation guard) hear a failure row once it's written and a success
   row only after its transaction commits, so an audit outage also suppresses
@@ -2954,10 +2989,15 @@ Instrumented event types:
 `invite_create`, `invite_delete`, `app_settings_update`, `db_admin_row_delete`,
 `account_lockout_clear`, `role_snapshot_refused` (plus the `role_grant_offer_*` consent-flow events)
 
+The cell verbs that write emit `cell_*` events. A TS server registers those by
+spreading `cell_audit_events` (`auth/cell_audit_events.ts`) into its audit
+config's `extra_events`; the Rust spine's registry holds them already.
+
 Admin read surface: `audit_log_find` RPC action (filterable by event type,
 outcome, account, or gap-fill cursor), `audit_log_role_grant_history` RPC
 action, `admin_session_find` RPC action (all active sessions with
-usernames, paged by keyset cursor), and the optional `GET /audit/stream` SSE endpoint for
+usernames, paged by keyset cursor), `cell_audit_find` RPC action (the events
+that name one cell), and the optional `GET /audit/stream` SSE endpoint for
 realtime feeds.
 
 ## Row Locks
@@ -3173,6 +3213,11 @@ two transactions back, as above.
   DB lookup, unless the work outruns it. See Account Enumeration Prevention above.
 
 ## Known Limitations
+
+What the Rust spine's network surfaces leave open, and when to revisit each, is
+fuz's
+[docs/deferred_security.md](https://github.com/fuzdev/fuz/blob/main/docs/deferred_security.md)
+§Spine and network surfaces.
 
 ### Single-Process Architecture
 

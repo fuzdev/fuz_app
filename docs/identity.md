@@ -74,13 +74,19 @@ First-user setup uses a one-shot filesystem token, not first-signup-wins.
 ```
 1. Operator's setup step or deploy recipe writes secret_bootstrap_token to a local file
 2. Operator enters token at /bootstrap
-3. Token consumed (file deleted) — endpoint permanently inactive
-4. Creates: account + actor + keeper and admin role_grants (no expiry, granted_by=null)
+3. Server compares it with the file's token and hashes the password
+4. In one transaction: takes the bootstrap lock; creates account + actor + keeper and
+   admin role_grants (no expiry, granted_by=null); mints the session; writes the audit
+   row; then deletes the token file, last before the commit
+5. The endpoint is permanently inactive: a later attempt answers already_bootstrapped
 ```
 
 This avoids the race condition where a network attacker creates the admin account
 before the legitimate operator. The bootstrap role_grants have no expiry because
 they're the root of trust: no web path grants keeper again.
+
+A failure inside the transaction, before the deletion, rolls all of it back and
+leaves the token in place. The other failure cases are in ./security.md §Bootstrap.
 
 ## Three Auth Transports
 
@@ -225,8 +231,10 @@ _unlock_ the admin reaches for `role_grant_assign` instead — same admin gate
 and idempotent `query_create_role_grant` write, no offer for the grantee to
 accept (no WS notification; the grantee picks the capability up on its next
 authenticated request). Admin revoke
-runs through the `role_grant_revoke` RPC action, which also supersedes any
-sibling pending offers for the same `(account, role, scope)`. An app-level
+runs through the `role_grant_revoke` RPC action, which also supersedes the
+pending offers for the same `(account, role, scope)`, and any pending offer the
+revokee's actor made whose accept would now be refused
+(./security.md §Granting roles: offers and assigns). An app-level
 social role that someone else confers (adding an account to a classroom or a
 workspace) goes through the offer flow; one the recipient takes by their own
 act, such as redeeming an invite link, is written directly.
