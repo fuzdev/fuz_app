@@ -119,8 +119,8 @@ import {
 	query_account_has_global_role,
 	query_count_active_accounts_with_global_role_locked,
 	query_create_role_grant,
-	query_role_grant_find_active_role_for_actor,
-	type ActiveRoleGrantForActor,
+	query_role_grant_find_unrevoked_role_for_actor,
+	type UnrevokedRoleGrantForActor,
 	query_role_grant_find_unrevoked_for_actor_roles,
 	query_scope_lock_shared,
 	type RevokeForScopeResult
@@ -386,7 +386,7 @@ const fan_out_audit_events = (events: Array<AuditLogEvent>, audit: AuditEmitter)
 interface RoleGrantRevokeLocked {
 	role_grant_id: Uuid;
 	actor_id: Uuid;
-	role_grant_row: ActiveRoleGrantForActor;
+	role_grant_row: UnrevokedRoleGrantForActor;
 	dependent_roles: Array<string>;
 }
 
@@ -1045,7 +1045,7 @@ export const create_role_grant_offer_actions = (
 		// IDOR guard + role lookup + actor → account JOIN. One SELECT —
 		// returns null when the role_grant is revoked, missing, or belongs
 		// to a different actor.
-		const role_grant_row = await query_role_grant_find_active_role_for_actor(
+		const role_grant_row = await query_role_grant_find_unrevoked_role_for_actor(
 			ctx,
 			role_grant_id,
 			actor_id

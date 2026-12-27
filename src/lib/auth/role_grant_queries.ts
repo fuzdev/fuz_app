@@ -251,8 +251,8 @@ export const query_role_grant_by_id = async (
 		[id]
 	);
 
-/** What `query_role_grant_find_active_role_for_actor` finds. */
-export interface ActiveRoleGrantForActor {
+/** What `query_role_grant_find_unrevoked_role_for_actor` finds. */
+export interface UnrevokedRoleGrantForActor {
 	role: string;
 	scope_kind: string | null;
 	scope_id: Uuid | null;
@@ -268,13 +268,13 @@ export interface ActiveRoleGrantForActor {
  * caller sees only grants of the actor it names. Whether the actor or its
  * account is soft-deleted is not checked.
  */
-export const query_role_grant_find_active_role_for_actor = async (
+export const query_role_grant_find_unrevoked_role_for_actor = async (
 	deps: QueryDeps,
 	role_grant_id: string,
 	actor_id: string
-): Promise<ActiveRoleGrantForActor | null> => {
+): Promise<UnrevokedRoleGrantForActor | null> => {
 	// one statement, so the actor can't be deleted between the guard and the account read
-	const row = await deps.db.query_one<ActiveRoleGrantForActor>(
+	const row = await deps.db.query_one<UnrevokedRoleGrantForActor>(
 		`SELECT role_grant.role, role_grant.scope_kind, role_grant.scope_id, actor.account_id
 		   FROM role_grant
 		   JOIN actor ON actor.id = role_grant.actor_id
