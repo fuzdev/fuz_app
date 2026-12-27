@@ -337,9 +337,8 @@ describe_db('AuditLogQueries', (get_db) => {
 	});
 
 	test('find_with_usernames resolves username via actor chain when account_id is null', async () => {
-		// Stage 4 route-spec wrappers stamp `actor_id` but may leave
-		// `account_id` null on actor-bound events; the chain branch of
-		// the COALESCE must still produce a username.
+		// An actor-bound event can carry `actor_id` with `account_id` null;
+		// the chain branch of the COALESCE must still produce a username.
 		const alice = await create_test_account(get_db(), 'wu_chain');
 		await query_audit_log(deps, { event_type: 'logout', actor_id: alice.actor_id });
 		const events = await query_audit_log_find_with_usernames(deps);
