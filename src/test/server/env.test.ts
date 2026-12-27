@@ -33,6 +33,13 @@ const VALID_ENV: Record<string, string> = {
 /** The fields `BaseServerEnv` marks `sensitivity: 'secret'`, sorted. */
 const SECRET_FIELDS = ['DATABASE_URL', 'FUZ_BOOTSTRAP_TOKEN_PATH', 'SECRET_FUZ_COOKIE_KEYS'];
 
+/** Each kind of `HOME` that can't expand a `~`, with the message that refuses it. */
+const UNUSABLE_HOMES: ReadonlyArray<readonly [home: string | undefined, message: string]> = [
+	[undefined, 'HOME is not set'],
+	['', 'the home directory (HOME) is empty'],
+	['h', 'the home directory (HOME) is not an absolute path: h']
+];
+
 /** Parse `value` as a `BaseServerEnv`, throwing on failure. */
 const parse_env = (value: unknown): BaseServerEnv => parse_or_throw(BaseServerEnv, value);
 
@@ -413,10 +420,26 @@ describe('validate_server_env', () => {
 		const result = validate_server_env(env, '/home/u');
 		assert.isTrue(result.ok);
 		assert.strictEqual(result.bootstrap_token_path, '/home/u/.app/token');
-		// an unusable home leaves it literal, as `fuz_sys::expand_tilde` does
-		const unexpanded = validate_server_env(env, undefined);
-		assert.isTrue(unexpanded.ok);
-		assert.strictEqual(unexpanded.bootstrap_token_path, '~/.app/token');
+	});
+
+	test('FUZ_BOOTSTRAP_TOKEN_PATH with a leading ~ and an unusable home is refused', () => {
+		const env = parse_env({ ...VALID_ENV, FUZ_BOOTSTRAP_TOKEN_PATH: '~/.app/token' });
+		for (const [home, message] of UNUSABLE_HOMES) {
+			assert.deepStrictEqual(
+				validate_server_env(env, home),
+				{ ok: false, field: 'FUZ_BOOTSTRAP_TOKEN_PATH', errors: [message] },
+				String(home)
+			);
+		}
+	});
+
+	test('a FUZ_BOOTSTRAP_TOKEN_PATH with no leading ~ needs no home', () => {
+		const env = parse_env({ ...VALID_ENV, FUZ_BOOTSTRAP_TOKEN_PATH: '/run/token' });
+		for (const [home] of UNUSABLE_HOMES) {
+			const result = validate_server_env(env, home);
+			assert.isTrue(result.ok, String(home));
+			assert.strictEqual(result.bootstrap_token_path, '/run/token', String(home));
+		}
 	});
 
 	test('comma-only FUZ_ALLOWED_ORIGINS returns error', () => {
@@ -450,29 +473,47 @@ describe('validate_server_env', () => {
 });
 
 /** The matchers `parse_allowed_origins` builds for `raw`. */
-// The rows of the Rust `fuz_sys::path` tests, the twin of `expand_tilde`.
+// The rows of the Rust `fuz_sys::path` tests of `expand_tilde_checked`, the twin.
 describe('expand_tilde', () => {
 	test('expands only a leading `~` component', () => {
 		for (const [path, expected] of [
 			['~/foo/bar', '/home/u/foo/bar'],
 			['~', '/home/u'],
+			['~//foo', '/home/u/foo'],
+			['~//', '/home/u'],
 			['~other/facts', '~other/facts'],
 			['/etc/config', '/etc/config'],
 			['relative/repos', 'relative/repos'],
-			['foo/~/bar', 'foo/~/bar']
+			['foo/~/bar', 'foo/~/bar'],
+			['./repos', './repos'],
+			['', '']
 		] as const) {
-			assert.strictEqual(expand_tilde(path, '/home/u'), expected, path);
+			assert.deepStrictEqual(expand_tilde(path, '/home/u'), { ok: true, value: expected }, path);
 		}
 	});
 
 	test('a home with a trailing slash yields no doubled separator', () => {
-		assert.strictEqual(expand_tilde('~/foo/bar', '/home/u/'), '/home/u/foo/bar');
+		assert.deepStrictEqual(expand_tilde('~/foo/bar', '/home/u/'), {
+			ok: true,
+			value: '/home/u/foo/bar'
+		});
 	});
 
-	test('an unset, empty, or relative home leaves the path literal', () => {
-		for (const home of [undefined, '', 'h']) {
+	test('an unset, empty, or relative home refuses a `~` path and no other', () => {
+		for (const [home, message] of UNUSABLE_HOMES) {
 			for (const path of ['~/foo/bar', '~']) {
-				assert.strictEqual(expand_tilde(path, home), path, `${path} with ${home}`);
+				assert.deepStrictEqual(
+					expand_tilde(path, home),
+					{ ok: false, message },
+					`${path} with ${home}`
+				);
+			}
+			for (const path of ['/var/releases', 'releases', '~other/facts', 'a/~/b', '']) {
+				assert.deepStrictEqual(
+					expand_tilde(path, home),
+					{ ok: true, value: path },
+					`${path} with ${home}`
+				);
 			}
 		}
 	});

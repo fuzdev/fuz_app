@@ -122,9 +122,12 @@ export interface ValidatedServerEnv {
 	bootstrap_token_path: string | null;
 }
 
-/** Error from `validate_server_env` — keyring or origin validation failed. */
+/**
+ * Error from `validate_server_env` — keyring or origin validation failed, or the bootstrap
+ * token path's `~` met an unusable `HOME`.
+ */
 export interface ServerEnvValidationError {
-	field: 'SECRET_FUZ_COOKIE_KEYS' | 'FUZ_ALLOWED_ORIGINS';
+	field: 'SECRET_FUZ_COOKIE_KEYS' | 'FUZ_ALLOWED_ORIGINS' | 'FUZ_BOOTSTRAP_TOKEN_PATH';
 	errors: Array<string>;
 }
 
@@ -134,7 +137,8 @@ export interface ServerEnvValidationError {
  * The keyring is checked first, and a bad one is reported alone. Then every
  * refused allowlist entry is reported, one error to an entry. Then a wildcard
  * entry without `FUZ_ALLOW_ORIGIN_WILDCARDS=true` is refused, as
- * `create_app_server` would refuse it.
+ * `create_app_server` would refuse it. Last, a `FUZ_BOOTSTRAP_TOKEN_PATH` whose
+ * leading `~` can't be expanded is refused (`expand_tilde`).
  *
  * @param home - the process's `HOME` (`runtime.env_get('HOME')`), for `~` in
  *   `FUZ_BOOTSTRAP_TOKEN_PATH`
@@ -162,34 +166,46 @@ export const validate_server_env = (
 	if (!wildcards.ok) {
 		return { ok: false, field: 'FUZ_ALLOWED_ORIGINS', errors: [wildcards.message] };
 	}
+	let bootstrap_token_path: string | null = null;
+	if (env.FUZ_BOOTSTRAP_TOKEN_PATH !== undefined) {
+		const expanded = expand_tilde(env.FUZ_BOOTSTRAP_TOKEN_PATH, home);
+		if (!expanded.ok) {
+			return { ok: false, field: 'FUZ_BOOTSTRAP_TOKEN_PATH', errors: [expanded.message] };
+		}
+		bootstrap_token_path = expanded.value;
+	}
 	return {
 		ok: true,
 		keyring: keyring_result.keyring,
 		allowed_origins: origins_result.origins,
 		allow_origin_wildcards,
-		bootstrap_token_path:
-			env.FUZ_BOOTSTRAP_TOKEN_PATH === undefined
-				? null
-				: expand_tilde(env.FUZ_BOOTSTRAP_TOKEN_PATH, home)
+		bootstrap_token_path
 	};
 };
 
 /**
  * Expand a leading `~` against `home`: `~/rest` → `<home>/rest`, bare `~` →
- * `home`. Twin of the Rust `fuz_sys::expand_tilde`.
+ * `home`. More separators after the `~` change nothing: `~//rest` is
+ * `<home>/rest` too. Twin of the Rust `fuz_sys::expand_tilde_checked`.
  *
  * Only a leading `~` component expands: `~user/x`, an embedded `foo/~/bar`,
- * and every other path are returned unchanged. A `home` that is unset, empty,
- * or relative is unusable, and leaves the path literal.
+ * and every other path are returned unchanged, whatever `home` is. A `~` path
+ * with a `home` that is unset, empty, or relative is refused, since a literal
+ * `~/rest` would resolve under the process's working directory.
  *
  * @param home - the home directory, typically `runtime.env_get('HOME')`
+ * @returns the expanded path, or a `message` that says what is wrong with `HOME`
  */
-export const expand_tilde = (path: string, home: string | undefined): string => {
-	let rest: string;
-	if (path === '~') rest = '';
-	else if (path.startsWith('~/')) rest = path.slice(2);
-	else return path;
-	if (!home?.startsWith('/')) return path;
-	if (rest === '') return home;
-	return `${home.replace(/\/+$/, '')}/${rest}`;
+export const expand_tilde = (
+	path: string,
+	home: string | undefined
+): Result<{ value: string }, { message: string }> => {
+	if (path !== '~' && !path.startsWith('~/')) return { ok: true, value: path };
+	if (home === undefined) return { ok: false, message: 'HOME is not set' };
+	if (home === '') return { ok: false, message: 'the home directory (HOME) is empty' };
+	if (!home.startsWith('/')) {
+		return { ok: false, message: `the home directory (HOME) is not an absolute path: ${home}` };
+	}
+	const rest = path.slice(1).replace(/^\/+/, '');
+	return { ok: true, value: rest === '' ? home : `${home.replace(/\/+$/, '')}/${rest}` };
 };
