@@ -36,8 +36,7 @@ AI disclosure: this codebase is LLM-generated with uneven human review.
 npm i -D @fuzdev/fuz_app
 ```
 
-Some projects using fuz_app are in progress and will be open source soon.
-Usage currently looks something like this:
+Usage looks something like this:
 
 ```ts
 import {serve} from '@hono/node-server';

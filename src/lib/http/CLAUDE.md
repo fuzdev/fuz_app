@@ -65,7 +65,7 @@ Effects and surface:
 - **A route module imports nothing from Hono, types included, and builds no `Response`**: ../../test/route_modules_hono_free.test.ts.
 - **Read a raw request only through the readers above.** ../../test/request_reads_census.test.ts lists each module that reads one, with its reason. A header that decides access goes through `get_header_lines`, since the Fetch value hides that it was sent twice.
 - **Keep a module free of Hono's runtime.** A consumer with a Rust backend installs no `hono`, and one value import anywhere in the graph breaks its build. ../../test/hono_free_modules.test.ts lists the exceptions; split off the part that needs Hono, as `http/client_ip.ts` is split from `http/proxy.ts`, before adding one.
-- **A gate or a parser here has a twin in the Rust `fuz_http` crate**, and both must answer alike, so change the two together. Add a case to the table in `testing/cross_backend/`: `origin_conformance.json`, or `request_header_conformance.json` or `request_target_conformance.json`, which each have a copy in the Rust crate to edit too (`src/test/CLAUDE.md` §Twin files).
+- **A gate or a parser here has a twin in the Rust `fuz_http` crate**, and both must answer alike, so change the two together. Add a case to the table in `testing/cross_backend/`: `origin_conformance.json`, which has no copy, since the Rust spine is held to it over the wire; or `request_header_conformance.json` or `request_target_conformance.json`, which each have a copy in the Rust crate to edit too (`src/test/CLAUDE.md` §Twin files).
 
 ## Adding a route
 

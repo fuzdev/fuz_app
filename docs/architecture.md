@@ -12,8 +12,8 @@ Subsystem details for fuz_app internals. For auth design rationale, see
 Modules are organized by **domain first, not technical layer**. The auth identity
 system, most of the library, lives entirely in `auth/` — crypto primitives, schema
 definitions, database queries, HTTP middleware, route specs, and the deps bundle.
-This follows the precedent set by `ui/` and mirrors how consumers think about the
-code: "I need auth" not "I need a middleware that happens to do auth."
+This mirrors how consumers think about the code: "I need auth" not "I need a
+middleware that happens to do auth."
 
 The remaining directories are:
 
@@ -251,8 +251,8 @@ usage.md §"Fact store".
 
 Cells and facts are both TS + Rust twin-impl: the Rust `testing_spine_stub`
 migrates the `fuz_cell` and `fuz_facts` namespaces and serves facts, gated by
-the cross-backend schema-parity and `fact_serving` suites. Snapshot
-lifecycle, GC policy, and MemoStore are tracked deferrals.
+the cross-backend schema-parity and `fact_serving` suites. The fact
+store's upkeep is the app's to run: usage.md §Upkeep.
 
 ## Query Modules
 
@@ -503,8 +503,8 @@ as `internal_error`:
   socket. Both wire shapes share a single normalization site.
 
 The two shapes diverge intentionally: REST clients consume the flat
-`{error, ...}` they have always consumed; JSON-RPC clients consume the
-envelope shape the protocol mandates. The machine-parseable
+`{error, ...}`; JSON-RPC clients consume the envelope shape the protocol
+mandates. The machine-parseable
 discriminant is the body's `error` on REST and its `error.data.reason` on
 JSON-RPC — consumer assertions key on it, not the JSON-RPC code or the HTTP
 status.
@@ -526,10 +526,12 @@ match, so the reason is defined for a single-fault body only; an unknown key
 on the input itself answers no reason whatever else is wrong, as the Rust
 twin refuses unknown keys first — for a fuz_schema strict `object` input
 checked against the input directly, since its hundred-issue cap can crowd
-the unknown key out of the issues. Every declared reason is named
-`<field>_invalid`. The paged reads declare `ERROR_LIMIT_INVALID` /
-`ERROR_OFFSET_INVALID` (and `audit_log_find` `ERROR_SINCE_SEQ_INVALID` /
-`ERROR_OUTCOME_INVALID`); `account_token_create` declares
+the unknown key out of the issues. Every reason the `auth/`
+verbs declare ends in `_invalid`. The admin's paged reads and
+`role_grant_offer_history` declare `ERROR_LIMIT_INVALID`, and
+`ERROR_OFFSET_INVALID` where they take an offset (`audit_log_find` also
+`ERROR_SINCE_SEQ_INVALID` / `ERROR_OUTCOME_INVALID`); a find's `cursor`
+declares `ERROR_CURSOR_INVALID`; `account_token_create` declares
 `ERROR_TOKEN_SCOPE_INVALID` / `ERROR_TOKEN_LIFETIME_INVALID`. REST
 route validation keeps its flat `{error: 'invalid_request_body'}` — the
 declaration applies to RPC action inputs only.

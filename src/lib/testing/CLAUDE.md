@@ -6,9 +6,9 @@ and the layer that runs them against a spawned backend.
 
 What one symbol does is in its doc comment. To wire a consumer's tests, read
 ../../../docs/testing.md. For fuz_app's own tests, read ../../test/CLAUDE.md.
-For the conventions both share (`.db.test.ts`, `assert` from vitest,
-`vi.mock`), read Skill(fuz-stack) testing-patterns. For spawned backends, start
-at §Cross-backend integration layer.
+For the conventions both share (`.db.test.ts`, `isolate: false`, `assert` from
+vitest, `vi.mock`), read Skill(fuz-stack) testing-patterns. For spawned
+backends, start at §Cross-backend integration layer.
 
 ## Production guard — always the first import
 
@@ -235,9 +235,6 @@ attack surface suite nor the RPC round trip** until a `*.rpc_suites.db.test.ts`
 file mounts it (../../test/CLAUDE.md §Composable Test Suites).
 
 ## Cross-cutting conventions
-
-Shared conventions (`.db.test.ts`, `isolate: false`, `assert` from vitest,
-`vi.mock`) are in Skill(fuz-stack) testing-patterns. fuz_app's own:
 
 - **`create_test_app` sets `await_pending_effects: true`**, so an HTTP response arrives after its effects (failure audit rows, API token usage, notifications) and a test asserts on them with no polling. A WebSocket reply never waits for them.
 - **A suite's new skip option goes through `assert_skip_entries_known`**, so that an entry naming nothing throws.
@@ -521,7 +518,7 @@ Bun entry.
 Rules for a binary:
 
 - **Spawn the runtime itself** (`node …`, `bun …`), or a wrapper that exits with the server's own code. One that dies by the teardown's `SIGTERM` reads as an unclean shutdown.
-- **Keep its shutdown bound under the teardown's grace** (`BackendHandle.teardown`).
+- **Keep its shutdown bound, `shutdown_drain_timeout_ms` (10 s by default), under the teardown's grace** (`BackendHandle.teardown`).
 - **Hash passwords with test parameters**, since every reset hashes: pass `create_app_backend` weakened `password` deps of the binary's own, such as `testing_argon2_password_deps` (`src/test/cross_backend/testing_password_argon2.ts`).
 - **Leave `auth_cleanup` `'off'`.** A pass would delete the expired credentials that some cases seed.
 - **What it imports stays free of vitest**, which isn't there when it runs. `src/test/vitest_free_modules.test.ts` holds fuz_app's to that.

@@ -158,7 +158,7 @@ To add an action, write the spec and add it to its registry's `all_*` list,
 then bind the handler with `rpc_action`. What the checks then ask for:
 
 - **A decision on the credential gate.** `src/test/auth/all_action_spec_registries.credential_gate.test.ts` lists every mutation of the registries in that module as gated, with its reason, or not. A verb that mints a credential or moves the caller's own authority is session-only, and is listed in ../../../docs/security.md §Credential-channel gating too.
-- **An `id_access` on each id in the input** (`id_access.ts`), and a `rate_limit` on a mutation and on anything callable without an account: `'mutation'` for a write to an existing cell, `'account'` for any other mutation, `'ip'` for a read open to anonymous callers. The admin finds and `cell_audit_find` take `'account'` too, since one caller can page through a whole table or history with them.
+- **An `id_access` on each id in the input** (`id_access.ts`), and a `rate_limit` on a mutation and on anything callable without an account: `'mutation'` for a write to an existing cell, `'account'` for any other mutation, `'ip'` for a read open to anonymous callers. The admin's paged reads and `cell_audit_find` take `'account'` too, since one caller can page through a whole table or history with them, and so do `actor_lookup` and `actor_search`, which answer usernames.
 - **The committed surface**, for every registry but the cell one: `gro gen`, and a row by hand in `src/test/surface_access.test.ts` (`src/test/CLAUDE.md` §Surface snapshots).
 - **Cross-backend coverage**: a row in `src/test/cross_backend/spine_method_coverage.ts`, and the same method on the Rust spine, which the parity project compares.
 

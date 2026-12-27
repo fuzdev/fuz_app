@@ -100,16 +100,10 @@ name-prefix-verified at boot) — safe to call on every startup.
 
 Local daemons typically use a file-based bootstrap token:
 
-1. **Init**: Write a random token to a file at a known path (e.g., `~/.myapp/secret_bootstrap_token`), owned by the server's user, at mode `0600`. `setup_bootstrap_token` does it (./usage.md §Dev Setup Tasks). The server refuses a file owned by another user (root's is accepted) or one that any group or other user has access to: bootstrap then answers 403 `already_bootstrapped` until a restart, and only the log says why
+1. **Init**: Write a random token to a file at a known path (e.g., `~/.myapp/secret_bootstrap_token`), owned by the server's user, at mode `0600`. `setup_bootstrap_token` does it (./usage.md §Dev Setup Tasks). The server refuses a file owned by another user (root's is accepted) or one that any group or other user has access to, or a token shorter than 32 bytes: bootstrap then answers 403 `already_bootstrapped` until a restart, and only the log says why
 2. **First run**: User opens the web UI, sees the bootstrap form
 3. **Bootstrap**: User pastes the token + credentials → account created with keeper and admin role_grants, session cookie set
 4. **Token consumed**: The file is deleted inside the bootstrap transaction, before it commits — bootstrap is one-shot, and the server needs write access to the token's directory
-
-A server given a `daemon_token_state` (only the cross-process test harness
-wires one; ./security.md §Daemon Token) gets the new account as its keeper once
-the bootstrap commits, so the keeper's daemon token authenticates from the next
-request. The daemon leg never re-reads the keeper: one seeded by another process
-(`seed_dev_account`) authenticates after a restart, as on the Rust spine.
 
 ## Testing
 

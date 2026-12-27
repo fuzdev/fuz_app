@@ -2,9 +2,43 @@
 
 NOTE: AI-generated
 
-Condensed security reference for fuz_app's auth stack. For design rationale and
+Security reference for fuz_app's auth stack. For design rationale and
 identity model, see ./identity.md. For error schemas, DB, and session
 internals, see ./architecture.md.
+
+Where to look:
+
+- **Threats and requirements**: [Security Posture](#security-posture)
+- **Credentials**: [Credential Type Hierarchy](#credential-type-hierarchy),
+  [API Token Security](#api-token-security), [Daemon Token](#daemon-token),
+  [Test Backdoor Actions](#test-backdoor-actions),
+  [External Bearer Auth Is Enabled](#external-bearer-auth-is-enabled)
+- **Sessions, login and signup**: [Authentication](#authentication),
+  [Bootstrap](#bootstrap), [Session Security](#session-security),
+  [Signup](#signup)
+- **Browser and request gates**: [CSRF Protection](#csrf-protection),
+  [DNS Rebinding (Host Gate)](#dns-rebinding-host-gate),
+  [Prototype Keys in Params](#prototype-keys-in-params),
+  [NUL in Request Bodies](#nul-in-request-bodies)
+- **Live connections**: [SSE Connection Security](#sse-connection-security),
+  [WebSocket Connection Cap](#websocket-connection-cap),
+  [Connection Admission](#connection-admission),
+  [Closing on Revocation](#closing-on-revocation)
+- **Limits**: [Rate Limiting](#rate-limiting),
+  [Body Size Limiting](#body-size-limiting),
+  [WebSocket Request Bounds](#websocket-request-bounds),
+  [Inbound JSON Bounds](#inbound-json-bounds),
+  [Outbound Bounds](#outbound-bounds),
+  [Database Unavailable](#database-unavailable)
+- **Authorization**: [Authorization](#authorization),
+  [Fact Access Control](#fact-access-control)
+- **Records and locks**: [Audit Logging](#audit-logging),
+  [Row Locks](#row-locks)
+- **Deployment**: [nginx Static File Serving](#nginx-static-file-serving),
+  [Process Hardening (systemd)](#process-hardening-systemd),
+  [Trusted Proxy / Client IP](#trusted-proxy--client-ip)
+- **Known limits**: [Known Limitations](#known-limitations),
+  [Investigated and Ruled Out](#investigated-and-ruled-out)
 
 ## Security Posture
 
@@ -52,7 +86,7 @@ keeper routes; only a daemon token can.
 
 | Credential     | How obtained                                  | Max privilege |
 | -------------- | --------------------------------------------- | ------------- |
-| Session cookie | Login form (browser only)                     | admin         |
+| Session cookie | Login, signup, bootstrap (meant for browsers) | admin         |
 | API token      | `account_token_create` RPC (CLI/programmatic) | admin         |
 | Daemon token   | Test harness only (§Daemon Token)             | keeper        |
 
@@ -205,7 +239,7 @@ either spine cannot distinguish them by content. (Each
 spine floors its login denials and tests the floor in-process; the conformance
 runner does not compare timing.)
 
-Beyond the constant-time Argon2id baseline, every 401 response is floored to
+Beyond the constant-time Argon2id baseline, every login 401 is floored to
 `DEFAULT_LOGIN_FAIL_FLOOR_MS` (250ms) plus `DEFAULT_LOGIN_FAIL_JITTER_MS`
 (±25ms) random jitter. The handler starts the floor timer, then awaits it after
 the work, so observed response time is `max(work, delay)` — found-vs-not-found and
@@ -219,6 +253,10 @@ on stderr once per fuz_app module instance — per resolved copy
 (`LOGIN_FAIL_FLOOR_DISABLED_BANNER`, and `SIGNUP_FAIL_FLOOR_DISABLED_BANNER`
 for signup's floor — the Rust spine's text, `auth/fail_floor.ts`): a
 production server must never print it.
+
+A full login success bucket is an accepted exception: while an account's is
+full, a login that names the account answers 429 instead of 401, which shows
+that it exists (§Rate Limiting).
 
 ### Bootstrap
 
@@ -264,18 +302,21 @@ legitimate operator.
   is already gone (the unlink succeeded and the directory's fsync failed),
   write a new token before retrying: an attempt with no file closes the
   window until a restart. If the burn succeeds and the commit then fails,
-  nothing was created and the token is gone: the log says so, and the operator
-  writes a new token and restarts
+  the token is gone, and the bootstrap may still have landed: a commit whose
+  answer was lost can have committed. The log says it rolled back either way,
+  so check whether the account exists before writing a new token and restarting
 - **One atomic bootstrap**: the account, its grants and its session are
   written in the one transaction, the session through the capped minter login
   uses, and the cookie is signed inside it — a session or cookie exists only
   for a bootstrap that committed. On the Rust spine the write runs on a task of its own, so a client that disconnects can't split the burn from the commit; only the process exiting between the two can, on either spine
-- **The boot report**: the lock is read first. A token file still present on
-  a bootstrapped database is a warning naming the path — it would reopen
-  bootstrap on an empty database, so delete it; a setup step that re-creates
-  the token on every start causes it. An unreadable token file on an open
-  window is a warning with the reason, a missing `bootstrap_lock` row reads
-  as unavailable with an error, and a lock read that fails stops the boot
+- **The boot report**: the lock is read first. A readable token file still
+  present on a bootstrapped database is a warning naming the path — it would
+  reopen bootstrap on an empty database, so delete it; a setup step that
+  re-creates the token on every start causes it. A file the read refuses (a
+  symlink, a permissive mode) gets no such warning, as if it were absent. An
+  unreadable token file on an open window is a warning with the reason, a
+  missing `bootstrap_lock` row reads as unavailable with an error, and a lock
+  read that fails stops the boot
 - **The lock race loser** answers 403 `already_bootstrapped` and closes its
   window, with no audit row and no limiter charge, on both spines
 - **The keeper is set after the commit**: a successful bootstrap sets the
@@ -1298,7 +1339,8 @@ holding any one credential could interleave their own logins with guesses
 against arbitrary victim usernames and spray indefinitely — and under open signup
 the cheapest version needs no credential at all, since creating a throwaway
 account would zero the budget. No success clears an IP bucket, so with no reset
-each is a monotone-within-window counter that only time clears.
+each is a monotone-within-window counter that only time, an eviction at the key
+cap (§Rate Limiter Limitations), or a restart clears.
 
 **A successful open signup is charged to the signup IP bucket** like a failure.
 With no invite to spend, account creation is otherwise unbounded from a single
@@ -1471,6 +1513,11 @@ indexed lookup. Either way the request soft-fails to "no credential".
   The action dispatchers' limiters don't wait.
 - **Blocked requests don't extend lockout**: A 429 reserves nothing and records
   nothing. Continued abuse during lockout doesn't extend the window.
+- **Tracked keys are capped**: a limiter holds at most `max_keys` keys (default
+  `DEFAULT_RATE_LIMITER_MAX_KEYS`, 100,000; `null` removes the cap) and evicts
+  the least recently used past it, which starts over with a fresh budget. A
+  caller who can bring that many fresh keys (IPv6 `/64`s, submitted usernames)
+  can reset the budget of a key left idle meanwhile. Both spines.
 - **Single-process**: counters are per process; see
   [Known Limitations](#known-limitations).
 
@@ -1610,6 +1657,8 @@ Roles are declared at server init via `create_role_registry()` — not stored
 in a DB table. Built-in roles: `keeper` (system-level) and `admin` (app-level);
 consumer apps add their own at init, and unknown roles are hard rejections.
 
+### Roles and grants
+
 **Caller text is bounded before it reaches an audit row.** A role name and a
 `scope_kind` are lowercase letters and single underscores, at most 64
 characters (`RoleName`, `ScopeKindName`; the Rust `is_valid_name`): a
@@ -1672,6 +1721,8 @@ granting `keeper`, but does not prevent admin-to-admin grants. For deployments
 where admin self-replication is undesirable, implement app-specific role
 hierarchy checks in a custom grant guard.
 
+### Removing accounts and admins
+
 **Account-removal target guards**: `account_delete` (soft) and `account_purge`
 (hard) refuse two target classes regardless of caller privilege, each writing
 a failure row before any mutation. `ERROR_CANNOT_DELETE_KEEPER` (403) blocks
@@ -1710,6 +1761,8 @@ depend on another admin to grant it back. `ERROR_CANNOT_REVOKE_LAST_ADMIN` (403)
 refuses one whose revoke would leave no active admin account, under the same
 locked count less the revoked grant: only a global `admin` can confer `admin`,
 so no one left could grant it again from inside the app.
+
+### Masks and id access
 
 **IDOR guard**: `query_revoke_role_grant()` requires an `actor_id` constraint. The
 `role_grant_revoke` RPC action looks the grant up by `input.role_grant_id` and
@@ -1820,6 +1873,8 @@ holding a cell the caller can't view, or a tombstoned one, answers as an
 empty slot (404 `cell_item`), even when moved onto a taken position.
 Occupancy alone stays visible to an editor: removing a hidden edge answers
 `removed: true`, and a hidden occupant refuses `cell_item_position_taken`.
+
+### Cell access
 
 **Who reaches a cell.** Access is one of four levels, each including the ones
 before it: none, view, edit, manage. A caller gets the highest level any row
@@ -1954,6 +2009,8 @@ and decides everything else (`cell_update`'s visibility check, the per-kind
 downgrade locks the row too, so one that answered is never followed by a
 write it should have refused (§Row Locks).
 
+### Gate order, and what a mutation commits on
+
 **Phase ordering hides the input shape from callers who lack the authority to
 call.** Every dispatch surface (HTTP RPC, WS) runs **401 → authorization phase
 → 403 → 429 → 400 → handler** — the per-action rate limit is the dispatchers'
@@ -2075,6 +2132,8 @@ handler that catches one and answers otherwise records none; the Rust
 and a cell grant change order on the cell's row instead (§Row Locks, "A
 cell's row before what hangs off it").
 
+### Cell grants and actor search
+
 **Cell grants can't be minted inert or widened by a hook.** A role-shaped
 `cell_grant` (`{role, scope_id?}`) for an unregistered role is refused
 (`invalid_params` / `cell_grant_unknown_role`), an actor-shaped grant to the
@@ -2099,6 +2158,8 @@ answers as an unknown one does. The result cap (`ACTOR_SEARCH_LIMIT_MAX`) and
 the per-account rate limit bound enumeration within a held scope. `actor_lookup`
 needs no gate: it resolves only ids the caller already holds, and its rows omit
 `account_id`, `email`, timestamps and role state.
+
+### Granting roles: offers and assigns
 
 **Duplicate prevention**: A partial unique index on
 `(actor_id, role, COALESCE(scope_kind, 'GLOBAL'), COALESCE(scope_id, sentinel))`
@@ -2239,9 +2300,10 @@ the anonymous, owner-less hash.
 **Facts carry no ACL; sharing is cell sharing.** Through the cell route, a fact
 is readable by the callers who can view a cell that references it; the bare-hash
 route gives a global admin any fact. An app that serves facts through a route of its
-own decides who reads them. To share a fact through a cell, share
-a cell that refs it — public visibility, an actor grant, or a role-scoped
-grant; to share one file, put it in a cell of its own. There is no per-fact
+own decides who reads them. An account without exactly one active actor reads as
+an anonymous caller on the cell route, which takes no `acting`. To share a fact
+through a cell, share a cell that refs it — public visibility, an actor grant,
+or a role-scoped grant; to share one file, put it in a cell of its own. There is no per-fact
 permission to set, and none is planned.
 
 **Refs are possession-gated.** A cell's refs derive from its `data`, which
@@ -2301,13 +2363,16 @@ naming A's cell fails the view check and returns 404. Content-dedup is a pure
 storage optimization and can never widen a fact's visibility — the
 cross-owner leak a bare-hash, union-of-referrers read model would create.
 
-**Served bytes are inert.** Fact bytes are caller-supplied content served back
+**Served bytes are inert as documents.** Fact bytes are caller-supplied content served back
 over the app's own origin, so every fact response — on all three serve paths —
 carries `X-Content-Type-Options: nosniff` and
 `Content-Security-Policy: default-src 'none'; sandbox`
 (`server/serve_fact_route.ts`). The CSP denies every fetch and puts the
 response in a unique opaque origin, so a stored HTML/SVG payload cannot execute
-as same-origin script or reach back into the app. Fact responses also carry
+as same-origin script or reach back into the app. The headers don't stop a page
+of the app from loading a fact as a script when its stored type is a script's.
+A fact keeps the type its first put gave it, so every route that takes the type
+from its uploader should refuse script types. Fact responses also carry
 `Cache-Control: private, max-age=300` — a deliberate 5-minute window in which a
 client may reuse bytes whose authorizing cell grant has since been revoked.
 
@@ -2694,7 +2759,12 @@ Recommended locations:
 ```nginx
 location /api { proxy_pass ...; }
 location = /health { proxy_pass ...; }
-location /_app { expires 1y; add_header Cache-Control "public, immutable"; try_files $uri =404; }
+location /_app {
+	expires 1y;
+	add_header Cache-Control "public, immutable";
+	# repeat the server's security headers here (§Security Headers)
+	try_files $uri =404;
+}
 location / { try_files $uri $uri/index.html $uri.html =404; }
 ```
 
@@ -2754,14 +2824,17 @@ ReadWritePaths=/var/lib/{app}
 ```
 
 - `NoNewPrivileges` — Process cannot gain new privileges (no setuid, no capability escalation)
-- `ProtectSystem=strict` — Entire filesystem read-only except explicitly allowed paths
+- `ProtectSystem=strict` — Entire filesystem read-only except `/dev`, `/proc`, `/sys` and explicitly allowed paths
 - `ProtectHome=read-only` — Home directories read-only (use `ReadWritePaths` for app data)
 - `PrivateTmp` — Isolated `/tmp` — other services cannot read the app's temp files
 - `ReadWritePaths` — Allowlist for writable directories (DB sockets, the bootstrap token's directory, logs)
 
 These are defense-in-depth: if an attacker achieves code execution through the
-server process, they are sandboxed to the declared paths. Combined with a
-dedicated non-root service user, this limits blast radius significantly.
+server process, the unit limits its file writes to the declared paths, its
+private `/tmp` and `/var/tmp`, and what its user can write under `/dev`, `/proc`
+and `/sys`, as long as no process of the same user runs outside the unit.
+Combined with a dedicated non-root service user, this limits blast radius
+significantly.
 
 **Dedicated service user**: Create a non-root user for the app process. Copy
 SSH keys from root, verify access, then disable root login. The service user
@@ -2889,10 +2962,13 @@ realtime feeds.
 
 ## Row Locks
 
-Every transaction takes rows in one class order — accounts, then offers,
-then grants and actors — and within a class in id order, so no two
-transactions meet the same rows in opposite orders. A scope lock, where one
-is taken, comes before them all.
+Transactions take rows in one class order — accounts, then offers,
+then grants and actors — and within a class in id order, so that they meet
+the same rows in one order. A scope lock, where one is taken, comes before
+them all. Where the order can't hold, as at the
+pre-commit reconfirm (§Authorization, "What it costs" and "What it does not
+cover") and in the last-admin guard (below), two transactions can deadlock:
+Postgres ends one (`40P01`), answered 503 with nothing of it committed.
 
 These rules assume READ COMMITTED, where a read after a lock sees what
 committed during the wait. `create_app_backend` refuses to boot, before any
@@ -3034,10 +3110,10 @@ guard).
 The last-admin guards (`ERROR_CANNOT_DELETE_LAST_ADMIN` on `account_delete` /
 `account_purge`, `ERROR_CANNOT_REVOKE_LAST_ADMIN` on `role_grant_revoke`) count
 the active admins with `SELECT … FOR NO KEY UPDATE` inside the removal's
-transaction, locking the counted account, actor and grant rows, in that order
-and in id order. Two concurrent removals targeting the last two active admins
-serialize: the second waits for the first to commit, re-reads the rows it
-changed, no longer counts the one removed, and is refused. The lock conflicts
+transaction, locking the counted account, actor and grant rows, account by
+account in id order, each with its actors and grants. Two concurrent removals
+targeting the last two active admins serialize: the second waits for the first
+to commit, re-reads the rows it changed, no longer counts the one removed, and is refused. The lock conflicts
 with another guard and with every write that can lower the count (a revoke's or a soft delete's
 `UPDATE`, a purge's `DELETE`), and not with the foreign-key key share of an
 insert naming a counted row, which can only add an admin — the count fails

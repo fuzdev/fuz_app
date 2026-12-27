@@ -271,5 +271,5 @@ each event. For an accepted offer, who acted is the recipient.
 Typical consumer usage of the identity system:
 
 - **Full-stack web app** — bootstrap, keeper/admin roles, API tokens, admin routes, request context
-- **Local daemon** — PGlite, bootstrap, session cookies, API tokens, CLI adapter. See ./local-daemon.md
-- **Action-oriented app** — action specs, CLI (runtime, daemon lifecycle)
+- **Local daemon** — PGlite, bootstrap, session cookies, API tokens. See ./local-daemon.md
+- **Action-oriented app** — action specs, served over JSON-RPC and WebSocket

@@ -8,7 +8,7 @@ comment. The rest:
 
 - ../../../docs/migrations.md — which migrations may change, how to add one, and the operator's repairs.
 - ../../../docs/architecture.md §Database Initialization, §Migrations, §Data Substrate: Cells and Facts, §Query Modules.
-- ../../../docs/security.md §Row Locks — the order every transaction takes its locks in. Read it before adding a lock or a multi-row write.
+- ../../../docs/security.md §Row Locks — the order transactions take their locks in, and where it can't hold. Read it before adding a lock or a multi-row write.
 - `src/test/CLAUDE.md` §Database Tests — the fixture a query's test takes, and what only PostgreSQL can test, such as a lock.
 - `src/lib/auth/CLAUDE.md` — the auth tables' own queries and migrations, and the cell verbs. `src/lib/server/` opens the database, runs the migrations, and serves facts.
 
@@ -76,7 +76,7 @@ To add an entry, or edit `fuz_cell`'s, follow
 3. Build the answer with `to_find_page`, or `to_find_page_natural` when the grammar has a `natural_kind`. Which layer does it differs:
    - The auth finds take the page's `limit`, read one row past it and return the page from the query (`query_session_find_all_active`, `query_invite_find_all_with_usernames`).
    - The cell finds return rows, since other code reads some of them too, and take an optional limit. Their handler asks for `limit + 1` and calls `to_find_page`, or `to_find_page_natural` for a natural-key cursor.
-4. Add the method to `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) and to the Rust table. The census fails on a `*_find` method that isn't there, and on a tag two finds share.
+4. Add the method to `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) and to the Rust table. The census fails on a `*_find` method that isn't there, and on a tag two finds share. It can't see a list under another name, such as a `_history`: add that one by hand.
 5. Add its grammar and cursors to `src/test/db/find_page_cursor_vectors.json`, which the Rust crate has a copy of, and its grammar to `SPINE_GRAMMARS` in `src/test/db/find_page.test.ts`. No check notices a find missing from both.
 
 A find that filters by access does so in SQL, before the `LIMIT`, or a page comes

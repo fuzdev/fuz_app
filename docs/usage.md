@@ -953,8 +953,8 @@ registering it lists it on the surface.
 A socket is admitted only after its credential is re-read once the handshake
 completes, and a revocation closes it after its commit
 (./security.md §Connection Admission, §Closing on Revocation). On the client,
-`FrontendWebsocketClient` never reconnects on its own after three closes, and
-rejects its pending and queued requests:
+`FrontendWebsocketClient` never reconnects on its own after any of these three
+closes, and rejects its pending and queued requests:
 
 - **`WS_CLOSE_SESSION_REVOKED`** — sent for a revoked or expired credential, or
   a deleted acting actor. `revoked` is `true` until the next `connect()`, and
@@ -980,7 +980,9 @@ rejects its pending and queued requests:
   `socket_status_to_async_status` reads a superseded client as `initial`, so an
   app that connects on its own when its status reads `initial` must also check
   `superseded`, or it rebuilds the loop the close code exists to stop
-  (./security.md §WebSocket Connection Cap).
+  (./security.md §WebSocket Connection Cap). A client closed for a lost role
+  reads `initial` too: check `last_close_code` for
+  `WS_CLOSE_PERMISSION_REVOKED`.
 
 Any other close the app didn't ask for reconnects under the client's ordinary
 backoff, unless auto-reconnect is off. After `WS_CLOSE_OUTBOUND_OVERFLOW`,
@@ -1347,9 +1349,11 @@ import {
 	role_grant_offers_state_context
 } from '@fuzdev/fuz_app/ui/role_grant_offers_state.svelte.ts';
 import { auth_state_context } from '@fuzdev/fuz_app/ui/auth_state.svelte.ts';
+import { is_jsonrpc_notification } from '@fuzdev/fuz_app/http/jsonrpc_helpers.ts';
 
 const auth = auth_state_context.get();
 const api = /* the throwing typed client, `api` from create_frontend_rpc_client */;
+const socket = /* the app's `FrontendWebsocketClient` */;
 
 const rpc = create_role_grant_offers_rpc_adapter(api);
 
@@ -1372,11 +1376,20 @@ role_grant_offers_state_context.set(role_grant_offers);
 
 // Seed and wire notifications — usually in a top-level +layout.svelte.
 void role_grant_offers.fetch();
-const unsubscribe = role_grant_offers.subscribe((handler) => {
-	// Your websocket receiver calls `handler(notification)` on every incoming
-	// JSON-RPC notification whose method is one of the role-grant-offer kinds.
-	return ws_client.on_notification(handler);
-});
+// A message handler gets the raw `MessageEvent` of every frame but the responses
+// `request` consumes. The state ignores the notifications it doesn't know.
+const unsubscribe = role_grant_offers.subscribe((handler) =>
+	socket.add_message_handler((event) => {
+		let message: unknown;
+		try {
+			message = JSON.parse(String(event.data));
+		} catch {
+			return;
+		}
+		if (!is_jsonrpc_notification(message)) return;
+		handler({ method: message.method, params: message.params });
+	})
+);
 ```
 
 Inside a layout:
@@ -1583,6 +1596,11 @@ partial surface.
 - Fields — `cell_field_set`, `cell_field_remove`, `cell_field_find`
 - Items — `cell_item_insert`, `cell_item_move`, `cell_item_remove`, `cell_item_find`
 - Audit — `cell_audit_find`
+
+Register the cell audit events too, by spreading `cell_audit_events`
+(`auth/cell_audit_events.ts`) into `create_audit_log_config`'s `extra_events`
+(§Server Assembly). A row of an unregistered type is still written, and each
+logs an error.
 
 For typed-client codegen, the matching specs are aggregated as
 `all_cell_action_specs` in `@fuzdev/fuz_app/auth/cell_action_specs.ts`.

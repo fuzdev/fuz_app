@@ -71,7 +71,7 @@ test: {
 			test: {
 				name: 'unit',
 				include: ['src/test/**/*.test.ts'],
-				exclude: ['src/test/**/*.db.test.ts'],
+				exclude: ['src/test/**/*.db.test.ts', 'src/test/**/*.cross.test.ts'],
 				// a module calling `install_unit_db_guard()` from `testing/db.ts`
 				setupFiles: ['./src/test/unit_db_guard.ts']
 			}
@@ -178,15 +178,15 @@ const pg_factory = {
 // FUZ_TEST_POSTGRES_URL=… npx vitest run --tags-filter 'driver:pg'
 ```
 
-The default driver refuses a jsonb string or key longer than roughly 4 KB in a
-column under a GIN index — `audit_log.metadata` and `cell.data` in fuz_app's
-own schema — a pglet limit; PGlite and PostgreSQL take such a value. A test
-that writes one there sees the insert refused: a cell write fails, a success
-audit row's refused insert fails its request (a 500 that rolls the change
-back), and a failure audit row is dropped, which the audit drift check
-(`create_test_app`'s, or `install_audit_drift_guard`)
-reports as a failed write. Keep such values shorter, or pin the test to
-`create_pglite_factory`.
+On `@fuzdev/pglet-wasm` below 0.4.0, which the peer range still admits, the
+default driver refuses a string or key longer than roughly 4 KB in a jsonb
+column under a GIN index. `audit_log.metadata` is the only one in fuz_app's own
+schema. pglet from 0.4.0, PGlite and PostgreSQL take such a value. A test that
+writes one there sees the insert refused: a success audit row's refused insert
+fails its request (a 500 that rolls the change back), and a failure audit row
+is dropped, which the audit drift check (`create_test_app`'s, or
+`install_audit_drift_guard`) reports as a failed write. Upgrade pglet, keep such
+values shorter, or pin the test to `create_pglite_factory`.
 
 If your query modules follow fuz_app's named-projection convention (an
 exported `MY_TABLE_COLUMNS` const every read projects through — see
@@ -448,7 +448,7 @@ install_logged_error_gate();
 
 It counts every `Logger.prototype.error` call, whatever the logger's level —
 the silent loggers `create_test_app` and the stubs use included — and every
-`console.error`. Under fuz_util 0.85 no `Logger` quiets itself in a test run, so a consumer
+`console.error`. No `Logger` quiets itself in a test run, so a consumer
 adds its own setup entry calling `configure_log_level('off')`, as fuz_app's
 `src/test/log_off.ts` does; the gate still counts what a silenced logger
 logs. A test that provokes an error declares it:
@@ -602,8 +602,9 @@ describe_standard_admin_integration_tests({
 shape `create_app_server` takes. Prefer the factory form: action handlers
 that close over the per-test `ctx.deps` (e.g.
 `create_standard_rpc_actions(ctx.deps, …)`) need it. The factory must return the
-same endpoint `path` whatever the ctx — it is called twice at setup with stub
-ctxs for path lookup, and again per test for live dispatch.
+same endpoint paths and methods whatever the ctx: it is called twice at setup
+with stub ctxs, which throws when the two results differ, and again per test
+for live dispatch.
 
 The standard suites hard-fail at setup (`require_rpc_endpoint_path`) when
 the surface declares no RPC endpoint, since the account, session, token, admin,
@@ -707,8 +708,15 @@ describe('app-specific integration', () => {
 	});
 	// an app built in `beforeAll` registers no per-test invariant check
 	afterAll(async ({}, suite) => {
-		await check_db_invariants_after_suite(suite, test_app);
-		await test_app?.cleanup();
+		const cleanup = async () => {
+			await test_app?.cleanup();
+		};
+		try {
+			await check_db_invariants_after_suite(suite, test_app);
+		} catch (error) {
+			return close_after_error(cleanup, error);
+		}
+		await cleanup();
 	});
 
 	test('custom endpoint returns expected data', async () => {
@@ -1424,8 +1432,10 @@ options, each with its rules in its TSDoc there:
 
 - `expected_skips` (required) — the other gated skips, by name path, `{}` for
   none: a case whose option-derived condition fails (a `scope_kind: null`
-  override, say), and a suite skipped for a missing backdoor, keyed by
-  generated text — copy its path from the failure message. Held by
+  override, say), the rate census on a backend that doesn't declare
+  `_testing_action_manifest` (`RATE_LIMIT_CENSUS_TEST_PATH`), and a suite
+  skipped for a missing backdoor, keyed by generated text — copy its path from
+  the failure message. Held by
   `check_declared_skips` with `expected_capability_skips`, so a skip nobody
   declared (a capability flipped by mistake, a suite gating on a new flag)
   fails the run, as does an entry whose test now runs, and a path naming a
@@ -1433,10 +1443,6 @@ options, each with its rules in its TSDoc there:
   several tests, `declare_skips(reason, paths)`
   (`testing/cross_backend/declared_skips.ts`) writes the reason once:
   `...declare_skips('conferral is admin', [path_a, path_b])`.
-
-  To migrate from per-path capability declarations: delete each capability
-  group from `expected_skips` and add one `expected_capability_skips` line per
-  flag your backend lacks; the closing check names any path left behind.
 
 - `overrides` — a shallow merge over a suite's derived options, typed per
   suite (`SuiteOverrides`), or a function of the derived options returning
@@ -1513,6 +1519,10 @@ describe('some feature cross-backend', () => {
 `cross_rpc_call` leaves the transport's `Origin`, the backend's own `base_url`.
 `rpc_call` (`testing/rpc_helpers.ts`) sends `TEST_ORIGIN` instead, which the
 backend must then allow.
+
+Gate no case on a surface your app always mounts: a gated case skips whenever
+its capability flag is `false`, a mistake included, where a plain `test` always
+runs and fails if the mount is missing.
 
 `default_cross_process_setup` fires `_testing_reset` over the keeper's daemon
 token, wiping the auth tables and seeding a fresh keeper, so each test starts
@@ -1643,9 +1653,10 @@ password change, or one sending a cookie that fails verification, states its
 effect. `request.acting` binds `params.acting` at run time to a real actor id.
 
 The runner takes the `{setup_test, surface_source}` every standard suite takes,
-so **one case definition runs both transports** — wire it from a `.db.test.ts`
-(in-process, every `gro test`) and a `.cross.test.ts` (cross-process, against
-each backend's real auth resolution) with the same case array. Pass `ws: {base_url, ws_path, origin?}`
+and the `session_cookie_name`, so **one case definition runs both transports**
+— wire it from a `.db.test.ts` (in-process, every `gro test`) and a
+`.cross.test.ts` (cross-process, against each backend's real auth resolution)
+with the same case array. Pass `ws: {base_url, ws_path, origin?}`
 to run the cases a socket can carry over the backend's WebSocket endpoint as
 well (cross-process only, with the RPC actions mounted on the socket). Pass
 `live_rpc_endpoints` to reach methods kept off the declared surface; the

@@ -36,7 +36,7 @@ is its `@component` comment. The rest:
 
 ### Role grant offers
 
-- `ui/role_grant_offers_state.svelte.ts` — `RoleGrantOffersState`, one cache of offers fed by RPC and by WebSocket notifications. `apply_notification` ignores a method it doesn't know, so a new offer notification (`auth/role_grant_offer_notifications.ts`) needs a case there.
+- `ui/role_grant_offers_state.svelte.ts` — `RoleGrantOffersState`, one cache of offers fed by RPC and by WebSocket notifications. `create_role_grant_offers_rpc_adapter` builds its `rpc` from a typed throwing client. `apply_notification` ignores a method it doesn't know, so a new offer notification (`auth/role_grant_offer_notifications.ts`) needs a case there.
 - `ui/RoleGrantOfferInbox.svelte`, `ui/RoleGrantOfferForm.svelte`, `ui/RoleGrantOfferHistory.svelte` — receive, make, and look back.
 
 ### Shared pieces
