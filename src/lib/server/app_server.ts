@@ -295,9 +295,9 @@ export interface AppServerOptions {
 	 * (`assert_inbound_cap_fits_process_budget`), or assembly throws. A larger body is
 	 * refused with 413 before auth.
 	 *
-	 * `null` removes the limit, so every route must cap its own body, and adds a security
-	 * warning to the surface's diagnostics. On Bun, `Bun.serve`'s own `maxRequestBodySize`
-	 * still applies.
+	 * With `null` the server mounts no limit, so a middleware or each route has to cap the
+	 * body, and the surface's diagnostics carry a security warning, whether or not one does.
+	 * On Bun, `Bun.serve`'s own `maxRequestBodySize` still applies.
 	 *
 	 * @default DEFAULT_BODY_LIMIT_BYTES
 	 */
@@ -827,8 +827,8 @@ export const collect_config_diagnostics = (
 			level: 'warning',
 			category: 'security',
 			message:
-				'request body size limit explicitly disabled (max_body_size: null) — ' +
-				'every route must cap its own body'
+				'the server mounts no request body cap (max_body_size: null) — ' +
+				'a middleware or each route has to cap the body'
 		});
 	}
 	return diagnostics;

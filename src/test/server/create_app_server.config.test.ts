@@ -159,8 +159,8 @@ describe('collect_config_diagnostics', () => {
 				level: 'warning',
 				category: 'security',
 				message:
-					'request body size limit explicitly disabled (max_body_size: null) — ' +
-					'every route must cap its own body'
+					'the server mounts no request body cap (max_body_size: null) — ' +
+					'a middleware or each route has to cap the body'
 			}
 		]);
 	});
