@@ -308,7 +308,7 @@ export interface CreateTestAppSurfaceSpecOptions {
 	create_route_specs: (ctx: AppServerContext) => Array<RouteSpec>;
 	/** @default BaseServerEnv */
 	env_schema?: AnySchema;
-	event_specs?: Array<EventSpec>;
+	event_specs?: ReadonlyArray<EventSpec>;
 	/**
 	 * RPC endpoint specs, or a factory of them, called once with the stub
 	 * context. Pass the value `create_app_server` gets.
@@ -337,7 +337,7 @@ export interface CreateTestAppSurfaceSpecOptions {
 	 * off the carved-out routes as the live server's does. An invalid one throws,
 	 * as in `create_app_server` (`assert_origin_carve_outs_valid`).
 	 */
-	origin_carve_outs?: Array<MiddlewareCarveOut>;
+	origin_carve_outs?: ReadonlyArray<MiddlewareCarveOut>;
 	/**
 	 * Symmetric with `AppServerOptions.bootstrap`. `'surface_only'` and `'live'`
 	 * both list the bootstrap route under `route_prefix`, and a `token_store` is
@@ -378,7 +378,7 @@ export interface CreateTestAppSurfaceSpecOptions {
 	 * Symmetric with `AppServerOptions.post_route_middleware` — listed in the
 	 * surface after the auth stack, as the live server lists it.
 	 */
-	post_route_middleware?: Array<MiddlewareSpec>;
+	post_route_middleware?: ReadonlyArray<MiddlewareSpec>;
 	/**
 	 * Symmetric with `AppServerOptions.host_gate` — `false` leaves out the host
 	 * gate's spec, so the stub surface matches a server built without it.

@@ -440,7 +440,7 @@ export interface RunMigrationsOptions {
  */
 export const run_migrations = async (
 	db: Db,
-	namespaces: Array<MigrationNamespace>,
+	namespaces: ReadonlyArray<MigrationNamespace>,
 	options?: RunMigrationsOptions
 ): Promise<Array<MigrationResult>> => {
 	assert_migration_namespaces(namespaces);

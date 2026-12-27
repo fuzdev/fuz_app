@@ -176,7 +176,7 @@ const migration_status = (
  */
 export const query_db_status = async (
 	db: Db,
-	namespaces?: Array<MigrationNamespace>
+	namespaces?: ReadonlyArray<MigrationNamespace>
 ): Promise<DbStatus> => {
 	// check connectivity
 	try {

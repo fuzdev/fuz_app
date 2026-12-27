@@ -232,7 +232,7 @@ export const assert_middleware_stack_mounted = (
 };
 
 export interface AuthMiddlewareOptions {
-	allowed_origins: Array<RegExp>;
+	allowed_origins: ReadonlyArray<RegExp>;
 	session_cookie_name: string;
 	/**
 	 * Path pattern for the session, request-context, bearer, and daemon-token

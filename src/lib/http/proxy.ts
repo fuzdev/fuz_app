@@ -25,7 +25,7 @@ export const normalize_ip = (ip: string): string => canonicalize_ip(ip);
 
 export interface ProxyOptions {
 	/** Trusted proxy IPs or CIDR ranges (e.g. `'127.0.0.1'`, `'10.0.0.0/8'`, `'::1'`). */
-	trusted_proxies: Array<string>;
+	trusted_proxies: ReadonlyArray<string>;
 	/**
 	 * Extract the raw TCP connection IP from the Hono context. When it answers
 	 * `undefined`, `client_ip` is `'unknown'`.

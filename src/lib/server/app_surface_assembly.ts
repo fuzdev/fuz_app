@@ -68,11 +68,11 @@ export interface AssembleAppSurfaceOptions {
 	/** The body limit's spec, `null` when the limit is disabled. */
 	body_limit_spec: MiddlewareSpec | null;
 	/** `AppServerOptions.post_route_middleware`. */
-	post_route_middleware: Array<MiddlewareSpec> | undefined;
+	post_route_middleware: ReadonlyArray<MiddlewareSpec> | undefined;
 	/** `AppServerOptions.env_schema`. */
 	env_schema: AnySchema | undefined;
 	/** `AppServerOptions.event_specs`. */
-	event_specs: Array<EventSpec> | undefined;
+	event_specs: ReadonlyArray<EventSpec> | undefined;
 }
 
 export interface AppSurfaceAssembly {

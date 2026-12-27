@@ -1250,7 +1250,7 @@ const wrap_output_validation = (
  * Mount middleware specs, in order. One mounted after a route doesn't run on that route, so
  * call it ahead of `apply_route_specs`.
  */
-export const apply_middleware_specs = (app: Hono, specs: Array<MiddlewareSpec>): void => {
+export const apply_middleware_specs = (app: Hono, specs: ReadonlyArray<MiddlewareSpec>): void => {
 	for (const spec of specs) {
 		app.use(spec.path, spec.handler);
 	}

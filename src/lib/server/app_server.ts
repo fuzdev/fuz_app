@@ -158,7 +158,7 @@ export interface AppServerOptions {
 	 * empty — an empty list would refuse every browser request, so assembly
 	 * throws.
 	 */
-	allowed_origins: Array<RegExp>;
+	allowed_origins: ReadonlyArray<RegExp>;
 	/**
 	 * Admit a wildcard `allowed_origins` entry (`:*`, a `*` label): the operator's
 	 * `FUZ_ALLOW_ORIGIN_WILDCARDS=true`, as `validate_server_env` reads it. Without it
@@ -189,14 +189,14 @@ export interface AppServerOptions {
 	 * as one with no reason or one that overlaps `AUTH_MIDDLEWARE_PATH`. The array is
 	 * copied, so a later change to it does nothing.
 	 */
-	origin_carve_outs?: Array<MiddlewareCarveOut>;
+	origin_carve_outs?: ReadonlyArray<MiddlewareCarveOut>;
 
 	/**
 	 * Trusted proxy options (`ProxyOptions`), which decide the client IP that every
 	 * per-IP limiter keys on.
 	 */
 	proxy: {
-		trusted_proxies: Array<string>;
+		trusted_proxies: ReadonlyArray<string>;
 		get_connection_ip: (c: Context) => string | undefined;
 	};
 
@@ -376,7 +376,7 @@ export interface AppServerOptions {
 	auth_cleanup: AuthCleanupSchedule;
 
 	/** SSE event specs to list in the surface. `audit_log_sse` adds its own. */
-	event_specs?: Array<EventSpec>;
+	event_specs?: ReadonlyArray<EventSpec>;
 
 	/**
 	 * The RPC endpoints to mount and list in the surface. The server calls
@@ -447,7 +447,7 @@ export interface AppServerOptions {
 	 * Middleware mounted after the routes and WebSocket endpoints, ahead of static serving,
 	 * so it runs only for a request none of them answered. Included in the surface.
 	 */
-	post_route_middleware?: Array<MiddlewareSpec>;
+	post_route_middleware?: ReadonlyArray<MiddlewareSpec>;
 
 	/** Static file serving. Omit if not serving static files. */
 	static_serving?: {
