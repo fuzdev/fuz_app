@@ -973,6 +973,53 @@ had more waiting for the socket than its `outbound_queue_bytes` budget
 client in one synchronous run needs a budget that holds it (./security.md
 §Outbound Bounds).
 
+### A socket that follows the session
+
+A closed socket doesn't say whether its session ended. Revoking every API token
+of an account closes the sockets of its live sessions too, and a session that
+expired while the socket was down shows only as reconnects that keep failing.
+`bind_session_socket` keeps one client in step with `AuthState` and rechecks the
+session in both cases:
+
+```svelte
+<script lang="ts">
+	import { BROWSER } from 'esm-env';
+	import { FrontendWebsocketClient } from '@fuzdev/fuz_app/actions/socket.svelte.ts';
+	import { to_same_origin_ws_url } from '@fuzdev/fuz_app/actions/transports_ws.ts';
+	import { AuthState, auth_state_context } from '@fuzdev/fuz_app/ui/auth_state.svelte.ts';
+	import { bind_session_socket } from '@fuzdev/fuz_app/ui/session_socket.svelte.ts';
+
+	const auth = auth_state_context.set(new AuthState());
+	if (BROWSER) void auth.check_session();
+
+	const socket = new FrontendWebsocketClient(to_same_origin_ws_url('/api/ws'));
+	bind_session_socket(auth, socket);
+</script>
+```
+
+- It connects when an account is signed in and disconnects on sign-out. A change
+  of account does both, which drops whatever was queued for the last one. Signing
+  in also rejects whatever was queued on the client while `auth.account` was null:
+  before the first `check_session` answers, and after a `login` until its own
+  check does, when `auth.verified` is already true. A page that calls
+  `socket.request` waits for `auth.account`. The typed RPC client isn't affected:
+  with the socket closed, its requests go over HTTP.
+- A revoked socket, or one that closed twice in a row without opening between,
+  makes it recheck the session. A session that is gone signs the tab out. One that
+  is live, or that the server couldn't answer for, reopens the revoked socket, on
+  a backoff when it is soon revoked again.
+- It leaves a socket closed for the connection limit or a lost role as it is.
+
+To open the socket for some accounts only, call it in an `$effect.pre` behind the
+condition. A plain `$effect` runs after those of the pages under it, and the
+requests they queued at sign-in would be rejected:
+
+```ts
+$effect.pre(() => {
+	if (auth.is_admin) bind_session_socket(auth, socket);
+});
+```
+
 ### Backend-initiated fan-out
 
 `ConnectionRegistry` pushes from handlers or audit-event callbacks:
@@ -1178,7 +1225,7 @@ const { api, api_result } = create_frontend_rpc_client<FrontendActionsApi>({
 	// one with `merge_frontend_action_handlers`
 	action_handlers
 });
-// in the browser, once the session exists:
+// in the browser, once the session exists (`bind_session_socket` does it for you):
 socket.connect();
 ```
 

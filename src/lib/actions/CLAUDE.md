@@ -185,4 +185,6 @@ with `compose_gen_file`. The options they share are the module comment of
 
 - Whether a request made while the socket is down goes over HTTP or waits for the reconnect is `queue` (`FrontendRpcClientWsOptions`): ../../../docs/usage.md §Client-authoritative vs server-authoritative dispatch.
 - **Tag a read input that holds a secret or personal data** (`sensitivity.ts`), or the client can send it in the URL of a `GET`.
+- **`request` rejects while the client is `revoked`**, never queues, so the `connect()` that revives it sends nothing asked for under the old session.
+- Opening and closing the socket with the session, and the recheck after a revocation, is `bind_session_socket` (`ui/session_socket.svelte.ts`). It is in `ui/` with `AuthState`, which nothing here imports.
 - What the server pushes needs its spec in the client's `specs` and a `'receive'` handler in `action_handlers`.
