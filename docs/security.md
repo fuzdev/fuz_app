@@ -1149,12 +1149,13 @@ expiry, a raw row delete — is under
 | `POST /logout` | the logged-out session's connections |
 | `POST /password` | the account's connections |
 | `POST /login`, when the session cap evicts | each evicted session's connections |
-| `account_token_create`, when the token cap evicts | each evicted token's connections |
+| `account_token_create`, or an app's own verb over `create_capped_api_token`, when the token cap evicts | each evicted token's connections |
 | `role_grant_revoke` of a global grant, `self_service_role_set` disabling a role | the account's WebSockets and audit streams gated on that role |
 
-A cap eviction writes no audit row, so the handler's close is the only one it
-has. A role revocation closes a WebSocket with `WS_CLOSE_PERMISSION_REVOKED`
-(4006), not `WS_CLOSE_SESSION_REVOKED`: the credential is still good. It
+A cap eviction writes no audit row, so the minting path's close is the only one it
+has: `create_capped_api_token` queues an evicted token's, and the login handler
+closes an evicted session's. A role revocation closes a WebSocket with
+`WS_CLOSE_PERMISSION_REVOKED` (4006), not `WS_CLOSE_SESSION_REVOKED`: the credential is still good. It
 closes only connections an endpoint gated on the revoked role
 (`required_roles`), and only for a global grant — a role gate admits on global
 grants alone, so a scoped revoke closes nothing. An endpoint gated on several
@@ -2924,9 +2925,10 @@ guard).
   it touches its scope row (or takes `query_scope_lock_exclusive` first). No
   path here takes two scope locks.
 - **Accounts first.** These take an account's row before the rows that hang
-  off it: a login and a token creation through their re-check
-  (`FOR NO KEY UPDATE`, so two mints of one account take turns and a cap
-  never counts stale), a password change through `query_account_lock_live`,
+  off it: a login through its re-check (`query_account_lock_verified`) and a
+  token creation through `create_capped_api_token` (both `FOR NO KEY UPDATE`,
+  so two mints of one account take turns and a cap never counts stale), a
+  password change through `query_account_lock_live`,
   a delete through it too (`FOR NO KEY UPDATE`, its tombstone's strength)
   after its last-admin guard — an admin target's row is then
   already held among every admin's, a non-admin's is the first row the
@@ -2949,7 +2951,11 @@ guard).
   accounts that no row lock ahead of them covers, so purges take turns. Then
   an admin target's last-admin guard, then its own row `FOR UPDATE`
   (`query_account_lock_for_purge`), then the guards again (§Last-admin
-  guard).
+  guard). An app's own verb that mints a token for a signed-in user calls
+  `create_capped_api_token` (`auth/api_token_queries.ts`) too, not the lock and
+  the insert by hand: under the lock it also re-reads the session, applies the
+  token cap, queues the evicted tokens' closes, and writes the `token_create`
+  audit row.
 - **Provenance stamps carry no foreign key.** `role_grant.granted_by`,
   `revoked_by` and `source_offer_id`, `actor.updated_by` and `deleted_by`,
   `cell.updated_by` and `cell_grant.granted_by` record who did a thing, so
