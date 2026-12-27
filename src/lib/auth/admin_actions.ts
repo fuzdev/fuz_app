@@ -205,6 +205,33 @@ export const create_admin_actions = (
 				: null
 		);
 
+	/**
+	 * Refuse a verb whose target account doesn't exist or isn't in the state the verb
+	 * acts on (a delete's is live, an undelete's tombstoned), writing a failure row.
+	 */
+	const refuse_account_not_found = async (
+		ctx: ActionActorContext,
+		attempted_account_id: Uuid,
+		event_type:
+			| 'session_revoke_all'
+			| 'token_revoke_all'
+			| 'account_lockout_clear'
+			| 'account_delete'
+			| 'account_purge'
+			| 'account_undelete'
+	): Promise<never> => {
+		// the id is the caller's and may name no account, so it goes in the metadata alone
+		await deps.audit.emit(ctx, {
+			event_type,
+			outcome: 'failure',
+			actor_id: ctx.auth.actor.id,
+			account_id: ctx.auth.account.id,
+			ip: ctx.client_ip,
+			metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id }
+		});
+		throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
+	};
+
 	/** Revoke every credential of one kind on an account, for the two revoke-all handlers. */
 	const revoke_all_for_account = async (
 		event_type: 'session_revoke_all' | 'token_revoke_all',
@@ -214,21 +241,7 @@ export const create_admin_actions = (
 	): Promise<{ ok: true; count: number }> => {
 		const auth = ctx.auth;
 		const account = await query_account_by_id(ctx, input.account_id);
-		if (!account) {
-			await deps.audit.emit(ctx, {
-				event_type,
-				outcome: 'failure',
-				account_id: auth.account.id,
-				// no live account has the id, so it goes in the metadata alone
-				target_account_id: null,
-				ip: ctx.client_ip,
-				metadata: {
-					reason: ERROR_ACCOUNT_NOT_FOUND,
-					attempted_account_id: input.account_id
-				}
-			});
-			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-		}
+		if (!account) return refuse_account_not_found(ctx, input.account_id, event_type);
 		const count = await revoke(ctx, input.account_id);
 		// Queued at a zero `count` too: another kind of credential can have connections open.
 		queue_connection_close(ctx, connection_closer, {
@@ -239,6 +252,7 @@ export const create_admin_actions = (
 		// can't fail this
 		await deps.audit.emit(ctx, {
 			event_type,
+			actor_id: auth.actor.id,
 			account_id: auth.account.id,
 			target_account_id: input.account_id,
 			ip: ctx.client_ip,
@@ -265,22 +279,10 @@ export const create_admin_actions = (
 	): Promise<AccountLockoutClearOutput> => {
 		const auth = ctx.auth;
 		const account = await query_account_by_id(ctx, input.account_id);
-		if (!account) {
-			await deps.audit.emit(ctx, {
-				event_type: 'account_lockout_clear',
-				outcome: 'failure',
-				account_id: auth.account.id,
-				target_account_id: null,
-				ip: ctx.client_ip,
-				metadata: {
-					reason: ERROR_ACCOUNT_NOT_FOUND,
-					attempted_account_id: input.account_id
-				}
-			});
-			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-		}
+		if (!account) return refuse_account_not_found(ctx, input.account_id, 'account_lockout_clear');
 		await deps.audit.emit(ctx, {
 			event_type: 'account_lockout_clear',
+			actor_id: auth.actor.id,
 			account_id: auth.account.id,
 			target_account_id: input.account_id,
 			ip: ctx.client_ip
@@ -579,26 +581,6 @@ export const create_admin_actions = (
 	};
 
 	/**
-	 * Refuse a removal whose target account doesn't exist or, for a delete, is already
-	 * tombstoned, writing a failure row.
-	 */
-	const refuse_account_not_found = async (
-		ctx: ActionActorContext,
-		target_account_id: Uuid,
-		event_type: 'account_delete' | 'account_purge'
-	): Promise<never> => {
-		await deps.audit.emit(ctx, {
-			event_type,
-			outcome: 'failure',
-			actor_id: ctx.auth.actor.id,
-			account_id: ctx.auth.account.id,
-			ip: ctx.client_ip,
-			metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: target_account_id }
-		});
-		throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-	};
-
-	/**
 	 * What a soft delete locks before it writes: the removal guards' rows, then the target's,
 	 * with the guards run again under it (`docs/security.md` §Last-admin guard).
 	 */
@@ -768,18 +750,7 @@ export const create_admin_actions = (
 		// tombstoned actors are included
 		const actors = await query_actors_by_account(ctx, input.account_id);
 		const snapshot = await query_account_undelete(ctx, input.account_id);
-		if (!snapshot) {
-			// Missing or not soft-deleted — UUID probe key, failure audit is safe.
-			await deps.audit.emit(ctx, {
-				event_type: 'account_undelete',
-				outcome: 'failure',
-				actor_id: auth.actor.id,
-				account_id: auth.account.id,
-				ip: ctx.client_ip,
-				metadata: { reason: ERROR_ACCOUNT_NOT_FOUND, attempted_account_id: input.account_id }
-			});
-			throw jsonrpc_errors.not_found('account', { reason: ERROR_ACCOUNT_NOT_FOUND });
-		}
+		if (!snapshot) return refuse_account_not_found(ctx, input.account_id, 'account_undelete');
 		const undeleted_actors = [];
 		for (const actor of actors) {
 			if (await query_actor_undelete(ctx, actor.id)) {
@@ -843,6 +814,7 @@ export const create_admin_actions = (
 
 		await deps.audit.emit(ctx, {
 			event_type: 'app_settings_update',
+			actor_id: auth.actor.id,
 			account_id: auth.account.id,
 			ip: ctx.client_ip,
 			metadata: {

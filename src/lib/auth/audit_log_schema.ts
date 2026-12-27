@@ -569,11 +569,12 @@ export interface AuditLogEvent {
 	/**
 	 * Operator: the actor that initiated the event.
 	 *
-	 * Null on events such as login, logout, password_change, session/token
-	 * revoke, and app_settings_update. Signup and bootstrap name the actor
-	 * they create. Role grant events, offer events a request initiates,
-	 * invite events, and account removal or reactivation populate this with
-	 * the initiator's actor.
+	 * Null on events an account initiates with no actor, such as login, logout,
+	 * password_change, and the revokes of its own sessions and tokens. Signup and
+	 * bootstrap name the actor they create. Role grant events, offer events a
+	 * request initiates, and every admin action's events, such as an invite's, an
+	 * account removal's, or a revoke of another account's sessions, name the
+	 * initiator's actor.
 	 * `role_grant_offer_expire`, written by a sweep, names the actor that made
 	 * the offer.
 	 */
