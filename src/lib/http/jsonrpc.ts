@@ -155,9 +155,6 @@ export type JsonrpcErrorResponse = Infer<typeof JsonrpcErrorResponse>;
 export const JsonrpcResponseOrError = union([JsonrpcResponse, JsonrpcErrorResponse]);
 export type JsonrpcResponseOrError = Infer<typeof JsonrpcResponseOrError>;
 
-export type JsonrpcMessage =
-	JsonrpcRequest | JsonrpcNotification | JsonrpcResponse | JsonrpcErrorResponse;
-
 /**
  * What a client transport's `send` takes. It leaves out what a client replies
  * to a server-initiated request, a `JsonrpcResponseOrError`.
