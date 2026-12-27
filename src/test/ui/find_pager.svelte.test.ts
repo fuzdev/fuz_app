@@ -2,7 +2,7 @@
 
 /**
  * Tests for `FindPager` — the first page, the pages after it, a reload
- * superseding a page in flight, and rows dropped in place.
+ * superseding a page in flight, a reset, and rows dropped in place.
  *
  * @module
  */
@@ -80,6 +80,53 @@ describe('FindPager', () => {
 		assert.strictEqual(fetch_page.mock.calls.length, 1, 'no page asked for mid-reload');
 		first.resolve(page([1]));
 		await loading;
+	});
+
+	test('reset empties the pager and drops a first page in flight', async () => {
+		const reload = Promise.withResolvers<FindPage<number>>();
+		const signals: Array<AbortSignal> = [];
+		const fetch_page = vi
+			.fn()
+			.mockResolvedValueOnce(page([3], CURSOR))
+			.mockImplementationOnce((_cursor: string | null, signal: AbortSignal) => {
+				signals.push(signal);
+				return reload.promise;
+			});
+		const pager = new FindPager<number>({ fetch_page });
+		await pager.fetch();
+
+		const pending = pager.fetch();
+		pager.reset();
+		reload.resolve(page([2], CURSOR));
+		await pending;
+
+		assert.deepStrictEqual(
+			signals.map((signal) => signal.aborted),
+			[true]
+		);
+		assert.deepStrictEqual(pager.rows, []);
+		assert.isFalse(pager.has_more);
+		assert.isFalse(pager.load.succeeded);
+	});
+
+	test('reset drops a later page in flight', async () => {
+		const more = Promise.withResolvers<FindPage<number>>();
+		const fetch_page = vi
+			.fn()
+			.mockResolvedValueOnce(page([3], CURSOR))
+			.mockReturnValueOnce(more.promise);
+		const pager = new FindPager<number>({ fetch_page });
+		await pager.fetch();
+
+		const pending = pager.fetch_more();
+		pager.reset();
+		more.resolve(page([2], CURSOR));
+		await pending;
+
+		assert.deepStrictEqual(pager.rows, []);
+		assert.isFalse(pager.has_more);
+		assert.isFalse(pager.load.succeeded);
+		assert.isFalse(pager.more.succeeded);
 	});
 
 	test('remove drops rows and keeps the cursor', async () => {

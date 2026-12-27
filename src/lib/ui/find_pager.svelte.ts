@@ -76,6 +76,17 @@ export class FindPager<T> {
 	}
 
 	/**
+	 * Return the pager to a new one's state, for one whose list changed, such as to another key or
+	 * filter. It aborts both requests, and a page still in flight lands nowhere.
+	 */
+	reset(): void {
+		this.load.reset();
+		this.more.reset();
+		this.rows = [];
+		this.next_cursor = null;
+	}
+
+	/**
 	 * Drop the loaded rows a write removed, keeping the loaded pages.
 	 *
 	 * @param removed - whether a row is gone
