@@ -1335,6 +1335,9 @@ callback for WS notifications. Consumers adapt their throwing typed client —
 plumb their `FrontendWebsocketClient` or `ActionDispatcher` receiver into
 `state.subscribe(...)` or call `state.apply_notification(n)` directly.
 
+An accept changes the account's role grants, so read the session again before the
+accept resolves.
+
 ```typescript
 import {
 	create_role_grant_offers_rpc_adapter,
@@ -1346,8 +1349,17 @@ import { auth_state_context } from '@fuzdev/fuz_app/ui/auth_state.svelte.ts';
 const auth = auth_state_context.get();
 const api = /* the throwing typed client, `api` from create_frontend_rpc_client */;
 
+const rpc = create_role_grant_offers_rpc_adapter(api);
+
 const role_grant_offers = new RoleGrantOffersState({
-	rpc: create_role_grant_offers_rpc_adapter(api),
+	rpc: {
+		...rpc,
+		accept: async (params) => {
+			const accepted = await rpc.accept(params);
+			await auth.check_session();
+			return accepted;
+		}
+	},
 	account_id: () => auth.account?.id ?? null,
 	// Actor id is needed to classify outgoing offers. Surfaced directly on
 	// `AuthState.actor` (from `GET /api/account/status`) — no need to derive
