@@ -143,7 +143,7 @@ export class AuditLogState {
 	#fill_since: number | null = null;
 
 	/**
-	 * Whether the latest `fetch` is for the newest page — with `list.loading`,
+	 * Whether the latest `fetch` is for the newest page — with `load.loading`,
 	 * whether a newest-page fetch is in flight.
 	 */
 	#fetching_newest = false;
