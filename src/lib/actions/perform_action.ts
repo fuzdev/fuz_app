@@ -617,13 +617,15 @@ const check_action_auth_pre_authorization = (
 };
 
 /**
- * The dead or missing credential's 401. Carries the reason on
- * `error.data.reason` (symmetric with the 403 credential / role gates) so a
- * 401 can be asserted on reason, not just status. The reason is generic — it
- * leaks nothing about whether a credential was present or what the route
- * demanded.
+ * The dead or missing credential's 401 — one builder, so the dispatcher's gate
+ * and a handler that finds its caller's account gone emit a byte-identical
+ * error. Its `data.reason` lets a 401 be asserted on reason, not just status,
+ * and leaks nothing about whether a credential was present or what the route
+ * demanded. Twin of the Rust `fuz_http::unauthenticated`.
+ *
+ * @returns the `unauthenticated` error object with reason `authentication_required`
  */
-const unauthenticated_error = (): JsonrpcErrorObject =>
+export const unauthenticated_error = (): JsonrpcErrorObject =>
 	jsonrpc_error_messages.unauthenticated('unauthenticated', {
 		reason: ERROR_AUTHENTICATION_REQUIRED
 	});

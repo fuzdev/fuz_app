@@ -215,9 +215,8 @@ export type HandlerForSpec<TSpec extends RequestResponseActionSpec> = HandlerFor
  * rpc_action(account_verify_action_spec, async (_input, ctx) => {
  *   const account = await query_account_summary(ctx, ctx.auth.account.id);
  *   if (!account) {
- *     throw jsonrpc_errors.unauthenticated('unauthenticated', {
- *       reason: ERROR_AUTHENTICATION_REQUIRED
- *     });
+ *     const refusal = unauthenticated_error();
+ *     throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
  *   }
  *   return account;
  * });

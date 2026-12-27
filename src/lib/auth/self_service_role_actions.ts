@@ -26,7 +26,8 @@ import { is } from '@fuzdev/fuz_schema/schema.ts';
 
 import { rpc_action, type ActionActorContext, type RpcAction } from '../actions/action_types.ts';
 import { queue_connection_close } from '../actions/connection_closer.ts';
-import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
+import { unauthenticated_error } from '../actions/perform_action.ts';
+import { jsonrpc_errors, ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import {
 	is_builtin_role,
 	list_roles_with_grant_path,
@@ -40,7 +41,6 @@ import {
 	query_create_role_grant
 } from './role_grant_queries.ts';
 import { query_account_lock_live } from './account_queries.ts';
-import { ERROR_AUTHENTICATION_REQUIRED } from '../http/error_schemas.ts';
 import { query_revoke_role_grant } from './role_grant_offer_queries.ts';
 import { role_grant_audit_metadata } from './audit_log_schema.ts';
 import {
@@ -176,9 +176,8 @@ export const create_self_service_role_actions = (
 		// makes a removal still to commit wait for the toggle. Both branches,
 		// before the no-op answers: a removed account is told it is removed.
 		if (!(await query_account_lock_live(ctx, auth.account.id))) {
-			throw jsonrpc_errors.unauthenticated('unauthenticated', {
-				reason: ERROR_AUTHENTICATION_REQUIRED
-			});
+			const refusal = unauthenticated_error();
+			throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 		}
 
 		if (input.enabled) {

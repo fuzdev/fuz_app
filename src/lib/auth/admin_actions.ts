@@ -16,7 +16,10 @@ import { queue_connection_close } from '../actions/connection_closer.ts';
 import { emit_after_commit } from '../http/pending_effects.ts';
 import type { RateLimiter } from '../rate_limiter.ts';
 import { login_account_rate_key, password_change_rate_key } from './account_rate_keys.ts';
-import { credential_type_required_error } from '../actions/perform_action.ts';
+import {
+	credential_type_required_error,
+	unauthenticated_error
+} from '../actions/perform_action.ts';
 import { jsonrpc_errors, ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import {
 	builtin_role_registry,
@@ -89,7 +92,6 @@ import {
 import type { RevokingActionFactoryDeps } from './deps.ts';
 import {
 	ERROR_ACCOUNT_NOT_FOUND,
-	ERROR_AUTHENTICATION_REQUIRED,
 	ERROR_INSUFFICIENT_PERMISSIONS,
 	ERROR_INVITE_ACCOUNT_EXISTS_EMAIL,
 	ERROR_INVITE_ACCOUNT_EXISTS_USERNAME,
@@ -357,9 +359,8 @@ export const create_admin_actions = (
 			});
 		} catch (err: unknown) {
 			if (err instanceof InviteIssuerNotActiveError) {
-				throw jsonrpc_errors.unauthenticated('unauthenticated', {
-					reason: ERROR_AUTHENTICATION_REQUIRED
-				});
+				const refusal = unauthenticated_error();
+				throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 			}
 			if (err instanceof InviteDuplicateError) {
 				throw jsonrpc_errors.conflict('an unclaimed invite already exists', {

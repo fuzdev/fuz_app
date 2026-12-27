@@ -7,7 +7,8 @@
  * - Throw sites live inside the handler body or in a `const` helper of the
  *   same module the body calls by name (`builtin_scoped_error()`,
  *   `refuse_builtin_accept(...)`); helper reasons are followed transitively.
- *   A helper declared in another module escapes the scan.
+ *   A helper declared in another module escapes the scan, unless it is listed
+ *   in `IMPORTED_BUILDER_REASONS`.
  * - Handler-body slabbing ends at `\n\s*const \w+_handler\b` or
  *   `\n\s*return \[`; restructuring the factory's return shape breaks it,
  *   and a helper declared between two handlers lands in the earlier handler's
@@ -28,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { assert, test } from 'vitest';
 
 import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
+import { unauthenticated_error } from '#lib/actions/perform_action.ts';
 import * as role_grant_offer_specs from '#lib/auth/role_grant_offer_action_specs.ts';
 import * as error_schemas from '#lib/http/error_schemas.ts';
 
@@ -40,6 +42,11 @@ const error_value_by_name: Record<string, string> = {};
 for (const [name, value] of Object.entries({ ...role_grant_offer_specs, ...error_schemas })) {
 	if (name.startsWith('ERROR_') && typeof value === 'string') error_value_by_name[name] = value;
 }
+
+/** The error builders imported by the handlers' module, with the reason each one's error carries. */
+const IMPORTED_BUILDER_REASONS: ReadonlyMap<string, string> = new Map([
+	['unauthenticated_error', (unauthenticated_error().data as { reason: string }).reason]
+]);
 
 // Match `rpc_action(spec, handler)` — the unified binder picks the
 // actor / account / public narrow per spec literal at compile time;
@@ -63,6 +70,9 @@ const extract_thrown_reason_values = (body: string): Set<string> => {
 		const value = error_value_by_name[name];
 		assert(value !== undefined, `unknown ERROR_* identifier in handler source: ${name}`);
 		values.add(value);
+	}
+	for (const [name, value] of IMPORTED_BUILDER_REASONS) {
+		if (new RegExp(`\\b${name}\\(`).test(body)) values.add(value);
 	}
 	return values;
 };

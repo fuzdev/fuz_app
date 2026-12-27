@@ -67,7 +67,8 @@ import {
 	type ActionContext,
 	type RpcAction
 } from '../actions/action_types.ts';
-import { jsonrpc_errors, type ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
+import { unauthenticated_error } from '../actions/perform_action.ts';
+import { jsonrpc_errors, ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import { emit_after_commit } from '../http/pending_effects.ts';
 import { queue_connection_close } from '../actions/connection_closer.ts';
 import {
@@ -148,7 +149,6 @@ import {
 	type SupersedeCause
 } from './role_grant_offer_notifications.ts';
 import {
-	ERROR_AUTHENTICATION_REQUIRED,
 	ERROR_INSUFFICIENT_PERMISSIONS,
 	ERROR_ROLE_GRANT_NOT_FOUND,
 	ERROR_ROLE_NOT_WEB_GRANTABLE
@@ -712,9 +712,8 @@ export const create_role_grant_offer_actions = (
 			// refused as the dead credential it now is, as `account_token_create`
 			// refuses it, with no audit row from an account that is gone.
 			if (err instanceof RoleGrantOfferGrantorNotActiveError) {
-				throw jsonrpc_errors.unauthenticated('unauthenticated', {
-					reason: ERROR_AUTHENTICATION_REQUIRED
-				});
+				const refusal = unauthenticated_error();
+				throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 			}
 			throw err;
 		}
@@ -784,9 +783,8 @@ export const create_role_grant_offer_actions = (
 			// refused as the dead credential it now is, as offer-create refuses a
 			// grantor deleted in flight, with no audit row from an account that is gone.
 			if (err instanceof RoleGrantOfferRecipientNotActiveError) {
-				throw jsonrpc_errors.unauthenticated('unauthenticated', {
-					reason: ERROR_AUTHENTICATION_REQUIRED
-				});
+				const refusal = unauthenticated_error();
+				throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 			}
 			throw err;
 		}
@@ -1311,9 +1309,8 @@ export const create_role_grant_offer_actions = (
 		// offer-create refuses its grantor, with no audit row from an account
 		// that is gone.
 		if (!parties.account_live_actor_ids(auth.account.id).includes(auth.actor.id)) {
-			throw jsonrpc_errors.unauthenticated('unauthenticated', {
-				reason: ERROR_AUTHENTICATION_REQUIRED
-			});
+			const refusal = unauthenticated_error();
+			throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 		}
 
 		// The grant's target actor: the named one, else the account's sole active

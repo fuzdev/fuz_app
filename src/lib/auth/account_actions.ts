@@ -13,8 +13,8 @@
 import { to_error_message } from '@fuzdev/fuz_util/error.ts';
 
 import { rpc_action, type ActionAuthContext, type RpcAction } from '../actions/action_types.ts';
-import { jsonrpc_errors } from '../http/jsonrpc_errors.ts';
-import { ERROR_AUTHENTICATION_REQUIRED } from '../http/error_schemas.ts';
+import { unauthenticated_error } from '../actions/perform_action.ts';
+import { jsonrpc_errors, ThrownJsonrpcError } from '../http/jsonrpc_errors.ts';
 import { queue_connection_close } from '../actions/connection_closer.ts';
 import type { SessionAccountJson } from './account_schema.ts';
 import { query_account_summary } from './account_queries.ts';
@@ -99,9 +99,8 @@ export const create_account_actions = (
 	): Promise<SessionAccountJson> => {
 		const account = await query_account_summary(ctx, ctx.auth.account.id);
 		if (!account) {
-			throw jsonrpc_errors.unauthenticated('unauthenticated', {
-				reason: ERROR_AUTHENTICATION_REQUIRED
-			});
+			const refusal = unauthenticated_error();
+			throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 		}
 		return account;
 	};
@@ -194,9 +193,8 @@ export const create_account_actions = (
 			max_tokens
 		});
 		if (!minted) {
-			throw jsonrpc_errors.unauthenticated('unauthenticated', {
-				reason: ERROR_AUTHENTICATION_REQUIRED
-			});
+			const refusal = unauthenticated_error();
+			throw new ThrownJsonrpcError(refusal.code, refusal.message, refusal.data);
 		}
 		return {
 			ok: true,
