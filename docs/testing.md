@@ -916,10 +916,13 @@ registry: the route joins it to the backend's closer
 revocation handlers close its streams, or a guard is wired into
 `on_audit_event` as above. Either way the route subscribes with
 `{scope: session_hash, groups: [account_id]}` so `close_by_identity` can
-match. Pass `assert_closes_on_revoke: false` per route to skip that assertion
-while the gap stays visible — and for a route opened by the keeper's daemon
-token or with no credential; the suite throws naming the option when such a
-route leaves it on.
+match. A route that admits a bearer also puts the API token id in `groups`
+(`resolved_auth_api_token_id(resolved)`, as `auth/audit_log_routes.ts` does),
+because a token revocation closes by that id
+(./security.md §Closing on Revocation). Pass `assert_closes_on_revoke: false`
+per route to skip that assertion while the gap stays visible — and for a route
+opened by the keeper's daemon token or with no credential; the suite throws
+naming the option when such a route leaves it on.
 
 ## Error Coverage Tracking
 
