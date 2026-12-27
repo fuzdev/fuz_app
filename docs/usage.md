@@ -1649,7 +1649,8 @@ const fact_store = new PgFactStore({
 	deps: query_deps, // QueryDeps
 	embedded_threshold: 16 * 1024, // bytes at/under this go inline; larger → the disk CAS
 	disk_root: facts_dir, // large facts land at `<facts_dir>/<shard>/<rest>`
-	fs: runtime // FactDiskStorageDeps — a `RuntimeDeps` satisfies it
+	fs: runtime, // FactDiskStorageDeps — a `RuntimeDeps` satisfies it
+	log // reports a full disk, and why a stored fact read as missing
 });
 deps.fact_store = fact_store;
 ```

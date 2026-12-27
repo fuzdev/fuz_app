@@ -83,6 +83,12 @@ export interface StreamFactToDiskResult {
 	placement: StreamPlacement;
 }
 
+/** Options of the disk writes, `stream_fact_to_disk` and `write_fact_bytes_to_disk`. */
+export interface FactDiskWriteOptions {
+	/** Logs a full disk at `error`, with the filesystem's error, once per failed write. */
+	log?: Pick<Logger, 'error'>;
+}
+
 /**
  * Stream `source` to storage with bounded memory: hash BLAKE3 incrementally,
  * buffer in memory until the bytes cross `embedded_threshold`, then spill the
@@ -108,7 +114,8 @@ export const stream_fact_to_disk = async (
 	facts_dir: string | undefined,
 	source: ReadableStream<Uint8Array>,
 	max_bytes: number,
-	embedded_threshold: number
+	embedded_threshold: number,
+	options?: FactDiskWriteOptions
 ): Promise<StreamFactToDiskResult> => {
 	await blake3_ready;
 	const blake3 = new Blake3Hasher();
@@ -195,12 +202,12 @@ export const stream_fact_to_disk = async (
 			await deps.write_file_stream(tmp_path, combined);
 		} catch (err) {
 			await deps.remove(tmp_path).catch(() => undefined);
-			if (is_enospc_error(err)) throw new FactStorageFullError(err);
-			throw err; // includes a mid-stream FactPayloadTooLargeError surfaced via the stream
+			// includes a mid-stream `FactPayloadTooLargeError` surfaced via the stream
+			throw to_disk_write_error(err, options?.log);
 		}
 
 		const hash = (FACT_HASH_PREFIX + to_hex(blake3.finalize())) as FactHash;
-		const { shard, rest } = await commit_temp_to_cas(deps, tmp_path, facts_dir, hash);
+		const { shard, rest } = await commit_temp_to_cas(deps, tmp_path, facts_dir, hash, options);
 		return {
 			hash,
 			size,
@@ -228,7 +235,8 @@ export const write_fact_bytes_to_disk = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'write_file' | 'fsync'>,
 	facts_dir: string,
 	hash: FactHash,
-	bytes: Uint8Array
+	bytes: Uint8Array,
+	options?: FactDiskWriteOptions
 ): Promise<FileFactUrl> => {
 	const tmp_dir = join(facts_dir, FACT_TMP_DIRNAME);
 	const tmp_path = join(tmp_dir, `${generate_random_base64url(16)}.tmp`);
@@ -240,10 +248,9 @@ export const write_fact_bytes_to_disk = async (
 		await deps.write_file(tmp_path, bytes);
 	} catch (err) {
 		await deps.remove(tmp_path).catch(() => undefined);
-		if (is_enospc_error(err)) throw new FactStorageFullError(err);
-		throw err;
+		throw to_disk_write_error(err, options?.log);
 	}
-	const { shard, rest } = await commit_temp_to_cas(deps, tmp_path, facts_dir, hash);
+	const { shard, rest } = await commit_temp_to_cas(deps, tmp_path, facts_dir, hash, options);
 	return mint_file_fact_url(shard, rest);
 };
 
@@ -324,7 +331,8 @@ const commit_temp_to_cas = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'fsync'>,
 	tmp_path: string,
 	facts_dir: string,
-	hash: FactHash
+	hash: FactHash,
+	options: FactDiskWriteOptions | undefined
 ): Promise<{ shard: string; rest: string }> => {
 	const { shard, rest } = fact_disk_path(hash);
 	const final_path = join(facts_dir, shard, rest);
@@ -334,10 +342,19 @@ const commit_temp_to_cas = async (
 		await deps.rename(tmp_path, final_path);
 	} catch (err) {
 		await deps.remove(tmp_path).catch(() => undefined);
-		if (is_enospc_error(err)) throw new FactStorageFullError(err);
-		throw err;
+		throw to_disk_write_error(err, options?.log);
 	}
 	return { shard, rest };
+};
+
+/**
+ * What a failed disk write throws: `FactStorageFullError` for an `ENOSPC`, logged
+ * here so that a route answering 507 needn't, and any other error as it is.
+ */
+const to_disk_write_error = (err: unknown, log: FactDiskWriteOptions['log']): unknown => {
+	if (!is_enospc_error(err)) return err;
+	log?.error('fact storage is full', err);
+	return new FactStorageFullError(err);
 };
 
 /** Concatenate buffered chunks into a single `Uint8Array` of `total` bytes. */

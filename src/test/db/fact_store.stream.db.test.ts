@@ -29,14 +29,14 @@
  *   of the Rust `fuz_fact` §fsync posture)
  * - a repeat put of over-threshold bytes renames its verified temp over the CAS
  *   file, so a corrupt file on disk is replaced (streamed and buffered puts)
- * - an `ENOSPC` creating the temp directory is `FactStorageFullError`, streamed
- *   and buffered
+ * - an `ENOSPC` at any disk step is `FactStorageFullError`, streamed and
+ *   buffered, and the store logs it once with the filesystem's error
  * - `sweep_orphan_temps` reaps stale `.tmp` files but spares fresh ones
  *
  * @module
  */
 
-import { test, assert, afterEach } from 'vitest';
+import { test, assert, afterEach, describe } from 'vitest';
 import { mkdtemp, rm, writeFile, mkdir, utimes, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,15 +47,11 @@ import { FACT_HASH_PREFIX, type FactHash } from '@fuzdev/fuz_util/hash_schemas.t
 
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
+import { Db } from '#lib/db/db.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import { query_put_fact } from '#lib/db/fact_queries.ts';
 import { fact_disk_path, mint_file_fact_url } from '#lib/db/file_fact_url.ts';
-import {
-	FACT_TMP_DIRNAME,
-	stream_fact_to_disk,
-	sweep_orphan_temps,
-	write_fact_bytes_to_disk
-} from '#lib/db/fact_disk_storage.ts';
+import { FACT_TMP_DIRNAME, sweep_orphan_temps } from '#lib/db/fact_disk_storage.ts';
 import { FactPayloadTooLargeError, FactStorageFullError } from '#lib/db/fact_store_errors.ts';
 import { create_node_runtime } from '#lib/runtime/node.ts';
 import { describe_db } from '../fact_db_fixture.ts';
@@ -491,24 +487,80 @@ describe_db('pg_fact_store streaming', (get_db) => {
 	});
 });
 
-test('a disk too full for the temp directory is FactStorageFullError, streamed and buffered', async () => {
-	const facts_dir = await make_facts_dir();
-	const full = {
-		...runtime,
-		mkdir: () =>
-			Promise.reject(
-				Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
-			)
-	};
+/** What a full disk makes the runtime answer. */
+const create_enospc_error = (): Error =>
+	Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+
+/** The disk step a full disk fails at, one per place the write maps `ENOSPC`. */
+const FULL_DISK_STEPS: Array<'mkdir' | 'write_file' | 'write_file_stream' | 'fsync' | 'rename'> = [
+	'mkdir',
+	'write_file',
+	'write_file_stream',
+	'fsync',
+	'rename'
+];
+
+describe('a full disk', () => {
 	const bytes = new Uint8Array(256);
-	const streamed = await assert_rejects(() =>
-		stream_fact_to_disk(full, facts_dir, stream_of(bytes), 1_000_000, 64)
-	);
-	assert.instanceOf(streamed, FactStorageFullError);
-	const buffered = await assert_rejects(() =>
-		write_fact_bytes_to_disk(full, facts_dir, fact_hash_bytes(bytes), bytes)
-	);
-	assert.instanceOf(buffered, FactStorageFullError);
+	/** A db that fails the test: the disk write fails ahead of the row. */
+	const no_db = new Db({
+		client: { query: () => Promise.reject(new Error('unexpected query')) },
+		transaction: () => Promise.reject(new Error('unexpected transaction'))
+	});
+
+	for (const step of FULL_DISK_STEPS) {
+		test(`at ${step} is FactStorageFullError, logged once with the filesystem's error`, async () => {
+			const enospc = create_enospc_error();
+			const errors: Array<Array<unknown>> = [];
+			const log = {
+				error: (...args: Array<unknown>): void => void errors.push(args)
+			} as unknown as Logger;
+			const store = new PgFactStore({
+				deps: { db: no_db },
+				disk_root: await make_facts_dir(),
+				fs: {
+					...runtime,
+					[step]: async (_path: string, source: unknown) => {
+						// a write that fails has read some of its source
+						if (source instanceof ReadableStream) await source.cancel();
+						throw enospc;
+					}
+				},
+				embedded_threshold: 64,
+				log
+			});
+			const puts: Array<() => Promise<unknown>> = [];
+			if (step !== 'write_file') {
+				puts.push(() => store.put_stream(stream_of(bytes), 1_000, { holder: null }));
+			}
+			if (step !== 'write_file_stream') puts.push(() => store.put(bytes, { holder: null }));
+			for (const put of puts) {
+				errors.length = 0;
+				const thrown = await assert_rejects(put);
+				assert.instanceOf(thrown, FactStorageFullError);
+				assert.strictEqual(thrown.cause, enospc);
+				assert.deepStrictEqual(errors, [['fact storage is full', enospc]]);
+			}
+		});
+	}
+
+	test('any other disk failure is thrown as it is, and not logged', async () => {
+		const denied = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+		const errors: Array<Array<unknown>> = [];
+		const store = new PgFactStore({
+			deps: { db: no_db },
+			disk_root: await make_facts_dir(),
+			fs: { ...runtime, mkdir: () => Promise.reject(denied) },
+			embedded_threshold: 64,
+			log: { error: (...args: Array<unknown>): void => void errors.push(args) } as unknown as Logger
+		});
+		assert.strictEqual(
+			await assert_rejects(() => store.put_stream(stream_of(bytes), 1_000, { holder: null })),
+			denied
+		);
+		assert.strictEqual(await assert_rejects(() => store.put(bytes, { holder: null })), denied);
+		assert.deepStrictEqual(errors, []);
+	});
 });
 
 test('sweep_orphan_temps reaps stale .tmp files but spares fresh ones', async () => {

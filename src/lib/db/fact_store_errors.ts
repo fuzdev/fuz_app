@@ -27,7 +27,8 @@ export class FactPayloadTooLargeError extends Error {
 /**
  * The disk is full (`ENOSPC`). Thrown by `PgFactStore.put` and `put_stream` when
  * any step of the disk write fails for lack of space, with the filesystem's error
- * as its `cause`. A consumer route maps this to `507`.
+ * as its `cause`. A consumer route maps this to `507`, and needn't log it: the store
+ * has, when it was given a `log`.
  */
 export class FactStorageFullError extends Error {
 	constructor(cause?: unknown) {

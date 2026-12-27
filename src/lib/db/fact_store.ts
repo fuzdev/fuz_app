@@ -116,8 +116,10 @@ export interface PgFactStoreDeps {
 	 */
 	fs?: FactDiskStorageDeps;
 	/**
-	 * Receives why `get` returned `null` for a fact that has a row: an error when
-	 * the row's URL names another fact's file, otherwise a warning.
+	 * Receives an error when a put finds the disk full, with the filesystem's error, so
+	 * the route that answers 507 needn't log it. Also receives why `get` returned `null`
+	 * for a fact that has a row: an error when the row's URL names another fact's file,
+	 * otherwise a warning. Without a `log`, neither is reported.
 	 */
 	log?: Logger;
 }
@@ -166,7 +168,9 @@ export class PgFactStore implements HeldFactStore {
 				);
 			}
 			row_bytes = null;
-			row_external_url = await write_fact_bytes_to_disk(this.#fs, this.#disk_root, hash, bytes);
+			row_external_url = await write_fact_bytes_to_disk(this.#fs, this.#disk_root, hash, bytes, {
+				log: this.#log
+			});
 		} else {
 			row_bytes = bytes;
 			row_external_url = null;
@@ -216,7 +220,8 @@ export class PgFactStore implements HeldFactStore {
 			this.#disk_root,
 			stream,
 			max_bytes,
-			this.#embedded_threshold
+			this.#embedded_threshold,
+			{ log: this.#log }
 		);
 		const row_bytes = streamed.placement.kind === 'embedded' ? streamed.placement.bytes : null;
 		const row_external_url =
