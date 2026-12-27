@@ -287,7 +287,7 @@ describe('register_spine_suites setup wrapper', () => {
 		adversarial_suite_options.length = 0;
 		register_spine_suites(
 			handle,
-			{ surface_source, rpc_input_overrides } as unknown as SpineCrossSuitesOptions,
+			{ surface_source, rpc_input_overrides },
 			{ names: ['rpc_adversarial'], wrap_setup_test: (setup_test) => setup_test }
 		);
 		const [options] = adversarial_suite_options;
@@ -702,7 +702,7 @@ describe('describe_spine_cross_suites exclude_cases validation', () => {
 			surface_source: EMPTY_SURFACE_SOURCE,
 			live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS,
 			...options
-		} as SpineCrossSuitesOptions);
+		});
 
 	test('an unknown suite is refused', () => {
 		assert.throws(
@@ -754,25 +754,24 @@ describe('describe_spine_cross_suites required options', () => {
 	const only = (
 		name: SuiteName,
 		overrides?: SpineCrossSuitesOptions['overrides']
-	): SpineCrossSuitesOptions =>
-		({
-			exclude: Object.fromEntries(
-				SUITE_NAMES.filter((n) => n !== name && !(n in UNEXCLUDABLE_SPINE_SUITES)).map((n) => [
-					n,
-					'not under test'
-				])
-			),
-			overrides,
-			expected_capability_skips: {},
-			expected_skips: {},
-			rate_limit_exemptions: {},
-			id_access_exemptions: {},
-			id_access_overrides: {},
-			id_seeders: {},
-			id_seeding_skips: {},
-			surface_source: EMPTY_SURFACE_SOURCE,
-			live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
-		}) as unknown as SpineCrossSuitesOptions;
+	): SpineCrossSuitesOptions => ({
+		exclude: Object.fromEntries(
+			SUITE_NAMES.filter((n) => n !== name && !(n in UNEXCLUDABLE_SPINE_SUITES)).map((n) => [
+				n,
+				'not under test'
+			])
+		),
+		overrides,
+		expected_capability_skips: {},
+		expected_skips: {},
+		rate_limit_exemptions: {},
+		id_access_exemptions: {},
+		id_access_overrides: {},
+		id_seeders: {},
+		id_seeding_skips: {},
+		surface_source: EMPTY_SURFACE_SOURCE,
+		live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
+	});
 
 	test('an override that clears a required option throws, naming suite and key', () => {
 		assert.throws(
@@ -938,7 +937,7 @@ describe('describe_spine_cross_suites unexcludable overrides', () => {
 				id_seeding_skips: {},
 				surface_source: EMPTY_SURFACE_SOURCE,
 				live_rpc_endpoints: SURFACE_GATED_LIVE_RPC_ENDPOINTS
-			} as unknown as SpineCrossSuitesOptions);
+			});
 
 	test('an override changing a probed flag is refused', () => {
 		assert.throws(

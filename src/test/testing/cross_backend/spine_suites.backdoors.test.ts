@@ -17,8 +17,7 @@ import {
 	SPINE_SUITES_SKIPPED_TITLE,
 	SUITE_NAMES,
 	SURFACE_GATED_SPINE_SUITES,
-	UNEXCLUDABLE_SPINE_SUITES,
-	type SpineCrossSuitesOptions
+	UNEXCLUDABLE_SPINE_SUITES
 } from '#lib/testing/cross_backend/spine_suites.ts';
 import type { BackendCapabilities } from '#lib/testing/cross_backend/capabilities.ts';
 import type { ReconstructedBootstrappedBackendHandle } from '#lib/testing/cross_backend/setup.ts';
@@ -87,7 +86,7 @@ describe('a backend declaring only the shared backdoors', () => {
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 
 	test('skips each suite needing an undeclared backdoor, naming it', (ctx) => {
 		const skipped = ctx.task.suite!.tasks.find((t) => t.name === SPINE_SUITES_SKIPPED_TITLE);

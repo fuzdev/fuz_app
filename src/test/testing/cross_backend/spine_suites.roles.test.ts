@@ -107,7 +107,7 @@ const derive = (
 						return { setup_test: undefined };
 					}
 				}
-			} as SpineCrossSuitesOptions),
+			}),
 		/needs `setup_test`/
 	);
 	return derived as DerivedRoleOptions;

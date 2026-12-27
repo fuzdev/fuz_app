@@ -96,7 +96,7 @@ describe('every backdoor skip declared, the excludes declaring themselves', () =
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 
 	test('the skipped suites are gated skips, excludes and backdoor skips alike', (ctx) => {
 		const skipped = ctx.task.suite!.tasks.find((t) => t.name === SPINE_SUITES_SKIPPED_TITLE);
@@ -133,7 +133,7 @@ describe('a surface skip declared in expected_skips', () => {
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
 	// the suite declares the skip itself, so the entry is stale
@@ -153,7 +153,7 @@ describe('a backdoor skip left undeclared', () => {
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
 	check.fails = true;
@@ -203,7 +203,7 @@ const describe_rooms_skipped = (
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 };
 
 describe('a reference policy the backend lacks needs no declaration', () => {
@@ -350,7 +350,7 @@ describe('the id-access census registers over the mounted RPC surface', () => {
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 
 	test('as its own describe, one test that runs rather than skips', (ctx) => {
 		const census = ctx.task.suite!.tasks.find((t) => t.name === ID_ACCESS_CENSUS_TITLE);
@@ -375,7 +375,7 @@ describe('the rate census on a backend without the manifest backdoor', () => {
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
 	// the census is a gated skip the backend owes a declaration for
@@ -393,7 +393,7 @@ describe('an empty expected_skips still checks', () => {
 		id_seeders: {},
 		id_seeding_skips: {},
 		surface_source: EMPTY_SURFACE_SOURCE
-	} as unknown as SpineCrossSuitesOptions);
+	});
 	const check = TestRunner.getCurrentSuite().tasks.at(-1);
 	assert.ok(check?.type === 'test' && check.name === DECLARED_SKIPS_CHECK_NAME);
 	// every backdoor skip is undeclared
