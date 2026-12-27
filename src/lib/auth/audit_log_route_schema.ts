@@ -10,6 +10,7 @@ import { literal, object, type Infer, type Schema } from '@fuzdev/fuz_schema/sch
 
 import { define_route_shape, type RouteShape } from '../http/route_spec.ts';
 import { ActingActor } from '../primitive_schemas.ts';
+import { ROLE_ADMIN } from './role_schema.ts';
 
 /**
  * Query schema for the audit-log SSE route. It refuses unknown keys, and
@@ -19,7 +20,7 @@ export const AuditStreamQuery = object({ acting: ActingActor });
 export type AuditStreamQuery = Infer<typeof AuditStreamQuery>;
 
 /** Default role required to access the audit-log SSE route. */
-export const DEFAULT_AUDIT_STREAM_ROLE = 'admin';
+export const DEFAULT_AUDIT_STREAM_ROLE = ROLE_ADMIN;
 
 /**
  * The audit stream's `auth`. Its type decides which gate errors the route's

@@ -47,7 +47,7 @@ import {
 	ERROR_ROLE_NOT_WEB_GRANTABLE
 } from '../http/error_schemas.ts';
 import { NAME_LENGTH_MAX } from './name_schema.ts';
-import { RoleName } from './role_schema.ts';
+import { ROLE_ADMIN, RoleName } from './role_schema.ts';
 import { ScopeKindName } from './scope_kind_schema.ts';
 import {
 	ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX,
@@ -529,7 +529,7 @@ export const role_grant_revoke_action_spec = {
 	method: 'role_grant_revoke',
 	kind: 'request_response',
 	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required', roles: ['admin'] },
+	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
 	side_effects: true,
 	input: RoleGrantRevokeInput,
 	output: RoleGrantRevokeOutput,
@@ -550,7 +550,7 @@ export const role_grant_assign_action_spec = {
 	method: 'role_grant_assign',
 	kind: 'request_response',
 	initiator: 'frontend',
-	auth: { account: 'required', actor: 'required', roles: ['admin'] },
+	auth: { account: 'required', actor: 'required', roles: [ROLE_ADMIN] },
 	side_effects: true,
 	input: RoleGrantAssignInput,
 	output: RoleGrantAssignOutput,
