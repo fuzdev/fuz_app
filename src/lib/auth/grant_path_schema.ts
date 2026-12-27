@@ -18,18 +18,6 @@
  * @module
  */
 
-import type { Infer } from '@fuzdev/fuz_schema/schema.ts';
-
-import { create_name_schema } from './name_schema.ts';
-
-/**
- * Valid grant-path name strings: the shared name grammar
- * (`auth/name_schema.ts`), runs of lowercase letters joined by single
- * underscores, at most `NAME_LENGTH_MAX` characters.
- */
-export const GrantPathName = create_name_schema('Grant-path');
-export type GrantPathName = Infer<typeof GrantPathName>;
-
 /** Admin-mediated grant — `role_grant_offer_create` and `role_grant_assign`. */
 export const GRANT_PATH_ADMIN = 'admin';
 
@@ -50,34 +38,3 @@ export const BUILTIN_GRANT_PATHS = [
 ] as const;
 
 export type BuiltinGrantPath = (typeof BUILTIN_GRANT_PATHS)[number];
-
-/** Per-grant-path metadata, for a consumer's own UI: fuz_app displays none of it. */
-export interface GrantPathMeta {
-	description?: string;
-}
-
-/** Each grant path's metadata, by name. */
-export const builtin_grant_path_meta: ReadonlyMap<string, GrantPathMeta> = new Map([
-	[
-		GRANT_PATH_ADMIN,
-		{
-			description:
-				'Admin-mediated grant — admin offers via `role_grant_offer_create` or direct grant.'
-		}
-	],
-	[
-		GRANT_PATH_SELF_SERVICE,
-		{
-			description:
-				'Self-service grant — caller toggles their own role_grant via `self_service_role_set`.'
-		}
-	],
-	[
-		GRANT_PATH_SYSTEM,
-		{ description: 'System-mediated grant — signup, automation, or internal service flows.' }
-	],
-	[
-		GRANT_PATH_BOOTSTRAP,
-		{ description: 'Bootstrap grant — one-shot flow during the keep’s first-run bootstrap.' }
-	]
-]);
