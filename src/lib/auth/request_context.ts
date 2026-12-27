@@ -643,6 +643,7 @@ export const apply_authorization_phase = async (
  *
  * @param c - the Hono context, after the pre-authorization guards
  * @param acting - the `acting` selector, already through `parse_acting`; `undefined` when absent
+ * @param log - logs at `error` a live account with no active actor, the 500 refusal
  * @returns the refusal to answer (`AuthorizationResult`), or nothing when the request may proceed
  * @mutates Hono context - sets `REQUEST_CONTEXT_KEY`, when the request proceeds with a credential
  */
@@ -650,13 +651,19 @@ export const run_authorization_phase = async (
 	c: Context,
 	deps: QueryDeps,
 	auth: RouteAuth,
-	acting: string | undefined
+	acting: string | undefined,
+	log: Logger
 ): Promise<Response | void> => {
 	if (has_test_context_preset(c)) return;
 	if (is_public_auth(auth)) return;
 	const account = get_resolved_auth(c)?.account ?? null;
 	const result = await apply_authorization_phase(deps, account, auth, acting);
-	if (!result.ok) return c.json(result.body, result.status);
+	if (!result.ok) {
+		if (result.body.error === ERROR_NO_ACTORS_ON_ACCOUNT) {
+			log.error('account has no active actors', { account_id: account?.id });
+		}
+		return c.json(result.body, result.status);
+	}
 	if (result.request_context !== null) {
 		c.set(REQUEST_CONTEXT_KEY, result.request_context);
 	}
@@ -673,9 +680,12 @@ export const run_authorization_phase = async (
  * `service_unavailable`. In one that doesn't parse, or whose selector is malformed,
  * `acting` reads as omitted, so an account with several actors can be refused
  * `actor_required` before the body's own 400.
+ *
+ * @param log - passed to `run_authorization_phase`
  */
 export const create_fuz_authorization_handler = (
-	deps: QueryDeps
+	deps: QueryDeps,
+	log: Logger
 ): ((c: Context, spec: RouteSpec) => Promise<Response | void>) => {
 	return async (c, spec) => {
 		// the same skips `run_authorization_phase` makes, ahead of reading a body
@@ -684,7 +694,7 @@ export const create_fuz_authorization_handler = (
 		// a body the server's in-flight budget can't hold is the 503 input
 		// validation would answer, not a missing selector's `actor_required`
 		if (acting === SERVER_BUSY) return c.json({ error: ERROR_SERVICE_UNAVAILABLE }, 503);
-		return run_authorization_phase(c, deps, spec.auth, acting);
+		return run_authorization_phase(c, deps, spec.auth, acting, log);
 	};
 };
 

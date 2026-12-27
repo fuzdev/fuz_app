@@ -22,6 +22,7 @@ import { test, assert } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono } from 'hono';
+import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
 	has_test_context_preset,
@@ -34,6 +35,8 @@ import { Db } from '#lib/db/db.ts';
 import { create_uuid } from '#lib/primitive_schemas.ts';
 import { create_test_resolved_auth } from '#lib/testing/resolved_auth.ts';
 import { create_test_account } from '#lib/testing/entities.ts';
+
+const log = new Logger('test', { level: 'off' });
 
 /** Walk a directory tree, yielding absolute paths of every regular file. */
 const walk = (root: string): Array<string> => {
@@ -167,7 +170,8 @@ test('a truthy non-preset value under the key runs the live authorization phase'
 				c,
 				{ db },
 				{ account: 'required', actor: 'required' },
-				undefined
+				undefined,
+				log
 			);
 			return refused ?? c.json({ ok: true });
 		});

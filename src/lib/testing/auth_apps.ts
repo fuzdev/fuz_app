@@ -90,7 +90,7 @@ export const create_test_app_from_specs = (
 		// preset request contexts skip the reconfirm, so nothing to record
 		record_role_snapshot_refusal: null,
 		inbound_budget: new InboundBytesBudget(),
-		authorize: create_fuz_authorization_handler({ db }),
+		authorize: create_fuz_authorization_handler({ db }, log),
 		open_sse: create_sse_stream
 	});
 	return app;

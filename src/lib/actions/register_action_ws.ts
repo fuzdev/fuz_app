@@ -526,7 +526,8 @@ export const register_action_ws = (options: RegisterActionWsOptions): RegisterAc
 				c,
 				{ db },
 				upgrade_auth,
-				parse_acting(query_first(query.value, 'acting'))
+				parse_acting(query_first(query.value, 'acting')),
+				log
 			);
 			if (refused) return refused;
 			return next();

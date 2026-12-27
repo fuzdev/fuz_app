@@ -84,6 +84,7 @@ import {
 	ERROR_AUTHENTICATION_REQUIRED,
 	ERROR_INSUFFICIENT_PERMISSIONS,
 	ERROR_CREDENTIAL_TYPE_REQUIRED,
+	ERROR_NO_ACTORS_ON_ACCOUNT,
 	ERROR_PARAMS_NUL,
 	ERROR_PARAMS_PROTO_KEY,
 	ERROR_TOKEN_SCOPE_REQUIRED
@@ -267,6 +268,9 @@ export const perform_action = async (
 			// credential's 401, as the pre-authorization gate answers it
 			if (result.status === 401) return error_result(unauthenticated_error());
 			const { error: reason, ...rest } = result.body;
+			if (reason === ERROR_NO_ACTORS_ON_ACCOUNT) {
+				log.error('account has no active actors', { account_id: account?.id });
+			}
 			const code = http_status_to_jsonrpc_error_code(result.status);
 			return {
 				kind: 'error',

@@ -1313,7 +1313,7 @@ const assemble_app_server = async (
 	}
 
 	apply_middleware_specs(app, middleware_specs);
-	const authorize = create_fuz_authorization_handler({ db: deps.db });
+	const authorize = create_fuz_authorization_handler({ db: deps.db }, log);
 	const record_role_snapshot_refusal = create_role_snapshot_refusal_recorder(deps.audit);
 	apply_route_specs(app, route_specs, fuz_auth_guard_resolver, log, deps.db, {
 		authorize,

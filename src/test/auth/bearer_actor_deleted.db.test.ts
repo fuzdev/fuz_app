@@ -4,8 +4,8 @@
  * The bearer middleware validates the token and sets the account-grain
  * `ResolvedAuth` only — actor + role_grant resolution lives in the
  * dispatcher's authorization phase. When the actor list is empty the
- * authorization phase surfaces `ERROR_NO_ACTORS_ON_ACCOUNT` (500) — its one
- * 500: the phase builds on the account the bearer leg read and the actor
+ * authorization phase surfaces `ERROR_NO_ACTORS_ON_ACCOUNT` (500), and the
+ * dispatcher logs the account. It is the phase's one 500: the phase builds on the account the bearer leg read and the actor
  * the account's actor list returned, reading neither again.
  *
  * Companion to `role_grant_offer.multi_actor.*.db.test.ts` which exercises
@@ -21,6 +21,7 @@ import { admin_session_revoke_all_action_spec } from '#lib/auth/admin_action_spe
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { ERROR_NO_ACTORS_ON_ACCOUNT } from '#lib/http/error_schemas.ts';
+import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { rpc_call_for_spec } from '#lib/testing/rpc_helpers.ts';
 import { describe_db } from '../auth_db_default.ts';
 import { RPC_PATH, admin_test_app_options } from './admin_rpc_test_helpers.ts';
@@ -37,6 +38,8 @@ describe_db('bearer auth + dispatcher authorization phase — empty actor list',
 		await test_app.backend.deps.db.query('DELETE FROM actor WHERE account_id = $1', [
 			victim.account.id
 		]);
+		// the one line that names the broken account to an operator
+		expect_logged_error(`account has no active actors { account_id: '${victim.account.id}' }`);
 
 		// Hit a role-gated RPC method (`auth: {account: 'required', actor: 'required', roles: ['admin']}`) over the
 		// bearer transport. `suppress_default_origin: true` drops the

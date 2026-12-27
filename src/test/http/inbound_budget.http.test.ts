@@ -274,7 +274,7 @@ describe('the acting read', () => {
 			record_role_snapshot_refusal: null,
 			inbound_budget: budget,
 			// the busy read answers before the phase reaches the database
-			authorize: create_fuz_authorization_handler({ db })
+			authorize: create_fuz_authorization_handler({ db }, log)
 		});
 		const res = await post_json(app, '/api/acted', '{"name":"a"}');
 		assert.strictEqual(res.status, 503);

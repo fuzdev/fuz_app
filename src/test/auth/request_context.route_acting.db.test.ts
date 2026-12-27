@@ -8,7 +8,7 @@
  * consumer-authored mutation route — which is why it gets a route spec of its
  * own here rather than riding on an existing surface.
  *
- * Four properties:
+ * Five properties:
  *
  * 1. **The body survives the pre-read.** The authorization phase and
  *    `create_input_validation` share one read (`read_json_body`), and the
@@ -21,6 +21,7 @@
  *    (on a single-actor account, where resolution succeeds without it).
  * 4. **Only the slot that declares `acting` is read.** An undeclared key in the
  *    other one picks no actor.
+ * 5. **An account with no actor is logged**, with its id, beside the 500.
  *
  * @module
  */
@@ -29,9 +30,14 @@ import { assert, describe, test } from 'vitest';
 import * as s from '@fuzdev/fuz_schema/schema.ts';
 import { ActingActor } from '#lib/primitive_schemas.ts';
 
+import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import { create_test_app } from '#lib/testing/test_app.ts';
 import { query_create_actor } from '#lib/auth/account_queries.ts';
-import { ERROR_ACTOR_REQUIRED, ERROR_INVALID_REQUEST_BODY } from '#lib/http/error_schemas.ts';
+import {
+	ERROR_ACTOR_REQUIRED,
+	ERROR_INVALID_REQUEST_BODY,
+	ERROR_NO_ACTORS_ON_ACCOUNT
+} from '#lib/http/error_schemas.ts';
 import { define_route, type RouteSpec } from '#lib/http/route_spec.ts';
 import { route_ok } from '#lib/http/route_result.ts';
 
@@ -125,6 +131,26 @@ describe_db('request_context — acting on a mutation body', (get_db) => {
 				note: 'sole actor'
 			});
 		});
+	});
+
+	test('an account with no actor is a logged 500 no_actors_on_account', async () => {
+		const test_app = await create_test_app({
+			session_cookie_name,
+			create_route_specs,
+			db: get_db()
+		});
+		const victim = await test_app.create_account({ username: 'actorless' });
+		await get_db().query('DELETE FROM actor WHERE account_id = $1', [victim.account.id]);
+		expect_logged_error(`account has no active actors { account_id: '${victim.account.id}' }`);
+
+		const res = await test_app.app.request(ACTING_PATH, {
+			method: 'POST',
+			headers: victim.create_session_headers({ 'content-type': 'application/json' }),
+			body: JSON.stringify({ note: 'no actor' })
+		});
+
+		assert.strictEqual(res.status, 500);
+		assert.deepStrictEqual(await res.json(), { error: ERROR_NO_ACTORS_ON_ACCOUNT });
 	});
 
 	describe('a selector is read only from the slot that declares it', () => {
