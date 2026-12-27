@@ -70,7 +70,7 @@ export interface StandardCrossTestOptions {
 	 * whose generated params can't reach its handler. The response is held to the same rules as
 	 * a generated one's.
 	 */
-	rpc_input_overrides?: Map<string, Record<string, unknown>>;
+	rpc_input_overrides?: ReadonlyMap<string, Record<string, unknown>>;
 	/**
 	 * `describe_round_trip_validation`'s `success_fixtures` (`'METHOD /path'` → async
 	 * `{url?, body?}` factory), for a REST route that needs an existing row. The response must

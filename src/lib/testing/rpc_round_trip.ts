@@ -76,7 +76,7 @@ export interface RpcRoundTripTestOptions {
 	 * Params to send in place of the generated ones, by method name. A key that names
 	 * no method is ignored.
 	 */
-	input_overrides?: Map<string, Record<string, unknown>>;
+	input_overrides?: ReadonlyMap<string, Record<string, unknown>>;
 	/**
 	 * Factories that make a method succeed, by method name, for a method whose
 	 * generated ids name no row: the generic tests accept the refusal it answers, so

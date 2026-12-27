@@ -739,7 +739,7 @@ export interface SpineCrossSuitesOptions {
 	 * method on neither the declared surface nor `live_rpc_endpoints` throws at
 	 * collection.
 	 */
-	readonly rpc_input_overrides?: Map<string, Record<string, unknown>>;
+	readonly rpc_input_overrides?: ReadonlyMap<string, Record<string, unknown>>;
 }
 
 /** What a suite's entry builds its options from. */

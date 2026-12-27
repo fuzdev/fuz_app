@@ -67,7 +67,7 @@ export interface RoundTripTestOptions {
 	 * route is ignored. On a route that needs an actor, an `acting` given here doesn't pick
 	 * it: the test sends the principal's own.
 	 */
-	input_overrides?: Map<string, Record<string, unknown>>;
+	input_overrides?: ReadonlyMap<string, Record<string, unknown>>;
 	/**
 	 * Path param values for specific routes (`'METHOD /path'` → param name →
 	 * value), used before the generated ones — needed for a `{re}` param whose
