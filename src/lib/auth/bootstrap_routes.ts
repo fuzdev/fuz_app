@@ -19,6 +19,7 @@ import { route_fail, route_ok } from '../http/route_result.ts';
 import { rate_limit_ip_key } from '../http/ip_canonical.ts';
 import { reserve_optional, type RateLimiter } from '../rate_limiter.ts';
 import type { RouteFactoryDeps } from './deps.ts';
+import type { AuthSessionRouteOptions } from './account_routes.ts';
 import {
 	ERROR_ALREADY_BOOTSTRAPPED,
 	ERROR_TOKEN_FILE_MISSING,
@@ -38,8 +39,7 @@ export interface BootstrapStatus {
 	available: boolean;
 }
 
-export interface BootstrapRouteOptions {
-	session_cookie_name: string;
+export interface BootstrapRouteOptions extends AuthSessionRouteOptions {
 	/** Shared mutable reference — flipped to false when the window closes. */
 	bootstrap_status: BootstrapStatus;
 	/**
