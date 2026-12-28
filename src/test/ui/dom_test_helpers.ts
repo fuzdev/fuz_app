@@ -3,9 +3,7 @@
  * effects after async work, and mounting a component into the document with
  * its teardown registered for `afterEach`.
  *
- * Import after the test file's `vi.mock('svelte', …)`, which swaps in the
- * client build these helpers mount with. Not itself a test file — no `.test.`
- * infix means vitest does not pick it up.
+ * Not itself a test file — no `.test.` infix means vitest does not pick it up.
  *
  * @module
  */

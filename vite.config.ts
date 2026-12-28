@@ -87,6 +87,8 @@ export default defineConfig({
 		projects: [
 			{
 				extends: true,
+				// so `mount` and the components resolve to Svelte's client build
+				resolve: { conditions: ['browser'] },
 				test: {
 					name: 'unit',
 					include: ['src/test/**/*.test.ts'],

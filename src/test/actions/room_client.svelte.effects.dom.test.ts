@@ -8,7 +8,7 @@
  * @module
  */
 
-import { describe, test, assert, vi } from 'vitest';
+import { describe, test, assert } from 'vitest';
 import { flushSync } from 'svelte';
 
 import { RoomClient } from '#lib/actions/room_client.svelte.ts';
@@ -19,14 +19,6 @@ import type { Uuid } from '#lib/primitive_schemas.ts';
 import { create_fake_room_rpc, join_output, member, occupancy } from './room_client_fakes.ts';
 import { settle as settle_tasks } from '../fake_timers.ts';
 import { create_fake_rtc_deps, create_fake_track } from '../rtc/rtc_fakes.ts';
-
-// vitest resolves the server builds, whose effects never run — load the client builds
-vi.mock('svelte', async () =>
-	(await import('../ui/svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-vi.mock('svelte/reactivity', async () =>
-	(await import('../ui/svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
-);
 
 const ROOM = 'room_1';
 

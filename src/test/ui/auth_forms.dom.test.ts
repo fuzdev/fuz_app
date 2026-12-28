@@ -21,11 +21,6 @@ import AuthGateHarness from './AuthGateHarness.svelte';
 import ContextHarness from './ContextHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-
 let fetch_mock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {

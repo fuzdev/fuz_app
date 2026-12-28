@@ -8,16 +8,11 @@
  * @module
  */
 
-import { describe, test, assert, vi, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, test, assert, beforeAll, afterAll, afterEach } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 import SurfaceExplorer from '#lib/ui/SurfaceExplorer.svelte';
 import type { AppSurface } from '#lib/http/surface.ts';
-
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
 
 // jsdom has no Web Animations, and an expanded event row's transition calls
 // `animate`: a stub that finishes at once

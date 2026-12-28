@@ -52,7 +52,7 @@
     "esm-env": "^1",
     "hono": ">=4",
     "pg": ">=8",
-    "svelte": "^5",
+    "svelte": "^5.63.0",
     "ws": ">=8"
   },
   "peerDependenciesMeta": {
@@ -118,7 +118,7 @@
     "hono": "^4.13.19",
     "jsdom": "^28.1.0",
     "pg": "^8.20.0",
-    "svelte": "^5.58.0",
+    "svelte": "^5.63.0",
     "svelte-check": "^4.7.8",
     "svelte-docinfo": "^0.24.0",
     "svelte2tsx": "^0.7.63",

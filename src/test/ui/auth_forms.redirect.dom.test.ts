@@ -18,11 +18,6 @@ import SignupForm from '#lib/ui/SignupForm.svelte';
 import ContextHarness from './ContextHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-
 // there is no SvelteKit client to navigate, so record where the forms go
 const goto_mock = vi.hoisted(() => vi.fn<(url: string) => Promise<void>>());
 vi.mock('$app/navigation', () => ({ goto: goto_mock }));

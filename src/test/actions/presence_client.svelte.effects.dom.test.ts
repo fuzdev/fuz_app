@@ -8,7 +8,7 @@
  * @module
  */
 
-import { describe, test, assert, vi } from 'vitest';
+import { describe, test, assert } from 'vitest';
 import { flushSync } from 'svelte';
 
 import { PresenceClient } from '#lib/actions/presence_client.svelte.ts';
@@ -16,14 +16,6 @@ import type { PresenceRpc } from '#lib/actions/presence_rpc.ts';
 
 import { create_fake_presence_rpc } from './presence_client_fakes.ts';
 import { settle as settle_tasks } from '../fake_timers.ts';
-
-// vitest resolves the server builds, whose effects never run — load the client builds
-vi.mock('svelte', async () =>
-	(await import('../ui/svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-vi.mock('svelte/reactivity', async () =>
-	(await import('../ui/svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
-);
 
 const SET = 'set_1';
 

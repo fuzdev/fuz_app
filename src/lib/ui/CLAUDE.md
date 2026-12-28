@@ -87,10 +87,9 @@ for the admin shell is set in `provide_admin_rpc_contexts` too.
 ## Tests
 
 In `src/test/ui/`. A test that mounts a component is a `*.dom.test.ts` over
-`dom_test_helpers.ts`. vitest resolves svelte's server builds, so the file mocks
-`svelte` with the client one (`import_svelte_client`), and `svelte/reactivity`
-too when it checks what a change in a `KeyedAsyncSlot` or a `FormState` does to
-the page. `ContextHarness.svelte` sets the contexts a component needs.
+`dom_test_helpers.ts`. The `unit` project resolves svelte's client builds, by the
+`browser` condition in `vite.config.ts`. `ContextHarness.svelte` sets the contexts a
+component needs.
 
 `AuthState` can't be written from outside. A component's test casts a stub of
 the fields the component reads, and a test of the state itself answers

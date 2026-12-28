@@ -35,10 +35,6 @@ import {
 
 import { create_fake_timers, settle } from '../fake_timers.ts';
 
-// vitest resolves the server builds, whose effects never run — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
 vi.mock('esm-env', () => ({ BROWSER: true, DEV: true, NODE: true }));
 
 /** A new object each call, as each status read makes. */

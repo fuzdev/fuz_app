@@ -9,18 +9,13 @@
  * @module
  */
 
-import { describe, test, assert, vi, afterEach } from 'vitest';
+import { describe, test, assert, afterEach } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 import Datatable from '#lib/ui/Datatable.svelte';
 
 import ContextHarness from './ContextHarness.svelte';
 import DatatableHarness from './DatatableHarness.svelte';
-
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
 
 interface HarnessRow {
 	id?: string;

@@ -42,11 +42,6 @@ import TextsHarness from './TextsHarness.svelte';
 import ContextHarness from './ContextHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-
 /** Texts that name their key and values, so a test sees which text rendered. */
 const TEXTS_XX = Object.fromEntries(
 	Object.keys(FUZ_APP_TEXTS_EN).map((key) => [

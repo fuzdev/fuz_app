@@ -7,18 +7,10 @@
  * @module
  */
 
-import { describe, test, assert, vi } from 'vitest';
+import { describe, test, assert } from 'vitest';
 import { flushSync } from 'svelte';
 
 import { KeyedAsyncSlot } from '#lib/ui/keyed_async_slot.svelte.ts';
-
-// vitest resolves the server builds, whose effects never run — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-vi.mock('svelte/reactivity', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
-);
 
 /** Run `body` in an `$effect`, counting its runs. */
 const in_effect = (body: () => void) => {

@@ -7,7 +7,7 @@
  * @module
  */
 
-import { describe, test, assert, vi } from 'vitest';
+import { describe, test, assert } from 'vitest';
 
 import {
 	RoleGrantOffersState,
@@ -21,15 +21,6 @@ import ContextHarness from './ContextHarness.svelte';
 import { make_offer } from './role_grant_offer_fixtures.ts';
 import { truncate_uuid } from '#lib/ui/ui_format.ts';
 import { use_dom_mounts } from './dom_test_helpers.ts';
-
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-// the keyed slots' `SvelteMap` must be the reactive client one
-vi.mock('svelte/reactivity', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
-);
 
 const { mount_settled } = use_dom_mounts();
 

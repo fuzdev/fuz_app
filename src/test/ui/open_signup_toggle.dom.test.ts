@@ -8,17 +8,12 @@
  * @module
  */
 
-import { describe, test, assert, vi } from 'vitest';
+import { describe, test, assert } from 'vitest';
 
 import type { AppSettingsRpc } from '#lib/ui/app_settings_state.svelte.ts';
 import type { AppSettingsWithUsernameJson } from '#lib/auth/app_settings_schema.ts';
 import OpenSignupToggleHarness from './OpenSignupToggleHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
-
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
 
 const settings = (open_signup: boolean): AppSettingsWithUsernameJson => ({
 	open_signup,

@@ -9,7 +9,7 @@
  * @module
  */
 
-import { describe, test, assert, vi } from 'vitest';
+import { describe, test, assert } from 'vitest';
 import type { Component } from 'svelte';
 
 import AccountSessions from '#lib/ui/AccountSessions.svelte';
@@ -45,14 +45,6 @@ import {
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import ContextHarness from './ContextHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
-
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-vi.mock('svelte/reactivity', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
-);
 
 const { mount_settled } = use_dom_mounts();
 

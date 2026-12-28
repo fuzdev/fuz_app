@@ -25,14 +25,6 @@ import {
 import ContextHarness from './ContextHarness.svelte';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-vi.mock('svelte/reactivity', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('./reactivity')
-);
-
 const { mount_settled } = use_dom_mounts();
 
 const app_settings_rpc = {

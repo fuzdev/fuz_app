@@ -18,11 +18,6 @@ import { rpc_error } from '#lib/testing/stub_api.ts';
 import { JSONRPC_ERROR_CODES } from '#lib/http/jsonrpc_errors.ts';
 import { settle, use_dom_mounts } from './dom_test_helpers.ts';
 
-// vitest resolves the server builds, which can't mount — load the client builds
-vi.mock('svelte', async () =>
-	(await import('./svelte_client_test_helpers.ts')).import_svelte_client('.')
-);
-
 // jsdom has no Web Animations, and the popover's transition calls `animate`:
 // a stub that finishes at once
 const original_animate = Element.prototype.animate as typeof Element.prototype.animate | undefined;
