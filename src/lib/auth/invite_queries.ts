@@ -6,8 +6,6 @@
 
 import type { Uuid } from '../primitive_schemas.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
-import { assert_row } from '../db/assert_row.ts';
-import { is_pg_unique_violation } from '../db/pg_error.ts';
 import { columns_sql, iso8601_timestamp_expr, qualify_columns } from '../db/sql_columns.ts';
 import {
 	find_page_after_sql,
@@ -46,10 +44,10 @@ const invite_expr = iso8601_timestamp_expr(INVITE_COLUMNS, ['claimed_at', 'creat
 
 /**
  * Error thrown by `query_create_invite` when an unclaimed invite already
- * reserves the email or the username: the partial unique index
- * `idx_invite_email_unclaimed` or `idx_invite_username_unclaimed` refused the
- * insert (SQLSTATE `23505`), which aborts the caller's transaction. Twin of
- * the Rust `InviteCreateError::Duplicate`.
+ * reserves the email or the username, by the partial unique index
+ * `idx_invite_email_unclaimed` or `idx_invite_username_unclaimed`. Nothing is
+ * inserted and the caller's transaction stays usable. Twin of the Rust
+ * `InviteCreateError::Duplicate`.
  */
 export class InviteDuplicateError extends Error {
 	constructor() {
@@ -103,19 +101,16 @@ export const query_create_invite = async (
 	if (!parties.actor_is_live(input.created_by)) {
 		throw new InviteIssuerNotActiveError();
 	}
-	let row;
-	try {
-		row = await deps.db.query_one<Invite>(
-			`INSERT INTO invite (email, username, created_by)
-			 VALUES ($1, $2, $3)
-			 RETURNING ${columns_sql(INVITE_COLUMNS, invite_expr(''))}`,
-			[input.email ?? null, input.username ?? null, input.created_by]
-		);
-	} catch (err: unknown) {
-		if (is_pg_unique_violation(err)) throw new InviteDuplicateError();
-		throw err;
-	}
-	return assert_row(row, 'INSERT INTO invite');
+	// `DO NOTHING` so PostgreSQL's log never quotes the taken value (`query_create_account`).
+	const row = await deps.db.query_one<Invite>(
+		`INSERT INTO invite (email, username, created_by)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT DO NOTHING
+		 RETURNING ${columns_sql(INVITE_COLUMNS, invite_expr(''))}`,
+		[input.email ?? null, input.username ?? null, input.created_by]
+	);
+	if (!row) throw new InviteDuplicateError();
+	return row;
 };
 
 /**

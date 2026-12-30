@@ -542,6 +542,23 @@ describe_db(
 		});
 
 		describe('unique partial indexes', () => {
+			test('a duplicate raises no error in the database', async () => {
+				const db = get_db();
+				const created_by = await create_issuer({ db });
+				await query_create_invite({ db }, { username: 'dupuser', created_by });
+				await query_create_invite({ db }, { email: 'dup@example.com', created_by });
+				await db.transaction(async (tx) => {
+					for (const duplicate of [{ username: 'DUPUSER' }, { email: 'DUP@example.com' }]) {
+						const err = await assert_rejects(() =>
+							query_create_invite({ db: tx }, { ...duplicate, created_by })
+						);
+						assert.instanceOf(err, InviteDuplicateError);
+					}
+					await query_create_invite({ db: tx }, { username: 'newuser', created_by });
+				});
+				assert.strictEqual((await find_invites({ db })).length, 3);
+			});
+
 			test('rejects duplicate unclaimed email (case-insensitive)', async () => {
 				const deps = { db: get_db() };
 				const created_by = await create_issuer(deps);

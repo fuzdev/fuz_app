@@ -11,7 +11,7 @@
 
 import type { Account, Actor } from './account_schema.ts';
 
-import { query_create_account_with_actor } from './account_queries.ts';
+import { AccountTakenError, query_create_account_with_actor } from './account_queries.ts';
 import { create_capped_session } from './session_queries.ts';
 import { sign_session_cookie } from './session_cookie.ts';
 import { query_app_settings_load } from './app_settings_queries.ts';
@@ -32,7 +32,6 @@ import {
 	REST_RATE_LIMIT_EXCEEDED,
 	REST_SIGNUP_CONFLICT
 } from '../http/error_schemas.ts';
-import { is_pg_unique_violation } from '../db/pg_error.ts';
 import { is_service_unavailable_error } from '../http/service_unavailable.ts';
 import type { AuthSessionRouteOptions } from './account_routes.ts';
 import { start_fail_floor, warn_if_fail_floor_disabled } from './fail_floor.ts';
@@ -199,7 +198,7 @@ export const create_signup_route_specs = (
 					// `invite` is assigned inside the tx by the FOR UPDATE find;
 					// captured at the outer scope so the failure-audit catch
 					// branch can still reference `invite.id` after the tx rolls
-					// back on PG unique violation.
+					// back on a taken username or email.
 					let invite: Invite | undefined;
 
 					const emit_failure_audit = async (
@@ -308,8 +307,7 @@ export const create_signup_route_specs = (
 							await delay;
 							return route_fail(REST_NO_MATCHING_INVITE);
 						}
-						// Unique constraint violation: username or email already exists.
-						if (is_pg_unique_violation(e)) {
+						if (e instanceof AccountTakenError) {
 							ip_reserved.reservation.record();
 							account_reservation?.record();
 							await emit_failure_audit('signup_conflict');

@@ -116,6 +116,17 @@ const account_actor_expr = iso8601_timestamp_expr(ACCOUNT_COLUMNS, [
 ])('');
 
 /**
+ * Error thrown by `query_create_account` when another account, tombstoned or not, holds the
+ * username or the email. It doesn't say which. Twin of the Rust `AccountCreateError::Taken`.
+ */
+export class AccountTakenError extends Error {
+	constructor() {
+		super('the username or email is taken');
+		this.name = 'AccountTakenError';
+	}
+}
+
+/**
  * Create an account, without an actor (`query_create_account_with_actor` makes both).
  *
  * Pass a `username` parsed by `Username` and an `email` parsed by `Email`. Nothing here
@@ -123,21 +134,25 @@ const account_actor_expr = iso8601_timestamp_expr(ACCOUNT_COLUMNS, [
  * both (`query_account_with_password_hash`). A username that isn't lowercase throws the
  * driver's check violation, not its unique one.
  *
- * A username another account holds, or an email another holds in any case, throws the
- * driver's unique violation (`is_pg_unique_violation`). A tombstoned account still holds
- * its own.
+ * A taken username or email leaves the caller's transaction usable, with nothing inserted.
+ *
+ * @throws AccountTakenError if another account holds the username, or the email in any case; a tombstoned account still holds its own
  */
 export const query_create_account = async (
 	deps: QueryDeps,
 	input: CreateAccountInput
 ): Promise<Account> => {
+	// The conflict is the statement's to handle: a unique violation's detail quotes the taken
+	// value, which PostgreSQL writes to its log. It waits on an uncommitted holder either way.
 	const row = await deps.db.query_one<Account>(
 		`INSERT INTO account (username, password_hash, email)
 		 VALUES ($1, $2, $3)
+		 ON CONFLICT DO NOTHING
 		 RETURNING ${columns_sql(ACCOUNT_READ_COLUMNS, account_actor_expr)}`,
 		[input.username, input.password_hash, input.email ?? null]
 	);
-	return assert_row(row, 'INSERT INTO account');
+	if (!row) throw new AccountTakenError();
+	return row;
 };
 
 /**

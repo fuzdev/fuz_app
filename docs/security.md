@@ -3349,11 +3349,18 @@ window to expire. Use nginx-level `limit_req` as a complementary defense —
 nginx rate limit state persists across app restarts and provides IP-based
 protection independent of the application.
 
+### A Taken Username or Email in PostgreSQL's Log
+
+A unique violation's detail quotes the value (`Key (username)=(…) already
+exists.`), and PostgreSQL logs it at its default verbosity. So the inserts of an
+account and of an invite are `ON CONFLICT DO NOTHING`, and no row back is the
+refusal (`AccountTakenError`, `InviteDuplicateError`).
+
 ### PostgreSQL Error Code Detection
 
-Unique constraint violations in signup use PostgreSQL error code `23505`
-(`unique_violation`) rather than string matching on error messages. This is
-robust across PostgreSQL versions and locales. `http/db_routes.ts` detects foreign
-key violations the same way, through `is_pg_foreign_key_violation`
+A constraint violation is told by its PostgreSQL error code, `23505`
+(`unique_violation`) for one, rather than by string matching on error messages.
+This is robust across PostgreSQL versions and locales. `http/db_routes.ts` detects
+foreign key violations the same way, through `is_pg_foreign_key_violation`
 (`db/pg_error.ts`), which is true for both `23503` (`foreign_key_violation`) and
 `23001` (`restrict_violation`).

@@ -9,6 +9,7 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { pg_error_code } from '#lib/db/pg_error.ts';
 
 import {
+	AccountTakenError,
 	query_create_account,
 	query_account_by_id,
 	query_account_by_username,
@@ -410,7 +411,7 @@ describe_db(
 						email: 'DUPE@Example.COM'
 					})
 				);
-				assert.ok(err.message.includes('unique') || err.message.includes('duplicate'));
+				assert.instanceOf(err, AccountTakenError);
 			});
 
 			test('rejects duplicate usernames', async () => {
@@ -420,7 +421,36 @@ describe_db(
 				const err = await assert_rejects(() =>
 					query_create_account(deps, { username: 'heidi', password_hash: 'hash2' })
 				);
-				assert.ok(err.message.includes('unique') || err.message.includes('duplicate'));
+				assert.instanceOf(err, AccountTakenError);
+			});
+
+			// PostgreSQL logs an error's detail, which quotes the taken value, so a taken one
+			// raises none: the transaction it met goes on.
+			test('a taken username or email raises no error in the database', async () => {
+				const db = get_db();
+				await query_create_account(
+					{ db },
+					{ username: 'heidi', password_hash: 'hash', email: 'heidi@example.com' }
+				);
+				await db.transaction(async (tx) => {
+					for (const taken of [
+						{ username: 'heidi' },
+						{ username: 'ivan', email: 'Heidi@example.com' }
+					]) {
+						const err = await assert_rejects(() =>
+							query_create_account({ db: tx }, { ...taken, password_hash: 'hash2' })
+						);
+						assert.instanceOf(err, AccountTakenError);
+					}
+					await query_create_account({ db: tx }, { username: 'judy', password_hash: 'hash' });
+				});
+				const rows = await db.query<{ username: string }>(
+					'SELECT username FROM account ORDER BY username'
+				);
+				assert.deepStrictEqual(
+					rows.map((r) => r.username),
+					['heidi', 'judy']
+				);
 			});
 
 			test('find_by_username is case-insensitive', async () => {
