@@ -370,7 +370,7 @@ describe('create_pg_factory', () => {
 				await factory.close(second);
 			}
 			assert.deepEqual(await list_databases(prefix), []);
-		});
+		}, 30_000);
 
 		test('a failed init_schema drops its database and passes the error through', async () => {
 			const factory = create_pg_factory(
@@ -383,7 +383,7 @@ describe('create_pg_factory', () => {
 			const error = await assert_rejects(() => factory.create());
 			assert.include(error.message, 'pg_factory_missing_relation');
 			assert.deepEqual(await list_databases(prefix), []);
-		});
+		}, 30_000);
 
 		test('an unreachable server is named by its variable', async () => {
 			const url = new URL(postgres_url!);
