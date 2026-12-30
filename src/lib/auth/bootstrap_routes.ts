@@ -13,7 +13,10 @@ import { bootstrap_account, read_bootstrap_token } from './bootstrap_account.ts'
 import type { DaemonTokenState } from './daemon_token.ts';
 import type { BootstrapTokenStore } from './bootstrap_token_store.ts';
 import { bootstrap_route_shape } from './bootstrap_route_schema.ts';
+import { ROLE_KEEPER } from './role_schema.ts';
+import { query_role_grant_find_account_id_for_role } from './role_grant_queries.ts';
 import type { Db } from '../db/db.ts';
+import type { QueryDeps } from '../db/query_deps.ts';
 import { attach_route_handler, type RouteSpec } from '../http/route_spec.ts';
 import { route_fail, route_ok } from '../http/route_result.ts';
 import { rate_limit_ip_key } from '../http/ip_canonical.ts';
@@ -87,9 +90,11 @@ export interface IsBootstrapAvailableDeps {
  * - a missing `bootstrap_lock` row is unavailable, logged as an `error` — the
  *   migration seeds it, and without it every bootstrap would be refused in
  *   its transaction while `/status` advertised an open window
- * - bootstrapped, no readable token file: `info`, the steady state
+ * - bootstrapped, no token file: `info`, the steady state
  * - bootstrapped with a readable token file: a `warn` naming it — it would
  *   reopen bootstrap on an empty database, so the operator should delete it
+ * - bootstrapped with a token file whose read is refused, such as a symlink or
+ *   one with an open mode: a `warn` naming it, with the reason
  * - not bootstrapped and the file unreadable: a `warn` with the reason (and
  *   the `error` a short token logs)
  *
@@ -120,19 +125,22 @@ export const is_bootstrap_available = async (
 	}
 
 	if (lock_row.bootstrapped) {
-		let present = true;
 		try {
 			await token_store.read_token();
-		} catch {
-			present = false;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+				log.info('Bootstrap unavailable: already bootstrapped');
+			} else {
+				log.warn(
+					`Bootstrap token file unreadable on a bootstrapped server at ${token_store.path} — it is no longer needed, so delete it rather than fix it:`,
+					err
+				);
+			}
+			return false;
 		}
-		if (present) {
-			log.warn(
-				`Bootstrap token file present on a bootstrapped server at ${token_store.path} — it would reopen bootstrap on an empty database; delete it`
-			);
-		} else {
-			log.info('Bootstrap unavailable: already bootstrapped');
-		}
+		log.warn(
+			`Bootstrap token file present on a bootstrapped server at ${token_store.path} — it would reopen bootstrap on an empty database; delete it`
+		);
 		return false;
 	}
 
@@ -145,6 +153,37 @@ export const is_bootstrap_available = async (
 
 	log.info(`Bootstrap token available: ${token_store.path}`);
 	return true;
+};
+
+export interface WarnOnMissingKeeperDeps extends QueryDeps {
+	log: Logger;
+}
+
+/**
+ * Logs a `warn` when the database is bootstrapped and no live account holds the
+ * keeper role. Bootstrap won't open again there, so only an undelete of a removed
+ * keeper or a change in the database brings one back. For boot, whether or not the
+ * server takes a daemon token.
+ *
+ * A failed read is a `warn` too, and doesn't throw.
+ *
+ * Twin of the Rust spine's `warn_on_missing_keeper`.
+ */
+export const warn_on_missing_keeper = async (deps: WarnOnMissingKeeperDeps): Promise<void> => {
+	const { log } = deps;
+	try {
+		const lock_row = await deps.db.query_one<{ bootstrapped: boolean }>(
+			'SELECT bootstrapped FROM bootstrap_lock WHERE id = 1'
+		);
+		if (!lock_row?.bootstrapped) return;
+		if ((await query_role_grant_find_account_id_for_role(deps, ROLE_KEEPER)) !== null) return;
+	} catch (error) {
+		log.warn('Checking for a live keeper failed:', error);
+		return;
+	}
+	log.warn(
+		"No live account holds the keeper role on a bootstrapped server — bootstrap won't open again; undelete a deleted one or restore one in the database"
+	);
 };
 
 /**

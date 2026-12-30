@@ -59,6 +59,7 @@ import type { MiddlewareCarveOut, MiddlewareSpec } from '../http/middleware_spec
 import {
 	is_bootstrap_available,
 	create_bootstrap_route_specs,
+	warn_on_missing_keeper,
 	type BootstrapStatus
 } from '../auth/bootstrap_routes.ts';
 import { assemble_app_surface } from './app_surface_assembly.ts';
@@ -1074,6 +1075,8 @@ const assemble_app_server = async (
 			log.warn('daemon token: resolving the keeper account failed', error);
 		}
 	}
+
+	await warn_on_missing_keeper(deps);
 
 	const bootstrap_status: BootstrapStatus =
 		options.bootstrap?.mode === 'live'

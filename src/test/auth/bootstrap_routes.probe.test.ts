@@ -6,8 +6,8 @@
  * "bootstrap is available" can never be laxer than the read it gates. It
  * reads the lock first, and reports each state at its level: a missing lock
  * row an error, a bootstrapped server with no token file info, one with a
- * token file still present a warning naming it, an open window with an
- * unreadable file a warning with the reason. Twin of the Rust spine's
+ * token file still present a warning naming it, readable or not, an open
+ * window with an unreadable file a warning with the reason. Twin of the Rust spine's
  * `is_bootstrap_available`.
  *
  * @module
@@ -119,7 +119,7 @@ describe('is_bootstrap_available', () => {
 		const { log, lines } = recording_log();
 		const available = await is_bootstrap_available(
 			{ db: stub_db_with_lock(true), log },
-			{ token_store: store(new Error('ENOENT: /token')) }
+			{ token_store: store(Object.assign(new Error('no such file: /token'), { code: 'ENOENT' })) }
 		);
 		assert.strictEqual(available, false);
 		assert.deepEqual(lines.warn, []);
@@ -137,6 +137,29 @@ describe('is_bootstrap_available', () => {
 		assert.strictEqual(lines.warn.length, 1);
 		assert.include(lines.warn[0], '/token');
 		assert.include(lines.warn[0], 'delete it');
+	});
+
+	test('a bootstrapped server with a token file whose read is refused warns naming it, with the reason', async () => {
+		for (const error of [
+			new Error('insecure permissions on /token: 644 (expected 0600)'),
+			new Error('secure file is a symlink: /token'),
+			Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+		]) {
+			const { log } = recording_log();
+			const warns: Array<Array<unknown>> = [];
+			log.warn = (...args: Array<unknown>) => void warns.push(args);
+			const available = await is_bootstrap_available(
+				{ db: stub_db_with_lock(true), log },
+				{ token_store: store(error) }
+			);
+			assert.strictEqual(available, false);
+			assert.deepStrictEqual(warns, [
+				[
+					'Bootstrap token file unreadable on a bootstrapped server at /token — it is no longer needed, so delete it rather than fix it:',
+					error
+				]
+			]);
+		}
 	});
 
 	test('a missing lock row reports unavailable with an error, even with a good token', async () => {

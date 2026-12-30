@@ -14,6 +14,7 @@ import { describe, test, assert, beforeAll, afterAll, afterEach } from 'vitest';
 import { wait } from '@fuzdev/fuz_util/async.ts';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
+import { RecordingLogger } from '@fuzdev/fuz_util/recording_logger.ts';
 import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
 	boolean,
@@ -386,6 +387,45 @@ describe('create_app_server', () => {
 		} finally {
 			await server.close();
 		}
+	});
+
+	test('assembly warns once when the database is bootstrapped and has no live keeper', async () => {
+		const config = await create_config();
+		const { deps } = config.backend;
+		const recording = new RecordingLogger();
+		deps.log = recording;
+		/** The warnings of one boot over the config's database. */
+		const boot_warnings = async (): Promise<Array<string>> => {
+			recording.records.length = 0;
+			await (await create_app_server(config)).close();
+			return recording.texts('warn').filter((text) => text.includes('keeper'));
+		};
+		const warning =
+			"No live account holds the keeper role on a bootstrapped server — bootstrap won't open again; undelete a deleted one or restore one in the database";
+
+		assert.deepStrictEqual(await boot_warnings(), [], 'a fresh database');
+
+		await deps.db.query('UPDATE bootstrap_lock SET bootstrapped = true WHERE id = 1');
+		assert.deepStrictEqual(await boot_warnings(), [warning], 'no keeper at all');
+
+		const { account, actor } = await create_test_account_with_actor(deps.db, {
+			username: 'keeper'
+		});
+		await query_create_role_grant(deps, {
+			actor_id: actor.id,
+			role: ROLE_KEEPER,
+			granted_by: null
+		});
+		assert.deepStrictEqual(await boot_warnings(), [], 'a live keeper');
+
+		await deps.db.query('UPDATE account SET deleted_at = NOW() WHERE id = $1', [account.id]);
+		assert.deepStrictEqual(await boot_warnings(), [warning], 'a deleted keeper');
+
+		// a failed read is reported and doesn't stop the boot
+		await deps.db.query('ALTER TABLE bootstrap_lock RENAME TO bootstrap_lock_gone');
+		const failed = await boot_warnings();
+		assert.strictEqual(failed.length, 1);
+		assert.match(failed[0]!, /^Checking for a live keeper failed: /);
 	});
 
 	test('on_effect_error is called when a pending effect rejects', async () => {

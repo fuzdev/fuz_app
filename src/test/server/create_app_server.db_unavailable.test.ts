@@ -68,6 +68,8 @@ const request_with_failing_db = async (
 		],
 		rate_limiters: 'disabled_for_testing'
 	});
+	// what the boot read, so only the request's are counted
+	statements.length = 0;
 	try {
 		const cookie = await create_session_cookie_value(keyring, 'session-token');
 		const res = await server.app.request(path, {

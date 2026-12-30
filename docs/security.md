@@ -315,11 +315,15 @@ legitimate operator.
 - **The boot report**: the lock is read first. A readable token file still
   present on a bootstrapped database is a warning naming the path — it would
   reopen bootstrap on an empty database, so delete it; a setup step that
-  re-creates the token on every start causes it. A file the read refuses (a
-  symlink, a permissive mode) gets no such warning, as if it were absent. An
-  unreadable token file on an open window is a warning with the reason, a
-  missing `bootstrap_lock` row reads as unavailable with an error, and a lock
-  read that fails stops the boot
+  re-creates the token on every start causes it. A file the read refuses there (a
+  symlink, a permissive mode) is a warning with the reason. It isn't needed any
+  more either, so delete it rather than fix it. An unreadable token file on an
+  open window is a warning with the reason, a missing `bootstrap_lock` row reads
+  as unavailable with an error, and a lock read that fails stops the boot. A
+  bootstrapped database where no live account holds the keeper role is a warning
+  at every boot, with or without a token file: bootstrap won't open again there,
+  so only an undelete of a removed keeper or a change in the database brings one
+  back
 - **The lock race loser** answers 403 `already_bootstrapped` and closes its
   window, with no audit row and no limiter charge, on both spines
 - **The keeper is set after the commit**: a successful bootstrap sets the

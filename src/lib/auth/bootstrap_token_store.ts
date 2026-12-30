@@ -28,7 +28,8 @@ export interface BootstrapTokenStore {
 	/**
 	 * Read the raw token bytes.
 	 *
-	 * @throws Error when the file is missing or refused
+	 * @throws Error when the file is missing or refused. A missing one's `code` is
+	 * `'ENOENT'`: on a bootstrapped server any other is warned about at boot
 	 */
 	read_token: () => Promise<Uint8Array>;
 	/**
