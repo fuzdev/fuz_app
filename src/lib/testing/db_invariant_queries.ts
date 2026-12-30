@@ -17,8 +17,8 @@ import './assert_dev_env.ts';
  * - **History** — the rows against the removals in `audit_log`, which an undelete
  *   leaves in place.
  *
- * An invite's issuer is its `created_by` actor's account, or — once a purge's
- * cascade has nulled `created_by` — the `account_id` of the invite's
+ * An invite's issuer is its `created_by` actor's account, or — once a purge
+ * has deleted that actor — the `account_id` of the invite's
  * successful `invite_create` audit row (`metadata.invite_id`; both spines
  * write it). An invite with neither has no known issuer, and nothing checks
  * its issuer. `account_purge` counts as a removal only for invites: a purge's

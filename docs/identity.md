@@ -245,7 +245,8 @@ act, such as redeeming an invite link, is written directly.
 `source_offer_id IS NULL`, offer-accepted rows point back at the offer
 that produced them. It is a provenance stamp, like `granted_by` and
 `revoked_by`, with no foreign key: a purge that deletes the offer, or the
-actor a stamp names, leaves the id as written. Authorization reads (the
+actor a stamp names, leaves the id as written. The offer's
+`resulting_role_grant_id` is one too. Authorization reads (the
 in-memory `has_*` helpers on `RequestContext`, and the SQL
 `query_role_grant_find_active_for_actor` for arbitrary-actor checks) do not
 discriminate between the paths — a role_grant is a role_grant. The offer

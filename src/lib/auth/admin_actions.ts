@@ -685,8 +685,8 @@ export const create_admin_actions = (
 		await lock_removed_account_offers(ctx, target_account_id, actors);
 		await cancel_outgoing_offers(ctx, target_account_id, actors);
 		await cancel_incoming_offers(ctx, target_account_id);
-		// Before the cascade too: `invite.created_by` is `ON DELETE SET NULL`, so
-		// the cascade would leave the account's unclaimed invites usable.
+		// The cascade reaches no invite, so it would leave the account's unclaimed
+		// ones usable.
 		await void_unclaimed_invites(ctx, actors);
 		// Before the cascade as well, which would lock the sessions and tokens in
 		// its plan's order and could deadlock with a revoke or a sweep. These lock

@@ -14,11 +14,11 @@ export interface Invite {
 	id: Uuid;
 	email: Email | null;
 	username: Username | null;
-	/** The claiming account. Back to `null` when that account is purged, so read `claimed_at` for whether the invite is claimed. */
+	/** The claiming account. The id stays when that account is purged. */
 	claimed_by: Uuid | null;
 	claimed_at: string | null;
 	created_at: string;
-	/** The issuing actor, `null` once it is purged. */
+	/** The issuing actor. The id stays when that actor is purged. */
 	created_by: Uuid | null;
 }
 
@@ -41,7 +41,7 @@ export type InviteJson = Infer<typeof InviteJson>;
 /**
  * Invite data with names, a `@fuzdev/fuz_schema` schema. `created_by_username` is
  * the issuing actor's `name`, and `claimed_by_username` the claiming account's
- * `username`. Each is `null` when its id is.
+ * `username`. Each is `null` when its id is, or names nobody since a purge.
  */
 export const InviteWithUsernamesJson = object({
 	...InviteJson.def,

@@ -156,7 +156,7 @@ const AUTH_MIGRATIONS: Array<Migration> = [
 	},
 	// Drops the foreign keys of the provenance stamps: `actor.updated_by` /
 	// `deleted_by`, `role_grant.granted_by` / `revoked_by` and
-	// `role_grant.source_offer_id`. The auth tables' other foreign keys stay.
+	// `role_grant.source_offer_id`.
 	//
 	// A stamp records who did a thing, so it keeps the id it was written with after
 	// its actor (or offer) is purged, as `audit_log`'s identity columns and
@@ -177,7 +177,17 @@ const AUTH_MIGRATIONS: Array<Migration> = [
 	// log or a live shared database, build it out of band first with
 	// `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_audit_log_outcome_created_at ON audit_log (outcome, created_at)`,
 	// then check `pg_index.indisvalid`, and this entry is a no-op.
-	{ name: 'audit_log_retention_index', sql: AUTH_MIGRATION_SQL.audit_log_retention_index }
+	{ name: 'audit_log_retention_index', sql: AUTH_MIGRATION_SQL.audit_log_retention_index },
+	// Drops the foreign keys of three more columns that record who or what:
+	// `invite.created_by` / `claimed_by` and `role_grant_offer.resulting_role_grant_id`.
+	// They keep their id once it names nobody, for the reasons on
+	// `drop_provenance_stamp_foreign_keys`. The offer's key also refused a delete of
+	// an accepted offer's grant alone, since `ON DELETE SET NULL` broke
+	// `role_grant_offer_role_grant_iff_accepted`.
+	{
+		name: 'drop_invite_and_offer_stamp_foreign_keys',
+		sql: AUTH_MIGRATION_SQL.drop_invite_and_offer_stamp_foreign_keys
+	}
 ];
 
 /**

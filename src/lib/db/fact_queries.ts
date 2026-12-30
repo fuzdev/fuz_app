@@ -163,7 +163,7 @@ export const query_get_fact_refs = async (
  * returned `external_url`, with the checks `query_orphan_facts_delete` lists.
  *
  * NOTE: this is a low-level primitive: it takes no lock and checks nothing, so
- * it deletes a fact a live cell still references. The orphan sweep is
+ * it deletes a fact a cell still references. The orphan sweep is
  * `query_orphan_facts_delete`.
  */
 export const query_delete_fact = async (
@@ -232,30 +232,30 @@ export const FACT_STORE_TABLES: ReadonlyArray<string> = Object.freeze([
 ]);
 
 /**
- * Correlated `NOT EXISTS` over `cell` — no active (non-tombstone) cell's
- * `refs` array contains the fact's hash. Always the first clause of
- * `orphan_fact_not_referenced_sql`. Twin of the Rust
- * `ORPHAN_FACT_NOT_IN_LIVE_CELL`.
+ * Correlated `NOT EXISTS` over `cell` — no cell's `refs` array contains the
+ * fact's hash. A deleted cell keeps its facts while its row stands. Always the
+ * first clause of `orphan_fact_not_referenced_sql`. Twin of the Rust
+ * `ORPHAN_FACT_NOT_IN_CELL`.
  */
-const ORPHAN_FACT_NOT_IN_LIVE_CELL = `NOT EXISTS (
+const ORPHAN_FACT_NOT_IN_CELL = `NOT EXISTS (
 		   SELECT 1 FROM cell c
 		   WHERE c.refs @> ARRAY[f.hash]::text[]
-		     AND c.deleted_at IS NULL
 		 )`;
 
 /**
- * The orphan predicate's reference half: a fact is orphaned when no active
- * cell's `refs` contains its hash and no row of any of `references` names it.
- * Spliced into the orphan queries (the count, the sample, and the sweep's
- * lock and its delete) so the predicate is built in one place; each query
- * keeps its own `older_than` filter, which pairs `fact.created_at` with
- * `ORPHAN_FACT_NOT_RECENTLY_HELD`. Twin of the Rust function of the same name.
+ * The orphan predicate's reference half: a fact is orphaned when no cell's
+ * `refs`, a deleted one's included, contains its hash and no row of any of
+ * `references` names it. Spliced into the orphan queries (the count, the sample,
+ * and the sweep's lock and its delete) so the predicate is built in one place;
+ * each query keeps its own `older_than` filter, which pairs `fact.created_at`
+ * with `ORPHAN_FACT_NOT_RECENTLY_HELD`. Twin of the Rust function of the same
+ * name.
  *
  * @throws Error when a reference names an invalid SQL identifier or one of
  *   `FACT_STORE_TABLES`
  */
 const orphan_fact_not_referenced_sql = (references: ReadonlyArray<FactReferenceColumn>): string => {
-	let sql = ORPHAN_FACT_NOT_IN_LIVE_CELL;
+	let sql = ORPHAN_FACT_NOT_IN_CELL;
 	for (const { table, column } of references) {
 		assert_valid_sql_identifier(table);
 		assert_valid_sql_identifier(column);
@@ -302,8 +302,8 @@ export interface OrphanFactsFindResult {
 }
 
 /**
- * Compute the "orphan facts" set: rows in `fact` where no active
- * (non-tombstone) `cell.refs` array contains the hash and no row of
+ * Compute the "orphan facts" set: rows in `fact` where no
+ * `cell.refs` array, a deleted cell's included, contains the hash and no row of
  * `references` names it (the app's own typed references,
  * `FactReferenceColumn`; pass `[]` when cells are its only fact consumer).
  *

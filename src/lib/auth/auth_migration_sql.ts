@@ -28,6 +28,10 @@ ALTER TABLE api_token ALTER COLUMN scope SET NOT NULL;
 `,
 	audit_log_retention_index: `CREATE INDEX IF NOT EXISTS idx_audit_log_outcome_created_at ON audit_log (outcome, created_at);
 `,
+	drop_invite_and_offer_stamp_foreign_keys: `ALTER TABLE invite DROP CONSTRAINT IF EXISTS invite_created_by_fkey;
+ALTER TABLE invite DROP CONSTRAINT IF EXISTS invite_claimed_by_fkey;
+ALTER TABLE role_grant_offer DROP CONSTRAINT IF EXISTS role_grant_offer_resulting_role_grant_id_fkey;
+`,
 	drop_provenance_stamp_foreign_keys: `ALTER TABLE actor DROP CONSTRAINT IF EXISTS actor_updated_by_fkey;
 ALTER TABLE actor DROP CONSTRAINT IF EXISTS actor_deleted_by_fkey;
 ALTER TABLE role_grant DROP CONSTRAINT IF EXISTS role_grant_granted_by_fkey;

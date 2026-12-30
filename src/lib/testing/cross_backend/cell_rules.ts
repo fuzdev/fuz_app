@@ -54,7 +54,7 @@ export interface CellRulesCrossTestOptions extends RpcPathCapabilityGatedCrossSu
  * holding `role`, as `describe_cell_grant_role_cross_tests` needs too.
  *
  * Gated on `capabilities.cell_relations`. The deleted-cell case also needs
- * `cell_crud`, and the system-cell case `account_lifecycle`.
+ * `cell_crud`, and the purged-owner case `account_lifecycle`.
  */
 export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptions): void => {
 	const { setup_test, capabilities } = options;
@@ -301,49 +301,54 @@ export const describe_cell_rules_cross_tests = (options: CellRulesCrossTestOptio
 
 		test_if(
 			requires(capabilities, ['cell_relations', 'account_lifecycle']),
-			'a system cell is edited by a global admin alone: a purged owner leaves its editor grant viewing',
+			"a purged owner's editor keeps edit, and only an admin manages",
 			async () => {
 				const fixture = await setup_test();
-				const owner = await fixture.create_account({ username: 'rules_system_owner' });
-				const editor = await fixture.create_account({ username: 'rules_system_editor' });
+				const owner = await fixture.create_account({ username: 'rules_purged_owner' });
+				const editor = await fixture.create_account({ username: 'rules_purged_editor' });
 				const owner_h = owner.create_session_headers();
 				const editor_h = editor.create_session_headers();
 				const admin_h = fixture.create_session_headers();
 
 				const cell = await create(fixture, owner_h, { kind: 'note' });
 				await grant_actor(fixture, owner_h, cell.id, editor.actor.id, 'editor');
-				// the control: the grant edits while the cell has an owner
+				// the control: the grant edits while the owner's account stands
 				const edited = expect_output(
 					await call(fixture, 'cell_update', { cell_id: cell.id, data: { label: 'a' } }, editor_h),
 					CellUpdateOutput
 				);
 				assert.strictEqual(edited.cell.updated_by, editor.actor.id);
 
-				// `created_by` is `ON DELETE SET NULL`: the purge makes it a system cell
+				// `created_by` has no foreign key: it keeps the id, which now names nobody
 				await cross_account_purge(fixture, rpc_path, owner.account.id);
 
 				const seen = expect_output(
 					await call(fixture, 'cell_get', { id: cell.id }, editor_h),
 					CellGetOutput
 				);
-				assert.strictEqual(seen.cell.created_by, null, 'the purge leaves a system cell');
-				assert.strictEqual(seen.can_edit, false, 'an editor grant on a system cell gives view');
+				assert.strictEqual(seen.cell.created_by, owner.actor.id, 'the purge leaves the byline');
+				assert.strictEqual(seen.can_edit, true, 'the grant still edits');
+				assert.strictEqual(seen.can_grant, false, 'and still manages nothing');
 
-				const refused = await call(
-					fixture,
-					'cell_update',
-					{ cell_id: cell.id, data: { label: 'b' } },
-					editor_h
+				const by_editor = expect_output(
+					await call(fixture, 'cell_update', { cell_id: cell.id, data: { label: 'b' } }, editor_h),
+					CellUpdateOutput
 				);
-				assert.strictEqual(refused.status, 404, `the grantee's edit: ${JSON.stringify(refused)}`);
+				assert.deepStrictEqual(by_editor.cell.data, { label: 'b' });
+
+				const refused = await call(fixture, 'cell_delete', { cell_id: cell.id }, editor_h);
+				assert.strictEqual(refused.status, 404, `the editor's delete: ${JSON.stringify(refused)}`);
 				assert.strictEqual(error_reason(refused), ERROR_CELL_NOT_FOUND);
 
 				const by_admin = expect_output(
-					await call(fixture, 'cell_update', { cell_id: cell.id, data: { label: 'c' } }, admin_h),
-					CellUpdateOutput
+					await call(fixture, 'cell_get', { id: cell.id }, admin_h),
+					CellGetOutput
 				);
-				assert.strictEqual(by_admin.cell.updated_by, fixture.actor.id);
-				assert.deepStrictEqual(by_admin.cell.data, { label: 'c' });
+				assert.strictEqual(by_admin.can_grant, true, 'an admin manages it');
+				expect_output(
+					await call(fixture, 'cell_delete', { cell_id: cell.id }, admin_h),
+					CellDeleteOutput
+				);
 			}
 		);
 

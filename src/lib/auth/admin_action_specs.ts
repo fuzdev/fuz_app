@@ -578,7 +578,7 @@ export const account_delete_action_spec = {
 
 /**
  * Hard-delete an account, tombstoned or not, with no way to undo it. The cells its actors
- * created stay, with a null `created_by` (`docs/security.md` §Authorization).
+ * created stay, still naming them in `created_by` (`docs/security.md` §Authorization).
  */
 export const account_purge_action_spec = {
 	method: 'account_purge',

@@ -3,9 +3,10 @@
  *
  * Covers the happy-path accept (role_grant insert + audit fan-out + an active grant),
  * idempotent re-accept on race, the `already_terminal` rejection on
- * declined / retracted offers and on a replay after the grant was revoked, and the recipient-mismatch IDOR guard
- * (404-over-403 with zero column mutation). Supersede semantics on accept
- * live in `role_grant_offer_queries.supersede.db.test.ts`.
+ * declined / retracted offers and on a replay after the grant was revoked or
+ * deleted, and the recipient-mismatch IDOR guard (404-over-403 with zero
+ * column mutation). Supersede semantics on accept live in
+ * `role_grant_offer_queries.supersede.db.test.ts`.
  *
  * @module
  */
@@ -117,6 +118,37 @@ describe_db('role_grant_offer_queries.accept', (get_db) => {
 		// Doc: "empty on the race-loser path". Pin so a refactor that
 		// re-emits the supersede side on retry surfaces here.
 		assert.strictEqual(second.superseded_offers.length, 0);
+	});
+
+	// Nothing in the spine deletes a grant alone; an operator's SQL can.
+	// `resulting_role_grant_id` has no foreign key, so nothing sets it null, which
+	// `role_grant_offer_role_grant_iff_accepted` refuses on an accepted offer.
+	test('an accepted offer outlives a delete of its grant, keeping the id; a replay throws already_terminal', async () => {
+		const db = get_db();
+		const deps = { db, log };
+		const grantor = await make_account(db, 'grantor_grant_gone');
+		const recipient = await make_account(db, 'recipient_grant_gone');
+		const offer = await create_pending_offer(db, grantor, recipient);
+		const accept = () =>
+			query_accept_offer(
+				deps,
+				{
+					offer_id: offer.id,
+					to_account_id: recipient.account_id,
+					actor_id: recipient.actor_id
+				},
+				offer_grantor_check_admit_all
+			);
+		const accepted = await accept();
+
+		await db.query('DELETE FROM role_grant WHERE id = $1', [accepted.role_grant.id]);
+
+		const after = await select_role_grant_offer(deps, offer.id);
+		assert.ok(after, 'the offer stands');
+		assert.strictEqual(after.resulting_role_grant_id, accepted.role_grant.id);
+		assert.strictEqual(after.accepted_at, accepted.offer.accepted_at);
+		const err = await assert_rejects(accept);
+		assert.instanceOf(err, RoleGrantOfferAlreadyTerminalError);
 	});
 
 	test('a replay after the grant is revoked throws already_terminal, not the revoked grant', async () => {

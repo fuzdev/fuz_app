@@ -216,8 +216,8 @@ and mounts their surfaces explicitly.
 
 **Cells** (`db/cell_*`, `auth/cell_*`, namespace `fuz_cell`) — document cells:
 mutable JSON rows with an owner, a visibility and grants. A `cell` row carries
-identity, a `jsonb data` body, an owner (`created_by`), a last-editor stamp
-(`updated_by`), `visibility`, an optional global
+identity, a `jsonb data` body, an owner (`created_by`, whose id stays after a
+purge), a last-editor stamp (`updated_by`), `visibility`, an optional global
 `path`, an optional write-once `kind` (the capability/identity axis a
 creation authorizer gates on — a top-level column, not a `data` field), and
 fact refs derived from `data` (string values that are exactly a fact hash).

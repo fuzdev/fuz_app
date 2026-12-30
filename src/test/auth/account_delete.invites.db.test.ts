@@ -3,9 +3,9 @@
  * account's actors issued.
  *
  * An invite records no authority, so one outliving its issuer's account would
- * still admit a signup. Soft delete deletes them; purge deletes them before its
- * cascade, which would otherwise null `invite.created_by` and leave them
- * usable — each with an `invite_delete` audit row. A claimed invite is kept.
+ * still admit a signup. Both delete them, each with an `invite_delete` audit
+ * row; a purge's cascade reaches no invite, so it wouldn't. A claimed invite is
+ * kept, still naming who issued and who claimed it, whichever is removed.
  * Twin of the Rust `account_removal_deletes_the_accounts_unclaimed_invites`
  * (`fuz_auth`).
  *
@@ -43,7 +43,7 @@ const test_app_options: CreateTestAppOptions = {
 };
 
 describe_db('account removal deletes unclaimed invites', (get_db) => {
-	test('delete and purge delete every unclaimed invite the account issued, audited; a claimed one stays', async () => {
+	test('delete and purge delete every unclaimed invite the account issued, audited; a claimed one stays as written', async () => {
 		const events: Array<AuditLogEvent> = [];
 		const test_app = await create_test_app({
 			...test_app_options,
@@ -83,6 +83,12 @@ describe_db('account removal deletes unclaimed invites', (get_db) => {
 				{ username: `invitee_c_${spec.method}`, created_by: issuer.actor.id }
 			);
 			await query_invite_claim_unscoped({ db }, claimed.id, bystander.account.id);
+			// one the removed account claimed, issued by another
+			const claimed_by_removed = await query_create_invite(
+				{ db },
+				{ username: `invitee_d_${spec.method}`, created_by: bystander.actor.id }
+			);
+			await query_invite_claim_unscoped({ db }, claimed_by_removed.id, issuer.account.id);
 
 			const params =
 				spec === account_purge_action_spec
@@ -123,7 +129,30 @@ describe_db('account removal deletes unclaimed invites', (get_db) => {
 					`${spec.method}: account_id`
 				);
 			}
-			assert.isTrue(await exists(claimed.id), `${spec.method}: the claimed invite stays`);
+			// `invite.created_by` and `claimed_by` have no foreign key, so a purge
+			// leaves both ids as written, naming nobody
+			assert.deepStrictEqual(
+				await db.query(
+					`SELECT id, created_by, claimed_by, claimed_at IS NOT NULL AS claimed
+					 FROM invite WHERE id = ANY($1::uuid[]) ORDER BY username`,
+					[[claimed.id, claimed_by_removed.id]]
+				),
+				[
+					{
+						id: claimed.id,
+						created_by: issuer.actor.id,
+						claimed_by: bystander.account.id,
+						claimed: true
+					},
+					{
+						id: claimed_by_removed.id,
+						created_by: bystander.actor.id,
+						claimed_by: issuer.account.id,
+						claimed: true
+					}
+				],
+				`${spec.method}: the claimed invites stay as written`
+			);
 		}
 
 		assert.isTrue(await exists(control.id), "another account's invite stays");

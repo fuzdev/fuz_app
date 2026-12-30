@@ -278,8 +278,10 @@ describe_db('auth schema', (get_db) => {
 	// UUID) — an append-only log isn't a live relational entity, and a hard
 	// purge must leave the raw id intact rather than nulling the attribution
 	// (delete = soft, purge = hard). The provenance stamps carry none for the
-	// same reason (`drop_provenance_stamp_foreign_keys`): `actor.updated_by` /
-	// `deleted_by`, `role_grant.granted_by` / `revoked_by` / `source_offer_id`.
+	// same reason (`drop_provenance_stamp_foreign_keys`,
+	// `drop_invite_and_offer_stamp_foreign_keys`): `actor.updated_by` /
+	// `deleted_by`, `role_grant.granted_by` / `revoked_by` / `source_offer_id`,
+	// `invite.created_by` / `claimed_by`, `role_grant_offer.resulting_role_grant_id`.
 	// Drift here is a forensic-trail regression.
 	test('foreign keys have expected delete rules', async () => {
 		const db = get_db();
@@ -330,20 +332,12 @@ describe_db('auth schema', (get_db) => {
 				references: 'account.id',
 				on_delete: 'CASCADE'
 			},
-			{ table: 'invite', column: 'claimed_by', references: 'account.id', on_delete: 'SET NULL' },
-			{ table: 'invite', column: 'created_by', references: 'actor.id', on_delete: 'SET NULL' },
 			{ table: 'role_grant', column: 'actor_id', references: 'actor.id', on_delete: 'CASCADE' },
 			{
 				table: 'role_grant_offer',
 				column: 'from_actor_id',
 				references: 'actor.id',
 				on_delete: 'CASCADE'
-			},
-			{
-				table: 'role_grant_offer',
-				column: 'resulting_role_grant_id',
-				references: 'role_grant.id',
-				on_delete: 'SET NULL'
 			},
 			{
 				table: 'role_grant_offer',

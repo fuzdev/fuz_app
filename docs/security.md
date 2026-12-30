@@ -1793,12 +1793,12 @@ removals racing for the last two admins serialize and the second is refused
 (§Row Locks).
 
 **A purge leaves the account's cells.** It deletes the account, its actors, their
-credentials and grants. A cell they made stays with a null `created_by`, so it
-reads as a system cell (§Authorization, "Who reaches a cell"): still public if it
-was, still open to its grantees for viewing, editable and deletable by a global
-`admin` alone, and still stamped with the purged actor's id in `updated_by` if
-they were its last editor. No verb erases a cell's content: `cell_delete` is soft,
-so a deleted cell's row stays too.
+credentials and grants. A cell they made stays, and its `created_by` keeps the
+purged actor's id, which names nobody (§Authorization, "Who reaches a cell"): the
+cell is still public if it was, its grantees still view and edit it as they did,
+and a global `admin` alone manages it. `updated_by` keeps the id too if they were
+its last editor. No verb erases a cell's content: `cell_delete` is soft, so a
+deleted cell's row stays too, and the files it names with it.
 
 **An undelete restores the account, never a credential.** `account_undelete`
 (admin-only) clears the tombstones of the account and its actors; the sessions
@@ -1959,6 +1959,9 @@ caller can do.
   the role at a scope.
 - **A system cell** (`created_by` null) has no owner. Only a global `admin` edits
   it; an `editor` grant on one gives view.
+- **A purged owner's cell isn't a system cell.** Its `created_by` still holds an id,
+  so its `editor` grants still edit it. Nobody is that actor, so only a global
+  `admin` manages it.
 - **A deleted cell reaches nobody**, its owner and a global `admin` included:
   `cell_get` answers 404 `cell_not_found`, and no listing returns it.
   `cell_delete` is soft, so its row and its grants stay.
@@ -2200,11 +2203,18 @@ that catches one and answers otherwise records none; the Rust
   locks the consumer takes.
 - **A removal of the caller's account or actor in flight**, which revokes no
   grant — the handler's to meet, as any tombstone
-  landing after the authorization phase is. A cell write or a cell grant
-  change holds its cell's row and takes the caller's grants last, at the
-  reconfirm, while a purge of the caller deletes those grants and writes the
-  row of each cell its actor created (`created_by`), so the two can deadlock:
-  Postgres ends one (`40P01`), answered 503.
+  landing after the authorization phase is. A purge writes no cell, so it
+  never waits on a cell write's row. It does delete the `cell_grant` rows
+  naming the purged actor, after that actor's role grants, so a caller revoking
+  a cell grant made to itself, which holds that row and takes its role grants
+  last, can deadlock with its own purge: Postgres ends one (`40P01`), answered
+  503.
+- **A `cell_create` or `cell_clone` in flight while its caller is purged.** Neither
+  locks the caller's account. A caller holding a role grant is refused at the
+  reconfirm, and one holding none commits: the cell names the purged actor in
+  `created_by`, and a global `admin` alone manages it. One that adds a
+  file's ref after the purge is refused (`cell_ref_not_held`): the purge took the
+  caller's `fact_holder` rows.
 - **A write outside a reconfirmed transaction**: a route, or a
   `side_effects: false` action, writing on the pool,
   a Rust consumer route that doesn't call `reconfirm_route_role_snapshot`.
@@ -3117,9 +3127,9 @@ guard).
   through both parties' rows, lower id first
   (`query_account_lock_for_offer_accept`). A purge first takes the advisory
   lock only purges take (`query_account_purge_advisory_lock`, holding no
-  row): two purges' cascades cross at offers and invites between their
-  accounts that no row lock ahead of them covers, so purges take turns. Then
-  an admin target's last-admin guard, then its own row `FOR UPDATE`
+  row): two purges' cascades cross at offers between their accounts that no
+  row lock ahead of them covers, so purges take turns. Then an admin target's
+  last-admin guard, then its own row `FOR UPDATE`
   (`query_account_lock_for_purge`), then the guards again (§Last-admin
   guard). An app's own verb that mints a token for a signed-in user calls
   `create_capped_api_token` (`auth/api_token_queries.ts`) too, not the lock and
@@ -3128,18 +3138,23 @@ guard).
   audit row.
 - **Provenance stamps carry no foreign key.** `role_grant.granted_by`,
   `revoked_by` and `source_offer_id`, `actor.updated_by` and `deleted_by`,
-  `cell.updated_by` and `cell_grant.granted_by` record who did a thing, so
-  they keep a purged actor's (or offer's) id, as
-  `audit_log`'s identity columns do. A purge's cascade therefore writes no
+  `invite.created_by` and `claimed_by`,
+  `role_grant_offer.resulting_role_grant_id`, `cell.created_by` and
+  `updated_by`, and `cell_grant.granted_by` record who did a thing or what came
+  of it, so they keep the id of an actor, account, offer or grant that is gone,
+  as `audit_log`'s identity columns do. A purge's cascade therefore writes no
   other account's row through a stamp, and a write stamping an actor being
-  purged takes no lock on that actor: neither waits on the other. With
+  purged takes no lock on that actor: neither waits on the other, and a
+  `cell_create` whose caller is purged meanwhile commits (§Authorization, "What
+  it does not cover"). With
   `ON DELETE SET NULL` on these columns, a write that stamped a purged actor
   — an admin revoking a grant they granted, an owner's first edit of their
   own cell — deadlocked with the purge, and a cell grant by a purged granter
-  failed. The references that carry meaning keep theirs: every `actor_id`
-  and `account_id`, an offer's parties, an invite's issuer, a cell's
-  `created_by`.
-  Two authorizations read them: the self-service toggle's admin-revoke check
+  failed. The references a purge must follow keep theirs: every `actor_id`
+  and `account_id`, and an offer's parties. `cell.created_by` is also the owner
+  (§Authorization, "Who reaches a cell"), and an id is never given to another
+  actor, so nobody comes to own a purged actor's cells.
+  Two authorizations read the others: the self-service toggle's admin-revoke check
   (`query_account_global_role_revoke_stands`) reads `revoked_by` and
   `granted_by`, and treats a stamp whose actor is gone as not the account's, so
   a purged admin's revoke still sticks; and the pre-commit role snapshot

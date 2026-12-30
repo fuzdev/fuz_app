@@ -64,7 +64,7 @@
  *   its account granted, so it and another removal's guard over those admins
  *   both commit; a purge waits at its own row on an offer create holding it,
  *   holding no other account's; and two purges whose accounts' offers
- *   (accepted or declined) or invites cross take turns at the advisory lock
+ *   (accepted or declined) cross take turns at the advisory lock
  *   every purge takes first, rather than meeting in their cascades. A scope
  *   teardown has no wire route; its pin is in-process.
  * - **Multi-row offer writes in id order** — a purge's and a delete's two
@@ -1530,66 +1530,49 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			);
 		});
 
-		// Two accounts whose rows cross: offers each made the other, accepted or
-		// declined, or invites each issued and the other claimed. A purge of x
+		// Two accounts whose offers cross, accepted or declined. A purge of x
 		// played: the advisory lock every purge takes first, its account row, and
-		// a delete of `from_y` (y's offer to x, or y's invite x claimed); once the
-		// other purge waits or has answered, x's account delete, whose cascade
-		// reaches `from_x`. The row played is the one a lockless purge of y
-		// reaches second, by its cascade's order, not by id: the account's own
-		// references first — `from_x` through `to_account_id` (or the invite's
-		// `claimed_by`) — then its actor's, `from_y` through `from_actor_id` (or
-		// `created_by`). A purge of y taking the lock first waits there holding
-		// nothing; one that went to its cascade deletes `from_x`, then waits on
-		// `from_y`, held by the played one, which then waits on `from_x`: a
-		// deadlock.
-		for (const shape of ['accepted', 'declined', 'invites'] as const) {
-			test(`two purges whose accounts' rows cross (${shape}): both commit`, async () => {
+		// a delete of `from_y` (y's offer to x); once the other purge waits or has
+		// answered, x's account delete, whose cascade reaches `from_x`. The row
+		// played is the one a lockless purge of y reaches second, by its cascade's
+		// order, not by id: the account's own references first — `from_x` through
+		// `to_account_id` — then its actor's, `from_y` through `from_actor_id`. A
+		// purge of y taking the lock first waits there holding nothing; one that
+		// went to its cascade deletes `from_x`, then waits on `from_y`, held by the
+		// played one, which then waits on `from_x`: a deadlock.
+		for (const shape of ['accepted', 'declined'] as const) {
+			test(`two purges whose accounts' offers cross (${shape}): both commit`, async () => {
 				const f = await setup_test();
 				const x = await f.create_account({ username: `pin_pp_x_${shape}` });
 				const y = await f.create_account({ username: `pin_pp_y_${shape}` });
 				const [from_x, from_y] = ascending_ids(2) as [string, string];
-				if (shape === 'invites') {
-					for (const [id, issuer, claimer, name] of [
-						[from_x, x.actor.id, y.account.id, `pin_pp_iy_${shape}`],
-						[from_y, y.actor.id, x.account.id, `pin_pp_ix_${shape}`]
-					] as const) {
+				for (const [id, from, to] of [
+					[from_x, x, y],
+					[from_y, y, x]
+				] as const) {
+					await insert_offer(id, from.actor.id, to.account.id, 'participant');
+					if (shape === 'accepted') {
 						await write(
-							`INSERT INTO invite (id, username, created_by, claimed_by, claimed_at)
-							 VALUES ($1, $2, $3, $4, NOW())`,
-							[id, name, issuer, claimer]
+							`INSERT INTO role_grant (id, actor_id, role, granted_by, source_offer_id)
+							 VALUES ($1, $2, 'participant', $3, $1)`,
+							[id, to.actor.id, from.actor.id]
 						);
-					}
-				} else {
-					for (const [id, from, to] of [
-						[from_x, x, y],
-						[from_y, y, x]
-					] as const) {
-						await insert_offer(id, from.actor.id, to.account.id, 'participant');
-						if (shape === 'accepted') {
-							await write(
-								`INSERT INTO role_grant (id, actor_id, role, granted_by, source_offer_id)
-								 VALUES ($1, $2, 'participant', $3, $1)`,
-								[id, to.actor.id, from.actor.id]
-							);
-							await write(
-								`UPDATE role_grant_offer SET accepted_at = NOW(), resulting_role_grant_id = $1
-								 WHERE id = $1`,
-								[id]
-							);
-						} else {
-							await write(`UPDATE role_grant_offer SET declined_at = NOW() WHERE id = $1`, [id]);
-						}
+						await write(
+							`UPDATE role_grant_offer SET accepted_at = NOW(), resulting_role_grant_id = $1
+							 WHERE id = $1`,
+							[id]
+						);
+					} else {
+						await write(`UPDATE role_grant_offer SET declined_at = NOW() WHERE id = $1`, [id]);
 					}
 				}
-				const table = shape === 'invites' ? 'invite' : 'role_grant_offer';
 				const answer = await against_held(
 					async (tx) => {
 						await tx.query('SELECT pg_advisory_xact_lock($1, $2)', [
 							...ACCOUNT_PURGE_ADVISORY_LOCK_KEY
 						]);
 						await tx.query(`SELECT id FROM account WHERE id = $1 FOR UPDATE`, [x.account.id]);
-						await tx.query(`DELETE FROM ${table} WHERE id = $1`, [from_y]);
+						await tx.query(`DELETE FROM role_grant_offer WHERE id = $1`, [from_y]);
 					},
 					() => daemon_rpc(f, 'account_purge', { account_id: y.account.id, confirm: true }),
 					async (tx) => {

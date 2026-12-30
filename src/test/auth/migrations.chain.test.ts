@@ -31,7 +31,8 @@ const EXPECTED_MIGRATION_NAMES = [
 	'role_grant_offer_expire_audited_at',
 	'account_username_lowercase',
 	'drop_provenance_stamp_foreign_keys',
-	'audit_log_retention_index'
+	'audit_log_retention_index',
+	'drop_invite_and_offer_stamp_foreign_keys'
 ];
 
 describe('AUTH_MIGRATION_NS', () => {

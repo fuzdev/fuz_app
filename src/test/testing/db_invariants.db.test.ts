@@ -223,7 +223,7 @@ describe_db(
 		test('unclaimed_invite_of_dead_issuer — a purge that skipped the invite void', async () => {
 			const db = get_db();
 			// the end state of a purge of `a` whose invite-void step was skipped: the
-			// cascade took the account and its actor, and `invite.created_by` went null
+			// cascade took the account and its actor, and `invite.created_by` names nobody
 			const invite_id = await insert_invite(db, a, { created_at: HOUR_AGO });
 			await insert_create_row(db, 'invite_create', 'invite_id', invite_id, a);
 			await db.query(`UPDATE audit_log SET created_at = ${HOUR_AGO}`);
@@ -234,7 +234,7 @@ describe_db(
 				`SELECT created_by FROM invite WHERE id = $1`,
 				[invite_id]
 			);
-			assert.strictEqual(row?.created_by, null, 'the cascade nulled the issuer');
+			assert.strictEqual(row?.created_by, a.actor.id, 'the invite keeps its issuer');
 			assert.deepStrictEqual(await broken(db), [
 				'unclaimed_invite_of_dead_issuer',
 				'unclaimed_invite_outlived_issuer_removal'

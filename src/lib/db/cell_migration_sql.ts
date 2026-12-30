@@ -2,9 +2,9 @@
 
 /** The SQL of each `fuz_cell` migration by name, the text of its `db/cell_migrations/<name>.sql`. */
 export const CELL_MIGRATION_SQL = {
-	full_cell_schema: `-- \`created_by\` is the owner. \`updated_by\` and \`cell_grant.granted_by\` are
--- provenance stamps with no foreign key: each keeps the id it was written with
--- after a purge.
+	full_cell_schema: `-- \`created_by\` is the owner. \`created_by\`, \`updated_by\` and
+-- \`cell_grant.granted_by\` have no foreign key: each keeps the id it was written
+-- with after a purge.
 CREATE TABLE IF NOT EXISTS cell (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   data JSONB NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS cell (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ,
   deleted_at TIMESTAMPTZ,
-  created_by UUID REFERENCES actor(id) ON DELETE SET NULL,
+  created_by UUID,
   updated_by UUID,
   CONSTRAINT cell_revision_nonnegative CHECK (revision >= 0)
 );
@@ -30,8 +30,9 @@ CREATE INDEX IF NOT EXISTS idx_cell_kind
 -- A soft-deleted cell's path is free for reuse.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cell_path_unique
   ON cell(path) WHERE path IS NOT NULL AND deleted_at IS NULL;
+-- Deleted cells too: the orphan fact queries count their refs.
 CREATE INDEX IF NOT EXISTS idx_cell_refs
-  ON cell USING gin(refs) WHERE refs IS NOT NULL AND deleted_at IS NULL;
+  ON cell USING gin(refs) WHERE refs IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_cell_created_by
   ON cell(created_by) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_cell_root

@@ -1751,12 +1751,16 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 				assert.strictEqual(updated.grant_count, 0);
 				const as_seen = async (
 					headers: Record<string, string>,
+					manages: boolean,
 					transport = t
 				): Promise<Array<{ updated_by: string | null; grant_count: number | null }>> => {
-					const got = expect_output(
+					const read = expect_output(
 						await cross_rpc_call(transport, rpc_path, 'cell_get', { id: created.id }, headers),
 						CellGetOutput
-					).cell;
+					);
+					assert.strictEqual(read.can_edit, manages);
+					assert.strictEqual(read.can_grant, manages);
+					const got = read.cell;
 					const listed = expect_output(
 						await cross_rpc_call(transport, rpc_path, 'cell_find', { ids: [created.id] }, headers),
 						CellFindOutput
@@ -1769,19 +1773,19 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 				};
 				const manager = { updated_by: owner.actor.id, grant_count: 0 };
 				const viewer = { updated_by: null, grant_count: null };
-				assert.deepStrictEqual(await as_seen(owner_h), [manager, manager], 'the owner');
+				assert.deepStrictEqual(await as_seen(owner_h, true), [manager, manager], 'the owner');
 				assert.deepStrictEqual(
-					await as_seen(fixture.create_session_headers()),
+					await as_seen(fixture.create_session_headers(), true),
 					[manager, manager],
 					'a global admin'
 				);
 				assert.deepStrictEqual(
-					await as_seen(stranger.create_session_headers()),
+					await as_seen(stranger.create_session_headers(), false),
 					[viewer, viewer],
 					'a viewer of a public cell'
 				);
 				assert.deepStrictEqual(
-					await as_seen({}, fixture.fresh_transport({ origin: null })),
+					await as_seen({}, false, fixture.fresh_transport({ origin: null })),
 					[viewer, viewer],
 					'anonymous'
 				);

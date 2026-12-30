@@ -55,7 +55,8 @@ export const CELL_REF_NOT_HELD_MESSAGE = 'cell data references a fact the caller
  * could admit a ref to a fact the orphan sweep was deleting
  * (`query_orphan_facts_delete` has the protocol). A ref in `base` isn't locked: on
  * `cell_update` the cell's own committed row keeps the fact referenced, and on
- * `cell_clone` a source deleted and swept mid-clone is left open.
+ * `cell_clone`, which reads its source unlocked, a ref the source drops and the
+ * sweep deletes mid-clone is left open.
  *
  * @param deps - query deps on the write's transaction
  * @param base - the refs the write already carries: `null` on `cell_create`, the cell's current refs on `cell_update`, the source row's on each row `cell_clone` writes

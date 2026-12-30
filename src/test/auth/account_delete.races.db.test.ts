@@ -35,8 +35,7 @@
  * a third transaction holding one row of it (real `pg` only): an admin's
  * revoke of a grant they granted, across their purge, stamps `revoked_by`
  * without waiting on the purged actor — the provenance stamps carry no foreign
- * key; two purges whose accounts' offers and invites cross take turns at the
- * purge lock.
+ * key; two purges whose accounts' offers cross take turns at the purge lock.
  *
  * And a delete of a tombstoned admin, refused at its row lock, which finds no
  * live account (its Rust twin is in `tests/account_delete.rs`).
@@ -723,14 +722,14 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 		assert.strictEqual(left.length, 0, 'the admin is purged');
 	}, 30_000);
 
-	// A third transaction pins the offer or invite of the account purged second,
+	// A third transaction pins the offer of the account purged second,
 	// so the first purge waits in its cascade; the second is sent. Each cascade
-	// deletes its own account's offers and invites and its counterpart's, in its
+	// deletes the offers its own account made and the ones made to it, in its
 	// plan's order, and with no lock ahead of them the two met in opposite
 	// orders and deadlocked. Every purge first takes the advisory lock only
 	// purges take, so the second waits there holding nothing.
-	for (const shape of ['accepted', 'declined', 'invites'] as const) {
-		test(`two purges whose accounts' rows cross (${shape}): both commit`, async () => {
+	for (const shape of ['accepted', 'declined'] as const) {
+		test(`two purges whose accounts' offers cross (${shape}): both commit`, async () => {
 			const s = await setup(create_gated_db(get_db()));
 			const db = s.test_app.backend.deps.db;
 			const x = await s.test_app.create_account({ username: `crossed_x_${shape}` });
@@ -739,47 +738,33 @@ describe_pg('a purge against the rows its cascade reaches', (get_db) => {
 				string,
 				string
 			];
-			if (shape === 'invites') {
-				for (const [id, issuer, claimer, name] of [
-					[from_x, x.actor.id, z.account.id, `crossed_iz_${shape}`],
-					[from_z, z.actor.id, x.account.id, `crossed_ix_${shape}`]
-				] as const) {
+			for (const [id, from, to] of [
+				[from_x, x, z],
+				[from_z, z, x]
+			] as const) {
+				await db.query(
+					`INSERT INTO role_grant_offer (id, from_actor_id, to_account_id, role, expires_at)
+						 VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 day')`,
+					[id, from.actor.id, to.account.id, OFFERED_ROLE]
+				);
+				if (shape === 'accepted') {
 					await db.query(
-						`INSERT INTO invite (id, username, created_by, claimed_by, claimed_at)
-							 VALUES ($1, $2, $3, $4, NOW())`,
-						[id, name, issuer, claimer]
+						`INSERT INTO role_grant (id, actor_id, role, granted_by, source_offer_id)
+							 VALUES ($1, $2, $3, $4, $1)`,
+						[id, to.actor.id, OFFERED_ROLE, from.actor.id]
 					);
-				}
-			} else {
-				for (const [id, from, to] of [
-					[from_x, x, z],
-					[from_z, z, x]
-				] as const) {
 					await db.query(
-						`INSERT INTO role_grant_offer (id, from_actor_id, to_account_id, role, expires_at)
-							 VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 day')`,
-						[id, from.actor.id, to.account.id, OFFERED_ROLE]
+						`UPDATE role_grant_offer SET accepted_at = NOW(), resulting_role_grant_id = $1
+							 WHERE id = $1`,
+						[id]
 					);
-					if (shape === 'accepted') {
-						await db.query(
-							`INSERT INTO role_grant (id, actor_id, role, granted_by, source_offer_id)
-								 VALUES ($1, $2, $3, $4, $1)`,
-							[id, to.actor.id, OFFERED_ROLE, from.actor.id]
-						);
-						await db.query(
-							`UPDATE role_grant_offer SET accepted_at = NOW(), resulting_role_grant_id = $1
-								 WHERE id = $1`,
-							[id]
-						);
-					} else {
-						await db.query(`UPDATE role_grant_offer SET declined_at = NOW() WHERE id = $1`, [id]);
-					}
+				} else {
+					await db.query(`UPDATE role_grant_offer SET declined_at = NOW() WHERE id = $1`, [id]);
 				}
 			}
-			const table = shape === 'invites' ? 'invite' : 'role_grant_offer';
 			const [first, second] = await pinned(
 				db,
-				{ sql: `SELECT id FROM ${table} WHERE id = $1 FOR UPDATE`, params: [from_x] },
+				{ sql: `SELECT id FROM role_grant_offer WHERE id = $1 FOR UPDATE`, params: [from_x] },
 				() => purge(s, z.account.id),
 				() => purge(s, x.account.id)
 			);

@@ -1,6 +1,6 @@
 /**
- * The `drop_provenance_stamp_foreign_keys` migration over a database migrated
- * to the entry before it, holding a stamp: it drops exactly the stamps'
+ * The `drop_provenance_stamp_foreign_keys` migration, run alone over a database
+ * migrated to the entry before it, holding a stamp: it drops exactly the stamps'
  * foreign keys, keeps every reference that carries meaning and the stamp's
  * value, and a stamp then names an actor no row holds. Twin of the Rust
  * spine's `drop_provenance_stamp_foreign_keys_drops_only_the_stamps`.
@@ -39,16 +39,12 @@ const migration_index = (): number => {
 	return index;
 };
 
-/** The chain before the migration under test. */
-const prefix_namespace = () =>
+/** The chain's first `length` entries. */
+const prefix_namespace = (length: number) =>
 	create_spine_migration_namespace(
 		AUTH_MIGRATION_NS.namespace,
-		AUTH_MIGRATION_NS.migrations.slice(0, migration_index())
+		AUTH_MIGRATION_NS.migrations.slice(0, length)
 	);
-
-/** The chain's names from the migration under test on — what a run over the prefix applies. */
-const tail_names = (): Array<string> =>
-	AUTH_MIGRATION_NS.migrations.slice(migration_index()).map((m) => m.name);
 
 /** The foreign keys on `actor`, `role_grant` and `role_grant_offer`, as `table.column → references`, sorted. */
 const identity_foreign_keys = async (): Promise<Array<string>> => {
@@ -84,7 +80,7 @@ const STAMPS = [
 
 describe(MIGRATION_NAME, () => {
 	test('drops only the stamps, keeping their values past a purge', async () => {
-		await run_migrations(db, [prefix_namespace()]);
+		await run_migrations(db, [prefix_namespace(migration_index())]);
 		const { actor: granter } = await query_create_account_with_actor(
 			{ db },
 			{ username: 'stamp_granter', password_hash: 'x' }
@@ -105,8 +101,9 @@ describe(MIGRATION_NAME, () => {
 			assert.include(before, stamp, `${stamp} before the migration`);
 		}
 
-		const results = await run_migrations(db, [AUTH_MIGRATION_NS]);
-		assert.deepStrictEqual(results[0]!.applied_names, tail_names());
+		// the entry alone, since a later one drops more
+		const results = await run_migrations(db, [prefix_namespace(migration_index() + 1)]);
+		assert.deepStrictEqual(results[0]!.applied_names, [MIGRATION_NAME]);
 		const after = await identity_foreign_keys();
 		assert.deepStrictEqual(
 			after,

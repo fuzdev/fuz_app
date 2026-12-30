@@ -4,13 +4,13 @@
  * (`cell_item`). The tables and their indexes are documented on the migration below.
  *
  * `created_by` is the owner, which the edit and manage rules read
- * (`db/cell_access_sql.ts`). It is NULL on a cell created without one, and on a cell
- * whose owner was purged (`ON DELETE SET NULL`). With no owner only a global admin
- * edits or manages the cell, though a grant still lets others view it.
+ * (`db/cell_access_sql.ts`). It is NULL only on a cell created without one, which a
+ * global admin alone edits or manages, though a grant still lets others view it.
  *
- * `updated_by` and `cell_grant.granted_by` record who acted and have no foreign key.
- * They keep their id after that actor is purged, and a purge and a write to them never wait on
- * each other.
+ * `created_by`, `updated_by` and `cell_grant.granted_by` have no foreign key. They keep
+ * their id after that actor is purged, and a purge and a write to them never wait on
+ * each other. A cell whose owner was purged is managed by a global admin alone, and its
+ * `editor` grants still edit it.
  *
  * `cell` and `cell_grant` reference the auth schema's `actor` table, so the namespace
  * runs after `fuz_auth`.
@@ -58,7 +58,7 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	//
 	// `revision` is the content version (`CellRow.revision`).
 	//
-	// Cell indexes — all active-only, partial on `deleted_at IS NULL`.
+	// Cell indexes — partial on `deleted_at IS NULL`, all but `idx_cell_refs`.
 	//
 	// - `idx_cell_active`: active-cell list/scan ordered by creation.
 	// - `idx_cell_path_unique`: global `path` uniqueness + read-side path
@@ -66,7 +66,8 @@ const CELL_MIGRATIONS: Array<Migration> = [
 	//   allowed.
 	// - `idx_cell_kind`: the `cell_find` kind filter (`cell.kind = ?`) and
 	//   kind-scoped scans.
-	// - `idx_cell_refs`: cells-by-fact discovery (cross-cell reference graph).
+	// - `idx_cell_refs`: cells-by-fact discovery (cross-cell reference graph), and the
+	//   orphan fact queries, which count deleted cells too.
 	// - `idx_cell_created_by`: "cells this actor created" queries.
 	// - `idx_cell_root`: flat-subtree feed/scope queries by governing root
 	//   (`cell.root_id = ?`).

@@ -1840,7 +1840,8 @@ app does each part:
   (`db/fact_disk_storage.ts`), on startup and on an interval.
 - **Deletes the facts nothing references**: `query_orphan_facts_delete`
   (`db/fact_queries.ts`), given every `FactReferenceColumn` of its own tables,
-  since it looks for references only in cells and in the columns it is given.
+  since it looks for references only in cells and in the columns it is given. A
+  deleted cell counts, so its facts stay as long as its row does.
 - **Unlinks a deleted fact's file**, after the delete commits and under the
   checks the TSDoc of `query_orphan_facts_delete` lists.
 

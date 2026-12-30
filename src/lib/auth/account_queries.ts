@@ -597,8 +597,8 @@ export const query_account_soft_delete = async (
  * several of them in id order.
  *
  * The delete cascades to rows such as the account's actors, grants, offers, sessions, and
- * tokens. The cells and invites its actors created survive with no creator. An unclaimed
- * invite still admits a signup, so delete those first
+ * tokens. The cells and invites its actors created survive, still naming them. An
+ * unclaimed invite still admits a signup, so delete those first
  * (`query_invite_delete_unclaimed_by_creators`). `audit_log` rows keep the purged ids.
  */
 export const query_purge_account = async (

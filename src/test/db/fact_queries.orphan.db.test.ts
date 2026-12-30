@@ -6,7 +6,10 @@
  * `orphan_cutoff_keeps_a_fact_put_within_the_window` case. Rides the
  * full-spine fixture because the orphan predicate reads `cell.refs`.
  *
- * Also the app's typed references (`FactReferenceColumn`): a fact a
+ * Also a cell's `refs`: a deleted cell keeps its facts as a live one does. Twin of
+ * the Rust `fact_store` `orphan_predicate_tracks_cell_refs` case.
+ *
+ * And the app's typed references (`FactReferenceColumn`): a fact a
  * referencing row names isn't an orphan, a sweep not told of the table fails on
  * its foreign key, and an invalid identifier is refused before any SQL. Twin of
  * the Rust `fact_store` reference-column cases.
@@ -17,6 +20,7 @@
 import { test, assert } from 'vitest';
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 
+import { query_cell_create, query_cell_delete } from '#lib/db/cell_queries.ts';
 import { PgFactStore } from '#lib/db/fact_store.ts';
 import {
 	query_orphan_facts_delete,
@@ -93,6 +97,26 @@ describe_db('orphan fact cutoff', (get_db) => {
 
 		// the cutoff is the whole grace filter: the unfiltered preview counts all
 		assert.strictEqual((await query_orphan_facts_find({ db }, [], null, 20)).count, 4);
+	});
+});
+
+describe_db('orphan facts and cell refs', (get_db) => {
+	test('a deleted cell keeps its facts until its row is gone, in the preview and the sweep', async () => {
+		const db = get_db();
+		const store = new PgFactStore({ deps: { db } });
+		const live = await store.put(encode('live'), { holder: null });
+		const deleted = await store.put(encode('deleted'), { holder: null });
+		const unreferenced = await store.put(encode('unreferenced'), { holder: null });
+		await query_cell_create({ db }, { data: { file: live } });
+		const cell = await query_cell_create({ db }, { data: { file: deleted } });
+		assert.ok(await query_cell_delete({ db }, cell.id));
+		await age_fact_rows(db);
+
+		assert.deepEqual(await orphans_past_an_hour(db), [unreferenced]);
+
+		// the row's removal is what lets the fact go
+		await db.query('DELETE FROM cell WHERE id = $1', [cell.id]);
+		assert.deepEqual(await orphans_past_an_hour(db), [deleted, unreferenced].sort());
 	});
 });
 
