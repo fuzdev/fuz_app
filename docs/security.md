@@ -2461,9 +2461,13 @@ carries `X-Content-Type-Options: nosniff` and
 (`server/serve_fact_route.ts`). The CSP denies every fetch and puts the
 response in a unique opaque origin, so a stored HTML/SVG payload cannot execute
 as same-origin script or reach back into the app. The headers don't stop a page
-of the app from loading a fact as a script when its stored type is a script's.
-A fact keeps the type its first put gave it, so every route that takes the type
-from its uploader should refuse script types. Fact responses also carry
+of the app from loading a fact with a `<script src>` or a
+`<link rel="stylesheet">` when its type is a script's or a style sheet's, so
+those types are served as `text/plain`, which `nosniff` keeps from running or
+applying: every JavaScript MIME type, `application/wasm` and `text/css`, whatever
+the case of the stored type or the text after it. The stored type isn't
+changed. It is the one the fact's first put gave, so an app that serves facts by
+a route of its own has to apply the same rule there. Fact responses also carry
 `Cache-Control: private, max-age=300` — a deliberate 5-minute window in which a
 client may reuse bytes whose authorizing cell grant has since been revoked.
 

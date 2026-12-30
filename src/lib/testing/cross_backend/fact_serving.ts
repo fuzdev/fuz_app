@@ -18,6 +18,8 @@ import '../assert_dev_env.ts';
  *   all answer a 404 with no body and no content type;
  * - **hardening headers** — a served fact carries `nosniff`, the sandboxing CSP
  *   and the private cache policy, whatever its content type;
+ * - **no scripts or style sheets** — a fact stored with a script's or a style
+ *   sheet's type is served as `text/plain`;
  * - **bare hash** — `GET /api/facts/:hash` is admin only: non-admin → 403,
  *   anonymous → 401;
  * - **URL bound to hash** — a row whose `external_url` is a well-formed `file:`
@@ -64,6 +66,51 @@ export interface FactServingCrossTestOptions extends RpcPathCapabilityGatedCross
 const UNRELATED_HASH = `blake3:${'0'.repeat(64)}`;
 /** Nil UUID — a valid `Uuid` param that resolves to no cell. */
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * What a fact stored with each type is served as. A page can't run or apply a
+ * `text/plain` response as a script or a style sheet, since every fact carries
+ * `nosniff`.
+ */
+const SERVED_CONTENT_TYPES: ReadonlyArray<readonly [stored: string, served: string]> = [
+	// every JavaScript MIME type of the MIME Sniffing standard
+	['application/ecmascript', 'text/plain'],
+	['application/javascript', 'text/plain'],
+	['application/x-ecmascript', 'text/plain'],
+	['application/x-javascript', 'text/plain'],
+	['text/ecmascript', 'text/plain'],
+	['text/javascript', 'text/plain'],
+	['text/javascript1.0', 'text/plain'],
+	['text/javascript1.1', 'text/plain'],
+	['text/javascript1.2', 'text/plain'],
+	['text/javascript1.3', 'text/plain'],
+	['text/javascript1.4', 'text/plain'],
+	['text/javascript1.5', 'text/plain'],
+	['text/jscript', 'text/plain'],
+	['text/livescript', 'text/plain'],
+	['text/x-ecmascript', 'text/plain'],
+	['text/x-javascript', 'text/plain'],
+	['application/wasm', 'text/plain'],
+	['text/css', 'text/plain'],
+	// other spellings of the same types
+	['Text/JavaScript', 'text/plain'],
+	['text/javascript; charset=utf-8', 'text/plain'],
+	['text/css;charset=utf-8', 'text/plain'],
+	['\ttext/javascript ;', 'text/plain'],
+	// Firefox ends a type at whitespace
+	['text/javascript charset=utf-8', 'text/plain'],
+	['text/css\t(x)', 'text/plain'],
+	// a browser takes the first type of a list, or the last that parses
+	['image/png, text/javascript', 'text/plain'],
+	['text/css,', 'text/plain'],
+	// types that only look alike, and data
+	['text/typescript', 'text/typescript'],
+	['text/javascript2', 'text/javascript2'],
+	['image/png; name="text/css"', 'image/png; name="text/css"'],
+	['application/json', 'application/json'],
+	['text/xsl', 'text/xsl'],
+	['image/svg+xml', 'image/svg+xml']
+];
 
 /** `_testing_put_fact`'s output, strict, so a backend answering an extra field or a malformed hash fails. */
 const TestingPutFactOutput = object({ hash: FactHashSchema });
@@ -211,6 +258,39 @@ export const describe_fact_serving_cross_tests = (options: FactServingCrossTestO
 				// The served `Content-Type` echoes the seeded value on both backends.
 				assert.strictEqual(got.content_type, 'text/plain', 'served content-type drifted');
 				assert_fact_headers(got.headers, 'cell-scoped text/plain fact');
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['fact_serving']),
+			'a fact stored as a script or a style sheet is served as text/plain',
+			async () => {
+				const fixture = await setup_test();
+				const hashes: Array<string> = [];
+				for (const [stored] of SERVED_CONTENT_TYPES) {
+					hashes.push(await put_fact(fixture, `typed bytes: ${stored}`, stored));
+				}
+				const created = expect_output(
+					await cross_rpc_call(
+						fixture.transport,
+						rpc_path,
+						'cell_create',
+						{ kind: 'doc', data: { hashes }, visibility: 'public' },
+						fixture.create_session_headers()
+					),
+					CellCreateOutput
+				);
+				const anon = fixture.fresh_transport({ origin: null });
+				const served: Array<readonly [string, string | null]> = [];
+				for (const [i, [stored]] of SERVED_CONTENT_TYPES.entries()) {
+					const path = cell_fact_path(created.cell.id, hashes[i]!);
+					const got = await fact_get(anon, path, {});
+					assert.strictEqual(got.status, 200, `${stored}: ${got.text}`);
+					assert.strictEqual(got.text, `typed bytes: ${stored}`);
+					assert_fact_headers(got.headers, stored);
+					served.push([stored, got.content_type]);
+				}
+				assert.deepEqual(served, [...SERVED_CONTENT_TYPES]);
 			}
 		);
 

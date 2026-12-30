@@ -245,6 +245,32 @@ describe_db('serve_fact_route', (get_db) => {
 		assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
 	});
 
+	test.each<[label: string, stored: string, served: string]>([
+		['a script', 'text/javascript', 'text/plain'],
+		['a script by an old name', 'application/x-javascript', 'text/plain'],
+		['a style sheet', 'text/css', 'text/plain'],
+		['WebAssembly', 'application/wasm', 'text/plain'],
+		['a script in capitals, with a parameter', ' TEXT/JavaScript ; charset=utf-8', 'text/plain'],
+		['a script with text after a space', 'text/javascript charset=utf-8', 'text/plain'],
+		['a style sheet with text after a tab', 'text/css\tx', 'text/plain'],
+		['a script last in a list', 'image/png, text/javascript', 'text/plain'],
+		['a script first in a list', 'text/javascript, image/png', 'text/plain'],
+		['source that no browser runs', 'text/typescript', 'text/typescript'],
+		['data', 'application/json', 'application/json'],
+		['a script named in a parameter', 'image/png; name="text/css"', 'image/png; name="text/css"']
+	])('%s is served by the rule for scripts and style sheets', async (_label, stored, served) => {
+		const app = await create_cell_test_app(get_db);
+		const hash = await put_embedded(encode('typed bytes'), stored, app.backend.actor.id);
+		const cell = await create_cell(app, {
+			kind: 'image',
+			data: { cover: hash },
+			visibility: 'public'
+		});
+		const res = await get_cell_fact(app, cell.id, hash);
+		assert.strictEqual(res.status, 200);
+		assert.strictEqual(res.headers.get('Content-Type'), served);
+	});
+
 	test('embedded fact via a private cell → anon/non-owner 404, owner 200', async () => {
 		const app = await create_cell_test_app(get_db);
 		const owner = await app.create_account({ username: 'fact_priv_owner' });

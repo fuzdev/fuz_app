@@ -83,16 +83,66 @@ export interface CreateServeFactRouteSpecOptions {
 /** The type of a fact stored without a `content_type`, or with one `to_served_content_type` can't use. */
 const DEFAULT_FACT_CONTENT_TYPE = 'application/octet-stream';
 
+/** What a script or a style sheet is served as, a type `nosniff` stops a page from running or applying. */
+const INERT_FACT_CONTENT_TYPE = 'text/plain';
+
+/**
+ * The types a browser runs from a `<script src>` or an import, or applies from a
+ * `<link rel="stylesheet">`: every JavaScript MIME type of the MIME Sniffing
+ * standard, WebAssembly, which HTML runs as a module script, and CSS.
+ *
+ * JSON isn't here, since a JSON module is data that a running script asked for.
+ * Neither is XSLT (`text/xsl`), because `nosniff` checks the type of scripts and
+ * style sheets alone, so another type wouldn't stop a page from applying one.
+ */
+const SCRIPT_AND_STYLE_TYPES: ReadonlySet<string> = new Set([
+	'application/ecmascript',
+	'application/javascript',
+	'application/x-ecmascript',
+	'application/x-javascript',
+	'text/ecmascript',
+	'text/javascript',
+	'text/javascript1.0',
+	'text/javascript1.1',
+	'text/javascript1.2',
+	'text/javascript1.3',
+	'text/javascript1.4',
+	'text/javascript1.5',
+	'text/jscript',
+	'text/livescript',
+	'text/x-ecmascript',
+	'text/x-javascript',
+	'application/wasm',
+	'text/css'
+]);
+
+/**
+ * Whether a browser could read `content_type` as one of `SCRIPT_AND_STYLE_TYPES`,
+ * whatever its case and the text after it. A browser may split the header at its
+ * commas and take the first type or the last, so one anywhere in the list counts.
+ * Firefox ends a type at whitespace too (`text/javascript charset=utf-8`), so it
+ * ends here at the first character a type can't hold. Both can only refuse more.
+ */
+const is_script_or_style_type = (content_type: string): boolean =>
+	content_type
+		.split(',')
+		.some((value) =>
+			SCRIPT_AND_STYLE_TYPES.has(/^[\t ]*([\w!#$%&'*+\-.^`|~/]*)/.exec(value)![1]!.toLowerCase())
+		);
+
 /**
  * The `Content-Type` to serve a fact with: the stored one, or
  * `DEFAULT_FACT_CONTENT_TYPE` when it is `null`, blank, or not a value a header
- * can carry. The fact stores don't check the type a producer gives.
+ * can carry, or `INERT_FACT_CONTENT_TYPE` when it is a script's or a style
+ * sheet's. The fact stores don't check the type a producer gives.
  */
-const to_served_content_type = (stored: string | null): string =>
+const to_served_content_type = (stored: string | null): string => {
 	// Node's rule for a header value, which is stricter than what a `Headers` refuses
-	stored !== null && /^[\t\x20-\x7e\x80-\xff]*$/.test(stored) && /[^\t ]/.test(stored)
-		? stored
-		: DEFAULT_FACT_CONTENT_TYPE;
+	if (stored === null || !/^[\t\x20-\x7e\x80-\xff]*$/.test(stored) || !/[^\t ]/.test(stored)) {
+		return DEFAULT_FACT_CONTENT_TYPE;
+	}
+	return is_script_or_style_type(stored) ? INERT_FACT_CONTENT_TYPE : stored;
+};
 
 interface ServeFactConfig {
 	facts_dir: string;
