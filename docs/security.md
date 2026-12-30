@@ -2568,11 +2568,11 @@ already has an account returns 409 with per-field errors
 (`invite_account_exists_username`, `invite_account_exists_email`). This
 prevents dead-on-arrival invites, and both checks are case-insensitive.
 
-**Username validation**: The `Username` schema (3-39 chars, starts with letter,
-ends with letter/number, middle allows dash/underscore, no `@` or `.`) is
-enforced on both signup and invite creation inputs. `Email` uses a custom
-regex (`EMAIL_REGEX` in `primitive_schemas.ts`) that requires `@` — the two
-namespaces are disjoint.
+**Username validation**: The `Username` schema (3-39 chars: ASCII letters,
+digits, dash, underscore; starts with a letter, ends with a letter or digit; so
+no `@` or `.`) is enforced on both signup and invite creation inputs. `Email`
+uses a custom regex (`EMAIL_REGEX` in `primitive_schemas.ts`) that requires `@`
+— the two namespaces are disjoint.
 
 **No email ownership verification at signup**: Signup does not verify that the
 user controls the email they provide. An email-only invite for `alice@example.com`

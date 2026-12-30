@@ -52,7 +52,7 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	username: { en: 'username' },
 	/** The username rule, under the field while the value breaks it. */
 	username_rule: {
-		en: '{min}-{max} chars, starts with a letter, ends with letter/number, middle allows dash/underscore'
+		en: '{min}-{max} chars: letters a-z (no accents), numbers, dash, underscore; starts with a letter, ends with a letter or number'
 	},
 	/** `SignupForm`'s email field, which is optional. */
 	email: { en: 'email (optional)' },
