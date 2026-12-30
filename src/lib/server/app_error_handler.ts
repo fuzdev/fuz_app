@@ -22,6 +22,7 @@
 import type { Context, ErrorHandler } from 'hono';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
+import { escape_unprintable } from '../log_text.ts';
 import {
 	is_service_unavailable_error,
 	log_service_unavailable
@@ -46,6 +47,6 @@ export const create_app_error_handler =
 			const res = (err as { getResponse: () => Response }).getResponse();
 			return c.newResponse(res.body, res);
 		}
-		log.error(`unhandled error: ${c.req.method} ${c.req.path}`, err);
+		log.error(`unhandled error: ${c.req.method} ${escape_unprintable(c.req.path)}`, err);
 		return c.text('Internal Server Error', 500);
 	};

@@ -31,6 +31,7 @@ import type { MiddlewareHandler } from 'hono';
 import { DEV } from 'esm-env';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
+import { escape_unprintable } from '../log_text.ts';
 import { EXPECTED_FIRST_SET_COOKIE_KEY } from '../hono_context.ts';
 
 export interface DevSetCookieCheckOptions {
@@ -66,7 +67,7 @@ export const create_dev_set_cookie_check = (
 			const first = response.headers.getSetCookie()[0];
 			if (first === expected) return;
 			log.error(
-				`Response without the expected first Set-Cookie: ${c.req.method} ${c.req.path} — ${
+				`Response without the expected first Set-Cookie: ${c.req.method} ${escape_unprintable(c.req.path)} — ${
 					first === undefined ? 'it carries no Set-Cookie' : 'another Set-Cookie comes first'
 				}`
 			);

@@ -16,7 +16,11 @@ import {
 
 import { ActionDispatcher } from '#lib/actions/action_dispatcher.ts';
 import { Transports, type Transport } from '#lib/actions/transports.ts';
-import { console_action_log, resolve_action_log } from '#lib/actions/action_event_types.ts';
+import {
+	console_action_log,
+	resolve_action_log,
+	type ActionLog
+} from '#lib/actions/action_event_types.ts';
 import type { ActionSpecUnion } from '#lib/actions/action_spec.ts';
 import { expect_logged_error } from '#lib/testing/logged_errors.ts';
 import {
@@ -150,6 +154,23 @@ describe('ActionDispatcher', () => {
 		assert.ok(result);
 		assert.ok('error' in result);
 		assert.ok((result as any).error.message.includes('unknown'));
+	});
+
+	test('an unknown method is logged escaped', async () => {
+		const env = new TestEnvironment([], 'backend');
+		const warn = vi.fn();
+		const log: ActionLog = { ...console_action_log, warn };
+		const peer = new ActionDispatcher({ environment: Object.assign(env, { log }) });
+
+		await peer.receive({ jsonrpc: '2.0', method: 'x\nforged', id: 1 });
+		await peer.receive({ jsonrpc: '2.0', method: 'x\nforged' });
+		assert.deepStrictEqual(
+			warn.mock.calls.map((args) => args.join(' ')),
+			[
+				'[peer] receive request: method not found: x\\u000aforged',
+				'[peer] receive notification: method not found: x\\u000aforged'
+			]
+		);
 	});
 
 	test('receive handles notification without response', async () => {

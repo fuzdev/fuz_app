@@ -64,6 +64,7 @@ import type { WSContext, WSEvents } from 'hono/ws';
 import type { Logger as LoggerType } from '@fuzdev/fuz_util/log.ts';
 import { UnreachableError } from '@fuzdev/fuz_util/error.ts';
 import { parse } from '@fuzdev/fuz_schema/schema.ts';
+import { escape_unprintable } from '../log_text.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 
 import type { RequestActorContext, RequestContext } from '../auth/request_context.ts';
@@ -858,7 +859,10 @@ export const create_ws_socket_events = (
 					if (controller) {
 						controller.abort();
 					} else {
-						log.debug('cancel: no pending request for id', parsed.value.request_id);
+						log.debug(
+							'cancel: no pending request for id',
+							escape_unprintable(String(parsed.value.request_id))
+						);
 					}
 				}
 				return;

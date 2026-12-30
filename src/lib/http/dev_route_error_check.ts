@@ -29,6 +29,7 @@ import { TrieRouter } from 'hono/router/trie-router';
 import { DEV } from 'esm-env';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
+import { escape_unprintable } from '../log_text.ts';
 import {
 	check_route_error,
 	format_route_error_check,
@@ -130,7 +131,7 @@ export const create_dev_route_error_check = (
 			const message = format_route_error_check(
 				check,
 				response.status,
-				`${c.req.method} ${c.req.path}`
+				`${c.req.method} ${escape_unprintable(c.req.path)}`
 			);
 			if (check.kind === 'schema_mismatch') log.error(message, check.issues);
 			else log.error(message, body);

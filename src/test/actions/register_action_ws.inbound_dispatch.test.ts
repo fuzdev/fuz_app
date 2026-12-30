@@ -5,8 +5,9 @@
  * @module
  */
 
-import { describe, assert, test } from 'vitest';
+import { describe, assert, test, vi } from 'vitest';
 import { string, void as fuz_void } from '@fuzdev/fuz_schema/schema.ts';
+import { Logger } from '@fuzdev/fuz_util/log.ts';
 
 import {
 	ERROR_DUPLICATE_REQUEST_ID,
@@ -120,6 +121,19 @@ describe('register_action_ws inbound dispatch', () => {
 		// answered, the id is free again
 		await request('quick', 7);
 		assert.strictEqual(frames_for(7)[2]?.result, 'quick');
+	});
+
+	test('a cancel of an id not in flight is logged escaped', async () => {
+		const spy_log = new Logger('test', { level: 'off' });
+		const debug = vi.spyOn(spy_log, 'debug');
+		const h = await build_harness({ handlers: {}, log: spy_log });
+		await h.on_open();
+		await h.on_message({
+			jsonrpc: '2.0',
+			method: 'cancel',
+			params: { request_id: 'x\nforged' }
+		});
+		assert.deepInclude(debug.mock.calls, ['cancel: no pending request for id', 'x\\u000aforged']);
 	});
 
 	test('a request answered with an error frees its id', async () => {

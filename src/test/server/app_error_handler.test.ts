@@ -89,4 +89,10 @@ describe('create_app_error_handler', () => {
 			body: 'Internal Server Error'
 		});
 	});
+
+	test('a line break in the path is escaped in the log', async () => {
+		expect_logged_error('unhandled error: GET /x\\u000aforged Error: boom');
+		const res = await create_app(new Error('boom'), true).request('/x%0Aforged');
+		assert.strictEqual(res.status, 500);
+	});
 });

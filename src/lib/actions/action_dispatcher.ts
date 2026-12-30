@@ -6,6 +6,7 @@
  * @module
  */
 
+import { escape_unprintable } from '../log_text.ts';
 import {
 	type JsonrpcMessageFromClientToServer,
 	type JsonrpcMessageFromServerToClient,
@@ -240,7 +241,10 @@ export class ActionDispatcher {
 	async #receive_request(request: JsonrpcRequest): Promise<JsonrpcMessageFromServerToClient> {
 		const spec = this.environment.lookup_action_spec(request.method);
 		if (!spec) {
-			this.#log?.warn(`[peer] receive request: method not found:`, request.method);
+			this.#log?.warn(
+				`[peer] receive request: method not found:`,
+				escape_unprintable(request.method)
+			);
 			return create_jsonrpc_error_response(
 				request.id,
 				jsonrpc_error_messages.method_not_found(request.method)
@@ -311,7 +315,10 @@ export class ActionDispatcher {
 	async #receive_notification(notification: JsonrpcNotification): Promise<void> {
 		const spec = this.environment.lookup_action_spec(notification.method);
 		if (!spec) {
-			this.#log?.warn(`[peer] receive notification: method not found:`, notification.method);
+			this.#log?.warn(
+				`[peer] receive notification: method not found:`,
+				escape_unprintable(notification.method)
+			);
 			return;
 		}
 

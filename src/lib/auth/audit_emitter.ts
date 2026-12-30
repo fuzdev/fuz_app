@@ -59,6 +59,7 @@ import type { QueryDeps } from '../db/query_deps.ts';
 import { MASKED_VALUE } from '../env/mask.ts';
 import type { AnySchema } from '@fuzdev/fuz_schema/schema.ts';
 import { get_schema_entries } from '@fuzdev/fuz_schema/introspect.ts';
+import { escape_unprintable } from '../log_text.ts';
 import { find_schema_sensitivity } from '../sensitivity.ts';
 import { emit_after_commit, type EmitAfterCommitContext } from '../http/pending_effects.ts';
 import type { RequestActorContext } from './request_context.ts';
@@ -316,29 +317,6 @@ export const to_dropped_audit_row = <T extends string>(
 		metadata
 	};
 };
-
-/**
- * What doesn't print, or prints as a gap other than the plain space: the set the
- * Rust twin escapes (`fuz_sys::text::needs_escape`), so the two halfwidth sound
- * marks are out. A code point is unassigned by the runtime's own Unicode version,
- * so the twins can differ on one added lately.
- */
-const UNPRINTABLE =
-	/(?![ \uff9e\uff9f])[\p{C}\p{Z}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}\u2800]/gu;
-
-/**
- * `text` with each unprintable character as JSON's `\uXXXX`, so JSON in it stays
- * the same JSON. `JSON.stringify` alone leaves DEL, the C1 controls and the bidi
- * characters as they are.
- */
-const escape_unprintable = (text: string): string =>
-	text.replace(UNPRINTABLE, (c) => {
-		let escaped = '';
-		for (let i = 0; i < c.length; i++) {
-			escaped += '\\u' + c.charCodeAt(i).toString(16).padStart(4, '0');
-		}
-		return escaped;
-	});
 
 /**
  * Success rows emitted outside a transaction since process start: an `emit` of

@@ -1460,6 +1460,33 @@ describe('error catch layer', () => {
 		assert.deepStrictEqual(await res.json(), { error: 'internal_error', message: 'bad' });
 	});
 
+	test('a line break in the path is escaped in the log', async () => {
+		// the message of the refusal names the path too
+		expect_logged_error(
+			'Unhandled handler error: GET /test/x\\u000aforged TypeError: GET /test/x\\u000aforged: a route handler returned'
+		);
+		const app = new Hono();
+		const specs: Array<RouteSpec> = [
+			define_route({
+				method: 'GET',
+				path: '/test/:name',
+				auth: { account: 'none', actor: 'none' },
+				handler: () => undefined as never,
+				description: 'Test',
+				params: object({ name: string }),
+				input: literal(null),
+				output: literal(null)
+			})
+		];
+		apply_route_specs(app, specs, fuz_auth_guard_resolver, log, db, {
+			record_role_snapshot_refusal: null,
+			inbound_budget: new InboundBytesBudget()
+		});
+
+		const res = await app.request('/test/x%0Aforged');
+		assert.strictEqual(res.status, 500);
+	});
+
 	test('an Error whose numeric code is not a JSON-RPC one is an internal error', async () => {
 		expect_logged_error(
 			'Unhandled handler error: GET /test AbortError: The operation was aborted.'

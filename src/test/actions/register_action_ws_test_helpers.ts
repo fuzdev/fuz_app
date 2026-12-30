@@ -123,6 +123,7 @@ export const build_harness = async (opts: {
 	notification_sender?: NotificationSender;
 	request_tracker?: RequestTracker | null;
 	inbound_budget?: InboundBytesBudget;
+	log?: Logger;
 }): Promise<Harness> => {
 	const stub = create_stub_upgrade();
 	const actions =
@@ -149,7 +150,7 @@ export const build_harness = async (opts: {
 		max_message_bytes: opts.max_message_bytes,
 		inbound_budget: opts.inbound_budget ?? new InboundBytesBudget(),
 		on_effect_error: opts.on_effect_error,
-		log
+		log: opts.log ?? log
 	});
 
 	const c = create_fake_hono_context({

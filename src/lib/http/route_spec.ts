@@ -26,6 +26,7 @@ import {
 import { get_schema_entries } from '@fuzdev/fuz_schema/introspect.ts';
 import type { Logger } from '@fuzdev/fuz_util/log.ts';
 
+import { escape_unprintable } from '../log_text.ts';
 import type { Db } from '../db/db.ts';
 import { format_route_key } from './surface_query.ts';
 import { is_service_unavailable_error, log_service_unavailable } from './service_unavailable.ts';
@@ -1233,7 +1234,7 @@ const wrap_output_validation = (
 			// clone() or json() failed on a response claiming application/json
 			return response;
 		}
-		const message = `Output schema mismatch: ${c.req.method} ${c.req.path}`;
+		const message = `Output schema mismatch: ${c.req.method} ${escape_unprintable(c.req.path)}`;
 		let result: ReturnType<typeof parse>;
 		try {
 			result = parse(output_schema, body);
@@ -1282,7 +1283,10 @@ const wrap_error_catch = (handler: Handler, log: Logger): Handler => {
 			// recognized by brand, so a second fuz_app copy's error maps too
 			const thrown = to_thrown_jsonrpc_error(err);
 			if (!thrown || thrown.code === JSONRPC_ERROR_CODES.internal_error) {
-				log.error(`Unhandled handler error: ${c.req.method} ${c.req.path}`, err);
+				log.error(
+					`Unhandled handler error: ${c.req.method} ${escape_unprintable(c.req.path)}`,
+					err
+				);
 			}
 			if (thrown) {
 				const status = jsonrpc_error_code_to_http_status(thrown.code);
@@ -1469,7 +1473,7 @@ export const apply_route_specs = (
 		);
 		const has_input = !is_null_schema(spec.input);
 		let handler: Handler = async (c) => {
-			const label = `${c.req.method} ${c.req.path}`;
+			const label = `${c.req.method} ${escape_unprintable(c.req.path)}`;
 			const opened_sse: Map<SseStream<never>, ReadableStream<Uint8Array>> = new Map();
 			// what the handler returned, and the stream body the response took
 			let returned: RouteResult | undefined;
