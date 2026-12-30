@@ -63,6 +63,7 @@ import { CELL_REVISION_MAX } from '../../auth/cell_json_schema.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { JSONRPC_INVALID_PARAMS } from '../../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
+import { MAX_JSON_TOKENS } from '../../http/inbound_budget.ts';
 import {
 	CELL_RELATION_FIND_LIMIT_DEFAULT,
 	CELL_RELATION_FIND_LIMIT_MAX
@@ -1327,6 +1328,152 @@ export const describe_cell_relations_cross_tests = (
 
 		test_if(
 			requires(capabilities, ['cell_relations']),
+			'with_cells ends the page where its cells stop fitting',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_with_cells_bytes' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				// `1e300` is written out in digits in a page's weight, so two of these fit
+				// a page and three don't
+				const data = { n: Array.from({ length: 3000 }, () => 1e300) };
+				const insert = async (list_id: string, item_id: string, position: string) => {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_item_insert',
+							{ list_id, item_id, position },
+							h
+						),
+						CellItemInsertOutput
+					);
+				};
+				const link = async (source_id: string, name: string, target_id: string) => {
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_field_set', { source_id, name, target_id }, h),
+						CellFieldSetOutput
+					);
+				};
+				/** Every page as its edges' far ends beside its cells' ids. */
+				const pages_of = async <T extends { next_cursor: string | null }>(
+					method: string,
+					output: Schema<T>,
+					params: Record<string, unknown>,
+					to_ids: (out: T) => { edges: Array<string>; cells: Array<string> | undefined }
+				) => {
+					const pages: Array<ReturnType<typeof to_ids>> = [];
+					let cursor: string | null = null;
+					do {
+						const out: T = expect_output(
+							await cross_rpc_call(t, rpc_path, method, { ...params, cursor }, h),
+							output
+						);
+						pages.push(to_ids(out));
+						cursor = out.next_cursor;
+						assert.ok(pages.length <= 20, 'paging never ends');
+					} while (cursor !== null);
+					return pages;
+				};
+
+				// `hub` names each heavy cell and each names `leaf`, as an item and as a
+				// field, so every direction has the same five far ends in the same order
+				const hub = await create_cell(t, rpc_path, h, { data: {} });
+				const leaf = await create_cell(t, rpc_path, h, { data: {} });
+				const heavy: Array<string> = [];
+				const positions = fractional_indices_between(null, null, 5, { jitter: false });
+				for (const [i, position] of positions.entries()) {
+					const id = await create_cell(t, rpc_path, h, { data });
+					heavy.push(id);
+					await insert(hub, id, position);
+					await link(hub, `f${i}`, id);
+					await insert(id, leaf, position);
+					await link(id, 'link', leaf);
+				}
+				const items_page = (far: 'item_id' | 'list_id') => (params: Record<string, unknown>) =>
+					pages_of('cell_item_find', CellItemFindOutput, params, (out) => ({
+						edges: out.rows.map((r) => r[far]),
+						cells: out.cells?.map((c) => c.id)
+					}));
+				const fields_page = (far: 'target_id' | 'source_id') => (params: Record<string, unknown>) =>
+					pages_of('cell_field_find', CellFieldFindOutput, params, (out) => ({
+						edges: out.rows.map((r) => r[far]),
+						cells: out.cells?.map((c) => c.id)
+					}));
+				for (const [label, pages, params] of [
+					['forward items', items_page('item_id'), { list_id: hub }],
+					['reverse items', items_page('list_id'), { item_id: leaf }],
+					['forward fields', fields_page('target_id'), { source_id: hub }],
+					['reverse fields', fields_page('source_id'), { target_id: leaf }]
+				] as const) {
+					const tiled = (...pages: Array<Array<string>>) =>
+						pages.map((ids) => ({ edges: ids, cells: ids }));
+					assert.deepStrictEqual(
+						await pages({ ...params, with_cells: true }),
+						tiled(heavy.slice(0, 2), heavy.slice(2, 4), heavy.slice(4)),
+						label
+					);
+					assert.deepStrictEqual(
+						await pages({ ...params, with_cells: true, limit: 1 }),
+						tiled(...heavy.map((id) => [id])),
+						`${label}: a limit under the bound`
+					);
+					assert.deepStrictEqual(
+						await pages(params),
+						[{ edges: heavy, cells: undefined }],
+						`${label}: without the cells`
+					);
+				}
+
+				// a cell past the bound is a page of its own, and is answered whole
+				const huge_data = { n: Array.from({ length: 16_000 }, () => 1e300) };
+				const huge = await create_cell(t, rpc_path, h, { data: huge_data });
+				const small = await create_cell(t, rpc_path, h, { data: { s: 'é"' } });
+				const mixed = await create_cell(t, rpc_path, h, { data: {} });
+				await link(mixed, 'a', huge);
+				await link(mixed, 'b', small);
+				assert.deepStrictEqual(
+					await pages_of(
+						'cell_field_find',
+						CellFieldFindOutput,
+						{ source_id: mixed, with_cells: true },
+						(out) => ({
+							edges: out.rows.map((r) => r.target_id),
+							cells: out.cells?.map((c) => JSON.stringify(c.data))
+						})
+					),
+					[
+						{ edges: [huge], cells: [JSON.stringify(huge_data)] },
+						{ edges: [small], cells: [JSON.stringify({ s: 'é"' })] }
+					],
+					'a cell past the bound'
+				);
+
+				// two fields naming one cell weigh it once
+				const [x, y, z] = heavy as [string, string, string];
+				const twice = await create_cell(t, rpc_path, h, { data: {} });
+				for (const [name, target] of [
+					['a', x],
+					['b', x],
+					['c', y],
+					['d', z],
+					['e', x]
+				] as const) {
+					await link(twice, name, target);
+				}
+				assert.deepStrictEqual(
+					await fields_page('target_id')({ source_id: twice, with_cells: true }),
+					[
+						{ edges: [x, x, y], cells: [x, y] },
+						{ edges: [z, x], cells: [z, x] }
+					],
+					'a cell named twice'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
 			'item insert → ordered forward + reverse find → move → idempotent remove',
 			async () => {
 				const fixture = await setup_test();
@@ -2150,6 +2297,55 @@ export const describe_cell_relations_cross_tests = (
 					CellItemRemoveOutput
 				);
 				assert.strictEqual(item_del.removed, true);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			'cell_clone refuses more tokens than a request may hold',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_clone_tokens' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const ones = (count: number): Array<number> => Array.from({ length: count }, () => 1);
+				const source = await create_cell(t, rpc_path, h, { data: { a: ones(9000) } });
+				const clone = (params: Record<string, unknown>) =>
+					cross_rpc_call(t, rpc_path, 'cell_clone', params, h);
+				const refuse = async (params: Record<string, unknown>, label: string): Promise<void> => {
+					const r = await clone(params);
+					assert.strictEqual(r.status, 400, `${label}: ${JSON.stringify(r.error)}`);
+					assert.strictEqual(error_reason(r), ERROR_CELL_CLONE_TOO_LARGE, label);
+				};
+				await refuse({ original_id: source, with_data_patch: { b: ones(9000) } }, 'far past');
+
+				// an object, its two keys, two arrays, and their numbers
+				const at_cap = MAX_JSON_TOKENS - 5 - 9000;
+				await refuse({ original_id: source, with_data_patch: { b: ones(at_cap + 1) } }, 'one past');
+				const { cell: full } = expect_output(
+					await clone({ original_id: source, with_data_patch: { b: ones(at_cap) } }),
+					CellCloneOutput
+				);
+				// a clone at the cap can itself be cloned, though not grown
+				expect_output(await clone({ original_id: full.id }), CellCloneOutput);
+				await refuse({ original_id: full.id, with_data_patch: { c: 1 } }, 'grown again');
+
+				// each cell on its own: a root and an item past the cap only together
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_item_insert',
+						{
+							list_id: source,
+							item_id: full.id,
+							position: fractional_index_between(null, null, { jitter: false })
+						},
+						h
+					),
+					CellItemInsertOutput
+				);
+				expect_output(await clone({ original_id: source, deep: true }), CellCloneOutput);
 			}
 		);
 

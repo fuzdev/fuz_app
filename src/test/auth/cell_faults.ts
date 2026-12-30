@@ -16,8 +16,9 @@
  * - `sql` — the SQL forms and what binds them: `db/cell_access_sql.ts` (the
  *   view predicate, the level, the `shared_with: 'me'` rule, and
  *   `cell_caller_from_auth`, the binding), the list and one-read SQL in
- *   `db/cell_queries.ts` (`query_cell_for_caller`), and
- *   `query_cell_grants_for_caller_in_cells`.
+ *   `db/cell_queries.ts` (`query_cell_for_caller`),
+ *   `query_cell_grants_for_caller_in_cells`, and the byte bound of
+ *   `query_cell_find`, which limits an answer's size rather than access.
  * - `wire` — the handler code that turns a decision into a response field or
  *   picks the rule a verb asks: `cell_access_edits` in
  *   `db/cell_access_sql.ts` (what the edit gates ask of a level), the
@@ -129,15 +130,14 @@ const find_head = (builder: string): string =>
 	'\torder_direction: FindPageDirection,\n' +
 	'\thas_after: boolean\n' +
 	'): string =>\n' +
-	'\t`${CALLER_ROLE_GRANTS_CTE}\n' +
-	'\t SELECT ${find_projection(order_by)} FROM cell c\n' +
-	'\t WHERE ($1::bool OR c.deleted_at IS NULL)';
+	'\tfind_sql(\n' +
+	'\t\torder_by,\n' +
+	'\t\torder_direction,\n' +
+	'\t\thas_after,\n' +
+	'\t\t`($1::bool OR c.deleted_at IS NULL)';
 /** `find_head` with the tombstone clause dropped, its parameter still typed. */
 const find_head_live_dropped = (builder: string): string =>
-	find_head(builder).replace(
-		'WHERE ($1::bool OR c.deleted_at IS NULL)',
-		'WHERE ($1::bool IS NOT NULL)'
-	);
+	find_head(builder).replace('`($1::bool OR c.deleted_at IS NULL)', '`($1::bool IS NOT NULL)');
 
 interface SingleFaultSpec {
 	readonly name: string;
@@ -614,6 +614,16 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		replace: find_head_live_dropped('build_shared_with_sql'),
 		killed_by: ['db/cell_access_sql.db.test.ts', 'auth/cell_rules_parity.db.test.ts']
 	}),
+	// both comparisons, so that a row past the bound is neither where the walk stops nor dropped
+	single({
+		name: 'sql_find_bytes_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: `\t   WHERE fit.bytes <= \${data_bytes_max}::bigint\n\t )\n\t SELECT \${projection}, next.id AS page_next_id\n\t FROM fit JOIN page ON page.n = fit.n JOIN cell c ON c.id = page.id\n\t LEFT JOIN page next ON next.n = fit.n + 1\n\t WHERE fit.n = 1 OR fit.bytes <= \${data_bytes_max}::bigint\n`,
+		replace: `\t   WHERE (fit.bytes <= \${data_bytes_max}::bigint OR TRUE)\n\t )\n\t SELECT \${projection}, next.id AS page_next_id\n\t FROM fit JOIN page ON page.n = fit.n JOIN cell c ON c.id = page.id\n\t LEFT JOIN page next ON next.n = fit.n + 1\n\t WHERE (fit.bytes <= \${data_bytes_max}::bigint OR TRUE)\n`,
+		killed_by: ['auth/cell_crud_parity.db.test.ts']
+	}),
 	// --- sql: the deep-clone load and the relation finds, each embedding the view predicate
 	single({
 		name: 'sql_load_within_view_dropped',
@@ -630,6 +640,24 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: CQ,
 		find: `WHERE c.deleted_at IS NULL AND \${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}`,
 		replace: `WHERE \${can_view_cell_sql('c', { is_admin: '$3', actor_id: '$4' })}`
+	}),
+	single({
+		name: 'sql_load_in_order_view_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: "\t     AND ${can_view_cell_sql('c', params)}`,",
+		replace: "\t     AND (${can_view_cell_sql('c', params)} OR TRUE)`,",
+		killed_by: [PAIRS_SQL]
+	}),
+	single({
+		name: 'sql_load_in_order_tombstone_dropped',
+		form: 'sql',
+		direction: 'too_much',
+		file: CQ,
+		find: "\t   WHERE c.deleted_at IS NULL\n\t     AND ${can_view_cell_sql('c', params)}`,",
+		replace: "\t   WHERE ${can_view_cell_sql('c', params)}`,",
+		killed_by: ['db/cell_access_sql.db.test.ts']
 	}),
 	single({
 		name: 'sql_item_move_view_dropped',

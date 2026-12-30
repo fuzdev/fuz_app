@@ -148,7 +148,8 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 					await query_cell_find(deps, {
 						caller: s.caller,
 						ids: [s.cell_id],
-						limit: UNBOUNDED
+						limit: UNBOUNDED,
+						data_bytes_max: UNBOUNDED
 					})
 				).some((r) => r.id === s.cell_id),
 			view
@@ -166,6 +167,7 @@ describe_db('role-scope matching, the SQL forms', (get_db) => {
 						caller: s.caller,
 						ids: [s.cell_id],
 						limit: UNBOUNDED,
+						data_bytes_max: UNBOUNDED,
 						shared_with_caller_only: true
 					})
 				).some((r) => r.id === s.cell_id),

@@ -78,11 +78,13 @@ import {
 	ERROR_CELL_CREATE_FORBIDDEN,
 	ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH,
 	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
+	ERROR_CELL_FIND_IDS_TOO_LARGE,
 	ERROR_CELL_FIND_IDS_UNPAGED,
 	CELL_FIND_LIMIT_DEFAULT,
 	CELL_FIND_CURSOR_GRAMMAR,
 	CELL_FIND_LIMIT_MAX,
 	CELL_CLONE_DATA_BYTES_MAX,
+	CELL_FIND_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
 	type CellCreateInput,
 	type CellCreateOutput,
@@ -108,12 +110,14 @@ import {
 	query_cell_lock_for_write,
 	query_cell_find,
 	query_cell_data_bytes,
+	query_cell_load_many_in_order,
 	query_cell_load_many_within,
 	cell_find_order_tag,
 	type CellRow
 } from '../db/cell_queries.ts';
-import { parse_find_page_cursor, to_find_page } from '../db/find_page.ts';
+import { encode_find_page_cursor, parse_find_page_cursor } from '../db/find_page.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
+import { count_json_tokens } from '../http/json_text.ts';
 import { query_cell_grants_for_caller_in_cells } from '../db/cell_grant_queries.ts';
 import {
 	query_cell_field_find_for_source,
@@ -178,7 +182,7 @@ const path_taken_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
  * A cell row as a caller at `access` sees it on the wire: `updated_by` is
  * `null` below edit and `grant_count` below manage, so who last edited a cell
  * and how many grants it carries are told only to those who could act on
- * them. `created_by` stays, as the byline. Twin of the Rust `cell_to_value`.
+ * them. `created_by` stays, as the byline. Twin of the Rust `to_cell_json`.
  */
 export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 	id: row.id,
@@ -199,28 +203,40 @@ export const to_cell_json = (row: CellRow, access: CellAccess): CellJson => ({
 });
 
 /**
- * The far-end cells of a relation find's page (`with_cells`), each once, in the
- * order `ids` first names it, projected for `caller` (`to_cell_json`). One
- * deleted, or hidden from `caller`, is left out, though the page's edges may still
- * name it. Twin of the Rust `far_end_cells`.
+ * The far-end cells of a relation find's page (`with_cells`), and how many edges the
+ * page keeps so that every one of them has its cell.
  *
- * @param ids - the page's far ends, in edge order, repeats allowed
+ * Each cell comes once, in the order the edges first name it, projected for `caller`
+ * (`to_cell_json`). One deleted, or hidden from `caller`, is left out, though the page's
+ * edges may still name it. The page ends before the first edge whose cell would take the
+ * cells' `data` past `CELL_FIND_DATA_BYTES_MAX`, and keeps at least one edge. Twin of the
+ * Rust `far_end_cells`.
+ *
+ * @param rows - the edges read, in the page's order, which may run past `limit`
+ * @param limit - the most edges the page holds
+ * @param to_far_end - the id of an edge's far end
+ * @returns `limit` is what to build the page with (`to_find_page_natural`)
  */
-export const query_far_end_cells_json = async (
+export const query_far_end_cells_json = async <R>(
 	deps: QueryDeps,
 	caller: CellCaller,
-	ids: ReadonlyArray<Uuid>
-): Promise<Array<CellJson>> => {
-	const distinct = [...new Set(ids)];
-	if (distinct.length === 0) return [];
-	const rows = await query_cell_find(deps, { ids: distinct, caller, limit: distinct.length });
-	const by_id = new Map(rows.map((r) => [r.id, r]));
-	const cells: Array<CellJson> = [];
-	for (const id of distinct) {
-		const row = by_id.get(id);
-		if (row) cells.push(to_cell_json(row, row.access));
-	}
-	return cells;
+	rows: ReadonlyArray<R>,
+	limit: number,
+	to_far_end: (row: R) => Uuid
+): Promise<{ cells: Array<CellJson>; limit: number }> => {
+	const far_ends = rows.slice(0, limit).map(to_far_end);
+	const loaded = await query_cell_load_many_in_order(
+		deps,
+		caller,
+		far_ends,
+		CELL_FIND_DATA_BYTES_MAX
+	);
+	const next_id = loaded.at(-1)?.page_next_id ?? null;
+	return {
+		cells: loaded.map((r) => to_cell_json(r, r.access)),
+		// an edge before it names the first cell loaded, so this is never 0
+		limit: next_id === null ? limit : far_ends.indexOf(next_id)
+	};
 };
 
 const cell_mutation_metadata = (row: CellRow): CellAuditMetadata => ({
@@ -547,6 +563,14 @@ export const create_cell_actions = (
 	const merge_clone_data = (source: CellRow, patch: CellData | undefined): CellData =>
 		patch !== undefined ? { ...source.data, ...patch } : source.data;
 
+	/**
+	 * Whether a clone may write a cell of this `data`: one of no more JSON tokens than a
+	 * request may hold, which is what a cell written in one costs to read. A cell grown a
+	 * patch at a time would pass the byte bound and still cost many times that.
+	 */
+	const clone_data_tokens_fit = (data: CellData): boolean =>
+		count_json_tokens(JSON.stringify(data)) !== null;
+
 	/** The refusal of a clone past its bounds. */
 	const cell_clone_too_large_error = () =>
 		jsonrpc_errors.invalid_params('cell is too large to clone', {
@@ -585,10 +609,9 @@ export const create_cell_actions = (
 		) {
 			throw cell_clone_too_large_error();
 		}
-		const root_bytes = await query_cell_data_bytes(
-			ctx,
-			cell_data_to_json(merge_clone_data(source, input.with_data_patch))
-		);
+		const root_data = merge_clone_data(source, input.with_data_patch);
+		if (!clone_data_tokens_fit(root_data)) throw cell_clone_too_large_error();
+		const root_bytes = await query_cell_data_bytes(ctx, cell_data_to_json(root_data));
 		if (root_bytes > CELL_CLONE_DATA_BYTES_MAX) throw cell_clone_too_large_error();
 		// Deep mode: bulk-load the item cells once (not a per-item get in
 		// the loop). Every item weighs, not every distinct cell, since a cell
@@ -603,7 +626,10 @@ export const create_cell_actions = (
 				CELL_CLONE_DATA_BYTES_MAX - root_bytes
 			);
 			if (item_cell_rows === null) throw cell_clone_too_large_error();
-			for (const cell of item_cell_rows) item_cells.set(cell.id, cell);
+			for (const cell of item_cell_rows) {
+				if (!clone_data_tokens_fit(cell.data)) throw cell_clone_too_large_error();
+				item_cells.set(cell.id, cell);
+			}
 		}
 
 		// The dispatcher runs the handler in one transaction (the spec's `side_effects`),
@@ -705,8 +731,8 @@ export const create_cell_actions = (
 			});
 		}
 		const caller = cell_caller_from_auth(auth);
-		// A batch names at most `CELL_FIND_LIMIT_MAX` ids, so it fits one page
-		// of the cap whole.
+		// A batch names at most `CELL_FIND_LIMIT_MAX` ids, so the limit never cuts
+		// one. The byte bound can, and then it is refused below.
 		const limit = ids_batch ? CELL_FIND_LIMIT_MAX : (input.limit ?? CELL_FIND_LIMIT_DEFAULT);
 		const rows = await query_cell_find(ctx, {
 			ids: input.ids,
@@ -723,14 +749,24 @@ export const create_cell_actions = (
 			order_direction,
 			after,
 			// one past the page, to learn whether a next one exists
-			limit: limit + 1
+			limit: limit + 1,
+			data_bytes_max: CELL_FIND_DATA_BYTES_MAX
 		});
-		const page = to_find_page(rows, limit, (r) => r, order_tag);
+		const page = rows.slice(0, limit);
+		// The last row kept names the one after it when the limit or the byte bound
+		// ended the page. The row count can't say: the bound can fall right at `limit`.
+		const last = page.at(-1);
+		const more = last !== undefined && last.page_next_id !== null;
+		if (ids_batch && more) {
+			throw jsonrpc_errors.invalid_params('cell_find ids names too much data for one answer', {
+				reason: ERROR_CELL_FIND_IDS_TOO_LARGE
+			});
+		}
 		let cell_grants: Record<string, Array<CellGrantJson>> | undefined;
-		if (input.shared_with === 'me' && page.rows.length > 0 && caller.kind === 'actor') {
+		if (input.shared_with === 'me' && page.length > 0 && caller.kind === 'actor') {
 			const grant_rows = await query_cell_grants_for_caller_in_cells(
 				ctx,
-				page.rows.map((r) => r.id),
+				page.map((r) => r.id),
 				caller
 			);
 			cell_grants = {};
@@ -739,8 +775,10 @@ export const create_cell_actions = (
 			}
 		}
 		return {
-			rows: page.rows.map((r) => to_cell_json(r, r.access)),
-			next_cursor: ids_batch ? null : page.next_cursor,
+			rows: page.map((r) => to_cell_json(r, r.access)),
+			next_cursor: more
+				? encode_find_page_cursor({ micros: last.page_micros, id: last.id }, order_tag)
+				: null,
 			cell_grants
 		};
 	};

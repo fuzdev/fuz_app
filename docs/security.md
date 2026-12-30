@@ -1030,6 +1030,20 @@ overflow and its close on both. What each implementation decides for itself:
   Rust spine drops the connection once a write to it has waited 60 s
   (`WRITE_PROGRESS_TIMEOUT`) with no byte accepted.
 
+**A page of cells.** An HTTP answer has no such budget, so what bounds one is what
+its handler reads. A page of whole cells (`cell_find`, and a relation find's
+`with_cells`) holds at most `CELL_FIND_DATA_BYTES_MAX` (2 MiB) of `data`, in bytes
+of jsonb text, or one cell where that alone is larger. The database does the
+weighing, so what is past the bound never reaches the server, and only cells the
+caller may view are weighed. What it leaves:
+
+- **Answers waiting for a slow HTTP reader.** Each is held until its client has
+  read it, after its database connection is back in the pool, and nothing counts
+  them.
+- **A query of whole cells with no page**: `query_cell_load_many`, whose caller
+  bounds the ids, and `query_cell_find_by_kind`, which reads every cell of the kind
+  unless its caller gives a limit.
+
 ## Connection Admission
 
 A WebSocket's or an SSE stream's credential is checked as it opens and not
@@ -2043,9 +2057,11 @@ writes many rows, so it refuses (400 `cell_clone_too_large`) a source with
 more than `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, and a clone that
 would write more than `CELL_CLONE_DATA_BYTES_MAX` of `data`: the root with its
 patch merged, so cloning a clone can't grow a cell, and in a deep clone every
-item cell, weighed before any is loaded. Only edges the caller may
-view are counted, so a refusal doesn't reveal that some are hidden. Nothing
-bounds the total one account stores.
+item cell, weighed before any is loaded. It also refuses to write a cell of more
+JSON tokens than one request may hold (`MAX_JSON_TOKENS`), which a chain of patched
+clones could otherwise build, and which costs far more memory to read than its
+bytes. Only edges the caller may view are counted, so a refusal doesn't reveal
+that some are hidden. Nothing bounds the total one account stores.
 
 **A content write re-checks its gate on the locked row.** A content write,
 and any `cell_update` patch, reads the caller's level again after it locks

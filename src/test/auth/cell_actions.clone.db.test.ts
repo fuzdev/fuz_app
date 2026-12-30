@@ -14,7 +14,8 @@
  *   count can't leak to the cloner via the clone's audit trail.
  * - bounds: 400 `ERROR_CELL_CLONE_TOO_LARGE` past the edge limit (shallow and
  *   deep) and past the bytes written (the patched root and, deep, each
- *   item cell), counting viewable edges alone.
+ *   item cell), counting viewable edges alone, and past the JSON tokens of one
+ *   request in any one cell written.
  * - REGRESSION (strict-visibility edge copy): clone must NOT copy item / field
  *   edges whose target the caller can't view — verified by inspecting the
  *   raw `cell_item` / `cell_field` rows on the clone.
@@ -44,6 +45,7 @@ import {
 } from '#lib/auth/cell_field_action_specs.ts';
 import { query_audit_log_find_with_usernames } from '#lib/auth/audit_log_queries.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
+import { MAX_JSON_TOKENS } from '#lib/http/inbound_budget.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { Db } from '#lib/db/db.ts';
 import type { TestApp, TestAccount } from '#lib/testing/test_app.ts';
@@ -399,6 +401,26 @@ describe_db('cell_clone', (get_db) => {
 				)
 			);
 			assert.strictEqual(await count_cells(get_db()), before, 'a refused clone wrote a cell');
+		});
+
+		test('tokens: an item past what a request may hold refuses a deep clone, before a write', async () => {
+			const { child, source, clone } = await setup({ label: 'kid' }, 'public');
+			await seed_items(get_db(), source, child, 1);
+			// no request could write it: an object, a key, an array, and its numbers
+			const set_child_numbers = (count: number) =>
+				get_db().query(`UPDATE cell SET data = $2::jsonb WHERE id = $1`, [
+					child,
+					JSON.stringify({ n: Array.from({ length: count }, () => 1) })
+				]);
+			await set_child_numbers(MAX_JSON_TOKENS - 2);
+			const before = await count_cells(get_db());
+			assert_too_large(await clone(true));
+			assert.strictEqual(await count_cells(get_db()), before, 'a refused clone wrote a cell');
+			const shallow = await clone(false);
+			assert.ok(shallow.ok, 'a shallow clone copies no child');
+			await set_child_numbers(MAX_JSON_TOKENS - 3);
+			const at_cap = await clone(true);
+			assert.ok(at_cap.ok, JSON.stringify(at_cap));
 		});
 
 		test('a kind in the patch answers before the bound', async () => {

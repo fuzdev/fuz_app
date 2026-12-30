@@ -75,7 +75,7 @@ To add an entry, or edit `fuz_cell`'s, follow
 2. In the query, select `page_micros` (not needed for a natural key alone), and order and filter with the `find_page_*_sql` helpers.
 3. Build the answer with `to_find_page`, or `to_find_page_natural` when the grammar has a `natural_kind`. Which layer does it differs:
    - The auth finds take the page's `limit`, read one row past it and return the page from the query (`query_session_find_all_active`, `query_invite_find_all_with_usernames`).
-   - The cell finds return rows, since other code reads some of them too, and take an optional limit. Their handler asks for `limit + 1` and calls `to_find_page`, or `to_find_page_natural` for a natural-key cursor.
+   - The cell finds return rows, since other code reads some of them too, and take an optional limit. Their handler asks for `limit + 1` and calls `to_find_page`, or `to_find_page_natural` for a natural-key cursor. `cell_find` reads `page_next_id` instead and mints its cursor itself, since a page of whole cells can end before its limit (`data_bytes_max`).
 4. Add the method to `SPINE_FIND_PAGING` (`testing/cross_backend/find_paging_census.ts`) and to the Rust table. The census fails on a `*_find` method that isn't there, and on a tag two finds share. It can't see a list under another name, such as a `_history`: add that one by hand.
 5. Add its grammar and cursors to `src/test/db/find_page_cursor_vectors.json`, which the Rust crate has a copy of, and its grammar to `SPINE_GRAMMARS` in `src/test/db/find_page.test.ts`. No check notices a find missing from both.
 
@@ -91,7 +91,7 @@ cells. The verbs, the wire schemas and the gates are in `auth/`
 
 - `db/cell_migrations.ts` — the tables, and what each column and index is for.
 - `db/cell_access_sql.ts` — who may view, edit and manage a cell, as SQL (`can_view_cell_sql`, `cell_access_sql`), and `CellCaller`, the caller the rules bind.
-- `db/cell_queries.ts` — the `cell` table: the gates' read (`query_cell_for_caller`), the find (`query_cell_find`), the row locks, the writes, and `derive_cell_refs`.
+- `db/cell_queries.ts` — the `cell` table: the gates' read (`query_cell_for_caller`), the find (`query_cell_find`) and the bulk loads, the row locks, the writes, and `derive_cell_refs`.
 - `db/cell_grant_queries.ts` — who a cell is shared with.
 - `db/cell_field_queries.ts`, `db/cell_item_queries.ts` — named edges, and the ordered items of a list.
 - `db/cell_audit_queries.ts` — a cell's audit timeline, found by the metadata keys that name a cell (`CELL_AUDIT_METADATA_KEYS`).

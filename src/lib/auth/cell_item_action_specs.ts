@@ -230,7 +230,8 @@ export type CellItemFindInput = Infer<typeof CellItemFindInput>;
  * Output for `cell_item_find`. `cells` is there when the input asked `with_cells`:
  * each distinct far end of the page once (the item cell forward, the list
  * reverse), in the order the items first name it. A cell deleted or hidden from the
- * caller since the items were read is missing from it.
+ * caller since the items were read is missing from it. The page of items ends where
+ * their cells' `data` reaches `CELL_FIND_DATA_BYTES_MAX`.
  */
 export const CellItemFindOutput = object({
 	rows: array(CellItemJson),

@@ -91,7 +91,8 @@
  * the default, `node_modules/.vite`, resolves through the copy's symlink to
  * the working tree's, where lanes starting at once delete and rebuild each
  * other's dependency cache. Each run's output goes to `vitest_<name>.log` in
- * the run directory, and a run that gave no report names its last lines.
+ * the run directory, and a run that gave no report, or ran no test, names its
+ * last lines.
  * `GIT_DIR` points at the working tree's `.git`, which `vite.config.ts`
  * reads, with
  * `GIT_OPTIONAL_LOCKS=0` so that read takes no lock in it.
@@ -461,7 +462,7 @@ export default defineConfig(async (env) => {
 	);
 };
 
-/** How many of a log's last non-blank lines a missing report names. */
+/** How many of a log's last non-blank lines a missing report, or a run of no test, names. */
 const LOG_TAIL_LINES = 8;
 
 /** The last non-blank lines of `file`, joined, or a note that it is empty or unreadable. */
@@ -681,10 +682,14 @@ const run_fault_pass = async (
 		errors.push(...run.file_errors);
 		if (run.no_report !== null) {
 			errors.push(`${lane.set.label}: no report; the log ends:\n${run.no_report}`);
-		} else if (run.passed + run.failed.length !== baseline_tests) {
-			errors.push(
-				`${lane.set.label}: ${run.passed + run.failed.length} tests ran, the baseline ran ${baseline_tests}`
-			);
+		} else {
+			const ran = run.passed + run.failed.length;
+			if (ran !== baseline_tests) {
+				errors.push(
+					`${lane.set.label}: ${ran} tests ran, the baseline ran ${baseline_tests}` +
+						(ran === 0 ? `; the log ends:\n${read_log_tail(lane.log_file)}` : '')
+				);
+			}
 		}
 	} catch (error) {
 		errors.push(`${lane.set.label}: ${String(error)}`);

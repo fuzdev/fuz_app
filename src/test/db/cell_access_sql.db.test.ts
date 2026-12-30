@@ -32,6 +32,7 @@ import {
 	query_cell_delete,
 	query_cell_for_caller,
 	query_cell_find,
+	query_cell_load_many_in_order,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import {
@@ -223,7 +224,8 @@ describe_db('the listing forms', (get_db) => {
 			const listed = await query_cell_find(deps, {
 				ids: matrix,
 				caller,
-				limit: 1000
+				limit: 1000,
+				data_bytes_max: 1_000_000
 			});
 			assert.deepEqual(sorted(listed.map((c) => c.id)), expected, `${label}: query_cell_find`);
 		}
@@ -435,7 +437,9 @@ describe_db('the listing forms', (get_db) => {
 			const forms: Array<[string, Array<Uuid>]> = [
 				[
 					'query_cell_find',
-					(await query_cell_find(deps, { caller, limit: 1000 })).map((c) => c.id)
+					(await query_cell_find(deps, { caller, limit: 1000, data_bytes_max: 1_000_000 })).map(
+						(c) => c.id
+					)
 				],
 				[
 					'query_cell_find shared_with',
@@ -443,11 +447,16 @@ describe_db('the listing forms', (get_db) => {
 						await query_cell_find(deps, {
 							caller,
 							limit: 1000,
+							data_bytes_max: 1_000_000,
 							shared_with_caller_only: true
 						})
 					).map((c) => c.id)
 				],
 				['query_cell_load_many_within', within.map((c) => c.id)],
+				[
+					'query_cell_load_many_in_order',
+					(await query_cell_load_many_in_order(deps, caller, all, 1_000_000)).map((c) => c.id)
+				],
 				[
 					'forward fields',
 					(await query_cell_field_find_for_source(deps, caller, source)).map((f) => f.target_id)

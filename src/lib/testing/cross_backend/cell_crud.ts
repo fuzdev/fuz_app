@@ -28,9 +28,11 @@ import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '../../http/jsonrpc_
 import { WireIssue } from '../../schema_issues.ts';
 
 import {
+	CELL_FIND_DATA_BYTES_MAX,
 	CELL_FIND_LIMIT_DEFAULT,
 	CELL_FIND_LIMIT_MAX,
 	ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH,
+	ERROR_CELL_FIND_IDS_TOO_LARGE,
 	ERROR_CELL_FIND_IDS_UNPAGED,
 	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
 	ERROR_CELL_REVISION_CONFLICT,
@@ -69,6 +71,17 @@ const MISTYPED_CELL_DATA: ReadonlyArray<unknown> = [
 	{ summary: {} },
 	{ summary: false }
 ];
+
+/**
+ * `data` of `count` numbers, each a few bytes in a request and 303 in a page's
+ * weight, since jsonb text writes `1e300` out in digits. At `HEAVY_COUNT`, two such
+ * cells fit a page and three don't.
+ */
+const heavy_data = (count: number): { n: Array<number> } => ({
+	n: Array.from({ length: count }, () => 1e300)
+});
+
+const HEAVY_COUNT = 3000;
 
 /** The message every schema refusal answers, naming no field. */
 const INVALID_PARAMS_MESSAGE = jsonrpc_error_messages.invalid_params().message;
@@ -953,6 +966,188 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 					'the owner reads public rows plus its own private ones'
 				);
 				assert.strictEqual(owner_rows.next_cursor, null, 'a short last page has no cursor');
+			}
+		);
+
+		/** A caller with a transport, to create cells and page through them by kind. */
+		const setup_page_caller = async (username: string) => {
+			const fixture = await setup_test();
+			const caller = await fixture.create_account({ username });
+			const t = fixture.fresh_transport();
+			const headers = caller.create_session_headers();
+			const create = async (
+				kind: string,
+				data: Record<string, unknown>,
+				h: Record<string, string> = headers
+			): Promise<string> =>
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', { kind, data }, h),
+					CellCreateOutput
+				).cell.id;
+			const find = (params: Record<string, unknown>): Promise<RpcResult> =>
+				cross_rpc_call(t, rpc_path, 'cell_find', params, headers);
+			/** The ids of every page, oldest first, following `next_cursor` to the end. */
+			const page_ids = async (params: Record<string, unknown>): Promise<Array<Array<string>>> => {
+				const pages: Array<Array<string>> = [];
+				let cursor: string | null = null;
+				do {
+					const out: CellFindOutput = expect_output(
+						await find({ order_direction: 'asc', ...params, cursor }),
+						CellFindOutput
+					);
+					pages.push(out.rows.map((c) => c.id));
+					cursor = out.next_cursor;
+					assert.ok(pages.length <= 20, 'paging never ends');
+				} while (cursor !== null);
+				return pages;
+			};
+			return { fixture, t, headers, create, find, page_ids };
+		};
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_find ends a page at its byte bound, and the cursor goes on',
+			async () => {
+				const { t, headers, create, page_ids } = await setup_page_caller('cell_bytes_owner');
+				const ids: Array<string> = [];
+				for (let i = 0; i < 5; i++) ids.push(await create('heavy', heavy_data(HEAVY_COUNT)));
+				const tiled = [ids.slice(0, 2), ids.slice(2, 4), ids.slice(4)];
+				assert.deepStrictEqual(await page_ids({ kind: 'heavy' }), tiled);
+				assert.deepStrictEqual(
+					await page_ids({ kind: 'heavy', order_direction: 'desc' }),
+					[[ids[4], ids[3]], [ids[2], ids[1]], [ids[0]]],
+					'newest first'
+				);
+				assert.deepStrictEqual(
+					await page_ids({ kind: 'heavy', limit: 1 }),
+					ids.map((id) => [id]),
+					'a limit under the bound'
+				);
+				assert.deepStrictEqual(
+					await page_ids({ kind: 'heavy', limit: 2 }),
+					tiled,
+					'a limit where the bound falls'
+				);
+
+				// The bound itself, in bytes: `é` is two, and `{"s": ""}` is nine.
+				const wrapper_bytes = 9;
+				const half = { s: 'é'.repeat(450_000) };
+				const rest = CELL_FIND_DATA_BYTES_MAX - 2 * (900_000 + wrapper_bytes) - wrapper_bytes;
+				const edge = [
+					await create('edge', half),
+					await create('edge', half),
+					await create('edge', { s: 'x'.repeat(rest) })
+				];
+				assert.deepStrictEqual(await page_ids({ kind: 'edge' }), [edge], 'at the bound');
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: edge[2], data: { s: 'x'.repeat(rest + 1) } },
+						headers
+					),
+					CellUpdateOutput
+				);
+				assert.deepStrictEqual(
+					await page_ids({ kind: 'edge' }),
+					[edge.slice(0, 2), edge.slice(2)],
+					'a byte past the bound'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_find answers a cell past the bound alone',
+			async () => {
+				const { create, page_ids, find } = await setup_page_caller('cell_bytes_alone');
+				const before = await create('alone', {});
+				const huge = await create('alone', heavy_data(16_000));
+				const after = await create('alone', {});
+				assert.deepStrictEqual(await page_ids({ kind: 'alone' }), [[before], [huge], [after]]);
+				const batch = expect_output(await find({ ids: [huge] }), CellFindOutput);
+				assert.deepStrictEqual(
+					batch.rows.map((c) => c.id),
+					[huge],
+					'an `ids` batch of one cell is never too large'
+				);
+				assert.strictEqual(batch.next_cursor, null);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_find answers the data a cell was given',
+			async () => {
+				const { create, find } = await setup_page_caller('cell_find_data');
+				const data = {
+					b: [1, -5, 0.1, 1e300, true, false, null],
+					aa: { '': {}, 'é"\\\n': '\u0001\u2028😀"\\/' },
+					empty: [[], {}, '']
+				};
+				const id = await create('data', data);
+				for (const params of [{ kind: 'data' }, { ids: [id] }]) {
+					const { rows } = expect_output(await find(params), CellFindOutput);
+					assert.deepStrictEqual(
+						rows.map((r) => r.data),
+						[data],
+						JSON.stringify(params)
+					);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			"a hidden cell doesn't shorten a page",
+			async () => {
+				const { fixture, create, page_ids } = await setup_page_caller('cell_bytes_viewer');
+				const other = await fixture.create_account({ username: 'cell_bytes_hider' });
+				const other_h = other.create_session_headers();
+				const mine: Array<string> = [];
+				for (let i = 0; i < 4; i++) {
+					mine.push(await create('mixed', i === 1 ? heavy_data(HEAVY_COUNT) : {}));
+					await create('mixed', heavy_data(HEAVY_COUNT), other_h);
+				}
+				assert.deepStrictEqual(await page_ids({ kind: 'mixed' }), [mine]);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_find ids past the bound is refused',
+			async () => {
+				const { fixture, create, find } = await setup_page_caller('cell_bytes_ids');
+				const other = await fixture.create_account({ username: 'cell_bytes_ids_hider' });
+				const [a, b, c] = [
+					await create('batch', heavy_data(HEAVY_COUNT)),
+					await create('batch', heavy_data(HEAVY_COUNT)),
+					await create('batch', heavy_data(HEAVY_COUNT))
+				];
+				const hidden = await create(
+					'batch',
+					heavy_data(HEAVY_COUNT),
+					other.create_session_headers()
+				);
+				const refused = await find({ ids: [a, b, c] });
+				assert.strictEqual(refused.status, 400, JSON.stringify(refused.error));
+				assert.strictEqual(refused.error?.code, JSONRPC_ERROR_CODES.invalid_params);
+				assert.strictEqual(error_reason(refused), ERROR_CELL_FIND_IDS_TOO_LARGE);
+
+				for (const [label, ids] of [
+					['two cells', [a, b]],
+					['one of them named twice', [a, b, a]],
+					['a hidden one beside them', [a, hidden, b]]
+				] as const) {
+					const out = expect_output(await find({ ids }), CellFindOutput);
+					assert.deepStrictEqual(
+						out.rows.map((r) => r.id),
+						[b, a],
+						label
+					);
+					assert.strictEqual(out.next_cursor, null, label);
+				}
 			}
 		);
 

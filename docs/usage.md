@@ -1614,10 +1614,15 @@ pass the previous `next_cursor` back as `cursor` under the same `order_by` /
 `order_direction`. A cursor names its find and order (`v1.cell_cd.…`), so one
 from another order, or from another find such as `invite_find`, is refused
 (`cursor_invalid`). `order_by: 'updated_at'` orders by the last content
-write (§Revision), a cell's creation until its first. An `ids` batch is never
-paged — it answers every live cell named that the caller may view, up to
-`CELL_FIND_LIMIT_MAX`, with `next_cursor: null` — so `limit`, `cursor` and the
-order fields beside it are refused.
+write (§Revision), a cell's creation until its first.
+
+Read pages until `next_cursor` is null: a page can hold fewer than `limit`. It
+ends where its cells' `data` would pass `CELL_FIND_DATA_BYTES_MAX`, though it
+always holds its first cell. An `ids` batch is never paged — it answers every
+live cell named that the caller may view, up to `CELL_FIND_LIMIT_MAX`, with
+`next_cursor: null` — so `limit`, `cursor` and the order fields beside it are
+refused. One whose cells pass the same bound is refused whole
+(`cell_find_ids_too_large`): ask for fewer ids. A batch of one is always answered.
 
 `cell_item_find`, `cell_field_find` and `cell_grant_find` answer keyset pages
 the same way. A relation find pages either direction: forward in its key's
@@ -1627,7 +1632,9 @@ reverse oldest edge first (`v1.item_ca.<micros>.<list_id>.<position>`,
 own); a cursor of the other direction is refused. A page holds only edges
 whose far end the caller may view, and `with_cells: true` adds the far
 ends' `cells`, each once, less any deleted or hidden since the edges were
-read, so a collection reads in one call (with `limit` at most `CELL_FIND_LIMIT_MAX`).
+read, so a small collection reads in one call (with `limit` at most
+`CELL_FIND_LIMIT_MAX`). The page of edges then ends where its cells would pass
+`CELL_FIND_DATA_BYTES_MAX`.
 `cell_get` bundles the first `CELL_RELATIONS_BUNDLE_LIMIT` fields and items
 the caller may view; `fields_truncated` / `items_truncated` say more such
 edges exist, and a hidden edge neither takes a slot nor counts.

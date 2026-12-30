@@ -193,7 +193,8 @@ export type CellFieldFindInput = Infer<typeof CellFieldFindInput>;
  * Output for `cell_field_find`: a keyset page of fields. `cells`, set when the input
  * asked `with_cells`, holds each distinct far end once (the target forward, the source
  * reverse), in the order the fields first name it, as the caller may see it. One deleted
- * or hidden since the fields were read is missing from it.
+ * or hidden since the fields were read is missing from it. The page of fields ends where
+ * their cells' `data` reaches `CELL_FIND_DATA_BYTES_MAX`.
  */
 export const CellFieldFindOutput = object({
 	rows: array(CellFieldJson),

@@ -51,6 +51,7 @@ describe_db('shared_with: me', (get_db) => {
 			await query_cell_find(deps, {
 				caller: cell_caller_from_auth(auth),
 				limit: 100,
+				data_bytes_max: 1_000_000,
 				shared_with_caller_only: true
 			})
 		).map((c) => c.id);

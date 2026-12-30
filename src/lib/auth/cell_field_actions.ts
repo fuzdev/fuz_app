@@ -69,6 +69,7 @@ import {
 } from '../db/find_page.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import type { Uuid } from '../primitive_schemas.ts';
+import type { CellJson } from './cell_json_schema.ts';
 import { query_far_end_cells_json } from './cell_actions.ts';
 import {
 	query_cell_field_set,
@@ -179,8 +180,14 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		}
 		const limit = input.limit ?? CELL_RELATION_FIND_LIMIT_DEFAULT;
 		const caller = cell_caller_from_auth(auth);
+		// the far ends' cells when asked for, and how many edges the page keeps
+		const read_far_ends = async <R>(
+			rows: ReadonlyArray<R>,
+			to_far_end: (row: R) => Uuid
+		): Promise<{ cells?: Array<CellJson>; limit: number }> =>
+			input.with_cells ? query_far_end_cells_json(ctx, caller, rows, limit, to_far_end) : { limit };
 		let page: FindPage<CellFieldJson>;
-		let far_ends: Array<Uuid>;
+		let far_ends: Awaited<ReturnType<typeof read_far_ends>>;
 		if (forward) {
 			const { cell: source } = await require_viewable_cell(ctx, auth, input.source_id!);
 			const rows = await query_cell_field_find_for_source(ctx, caller, source.id, {
@@ -188,15 +195,15 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 				limit: limit + 1,
 				name_after: after?.position.key
 			});
+			far_ends = await read_far_ends(rows, (row) => row.target_id);
 			page = to_find_page_natural(
 				rows,
-				limit,
+				far_ends.limit,
 				to_cell_field_json,
 				(row) => ({ edge: null, key: row.name }),
 				CELL_FIELD_FIND_FORWARD_CURSOR_GRAMMAR.tags[0]!,
 				'name'
 			);
-			far_ends = page.rows.map((f) => f.target_id);
 		} else {
 			// View of the target first. Without it, the count of returned rows leaks
 			// "at least N viewable cells link to this private target."
@@ -206,20 +213,20 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 				limit: limit + 1,
 				after: edge ? { edge, name: after.position.key } : undefined
 			});
+			far_ends = await read_far_ends(rows, (row) => row.source_id);
 			page = to_find_page_natural(
 				rows,
-				limit,
+				far_ends.limit,
 				to_cell_field_json,
 				(row) => ({ edge: { micros: row.page_micros, id: row.source_id }, key: row.name }),
 				CELL_FIELD_FIND_REVERSE_CURSOR_GRAMMAR.tags[0]!,
 				'name'
 			);
-			far_ends = page.rows.map((f) => f.source_id);
 		}
 		return {
 			rows: page.rows,
 			next_cursor: page.next_cursor,
-			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, caller, far_ends) } : {})
+			...(far_ends.cells ? { cells: far_ends.cells } : {})
 		};
 	};
 

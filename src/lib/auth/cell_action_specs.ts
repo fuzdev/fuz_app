@@ -165,8 +165,9 @@ export const ERROR_CELL_REF_NOT_HELD = 'cell_ref_not_held' as const;
  * Error reason — `cell_clone` would copy more than one call may. A **400**.
  *
  * Past `CELL_RELATIONS_BUNDLE_LIMIT` fields or items, or
- * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included. Only what
- * the caller may view is counted, so the answer says nothing of hidden items.
+ * `CELL_CLONE_DATA_BYTES_MAX` of `data`, the patched root's included, or when a cell
+ * it would write holds more JSON tokens than one request may (`MAX_JSON_TOKENS`). Only
+ * what the caller may view is counted, so the answer says nothing of hidden items.
  */
 export const ERROR_CELL_CLONE_TOO_LARGE = 'cell_clone_too_large' as const;
 
@@ -194,6 +195,13 @@ export const ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH =
  * beside it is refused. A `null` `cursor` passes.
  */
 export const ERROR_CELL_FIND_IDS_UNPAGED = 'cell_find_ids_unpaged' as const;
+
+/**
+ * Error reason — the cells an `ids` batch names hold more than
+ * `CELL_FIND_DATA_BYTES_MAX` of `data`. A **400**. Ask for fewer ids. Only cells
+ * the caller may view are counted.
+ */
+export const ERROR_CELL_FIND_IDS_TOO_LARGE = 'cell_find_ids_too_large' as const;
 
 // -- Shared schemas ---------------------------------------------------------
 
@@ -239,6 +247,12 @@ export const CELL_RELATIONS_BUNDLE_LIMIT = 500;
  * `ERROR_CELL_CLONE_TOO_LARGE`.
  */
 export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
+
+/**
+ * The most `data` one page of cells holds, in bytes of jsonb text. A page's first
+ * cell is always given, so a larger one is a page of its own.
+ */
+export const CELL_FIND_DATA_BYTES_MAX = 2 * 1024 * 1024;
 
 // -- cell_create ------------------------------------------------------------
 
@@ -362,10 +376,11 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
 
 /**
  * Input for `cell_find`. Filters are optional and combine with AND. The
- * view rule is applied in the query, so no later filter cuts a page short.
+ * view rule is applied in the query, so a hidden cell doesn't shorten a page.
  *
- * A keyset page (`db/find_page.ts`): `limit` rows (default
- * `CELL_FIND_LIMIT_DEFAULT`) from `cursor` (the previous page's `next_cursor`,
+ * A keyset page (`db/find_page.ts`): up to `limit` rows (default
+ * `CELL_FIND_LIMIT_DEFAULT`), fewer where their `data` reaches
+ * `CELL_FIND_DATA_BYTES_MAX`, from `cursor` (the previous page's `next_cursor`,
  * absent or `null` for the first page) in the order `order_by` /
  * `order_direction` name — `created_at`, or `updated_at`, which reads
  * `COALESCE(updated_at, created_at)` so a cell with no `updated_at` sorts by its
@@ -382,8 +397,10 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * answers every live cell named that the caller may view, each once and newest
  * first, not in the order of `ids`. An empty list matches nothing. A batch is never
  * paged: `next_cursor` is `null`, and `limit`, `cursor`, `order_by` and
- * `order_direction` beside it are refused (`ERROR_CELL_FIND_IDS_UNPAGED`). The other
- * filters combine with it.
+ * `order_direction` beside it are refused (`ERROR_CELL_FIND_IDS_UNPAGED`). One whose
+ * cells hold too much `data` for a page is refused whole
+ * (`ERROR_CELL_FIND_IDS_TOO_LARGE`), and one cell is never too much. The other filters
+ * combine with it.
  *
  * `shared_with: 'me'` leaves out the caller's own cells for an admin too, so with
  * `created_by` naming the caller's own actor the result is empty.
@@ -395,7 +412,7 @@ export const CellFindInput = with_default_fn(
 		ids: meta(optional(pipe(array(Uuid), max_length(CELL_FIND_LIMIT_MAX))), {
 			id_access: { kind: 'view' },
 			description:
-				'Batch-fetch by id, never paged: every live cell named that the caller may view. Visibility predicate still applies.'
+				'Batch-fetch by id, never paged: every live cell named that the caller may view, or a refusal when their `data` is too much for one answer. Visibility predicate still applies.'
 		}),
 		kind: meta(optional(bounded_string({ max: CELL_KIND_LENGTH_MAX })), {
 			description:
@@ -431,7 +448,9 @@ export const CellFindInput = with_default_fn(
 		}),
 		order_by: optional(literals(['created_at', 'updated_at'])),
 		order_direction: optional(literals(['asc', 'desc'])),
-		limit: optional(pipe(number, integer, min_value(1), max_value(CELL_FIND_LIMIT_MAX))),
+		limit: meta(optional(pipe(number, integer, min_value(1), max_value(CELL_FIND_LIMIT_MAX))), {
+			description: `The most cells a page holds: default ${CELL_FIND_LIMIT_DEFAULT}, max ${CELL_FIND_LIMIT_MAX}. A page can end sooner, with a \`next_cursor\`, where its cells' \`data\` reaches a byte bound.`
+		}),
 		// `acting` ahead of `cursor`: the first issue names the reason, and the
 		// Rust twin decodes `acting` before it reads the cursor, so a request
 		// faulting both answers no reason on either spine
@@ -448,7 +467,8 @@ export type CellFindInput = Infer<typeof CellFindInput>;
 
 /**
  * Output for `cell_find`: a keyset page of cells (`db/find_page.ts`'s
- * `{rows, next_cursor}`). `cell_grants` is set only for `shared_with: 'me'` with
+ * `{rows, next_cursor}`). Only a `null` `next_cursor` ends the find: a page can hold
+ * fewer than `limit`. `cell_grants` is set only for `shared_with: 'me'` with
  * a non-empty page: the grants that admit the caller, keyed by cell id.
  */
 export const CellFindOutput = object({
@@ -476,7 +496,7 @@ export const CellCloneInput = object({
 	deep: meta(optional(boolean), {
 		description: 'Recurse into `items[]` (depth=1 — clones direct items only). Default false.'
 	}),
-	// bounded in the handler, merged: `CELL_CLONE_DATA_BYTES_MAX`
+	// bounded in the handler, merged: `CELL_CLONE_DATA_BYTES_MAX`, `MAX_JSON_TOKENS`
 	with_data_patch: meta(optional(CellData), {
 		description:
 			"Optional shallow patch merged into the new root cell's `data` (patch-last semantics)."
@@ -557,7 +577,7 @@ export const cell_find_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List cells with optional filters, a keyset page (`cursor`, `next_cursor`). SQL-side visibility predicate: admin sees all; authed see owned + public + grant-admitted; a caller with no acting actor sees public-only. `created_by` and `shared_with` are rejected for a caller with no acting actor (actor-id enumeration guard). An `ids` batch is never paged. Per-IP rate-limited to bound the public-enumeration surface (paired with `actor_lookup` it would be a scrape primitive).'
+		'List cells with optional filters, a keyset page (`cursor`, `next_cursor`). SQL-side visibility predicate: admin sees all; authed see owned + public + grant-admitted; a caller with no acting actor sees public-only. `created_by` and `shared_with` are rejected for a caller with no acting actor (actor-id enumeration guard). An `ids` batch is never paged, and is refused when its cells are too large for one answer. Only a null `next_cursor` ends the find: a page can hold fewer than `limit`. Per-IP rate-limited to bound the public-enumeration surface (paired with `actor_lookup` it would be a scrape primitive).'
 } satisfies RequestResponseActionSpec;
 
 export const cell_clone_action_spec = {
@@ -571,7 +591,7 @@ export const cell_clone_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Bounded, over what the caller may view: a source past the relation bundle limit, or a clone that would write `data` past its byte bound, is 400 `cell_clone_too_large`. Per-account rate-limited.'
+		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Bounded, over what the caller may view: a source past the relation bundle limit, or a clone that would write `data` past its byte bound, or a cell of more JSON tokens than one request may hold, is 400 `cell_clone_too_large`. Per-account rate-limited.'
 } satisfies RequestResponseActionSpec;
 
 /**

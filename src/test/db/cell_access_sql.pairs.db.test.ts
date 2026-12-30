@@ -9,7 +9,8 @@
  *   the cell gates decide on, run once a cell), `query_cell_access_for_caller`
  *   (that statement's level alone, the read after a row lock),
  *   `query_cell_find` (its general predicate), `query_cell_find` with
- *   `shared_with_caller_only`, `query_cell_load_many_within`, and
+ *   `shared_with_caller_only`, `query_cell_load_many_within`,
+ *   `query_cell_load_many_in_order`, and
  *   `query_cell_item_find_for_list` for the relation finds (every relation
  *   find embeds the same `can_view_cell_sql` text, aliased, so one stands for
  *   them all), and `query_cell_grants_for_caller_in_cells` against the grants
@@ -56,6 +57,7 @@ import {
 	query_cell_access_for_caller,
 	query_cell_for_caller,
 	query_cell_find,
+	query_cell_load_many_in_order,
 	query_cell_load_many_within
 } from '#lib/db/cell_queries.ts';
 import { query_cell_grants_for_caller_in_cells } from '#lib/db/cell_grant_queries.ts';
@@ -601,7 +603,9 @@ const bind_access_form = <T>(form: AccessForm<T>): BoundAccessForm<T> => {
 
 const FIND_FORM = bind_access_form(
 	view_form('query_cell_find', async (db, caller) =>
-		(await query_cell_find({ db }, { caller, limit: UNBOUNDED })).map((r) => r.id)
+		(await query_cell_find({ db }, { caller, limit: UNBOUNDED, data_bytes_max: UNBOUNDED })).map(
+			(r) => r.id
+		)
 	)
 );
 
@@ -703,11 +707,19 @@ const ACCESS_FORMS: ReadonlyArray<AccessFormRun> = [
 						{
 							caller,
 							limit: UNBOUNDED,
+							data_bytes_max: UNBOUNDED,
 							shared_with_caller_only: true
 						}
 					)
 				).map((r) => r.id),
 			model_shared_with
+		)
+	),
+	bind_access_form(
+		view_form('query_cell_load_many_in_order', async (db, caller, seed) =>
+			(await query_cell_load_many_in_order({ db }, caller, seed.cell_ids, UNBOUNDED)).map(
+				(r) => r.id
+			)
 		)
 	),
 	bind_access_form(
@@ -798,6 +810,10 @@ describe('the SQL cell forms against the model', () => {
 
 	test('query_cell_find with shared_with_caller_only', () => {
 		form_named(ACCESS_FORMS, 'query_cell_find shared_with').check();
+	});
+
+	test('query_cell_load_many_in_order', () => {
+		form_named(ACCESS_FORMS, 'query_cell_load_many_in_order').check();
 	});
 
 	test('query_cell_load_many_within', () => {

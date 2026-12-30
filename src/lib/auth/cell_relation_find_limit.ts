@@ -2,7 +2,8 @@
  * The `limit` and `with_cells` inputs that the two relation finds, `cell_field_find`
  * and `cell_item_find`, share in both directions.
  *
- * A page is up to `limit` edges whose other end the caller can view. Both finds are
+ * A page is up to `limit` edges whose other end the caller can view, and `with_cells`
+ * can end it sooner (`CELL_FIND_DATA_BYTES_MAX`). Both finds are
  * public reads, and anyone can pad a public cell's inbound links, so an omitted
  * `limit` is the default page, never unbounded.
  *
@@ -32,7 +33,7 @@ export const CELL_RELATION_FIND_LIMIT_DEFAULT = 50;
 export const CellRelationFindLimit = meta(
 	optional(pipe(number, integer, min_value(1), max_value(CELL_RELATION_FIND_LIMIT_MAX))),
 	{
-		description: `The most edges a page holds, each one whose other end the caller can view — forward and reverse alike: default ${CELL_RELATION_FIND_LIMIT_DEFAULT}, max ${CELL_RELATION_FIND_LIMIT_MAX}.`
+		description: `The most edges a page holds, each one whose other end the caller can view — forward and reverse alike: default ${CELL_RELATION_FIND_LIMIT_DEFAULT}, max ${CELL_RELATION_FIND_LIMIT_MAX}. With \`with_cells\` a page can end sooner, with a \`next_cursor\`, where its cells' \`data\` reaches a byte bound.`
 	}
 );
 

@@ -348,6 +348,74 @@ export const query_cell_load_many = async (
 };
 
 /**
+ * The SQL of a page of whole cells that ends where their `data` passes a bound.
+ *
+ * It walks `page` in order, adding each cell's `data` in bytes of jsonb text, and stops
+ * at the cell that crosses the bound, which is left out unless it is the first. None
+ * after it is weighed.
+ *
+ * Each row carries `page_next_id`, the id of the row after it in `page`, answered or not.
+ *
+ * The recursion keeps to SQL that pglet runs, which has no window `SUM`.
+ *
+ * @param role_grants - the `caller_role_grants_cte` that `page` and `projection` read
+ * @param page - a query of `n` and `id`, `n` counting the page's cells from 1 with no gap
+ * @param projection - what to select of each cell, under the alias `c`
+ * @param data_bytes_max - the bound's placeholder
+ */
+const cell_page_within_sql = (
+	role_grants: string,
+	page: string,
+	projection: string,
+	data_bytes_max: string
+): string =>
+	`WITH RECURSIVE ${role_grants}, page AS (
+	   ${page}
+	 ), fit(n, bytes) AS (
+	   SELECT page.n, octet_length(c.data::text)::bigint
+	   FROM page JOIN cell c ON c.id = page.id
+	   WHERE page.n = 1
+	   UNION ALL
+	   SELECT page.n, fit.bytes + octet_length(c.data::text)
+	   FROM fit JOIN page ON page.n = fit.n + 1 JOIN cell c ON c.id = page.id
+	   WHERE fit.bytes <= ${data_bytes_max}::bigint
+	 )
+	 SELECT ${projection}, next.id AS page_next_id
+	 FROM fit JOIN page ON page.n = fit.n JOIN cell c ON c.id = page.id
+	 LEFT JOIN page next ON next.n = fit.n + 1
+	 WHERE fit.n = 1 OR fit.bytes <= ${data_bytes_max}::bigint
+	 ORDER BY fit.n`;
+
+/**
+ * The live cells among `ids` that `caller` can view, in the order `ids` first names them,
+ * each once, up to `data_bytes_max` of `data` in all and at least one. When some were left
+ * out, the last row's `page_next_id` is the first of them.
+ *
+ * @param data_bytes_max - in bytes of jsonb text (`query_cell_data_bytes`)
+ */
+export const query_cell_load_many_in_order = async (
+	deps: QueryDeps,
+	caller: CellCaller,
+	ids: ReadonlyArray<Uuid>,
+	data_bytes_max: number
+): Promise<Array<Omit<CellFindRow, 'page_micros'>>> => {
+	if (ids.length === 0) return [];
+	const params: CellCallerSqlParams = { is_admin: '$3', actor_id: '$4' };
+	return deps.db.query<Omit<CellFindRow, 'page_micros'>>(
+		cell_page_within_sql(
+			caller_role_grants_cte('$5', '$6'),
+			`SELECT row_number() OVER (ORDER BY s.n) AS n, c.id
+	   FROM unnest($1::uuid[]) WITH ORDINALITY AS s(id, n) JOIN cell c ON c.id = s.id
+	   WHERE c.deleted_at IS NULL
+	     AND ${can_view_cell_sql('c', params)}`,
+			`${cell_row_projection('c')}, ${cell_access_sql('c', params)} AS access`,
+			'$2'
+		),
+		[[...new Set(ids)], data_bytes_max, ...cell_caller_params(caller)]
+	);
+};
+
+/**
  * The size of `data` in bytes of jsonb text, as `query_cell_load_many_within` weighs a stored
  * cell. It can exceed the size of the JSON sent: jsonb text spaces its separators and writes
  * a number out in full.
@@ -597,8 +665,11 @@ const cell_find_key_sql = (order_by: CellFindOrderBy): string =>
  * One page of the cells the caller may view (`can_view_cell_sql`) that match every
  * filter given, each with the caller's level (`access`) and its page position (`page_micros`).
  *
- * Ordered by the sort field, then by id in the same direction. To learn whether there
- * is a next page, ask for one row more than the page holds (`to_find_page`).
+ * Ordered by the sort field, then by id in the same direction.
+ *
+ * A page ends before `limit` where its cells' `data` passes `data_bytes_max`, so a short
+ * page isn't the last one. The next page starts after the last row kept, when that row
+ * has a `page_next_id`. To see past a page that ends by `limit`, ask for one row more.
  */
 export const query_cell_find = async (
 	deps: QueryDeps,
@@ -609,7 +680,8 @@ export const query_cell_find = async (
 	const shared_with_caller_only = params.shared_with_caller_only === true;
 
 	// Both builders share the placeholders below: the caller at `$6` to `$9`
-	// (`cell_caller_params`), and `after`, when given, at `$15` and `$16`.
+	// (`cell_caller_params`), the bound at `$15`, and `after`, when given, at `$16`
+	// and `$17`.
 	// Only placeholders and column names are interpolated, never a value.
 	const { after } = params;
 	const sql = (shared_with_caller_only ? build_shared_with_sql : build_general_sql)(
@@ -631,11 +703,10 @@ export const query_cell_find = async (
 		params.visibility ?? null,
 		params.root_id ?? null,
 		params.parent_id ?? null,
+		params.data_bytes_max,
 		...(after != null ? [after.micros, after.id] : [])
 	]);
 };
-
-const CALLER_ROLE_GRANTS_CTE = `WITH ${caller_role_grants_cte('$8', '$9')}`;
 
 /** Where `query_cell_find` binds the caller. */
 const FIND_CALLER_PARAMS: CellCallerSqlParams = { is_admin: '$6', actor_id: '$7' };
@@ -656,18 +727,32 @@ const FIND_FILTERS_SQL = `	   AND ($2::text IS NULL OR c.kind = $2::text)
 	   AND ($13::uuid IS NULL OR c.root_id = $13)
 	   AND ($14::uuid IS NULL OR c.parent_id = $14)`;
 
-const find_tail = (
+/**
+ * A `query_cell_find` statement over the cells `where` admits. The filters, the cursor and
+ * the limit choose the ids, and the walk of `cell_page_within_sql` reads the cells.
+ */
+const find_sql = (
 	order_by: CellFindOrderBy,
 	order_direction: FindPageDirection,
-	has_after: boolean
+	has_after: boolean,
+	where: string
 ): string => {
 	const key = cell_find_key_sql(order_by);
 	const after = has_after
-		? `\n\t   AND ${find_page_key_after_sql(key, 'c.id', 15, 16, 'uuid', order_direction)}`
+		? `\n\t   AND ${find_page_key_after_sql(key, 'c.id', 16, 17, 'uuid', order_direction)}`
 		: '';
-	return `${after}
+	return cell_page_within_sql(
+		caller_role_grants_cte('$8', '$9'),
+		`SELECT row_number() OVER (ORDER BY ${find_page_key_order_sql('p.key', 'p.id', order_direction)}) AS n, p.id
+	   FROM (
+	 SELECT c.id, ${key} AS key FROM cell c
+	 WHERE ${where}${after}
 	 ORDER BY ${find_page_key_order_sql(key, 'c.id', order_direction)}
-	 LIMIT $10`;
+	 LIMIT $10
+	   ) p`,
+		find_projection(order_by),
+		'$15'
+	);
 };
 
 /** The `query_cell_find` statement for every cell the caller may view. */
@@ -676,11 +761,14 @@ const build_general_sql = (
 	order_direction: FindPageDirection,
 	has_after: boolean
 ): string =>
-	`${CALLER_ROLE_GRANTS_CTE}
-	 SELECT ${find_projection(order_by)} FROM cell c
-	 WHERE ($1::bool OR c.deleted_at IS NULL)
+	find_sql(
+		order_by,
+		order_direction,
+		has_after,
+		`($1::bool OR c.deleted_at IS NULL)
 ${FIND_FILTERS_SQL}
-	   AND ${can_view_cell_sql('c', FIND_CALLER_PARAMS)}${find_tail(order_by, order_direction, has_after)}`;
+	   AND ${can_view_cell_sql('c', FIND_CALLER_PARAMS)}`
+	);
 
 /**
  * The `query_cell_find` statement for `shared_with_caller_only`. The filter doesn't read
@@ -691,11 +779,14 @@ const build_shared_with_sql = (
 	order_direction: FindPageDirection,
 	has_after: boolean
 ): string =>
-	`${CALLER_ROLE_GRANTS_CTE}
-	 SELECT ${find_projection(order_by)} FROM cell c
-	 WHERE ($1::bool OR c.deleted_at IS NULL)
+	find_sql(
+		order_by,
+		order_direction,
+		has_after,
+		`($1::bool OR c.deleted_at IS NULL)
 ${FIND_FILTERS_SQL}
-	   AND ${cell_shared_with_caller_sql('c', '$7')}${find_tail(order_by, order_direction, has_after)}`;
+	   AND ${cell_shared_with_caller_sql('c', '$7')}`
+	);
 
 /**
  * The sort field of a cell find. `updated_at` is the last content write, a field or item
@@ -707,6 +798,12 @@ export type CellFindOrderBy = 'created_at' | 'updated_at';
 export interface CellFindRow extends CellRow {
 	access: CellAccess;
 	page_micros: string;
+	/**
+	 * The next of the at most `limit` cells this read matched, given or left out for
+	 * `data_bytes_max`. `null` on the last of them, even when `limit` cut the read: ask
+	 * for one row more to see past it. For the server alone: `to_cell_json` leaves it out.
+	 */
+	page_next_id: Uuid | null;
 }
 
 export interface CellFindParams {
@@ -741,8 +838,16 @@ export interface CellFindParams {
 	order_by?: CellFindOrderBy;
 	/** @default 'desc' */
 	order_direction?: FindPageDirection;
-	/** `null` or omitted reads every match. */
+	/**
+	 * `null` or omitted reads every match, up to `data_bytes_max`. Pass a limit where many
+	 * can match: each cell kept scans them all again.
+	 */
 	limit?: number | null;
+	/**
+	 * The most `data` the page holds, in bytes of jsonb text (`query_cell_data_bytes`). The
+	 * first cell is given whatever its size. A `cell_find` passes `CELL_FIND_DATA_BYTES_MAX`.
+	 */
+	data_bytes_max: number;
 	/** Reads only the rows after this position, which must come from the same order. */
 	after?: FindPagePosition | null;
 	/** @default false */

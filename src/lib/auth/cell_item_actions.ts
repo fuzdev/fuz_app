@@ -71,6 +71,7 @@ import {
 } from '../db/find_page.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import type { Uuid } from '../primitive_schemas.ts';
+import type { CellJson } from './cell_json_schema.ts';
 import { query_far_end_cells_json } from './cell_actions.ts';
 import {
 	query_cell_item_insert,
@@ -230,8 +231,14 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		}
 		const limit = input.limit ?? CELL_RELATION_FIND_LIMIT_DEFAULT;
 		const caller = cell_caller_from_auth(auth);
+		// the far ends' cells when asked for, and how many edges the page keeps
+		const read_far_ends = async <R>(
+			rows: ReadonlyArray<R>,
+			to_far_end: (row: R) => Uuid
+		): Promise<{ cells?: Array<CellJson>; limit: number }> =>
+			input.with_cells ? query_far_end_cells_json(ctx, caller, rows, limit, to_far_end) : { limit };
 		let page: FindPage<CellItemJson>;
-		let far_ends: Array<Uuid>;
+		let far_ends: Awaited<ReturnType<typeof read_far_ends>>;
 		if (forward) {
 			// Forward listing: gate on view of the list, then page the items
 			// whose item cell the caller may view (strict target-visibility, in SQL
@@ -242,15 +249,15 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 				limit: limit + 1,
 				position_after: after?.position.key
 			});
+			far_ends = await read_far_ends(rows, (row) => row.item_id);
 			page = to_find_page_natural(
 				rows,
-				limit,
+				far_ends.limit,
 				to_cell_item_json,
 				(row) => ({ edge: null, key: row.position }),
 				CELL_ITEM_FIND_FORWARD_CURSOR_GRAMMAR.tags[0]!,
 				'position'
 			);
-			far_ends = page.rows.map((i) => i.item_id);
 		} else {
 			// Reverse listing: 2-layer authz. First, view of the item cell.
 			const { cell: item } = await require_viewable_cell(ctx, auth, input.item_id!);
@@ -261,20 +268,20 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 				limit: limit + 1,
 				after: edge ? { edge, position: after.position.key } : undefined
 			});
+			far_ends = await read_far_ends(rows, (row) => row.list_id);
 			page = to_find_page_natural(
 				rows,
-				limit,
+				far_ends.limit,
 				to_cell_item_json,
 				(row) => ({ edge: { micros: row.page_micros, id: row.list_id }, key: row.position }),
 				CELL_ITEM_FIND_REVERSE_CURSOR_GRAMMAR.tags[0]!,
 				'position'
 			);
-			far_ends = page.rows.map((i) => i.list_id);
 		}
 		return {
 			rows: page.rows,
 			next_cursor: page.next_cursor,
-			...(input.with_cells ? { cells: await query_far_end_cells_json(ctx, caller, far_ends) } : {})
+			...(far_ends.cells ? { cells: far_ends.cells } : {})
 		};
 	};
 
