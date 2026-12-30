@@ -205,7 +205,7 @@ Rules for a cell handler:
 
 - **Never decide access in TS.** The rule is SQL (`db/cell_access_sql.ts`), and a gate reads the caller's level through the helpers. What each verb needs of each id is a table in ../../../docs/security.md §Authorization, and `src/test/auth/cell_action_specs.verb_table.test.ts` holds the specs' `id_access` to it.
 - **Don't add a 403 where the caller can't view the cell**: a miss and a denial are the same 404.
-- **A content write to an existing cell starts with `lock_editable_cell`**, and moves `revision`, `updated_at` and `updated_by` with `bump_cell_revision` unless its query does. A grant change locks with `lock_cell_for_grant_change`.
+- **A content write to an existing cell starts with `lock_editable_cell`**, passing it the input's `expected_revision`, and moves `revision`, `updated_at` and `updated_by` with `bump_cell_revision` unless its query does. A relation write answers the cell's `revision`. A grant change locks with `lock_cell_for_grant_change`.
 - **A verb that writes `data` runs `validate_data` and the fact-ref gate**, and one that creates cells `authorize_create` too, for each cell, as `cell_clone` does.
 
 ## Cleanup

@@ -18,6 +18,7 @@ import '../assert_dev_env.ts';
  */
 
 import { describe, assert } from 'vitest';
+import type { Schema } from '@fuzdev/fuz_schema/schema.ts';
 import {
 	fractional_index_between,
 	fractional_indices_between
@@ -27,6 +28,9 @@ import {
 	CELL_CLONE_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
 	ERROR_CELL_CLONE_TOO_LARGE,
+	ERROR_CELL_NOT_FOUND,
+	ERROR_CELL_REVISION_CONFLICT,
+	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellUpdateOutput,
@@ -55,6 +59,7 @@ import {
 	CELL_AUDIT_FIND_LIMIT_MAX,
 	CellAuditFindOutput
 } from '../../auth/cell_audit_action_specs.ts';
+import { CELL_REVISION_MAX } from '../../auth/cell_json_schema.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { JSONRPC_INVALID_PARAMS } from '../../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
@@ -64,7 +69,7 @@ import {
 } from '../../auth/cell_relation_find_limit.ts';
 import { find_audit_events } from './audit_cross_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
-import { cross_rpc_call, error_reason, expect_output } from './cross_rpc.ts';
+import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
@@ -255,6 +260,183 @@ export const describe_cell_relations_cross_tests = (
 					assert.strictEqual(row.revision, revision, `${what}: revision`);
 					assert.strictEqual(row.updated_at !== null, moves, `${what}: updated_at`);
 					assert.strictEqual(row.updated_by, moves ? editor.actor.id : null, `${what}: updated_by`);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			"a field or item write answers its cell's revision, and at another expected_revision is a 409 that writes nothing",
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_relrev_owner' });
+				const editor = await fixture.create_account({ username: 'cell_relrev_editor' });
+				const viewer = await fixture.create_account({ username: 'cell_relrev_viewer' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const editor_h = editor.create_session_headers();
+				const viewer_h = viewer.create_session_headers();
+				const cell = await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
+				const target = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
+				const hidden = await create_cell(t, rpc_path, owner_h, { kind: 'note', data: {} });
+				for (const [level, actor_id] of [
+					['editor', editor.actor.id],
+					['viewer', viewer.actor.id]
+				] as const) {
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_grant_create',
+							{ cell_id: cell, level, principal: { kind: 'actor', actor_id } },
+							owner_h
+						),
+						CellGrantCreateOutput
+					);
+				}
+				const [p1, p2] = fractional_indices_between(null, null, 2, { jitter: false });
+				const get = async () =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell }, editor_h),
+						CellGetOutput
+					);
+				const assert_conflict = (r: RpcResult, current_revision: number, label: string): void => {
+					assert.strictEqual(r.status, 409, `${label}: ${JSON.stringify(r)}`);
+					assert.deepStrictEqual(
+						r.error,
+						{
+							code: JSONRPC_ERROR_CODES.conflict,
+							message: 'cell has changed since expected_revision',
+							data: { reason: ERROR_CELL_REVISION_CONFLICT, current_revision }
+						},
+						label
+					);
+				};
+
+				const field = { source_id: cell, name: 'tag' };
+				// each write in turn, and what it adds to the revision
+				const writes: ReadonlyArray<
+					readonly [
+						method: string,
+						params: Record<string, unknown>,
+						output: Schema<{ revision: number }, any>,
+						moves: number,
+						what: string
+					]
+				> = [
+					['cell_field_set', { ...field, target_id: target }, CellFieldSetOutput, 1, 'a field set'],
+					['cell_field_remove', field, CellFieldRemoveOutput, 1, 'a field removed'],
+					['cell_field_remove', field, CellFieldRemoveOutput, 0, 'a missing field removed'],
+					[
+						'cell_item_insert',
+						{ list_id: cell, item_id: target, position: p1 },
+						CellItemInsertOutput,
+						1,
+						'an item inserted'
+					],
+					[
+						'cell_item_move',
+						{ list_id: cell, position: p1, new_position: p2 },
+						CellItemMoveOutput,
+						1,
+						'an item moved'
+					],
+					[
+						'cell_item_remove',
+						{ list_id: cell, position: p2 },
+						CellItemRemoveOutput,
+						1,
+						'an item removed'
+					],
+					[
+						'cell_item_remove',
+						{ list_id: cell, position: p2 },
+						CellItemRemoveOutput,
+						0,
+						'a missing item removed'
+					]
+				];
+				let revision = 0;
+				for (const [method, params, output, moves, what] of writes) {
+					const write = (expected_revision: unknown, headers: Record<string, string>) =>
+						cross_rpc_call(t, rpc_path, method, { ...params, expected_revision }, headers);
+					const before = await get();
+					for (const bad of [null, -1, CELL_REVISION_MAX + 1, 0.5, '0']) {
+						const refused = await write(bad, editor_h);
+						const label = `${what}, expected ${JSON.stringify(bad)}`;
+						assert.strictEqual(refused.status, 400, label);
+						assert.strictEqual(refused.error?.code, JSONRPC_INVALID_PARAMS, label);
+						assert.strictEqual(error_reason(refused), undefined, label);
+					}
+					for (const other of [revision - 1, revision + 1, CELL_REVISION_MAX]) {
+						if (other < 0) continue; // no revision is behind a new cell's
+						assert_conflict(await write(other, editor_h), revision, `${what}, expected ${other}`);
+						// the 404 mask comes first, so a viewer never meets the 409
+						const masked = await write(other, viewer_h);
+						assert.strictEqual(masked.status, 404, what);
+						assert.strictEqual(error_reason(masked), ERROR_CELL_NOT_FOUND, what);
+					}
+					assert.deepStrictEqual(await get(), before, `${what}: a refused write wrote`);
+
+					const answer = expect_output(await write(revision, editor_h), output);
+					revision += moves;
+					assert.strictEqual(answer.revision, revision, what);
+					assert.strictEqual((await get()).cell.revision, revision, what);
+				}
+
+				// without one, the same writes land at any revision and answer it too
+				for (const [method, params, output, moves, what] of writes) {
+					const answer = expect_output(
+						await cross_rpc_call(t, rpc_path, method, params, editor_h),
+						output
+					);
+					revision += moves;
+					assert.strictEqual(answer.revision, revision, `${what}, unchecked`);
+				}
+
+				// the revision is checked before the write reads anything else: a far
+				// end the caller can't view, an empty slot, a manager's visibility
+				const later_checks = [
+					[
+						'cell_field_set',
+						{ ...field, target_id: hidden },
+						404,
+						ERROR_CELL_NOT_FOUND,
+						'a hidden target'
+					],
+					[
+						'cell_item_insert',
+						{ list_id: cell, item_id: hidden, position: p1 },
+						404,
+						ERROR_CELL_NOT_FOUND,
+						'a hidden item cell'
+					],
+					[
+						'cell_item_move',
+						{ list_id: cell, position: p1, new_position: p2 },
+						404,
+						ERROR_CELL_NOT_FOUND,
+						'an empty slot'
+					],
+					[
+						'cell_update',
+						{ cell_id: cell, visibility: 'public' },
+						403,
+						ERROR_CELL_VISIBILITY_MANAGE_ONLY,
+						"an editor's visibility change"
+					]
+				] as const;
+				for (const [method, params, status, reason, what] of later_checks) {
+					const write = (expected_revision: number) =>
+						cross_rpc_call(t, rpc_path, method, { ...params, expected_revision }, editor_h);
+					assert_conflict(await write(revision - 1), revision, what);
+					const refused = await write(revision);
+					assert.strictEqual(refused.status, status, what);
+					assert.strictEqual(error_reason(refused), reason, what);
 				}
 			}
 		);

@@ -28,7 +28,7 @@ import { CellRelationFindLimit, CellRelationFindWithCells } from './cell_relatio
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import { find_page_cursor_schema, type FindPageCursorGrammar } from '../db/find_page.ts';
-import { CellJson } from './cell_json_schema.ts';
+import { CellJson, CellRevision } from './cell_json_schema.ts';
 
 // -- Error reasons ----------------------------------------------------------
 
@@ -69,11 +69,20 @@ export const CellFieldSetInput = object({
 		description: 'Field name. snake_case identifier; max 64 chars.'
 	}),
 	target_id: meta(Uuid, { id_access: { kind: 'view' }, description: 'Cell the field points at.' }),
+	expected_revision: meta(optional(CellRevision), {
+		description:
+			"The source's `revision` as the caller last read it. The write is refused `cell_revision_conflict` when the source is at another. Omit to write at any revision."
+	}),
 	acting: ActingActor
 });
 export type CellFieldSetInput = Infer<typeof CellFieldSetInput>;
 
-export const CellFieldSetOutput = object({ field: CellFieldJson });
+export const CellFieldSetOutput = object({
+	field: CellFieldJson,
+	revision: meta(CellRevision, {
+		description: "The source's `revision` after this write."
+	})
+});
 export type CellFieldSetOutput = Infer<typeof CellFieldSetOutput>;
 
 // -- cell_field_remove ------------------------------------------------------
@@ -88,13 +97,20 @@ export const CellFieldRemoveInput = object({
 		description: 'Cell whose field to remove.'
 	}),
 	name: meta(CellFieldName, { description: 'Field name to remove.' }),
+	expected_revision: meta(optional(CellRevision), {
+		description:
+			"The source's `revision` as the caller last read it. The write is refused `cell_revision_conflict` when the source is at another, even with nothing to remove. Omit to write at any revision."
+	}),
 	acting: ActingActor
 });
 export type CellFieldRemoveInput = Infer<typeof CellFieldRemoveInput>;
 
 export const CellFieldRemoveOutput = object({
 	ok: literal(true),
-	removed: boolean
+	removed: boolean,
+	revision: meta(CellRevision, {
+		description: "The source's `revision` after this call, unmoved when nothing was removed."
+	})
 });
 export type CellFieldRemoveOutput = Infer<typeof CellFieldRemoveOutput>;
 
@@ -198,7 +214,7 @@ export const cell_field_set_action_spec = {
 	output: CellFieldSetOutput,
 	async: true,
 	description:
-		'Set a named relation `(source.name) → target`. UPSERT on `(source_id, name)`: re-pointing replaces in place. Caller must be able to edit `source` and view `target`.',
+		"Set a named relation `(source.name) → target`. UPSERT on `(source_id, name)`: re-pointing replaces in place. Caller must be able to edit `source` and view `target`. Moves the source's `revision`, `updated_at` and `updated_by`.",
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -212,7 +228,7 @@ export const cell_field_remove_action_spec = {
 	output: CellFieldRemoveOutput,
 	async: true,
 	description:
-		'Remove a named field from a cell; the target cell is untouched. Idempotent: `removed: false` when no row matched. The caller must be able to edit `source`.',
+		"Remove a named field from a cell; the target cell is untouched. Idempotent: `removed: false` when no row matched. The caller must be able to edit `source`. Removing a field moves the source's `revision`, `updated_at` and `updated_by`; removing nothing moves none of them.",
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 

@@ -4,7 +4,8 @@
  * Insert, move and remove each need edit on the list. Each is a content write to the
  * list, but for a remove that finds no item: it moves the list's `revision`,
  * `updated_at` and `updated_by`, under the list's row lock (`lock_editable_cell`), and
- * writes an audit row (`auth/cell_item_audit_metadata.ts`).
+ * writes an audit row (`auth/cell_item_audit_metadata.ts`). Each answers the list's
+ * `revision` as it leaves it, the next `expected_revision` of a client that sent one.
  *
  * To those three, a list the caller can't edit answers as a missing one, and so does an
  * item cell they can't view, with two exceptions that tell an editor a slot is
@@ -106,7 +107,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		ctx: ActionActorContext
 	): Promise<CellItemInsertOutput> => {
 		const auth = ctx.auth;
-		await lock_editable_cell(ctx, auth, input.list_id);
+		await lock_editable_cell(ctx, auth, input.list_id, input.expected_revision);
 		// Item cell must be view-admitted, read under the list's lock — otherwise
 		// insert leaks existence.
 		await require_link_end_viewable(ctx, auth, input.item_id);
@@ -121,13 +122,13 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 			if (is_pg_unique_violation(err)) throw position_taken_error();
 			throw err;
 		}
-		await bump_cell_revision(ctx, auth, input.list_id);
+		const revision = await bump_cell_revision(ctx, auth, input.list_id);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_insert', {
 			list_id: row.list_id,
 			position: row.position,
 			item_id: row.item_id
 		} satisfies CellItemInsertAuditMetadata);
-		return { item: to_cell_item_json(row) };
+		return { item: to_cell_item_json(row), revision };
 	};
 
 	const move_handler = async (
@@ -135,7 +136,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		ctx: ActionActorContext
 	): Promise<CellItemMoveOutput> => {
 		const auth = ctx.auth;
-		await lock_editable_cell(ctx, auth, input.list_id);
+		await lock_editable_cell(ctx, auth, input.list_id, input.expected_revision);
 		let row: CellItemRow | null;
 		try {
 			row = await query_cell_item_move(
@@ -154,13 +155,13 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 			// or holding an item cell hidden from the caller or tombstoned — one answer.
 			throw jsonrpc_errors.not_found('cell_item', { reason: ERROR_CELL_NOT_FOUND });
 		}
-		await bump_cell_revision(ctx, auth, input.list_id);
+		const revision = await bump_cell_revision(ctx, auth, input.list_id);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_move', {
 			list_id: row.list_id,
 			position_old: input.position,
 			position_new: row.position
 		} satisfies CellItemMoveAuditMetadata);
-		return { item: to_cell_item_json(row) };
+		return { item: to_cell_item_json(row), revision };
 	};
 
 	const remove_handler = async (
@@ -168,17 +169,24 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		ctx: ActionActorContext
 	): Promise<CellItemRemoveOutput> => {
 		const auth = ctx.auth;
-		await lock_editable_cell(ctx, auth, input.list_id);
+		const { cell: list } = await lock_editable_cell(
+			ctx,
+			auth,
+			input.list_id,
+			input.expected_revision
+		);
 		const removed = await query_cell_item_remove(ctx, input.list_id, input.position);
+		// a removal of nothing leaves the revision the lock read
+		let { revision } = list;
 		if (removed) {
-			await bump_cell_revision(ctx, auth, input.list_id);
+			revision = await bump_cell_revision(ctx, auth, input.list_id);
 			await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_remove', {
 				list_id: removed.list_id,
 				position: removed.position,
 				item_id: removed.item_id
 			} satisfies CellItemRemoveAuditMetadata);
 		}
-		return { ok: true, removed: removed !== null };
+		return { ok: true, removed: removed !== null, revision };
 	};
 
 	const find_handler = async (

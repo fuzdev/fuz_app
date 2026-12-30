@@ -2038,8 +2038,10 @@ bounds the total one account stores.
 **A content write re-checks its gate on the locked row.** A content write,
 and any `cell_update` patch, reads the caller's level again after it locks
 the cell's row, so a grant revoked between the gate and the write refuses,
-and decides everything else (`cell_update`'s visibility check, the per-kind
-`data` validation, a link's far end) after the lock. A grant revoke or
+and decides everything else (`expected_revision`, `cell_update`'s visibility
+check, the per-kind `data` validation, a link's far end) after the lock. The
+409 `cell_revision_conflict` names the cell's revision, and comes after the
+level, so a caller who can't edit the cell gets the 404 mask. A grant revoke or
 downgrade locks the row too, so one that answered is never followed by a
 write it should have refused (§Row Locks).
 

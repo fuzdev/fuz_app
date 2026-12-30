@@ -35,7 +35,7 @@ import { CellRelationFindLimit, CellRelationFindWithCells } from './cell_relatio
 import type { RequestResponseActionSpec } from '../actions/action_spec.ts';
 import { ERROR_CURSOR_INVALID } from '../http/error_schemas.ts';
 import { find_page_cursor_schema, type FindPageCursorGrammar } from '../db/find_page.ts';
-import { CellJson } from './cell_json_schema.ts';
+import { CellJson, CellRevision } from './cell_json_schema.ts';
 
 // -- Error reasons ----------------------------------------------------------
 
@@ -88,11 +88,20 @@ export const CellItemInsertInput = object({
 	position: meta(CellItemPosition, {
 		description: 'Fractional-indexing key. Client-computed via `fractional_index_between`.'
 	}),
+	expected_revision: meta(optional(CellRevision), {
+		description:
+			"The list's `revision` as the caller last read it. The write is refused `cell_revision_conflict` when the list is at another. Omit to write at any revision."
+	}),
 	acting: ActingActor
 });
 export type CellItemInsertInput = Infer<typeof CellItemInsertInput>;
 
-export const CellItemInsertOutput = object({ item: CellItemJson });
+export const CellItemInsertOutput = object({
+	item: CellItemJson,
+	revision: meta(CellRevision, {
+		description: "The list's `revision` after this write."
+	})
+});
 export type CellItemInsertOutput = Infer<typeof CellItemInsertOutput>;
 
 // -- cell_item_move ---------------------------------------------------------
@@ -107,11 +116,20 @@ export const CellItemMoveInput = object({
 	list_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'The list.' }),
 	position: meta(CellItemPosition, { description: 'Current position of the item to move.' }),
 	new_position: meta(CellItemPosition, { description: 'New fractional-indexing key.' }),
+	expected_revision: meta(optional(CellRevision), {
+		description:
+			"The list's `revision` as the caller last read it. The write is refused `cell_revision_conflict` when the list is at another. Omit to write at any revision."
+	}),
 	acting: ActingActor
 });
 export type CellItemMoveInput = Infer<typeof CellItemMoveInput>;
 
-export const CellItemMoveOutput = object({ item: CellItemJson });
+export const CellItemMoveOutput = object({
+	item: CellItemJson,
+	revision: meta(CellRevision, {
+		description: "The list's `revision` after this write."
+	})
+});
 export type CellItemMoveOutput = Infer<typeof CellItemMoveOutput>;
 
 // -- cell_item_remove -------------------------------------------------------
@@ -119,13 +137,20 @@ export type CellItemMoveOutput = Infer<typeof CellItemMoveOutput>;
 export const CellItemRemoveInput = object({
 	list_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'The list.' }),
 	position: meta(CellItemPosition, { description: 'Position of the item to remove.' }),
+	expected_revision: meta(optional(CellRevision), {
+		description:
+			"The list's `revision` as the caller last read it. The write is refused `cell_revision_conflict` when the list is at another, even with nothing to remove. Omit to write at any revision."
+	}),
 	acting: ActingActor
 });
 export type CellItemRemoveInput = Infer<typeof CellItemRemoveInput>;
 
 export const CellItemRemoveOutput = object({
 	ok: literal(true),
-	removed: boolean
+	removed: boolean,
+	revision: meta(CellRevision, {
+		description: "The list's `revision` after this call, unmoved when nothing was removed."
+	})
 });
 export type CellItemRemoveOutput = Infer<typeof CellItemRemoveOutput>;
 
@@ -226,7 +251,7 @@ export const cell_item_insert_action_spec = {
 	output: CellItemInsertOutput,
 	async: true,
 	description:
-		'Insert a cell as an item of a list at `position`. The caller must be able to edit the list and view the cell. Returns `cell_item_position_taken` when `(list_id, position)` is taken; the client refreshes its bracket and retries.',
+		"Insert a cell as an item of a list at `position`. The caller must be able to edit the list and view the cell. Returns `cell_item_position_taken` when `(list_id, position)` is taken; the client refreshes its bracket and retries. Moves the list's `revision`, `updated_at` and `updated_by`.",
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -240,7 +265,7 @@ export const cell_item_move_action_spec = {
 	output: CellItemMoveOutput,
 	async: true,
 	description:
-		'Move an item to a new position in its list. The caller must be able to edit the list. Returns `cell_item_position_taken` when the new position is taken.',
+		"Move an item to a new position in its list. The caller must be able to edit the list. Returns `cell_item_position_taken` when the new position is taken. Moves the list's `revision`, `updated_at` and `updated_by`.",
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -254,7 +279,7 @@ export const cell_item_remove_action_spec = {
 	output: CellItemRemoveOutput,
 	async: true,
 	description:
-		'Remove the item at `(list_id, position)` from its list; the item cell is untouched. Idempotent: `removed: false` when no row matched. The caller must be able to edit the list.',
+		"Remove the item at `(list_id, position)` from its list; the item cell is untouched. Idempotent: `removed: false` when no row matched. The caller must be able to edit the list. Removing an item moves the list's `revision`, `updated_at` and `updated_by`; removing nothing moves none of them.",
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 

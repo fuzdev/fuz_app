@@ -30,6 +30,9 @@
  *   (`lock_editable_cell`), as the field and item verbs do for the cell they write.
  *   A patch of `visibility` alone and a delete move none of the three. The audit row
  *   names who made one; a `cell_update` row doesn't say what it changed.
+ * - `cell_update`, whatever it patches, and the field and item writes refuse an
+ *   `expected_revision` that isn't the revision of the cell they write (409
+ *   `cell_revision_conflict`), once the caller is known to edit it.
  * - A cell is answered as the caller's level sees it (`to_cell_json`).
  * - A fact ref that `data` introduces has to be one the acting actor holds, unless a
  *   global admin writes it (`auth/cell_ref_admission.ts`).
@@ -386,8 +389,14 @@ export const create_cell_actions = (
 		}
 		// Gate on edit, lock the cell, and read the caller's level again under
 		// the lock, so a grant revoked while the write waited refuses it (the
-		// 404 mask). Every check below reads the locked row and that level.
-		const { cell, access } = await lock_editable_cell(ctx, auth, input.cell_id);
+		// 404 mask), and hold the row's revision to the one the caller expects.
+		// Every check below reads the locked row and that level.
+		const { cell, access } = await lock_editable_cell(
+			ctx,
+			auth,
+			input.cell_id,
+			input.expected_revision
+		);
 		// Visibility writes are manage-tier only (admin / owner). An
 		// editor-grant holder may edit `data` but cannot flip the cell's
 		// visibility — that would let a delegated editor expose a private

@@ -24,7 +24,7 @@ import '../assert_dev_env.ts';
 import { describe, assert } from 'vitest';
 import { is } from '@fuzdev/fuz_schema/schema.ts';
 
-import { jsonrpc_error_messages } from '../../http/jsonrpc_errors.ts';
+import { JSONRPC_ERROR_CODES, jsonrpc_error_messages } from '../../http/jsonrpc_errors.ts';
 import { WireIssue } from '../../schema_issues.ts';
 
 import {
@@ -33,13 +33,18 @@ import {
 	ERROR_CELL_FIND_CREATED_BY_REQUIRES_AUTH,
 	ERROR_CELL_FIND_IDS_UNPAGED,
 	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
+	ERROR_CELL_REVISION_CONFLICT,
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellGetOutput,
 	CellFindOutput,
 	CellUpdateOutput
 } from '../../auth/cell_action_specs.ts';
-import { CELL_KIND_LENGTH_MAX, CELL_PATH_LENGTH_MAX } from '../../auth/cell_json_schema.ts';
+import {
+	CELL_KIND_LENGTH_MAX,
+	CELL_PATH_LENGTH_MAX,
+	CELL_REVISION_MAX
+} from '../../auth/cell_json_schema.ts';
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
@@ -298,6 +303,171 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 						assert.strictEqual(answered.revision, revision, what);
 						assert.strictEqual(answered.updated_by, updated_by, what);
 						assert.strictEqual(answered.updated_at !== null, revision > 0, what);
+					}
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_update at another expected_revision is a 409 with current_revision, whatever the patch, and writes nothing',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_exprev_owner' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const { id } = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_create',
+						{ kind: 'note', data: { label: 'v0' } },
+						h
+					),
+					CellCreateOutput
+				).cell;
+				// the keeper is admin, who alone writes a `path`
+				const admin_h = fixture.create_session_headers();
+				const update = (params: Record<string, unknown>) =>
+					cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: id, ...params },
+						'path' in params ? admin_h : h
+					);
+
+				const first = expect_output(
+					await update({ data: { label: 'v1' }, expected_revision: 0 }),
+					CellUpdateOutput
+				).cell;
+				assert.strictEqual(first.revision, 1);
+
+				// the revision before the cell's, the one after it, and the largest one
+				for (const expected_revision of [0, 2, CELL_REVISION_MAX]) {
+					for (const patch of [
+						{ data: { label: 'v2' } },
+						{ path: 'parity/exprev_moved' },
+						{ path: null },
+						{ visibility: 'public' },
+						// the visibility it has, and nothing: neither would move the revision
+						{ visibility: 'private' },
+						{}
+					]) {
+						const label = `expected ${expected_revision}, ${JSON.stringify(patch)}`;
+						const refused = await update({ ...patch, expected_revision });
+						assert.strictEqual(refused.status, 409, label);
+						assert.deepStrictEqual(
+							refused.error,
+							{
+								code: JSONRPC_ERROR_CODES.conflict,
+								message: 'cell has changed since expected_revision',
+								data: { reason: ERROR_CELL_REVISION_CONFLICT, current_revision: 1 }
+							},
+							label
+						);
+					}
+				}
+				const read = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_get', { id }, h),
+					CellGetOutput
+				).cell;
+				assert.deepStrictEqual(read, first, 'a refused update wrote the cell');
+
+				// at the cell's revision, each lands
+				let expected_revision = 1;
+				for (const [patch, revision] of [
+					[{ visibility: 'public' }, 1],
+					[{}, 1],
+					[{ data: { label: 'v2' } }, 2],
+					[{ path: 'parity/exprev_moved' }, 3]
+				] as const) {
+					const { cell } = expect_output(
+						await update({ ...patch, expected_revision }),
+						CellUpdateOutput
+					);
+					expected_revision = cell.revision;
+					assert.strictEqual(cell.revision, revision, JSON.stringify(patch));
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			"cell_update's expected_revision is checked after the path gate and the 404 mask, before `data`",
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_exprev_order_owner' });
+				const other = await fixture.create_account({ username: 'cell_exprev_order_other' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const other_h = other.create_session_headers();
+				const create = async (visibility: string): Promise<string> =>
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_create',
+							{ kind: 'note', data: {}, visibility },
+							owner_h
+						),
+						CellCreateOutput
+					).cell.id;
+				const hidden = await create('private');
+				const viewable = await create('public');
+				const update = (params: Record<string, unknown>, headers: Record<string, string>) =>
+					cross_rpc_call(t, rpc_path, 'cell_update', params, headers);
+
+				// a caller who can't edit the cell learns nothing of its revision
+				for (const [cell_id, who] of [
+					[crypto.randomUUID(), 'a missing cell'],
+					[hidden, 'a hidden cell'],
+					[viewable, 'a cell only viewed']
+				] as const) {
+					for (const expected_revision of [0, 1]) {
+						assert_cell_not_found(
+							await update({ cell_id, data: {}, expected_revision }, other_h),
+							`${who}, expected ${expected_revision}`
+						);
+					}
+				}
+				const by_path = await update(
+					{ cell_id: hidden, path: 'parity/exprev', expected_revision: 1 },
+					owner_h
+				);
+				assert.strictEqual(by_path.status, 403);
+				assert.strictEqual(error_reason(by_path), 'cell_path_admin_only');
+				const by_data = await update(
+					{ cell_id: hidden, data: { kind: 'post' }, expected_revision: 1 },
+					owner_h
+				);
+				assert.strictEqual(by_data.status, 409);
+				assert.strictEqual(error_reason(by_data), ERROR_CELL_REVISION_CONFLICT);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'an expected_revision that is no revision is invalid_params, before the path gate and any cell check',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_exprev_bad_owner' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const { id } = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {} }, h),
+					CellCreateOutput
+				).cell;
+				for (const expected_revision of [null, -1, CELL_REVISION_MAX + 1, 0.5, '0', true]) {
+					for (const [params, what] of [
+						[{ cell_id: id, data: {} }, 'the cell'],
+						[{ cell_id: crypto.randomUUID(), data: {} }, 'a missing cell'],
+						[{ cell_id: id, path: 'parity/exprev' }, "a non-admin's path"]
+					] as const) {
+						assert_schema_refusal(
+							await cross_rpc_call(t, rpc_path, 'cell_update', { ...params, expected_revision }, h),
+							`${what}, expected ${JSON.stringify(expected_revision)}`
+						);
 					}
 				}
 			}

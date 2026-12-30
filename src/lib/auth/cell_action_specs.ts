@@ -59,7 +59,13 @@ import {
 	cell_audit_find_action_spec
 } from './cell_audit_action_specs.ts';
 import { CellData } from './cell_data_schema.ts';
-import { CELL_KIND_LENGTH_MAX, CellJson, CellPath, CellVisibility } from './cell_json_schema.ts';
+import {
+	CELL_KIND_LENGTH_MAX,
+	CellJson,
+	CellPath,
+	CellRevision,
+	CellVisibility
+} from './cell_json_schema.ts';
 
 // Re-exported so the codegen's `cell_specs.*` qualifier resolves them
 // under the single cell-layer namespace. `cell_action_specs.ts` is the
@@ -105,6 +111,17 @@ export const ERROR_CELL_PATH_TAKEN = 'cell_path_taken' as const;
  * the visibility the cell already has.
  */
 export const ERROR_CELL_VISIBILITY_MANAGE_ONLY = 'cell_visibility_manage_only' as const;
+
+/**
+ * Error reason — a content write's `expected_revision` isn't the cell's `revision`.
+ * A **409** `conflict` that wrote nothing, with the cell's revision as
+ * `current_revision` beside the reason. `cell_update` and the field and item writes
+ * answer it, only to a caller who can edit the cell.
+ *
+ * The client reads the cell again and decides what to send. A write resent because its
+ * answer was lost gets this too, when the first one landed and moved the revision.
+ */
+export const ERROR_CELL_REVISION_CONFLICT = 'cell_revision_conflict' as const;
 
 /** Error reason — input shape for `cell_get` lacked both `id` and `path`. */
 export const ERROR_CELL_GET_REQUIRES_ID_OR_PATH = 'cell_get_requires_id_or_path' as const;
@@ -304,15 +321,21 @@ export type CellGetOutput = Infer<typeof CellGetOutput>;
  * `data` replaces the whole of it, unmerged. `path` is admin-only, and `null` clears
  * it. From anyone else a `path` is refused, `null` included
  * (`ERROR_CELL_PATH_ADMIN_ONLY`). Changing `visibility` needs the manage tier
- * (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`).
+ * (`ERROR_CELL_VISIBILITY_MANAGE_ONLY`). A wrong `expected_revision` refuses every
+ * patch, one of `visibility` alone or of nothing included (`ERROR_CELL_REVISION_CONFLICT`).
  */
 export const CellUpdateInput = object({
 	cell_id: meta(Uuid, { id_access: { kind: 'edit' }, description: 'Cell to update.' }),
 	data: optional(CellData),
 	visibility: meta(optional(CellVisibility), {
-		description: 'Access-control tag. Top-level column (not in `data`). Manage-tier write.'
+		description:
+			'Access-control tag. Top-level column (not in `data`). Changing it needs the manage tier.'
 	}),
 	path: meta(optional(nullable(CellPath)), { description: 'Admin-only path write.' }),
+	expected_revision: meta(optional(CellRevision), {
+		description:
+			"The cell's `revision` as the caller last read it. The write is refused `cell_revision_conflict` when the cell is at another, whatever it patches. Omit to write at any revision."
+	}),
 	acting: ActingActor
 });
 export type CellUpdateInput = Infer<typeof CellUpdateInput>;

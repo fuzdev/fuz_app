@@ -24,9 +24,10 @@
  *   `can_edit` / `can_grant` projection in `auth/cell_actions.ts`, a link write's
  *   far-end view check (`require_link_end_viewable` in
  *   `auth/cell_action_helpers.ts`), the grant revoke's self check and
- *   `still_admitted`, and the visibility write's manage check. No other
- *   form states these, so they never take part in a shared
- *   fault.
+ *   `still_admitted`, the visibility write's manage check, and the content
+ *   writes' `expected_revision` check (`lock_editable_cell`), which guards a
+ *   write against another rather than access. No other form states these, so
+ *   they never take part in a shared fault.
  * - `shared` — one mistake planted in every SQL text that states the rule at
  *   once (the Rust twins are never planted), the mistake a comparison of one
  *   text with another can't see. `shares` names the single faults it plants
@@ -734,6 +735,15 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		find: "input.visibility !== undefined && input.visibility !== cell.visibility && access !== 'manage';",
 		replace: `input.visibility !== undefined && input.visibility !== cell.visibility && false;`,
 		killed_by: ['auth/cell_relations_parity.db.test.ts']
+	}),
+	single({
+		name: 'wire_expected_revision_dropped',
+		form: 'wire',
+		direction: 'too_much',
+		file: AH,
+		find: 'const revision_moved = expected_revision !== undefined && cell.revision !== expected_revision;',
+		replace: 'const revision_moved = expected_revision !== undefined && false;',
+		killed_by: ['auth/cell_crud_parity.db.test.ts', 'auth/cell_relations_parity.db.test.ts']
 	})
 ];
 

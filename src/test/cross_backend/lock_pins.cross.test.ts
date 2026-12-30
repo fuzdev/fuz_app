@@ -99,6 +99,15 @@
  *   content write holding the row and then share-locking a role grant at
  *   the scope, as the pre-commit reconfirm does, commits beside it rather
  *   than deadlocking.
+ * - **A cell write against what the row it waited for says** — an editor's
+ *   content write waits at the row behind another content write or a
+ *   manager's visibility change, and decides on the row that one committed. An
+ *   `expected_revision` right when it was sent is refused 409
+ *   `cell_revision_conflict` with the committed revision, or 404
+ *   `cell_not_found` when the editor's grant went in the same wait. The
+ *   visibility the cell had when it was sent, a change to it by then, is
+ *   refused 403 `cell_visibility_manage_only`. A check made on a read before
+ *   the lock would overwrite the first write, or put the old visibility back.
  * - **A link write's far end after the lock** — an editor's `cell_field_set`
  *   or `cell_item_insert` waits at its cell's row behind a write holding it
  *   that also revokes the editor's view of the far end, reads the far end's
@@ -140,7 +149,11 @@ import { DEFAULT_MAX_SESSIONS, DEFAULT_MAX_TOKENS } from '#lib/auth/account_rout
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ACCOUNT_PURGE_ADVISORY_LOCK_KEY } from '#lib/auth/account_queries.ts';
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
-import { ERROR_CELL_NOT_FOUND } from '#lib/auth/cell_action_specs.ts';
+import {
+	ERROR_CELL_NOT_FOUND,
+	ERROR_CELL_REVISION_CONFLICT,
+	ERROR_CELL_VISIBILITY_MANAGE_ONLY
+} from '#lib/auth/cell_action_specs.ts';
 import { ERROR_CELL_GRANT_NOT_FOUND } from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
@@ -1856,8 +1869,8 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			return { owner, editor, owner_headers, cell, grant_id };
 		};
 		const cell_state = (cell_id: string) =>
-			read<{ data: { label?: string }; revision: number; xmin: string }>(
-				`SELECT data, revision, xmin::text AS xmin FROM cell WHERE id = $1`,
+			read<{ data: { label?: string }; visibility: string; revision: number; xmin: string }>(
+				`SELECT data, visibility, revision, xmin::text AS xmin FROM cell WHERE id = $1`,
 				[cell_id]
 			);
 		const grant_level = async (grant_id: string): Promise<string | null> =>
@@ -1909,6 +1922,116 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				assert.strictEqual(after.xmin, before.xmin, 'the row untouched');
 			});
 		}
+
+		for (const { method, prefix, params, what, revoked } of [
+			{
+				method: 'cell_update',
+				prefix: 'pin_exprev',
+				params: (cell_id: string) => ({ cell_id, data: { label: 'v2' } }),
+				what: 'answers the conflict',
+				revoked: false
+			},
+			{
+				method: 'cell_update',
+				prefix: 'pin_exprev_gone',
+				params: (cell_id: string) => ({ cell_id, data: { label: 'v2' } }),
+				what: 'answers the 404 mask when its grant went too',
+				revoked: true
+			},
+			{
+				method: 'cell_item_insert',
+				prefix: 'pin_exprev_item',
+				params: (list_id: string) => ({ list_id, item_id: list_id, position: 'a1' }),
+				what: 'answers the conflict',
+				revoked: false
+			},
+			{
+				method: 'cell_item_move',
+				prefix: 'pin_exprev_move',
+				params: (list_id: string) => ({ list_id, position: 'a1', new_position: 'a2' }),
+				what: 'answers the conflict',
+				revoked: false
+			},
+			{
+				method: 'cell_item_remove',
+				prefix: 'pin_exprev_unlist',
+				params: (list_id: string) => ({ list_id, position: 'a1' }),
+				what: 'answers the conflict',
+				revoked: false
+			},
+			{
+				method: 'cell_field_set',
+				prefix: 'pin_exprev_field',
+				params: (source_id: string) => ({ source_id, name: 'tag', target_id: source_id }),
+				what: 'answers the conflict',
+				revoked: false
+			},
+			{
+				method: 'cell_field_remove',
+				prefix: 'pin_exprev_unset',
+				params: (source_id: string) => ({ source_id, name: 'tag' }),
+				what: 'answers the conflict',
+				revoked: false
+			}
+		] as const) {
+			test(`an editor's ${method} whose expected_revision a content write moves while it waits ${what}`, async () => {
+				const f = await setup_test();
+				const { owner, editor, cell, grant_id } = await shared_note(f, prefix);
+				const answer = await against_held(
+					async (tx) => {
+						await HOLD_AS_WRITE(cell.id)(tx);
+						await WRITE_V1(cell.id, owner.actor.id)(tx);
+						if (revoked) await tx.query(`DELETE FROM cell_grant WHERE id = $1`, [grant_id]);
+					},
+					() =>
+						rpc(
+							f,
+							method,
+							{ ...params(cell.id), expected_revision: 0 },
+							editor.create_session_headers()
+						)
+				);
+				assert.strictEqual(answer.status, revoked ? 404 : 409, JSON.stringify(answer));
+				assert.deepStrictEqual(
+					answer.error?.data,
+					revoked
+						? { reason: ERROR_CELL_NOT_FOUND }
+						: { reason: ERROR_CELL_REVISION_CONFLICT, current_revision: 1 }
+				);
+				const after = await cell_state(cell.id);
+				assert.strictEqual(after.data.label, 'v1', 'the first write stands');
+				assert.strictEqual(after.revision, 1);
+				assert.strictEqual(
+					await count(`SELECT COUNT(*) AS n FROM cell_item WHERE list_id = $1`, [cell.id]),
+					0,
+					'no item inserted'
+				);
+			});
+		}
+
+		test(`an editor's write resending a visibility a manager changes while it waits is refused, reverting nothing`, async () => {
+			const f = await setup_test();
+			const { editor, cell } = await shared_note(f, 'pin_resend');
+			const answer = await against_held(
+				async (tx) => {
+					await HOLD_AS_WRITE(cell.id)(tx);
+					await tx.query(`UPDATE cell SET visibility = 'public' WHERE id = $1`, [cell.id]);
+				},
+				() =>
+					rpc(
+						f,
+						'cell_update',
+						{ cell_id: cell.id, data: { label: 'v1' }, visibility: 'private' },
+						editor.create_session_headers()
+					)
+			);
+			assert.strictEqual(answer.status, 403, JSON.stringify(answer));
+			assert.strictEqual(error_reason(answer), ERROR_CELL_VISIBILITY_MANAGE_ONLY);
+			const after = await cell_state(cell.id);
+			assert.strictEqual(after.visibility, 'public', "the manager's change stands");
+			assert.strictEqual(after.data.label, 'v0', 'nothing written');
+			assert.strictEqual(after.revision, 0);
+		});
 
 		const LINK_WRITES = [
 			{

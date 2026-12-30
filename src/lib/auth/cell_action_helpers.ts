@@ -34,8 +34,13 @@ import { cell_access_edits, type CellAccess } from '../db/cell_access_sql.ts';
 import type { Uuid } from '../primitive_schemas.ts';
 import type { AuditLogInput } from './audit_log_schema.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
-import { ERROR_CELL_KIND_IN_DATA, ERROR_CELL_NOT_FOUND } from './cell_action_specs.ts';
+import {
+	ERROR_CELL_KIND_IN_DATA,
+	ERROR_CELL_NOT_FOUND,
+	ERROR_CELL_REVISION_CONFLICT
+} from './cell_action_specs.ts';
 import type { CellData } from './cell_data_schema.ts';
+import type { CellRevision } from './cell_json_schema.ts';
 import type { RequestActorContext, RequestContext } from './request_context.ts';
 
 /** The 404 every cell gate answers for a miss and a denial alike. */
@@ -144,19 +149,23 @@ export const require_manageable_cell = (
  * - The level again, so a grant revoked or a cell deleted while the write waited
  *   refuses it. It is a second statement after the lock, never a column of the
  *   locking `SELECT` (`query_cell_for_caller` says why).
+ * - The row's `revision` against `expected_revision`, when the caller gave one. After
+ *   the level, so a caller who can't edit the cell gets the 404, never a 409.
  *
  * A grant change locks the row too (`lock_cell_for_grant_change`), so one that
  * starts after the second read waits for the write's commit.
  *
  * @param ctx - the request context (`ctx.db` is the request transaction)
+ * @param expected_revision - the input's `expected_revision`, `undefined` to write whatever the revision is
  * @returns the row and the level, both read under the lock
- * @throws ThrownJsonrpcError the `cell_not_found` 404 when no live cell has the id or the caller doesn't edit it, before or under the lock
+ * @throws ThrownJsonrpcError the `cell_not_found` 404 when no live cell has the id or the caller doesn't edit it, before or under the lock; the `cell_revision_conflict` 409, with the row's revision as `current_revision`, when it isn't `expected_revision`
  * @mutates `cell` - row-locks the target until the transaction ends
  */
 export const lock_editable_cell = async (
 	ctx: ActionContext,
 	auth: RequestActorContext,
-	cell_id: Uuid
+	cell_id: Uuid,
+	expected_revision: CellRevision | undefined
 ): Promise<{ cell: CellRow; access: CellAccess }> => {
 	const gate = await query_cell_access_for_caller(ctx, auth, cell_id);
 	if (gate === null || !cell_access_edits(gate)) throw cell_not_found_error();
@@ -164,6 +173,13 @@ export const lock_editable_cell = async (
 	if (!cell) throw cell_not_found_error();
 	const access = await query_cell_access_for_caller(ctx, auth, cell.id);
 	if (access === null || !cell_access_edits(access)) throw cell_not_found_error();
+	const revision_moved = expected_revision !== undefined && cell.revision !== expected_revision;
+	if (revision_moved) {
+		throw jsonrpc_errors.conflict('cell has changed since expected_revision', {
+			reason: ERROR_CELL_REVISION_CONFLICT,
+			current_revision: cell.revision
+		});
+	}
 	return { cell, access };
 };
 
@@ -235,6 +251,7 @@ export const lock_cell_for_grant_change = async (
  * `lock_editable_cell` took.
  *
  * @param auth - the caller, whose acting actor is the writer
+ * @returns the revision the write left the cell at
  * @throws ThrownJsonrpcError the `cell_not_found` 404 when no live row matched (unreachable under the lock)
  * @mutates `cell` - moves `revision`, `updated_at` and `updated_by` on one row
  */
@@ -242,9 +259,10 @@ export const bump_cell_revision = async (
 	ctx: ActionContext,
 	auth: RequestActorContext,
 	cell_id: Uuid
-): Promise<void> => {
+): Promise<CellRevision> => {
 	const row = await query_cell_bump_revision(ctx, cell_id, auth.actor.id);
 	if (!row) throw cell_not_found_error();
+	return row.revision;
 };
 
 /**

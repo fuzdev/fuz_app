@@ -1662,6 +1662,35 @@ change and a delete move none of the three. The edit gate runs before the
 cell's row lock and again on the locked row, so an edit authority lost while
 the write waited refuses as the gate does.
 
+To keep an edit from overwriting one made since the cell was read, send the
+`revision` it was read at as `expected_revision`. Every content write takes it:
+
+```ts
+const { cell } = await api.cell_update({ cell_id, data, expected_revision: form.revision });
+form.revision = cell.revision;
+```
+
+When the cell is at another revision, the write is refused `409`
+`cell_revision_conflict` with nothing written, and `error.data.current_revision`
+says where the cell is. A caller who can't edit the cell gets the masking `404`
+instead, whatever they expected. The check runs on every such call, one that
+would move nothing included: a `cell_update` of `visibility` alone, a removal
+that finds no row. `cell_update` answers the cell, and the field and item writes
+its `revision` beside their own answer, so a client that makes several writes
+sends each the last answer's. Send one from the first: a write sent without it
+lands at any revision, so the `revision` it answers can cover an edit the client
+never read.
+
+A conflict doesn't say what changed. The revision is the whole cell's, so an
+edit to `data` conflicts with an item someone else moved, and a client whose
+answer was lost conflicts with its own write when it sends it again. Read the
+cell again, compare, and send the revision of that read. Sending
+`current_revision` back without reading overwrites the edit the check caught.
+
+`visibility` isn't covered, since changing it moves no revision. A manager's
+form that sends it with every save can put an old one back, so send it only when
+it was changed.
+
 ### Authorization model
 
 Access control is SQL (`db/cell_access_sql.ts`), one level per caller and

@@ -18,6 +18,8 @@
  * A set, and a remove that removes a field, is a content write to the source: it moves
  * the source's `revision`, `updated_at` and `updated_by` under its row lock
  * (`lock_editable_cell`) and writes an audit row (`auth/cell_field_audit_metadata.ts`).
+ * Both answer the source's `revision` as they leave it, the next `expected_revision` of
+ * a client that sent one.
  *
  * @module
  */
@@ -95,20 +97,20 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		ctx: ActionActorContext
 	): Promise<CellFieldSetOutput> => {
 		const auth = ctx.auth;
-		await lock_editable_cell(ctx, auth, input.source_id);
+		await lock_editable_cell(ctx, auth, input.source_id, input.expected_revision);
 		await require_link_end_viewable(ctx, auth, input.target_id);
 		const row = await query_cell_field_set(ctx, {
 			source_id: input.source_id,
 			name: input.name,
 			target_id: input.target_id
 		});
-		await bump_cell_revision(ctx, auth, input.source_id);
+		const revision = await bump_cell_revision(ctx, auth, input.source_id);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_set', {
 			source_id: row.source_id,
 			name: row.name,
 			target_id: row.target_id
 		} satisfies CellFieldSetAuditMetadata);
-		return { field: to_cell_field_json(row) };
+		return { field: to_cell_field_json(row), revision };
 	};
 
 	const remove_handler = async (
@@ -116,17 +118,24 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		ctx: ActionActorContext
 	): Promise<CellFieldRemoveOutput> => {
 		const auth = ctx.auth;
-		await lock_editable_cell(ctx, auth, input.source_id);
+		const { cell: source } = await lock_editable_cell(
+			ctx,
+			auth,
+			input.source_id,
+			input.expected_revision
+		);
 		const removed = await query_cell_field_remove(ctx, input.source_id, input.name);
+		// a removal of nothing leaves the revision the lock read
+		let { revision } = source;
 		if (removed) {
-			await bump_cell_revision(ctx, auth, input.source_id);
+			revision = await bump_cell_revision(ctx, auth, input.source_id);
 			await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_remove', {
 				source_id: removed.source_id,
 				name: removed.name,
 				target_id: removed.target_id
 			} satisfies CellFieldRemoveAuditMetadata);
 		}
-		return { ok: true, removed: removed !== null };
+		return { ok: true, removed: removed !== null, revision };
 	};
 
 	const find_handler = async (

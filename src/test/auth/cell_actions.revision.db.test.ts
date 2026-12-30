@@ -479,7 +479,7 @@ describe_db('cell revision', (get_db) => {
 			);
 			const lock = () =>
 				get_db().transaction((db) =>
-					lock_editable_cell({ db } as unknown as ActionContext, editor_auth, post.id)
+					lock_editable_cell({ db } as unknown as ActionContext, editor_auth, post.id, undefined)
 				);
 			const before = await lock();
 			assert.strictEqual(before.access, 'edit', 'the editor edits it');
