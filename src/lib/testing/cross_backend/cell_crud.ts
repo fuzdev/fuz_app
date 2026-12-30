@@ -48,6 +48,7 @@ import {
 	CELL_REVISION_MAX
 } from '../../auth/cell_json_schema.ts';
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
+import { create_rpc_request_text } from '../rpc_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
 import { assert_iso8601_seconds, assert_iso8601_seconds_nullable } from './wire_shapes.ts';
@@ -82,6 +83,21 @@ const heavy_data = (count: number): { n: Array<number> } => ({
 });
 
 const HEAVY_COUNT = 3000;
+
+/**
+ * Keys Rust's `serde_json` reads as an instruction when a feature of it is on: an
+ * object that opens with one parses as what the key's string says. A backend gives
+ * them no meaning.
+ */
+const SPECIAL_JSON_KEYS: ReadonlyArray<string> = [
+	'$serde_json::private::RawValue',
+	'$serde_json::private::Number'
+];
+
+/** More numbers than one request may hold tokens (`MAX_JSON_TOKENS`). In a string they are one. */
+const PAST_TOKEN_CAP_COUNT = 40_000;
+
+const BACKSLASH = String.fromCharCode(92);
 
 /** The message every schema refusal answers, naming no field. */
 const INVALID_PARAMS_MESSAGE = jsonrpc_error_messages.invalid_params().message;
@@ -1111,6 +1127,66 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 					await create('mixed', heavy_data(HEAVY_COUNT), other_h);
 				}
 				assert.deepStrictEqual(await page_ids({ kind: 'mixed' }), [mine]);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'data keyed as a JSON library’s private marker comes back as it was sent, its string unread',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_special_key_owner' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const text_past_the_cap = `[${Array(PAST_TOKEN_CAP_COUNT).fill('0').join(',')}]`;
+				const send = async (method: string, params_json: string): Promise<RpcResult> => {
+					const res = await t(rpc_path, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json', ...owner_h },
+						body: create_rpc_request_text(method, params_json)
+					});
+					const { result, error } = (await res.json()) as Pick<RpcResult, 'result' | 'error'>;
+					return { status: res.status, ok: res.ok, result, error };
+				};
+				for (const key of SPECIAL_JSON_KEYS) {
+					// the escape is the same key once parsed, and hides it from a scan of the text
+					for (const key_json of [
+						JSON.stringify(key),
+						JSON.stringify(key).replace('$', `${BACKSLASH}u0024`)
+					]) {
+						for (const value of ['0', '{"a":[1]}', 'not json', text_past_the_cap]) {
+							const label = `${key_json}: ${value.slice(0, 20)}`;
+							const marked = { [key]: value };
+							const marked_json = `{${key_json}:${JSON.stringify(value)}}`;
+							// as the whole of `data`, and inside it
+							for (const [data, data_json] of [
+								[marked, marked_json],
+								[{ a: [marked] }, `{"a":[${marked_json}]}`]
+							] as const) {
+								const { cell } = expect_output(
+									await send('cell_create', `{"kind":"note","data":${data_json}}`),
+									CellCreateOutput
+								);
+								assert.deepStrictEqual(cell.data, data, `${label}: created`);
+								const updated = expect_output(
+									await send('cell_update', `{"cell_id":"${cell.id}","data":${data_json}}`),
+									CellUpdateOutput
+								);
+								assert.deepStrictEqual(updated.cell.data, data, `${label}: updated`);
+								const read = expect_output(
+									await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell.id }, owner_h),
+									CellGetOutput
+								);
+								assert.deepStrictEqual(read.cell.data, data, `${label}: read`);
+								const { rows } = expect_output(
+									await cross_rpc_call(t, rpc_path, 'cell_find', { ids: [cell.id] }, owner_h),
+									CellFindOutput
+								);
+								assert.deepStrictEqual(rows[0]?.data, data, `${label}: found`);
+							}
+						}
+					}
+				}
 			}
 		);
 

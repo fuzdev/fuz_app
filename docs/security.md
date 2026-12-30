@@ -889,6 +889,10 @@ caller is bounded too:
   scanned before its parse (`count_json_tokens`); past `MAX_JSON_TOKENS`
   (16,384 `{`, `[`, strings, numbers and literals) it is refused with the
   answer an unparseable one gets.
+  The Rust count needs `serde_json` to parse every object as an object, which
+  its `raw_value` and `arbitrary_precision` features change for one key each.
+  Any dependency can turn one on for the whole build, so `compose_stack`
+  refuses to start a server built with either.
 - **The charge**: its UTF-8 bytes plus `JSON_TOKEN_HEAP_BYTES` (256) per token.
 - **Per socket**: a WebSocket holds at most 16 MiB of charges in flight, or one
   message's worst charge at its cap where that is more; past it a request is
