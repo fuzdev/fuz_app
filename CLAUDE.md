@@ -30,6 +30,7 @@ Read first, by task:
 - **A test, a check in `src/test/` that a change trips, or a release's checks** — ./src/test/CLAUDE.md. A helper or suite exported to consumers: ./src/lib/testing/CLAUDE.md.
 - **Wiring a consumer's tests** — ./docs/testing.md.
 - **An app that runs as a local daemon on PGlite** — ./docs/local-daemon.md.
+- **The keeper's password is lost or stolen** — ./docs/recovery.md, by hand at the database. A change to the auth tables it names changes its scripts.
 
 ## Cleanest architecture takes priority
 

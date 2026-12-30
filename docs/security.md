@@ -1756,8 +1756,8 @@ hierarchy checks in a custom grant guard.
 (hard) refuse two target classes regardless of caller privilege, each writing
 a failure row before any mutation. `ERROR_CANNOT_DELETE_KEEPER` (403) blocks
 any account holding an active keeper grant — daemon-token resolution pivots on
-it, so removing it would brick keeper auth with no recovery; keeper removal
-stays out-of-band. `ERROR_CANNOT_DELETE_LAST_ADMIN` (403) blocks the
+it, so removing it would brick keeper auth for good (a lost or stolen password
+is ./recovery.md); keeper removal stays out-of-band. `ERROR_CANNOT_DELETE_LAST_ADMIN` (403) blocks the
 sole remaining _active_ admin; the count locks the rows it counted, so two
 removals racing for the last two admins serialize and the second is refused
 (§Row Locks).

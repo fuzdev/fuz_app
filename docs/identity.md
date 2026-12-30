@@ -49,6 +49,8 @@ default, the db-admin browser. The keeper role opens it, on a daemon token
 **Key property: keeper role_grants come only from bootstrap**
 (`grant_paths: ['bootstrap']`), which needs the filesystem token. Compromising
 the web layer does not compromise the keep. Admin cannot escalate to keeper.
+A keeper whose password is lost or stolen is recovered at the database
+(./recovery.md).
 
 This creates a clean trust boundary:
 
