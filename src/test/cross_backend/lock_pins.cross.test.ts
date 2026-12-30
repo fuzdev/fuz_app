@@ -30,10 +30,10 @@
  * - **The caps** — a login and a token create at the cap wait on another mint
  *   of the account (one holding even a share lock on the account row) and
  *   evict counting its row, so the account ends at the cap.
- * - **A key-share writer against the guard** — a share lock on an admin's
- *   grant, then a key share on its actor (a grant inserted to it — `actor_id`
- *   keeps its foreign key), played around a removal of that admin whose guard
- *   locks the actor then the grant: both commit.
+ * - **A key-share writer against the guard** — a share lock on the higher of
+ *   two admins' accounts, then a key share on the lower's (a session inserted
+ *   for it, through its foreign key), played around a removal whose guard holds
+ *   the lower and waits at the higher: both commit.
  * - **A purge against the account's writers** — a purge of an account at its
  *   session or token cap across a login or token create, and across a
  *   password change: the purge takes the account row first, so both commit;
@@ -452,8 +452,8 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			WHERE a.deleted_at IS NULL AND act.deleted_at IS NULL
 			  AND rg.role = $1 AND rg.scope_id IS NULL
 			  AND rg.revoked_at IS NULL AND (rg.expires_at IS NULL OR rg.expires_at > NOW())
-			ORDER BY a.id, act.id, rg.id
-			FOR SHARE`;
+			ORDER BY a.id
+			FOR SHARE OF a`;
 		const admin_grant_of = async (actor_id: string): Promise<string> =>
 			(
 				await read<{ id: string }>(
@@ -654,46 +654,42 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 
 		// -- a key-share writer against the guard -------------------------------
 
-		test("a key-share writer on an admin's actor and a removal of that admin both commit", async () => {
+		test("a key-share writer on an admin's account and another admin's removal both commit", async () => {
 			const f = await setup_test();
-			const grantor = await f.create_account({
-				username: 'pin_accept_grantor',
-				roles: [ROLE_ADMIN]
-			});
-			const recipient = await f.create_account({ username: 'pin_accept_recipient' });
-			const grant = await admin_grant_of(grantor.actor.id);
-			// a writer's two locks: the admin's grant shared before the removal is
-			// sent, then — once the removal's guard waits on that grant, holding the
-			// admin's actor — a grant to the admin's actor, a key share on it
-			// (`actor_id` keeps its foreign key; a `granted_by` stamp has none)
+			const a = await f.create_account({ username: 'pin_key_share_a', roles: [ROLE_ADMIN] });
+			const b = await f.create_account({ username: 'pin_key_share_b', roles: [ROLE_ADMIN] });
+			const third = await f.create_account({ username: 'pin_key_share_c', roles: [ROLE_ADMIN] });
+			const [lo, hi] = a.account.id < b.account.id ? [a, b] : [b, a];
+			const session = `pin_${crypto.randomUUID()}`;
+			// a writer's two locks: the higher admin's account shared before the
+			// removal is sent, then, once the removal's guard waits there holding the
+			// lower's, a session for the lower, a key share on its account
 			const answer = await against_held(
 				async (tx) => {
-					await tx.query(`SELECT id FROM role_grant WHERE id = $1 FOR SHARE`, [grant]);
+					await tx.query(`SELECT id FROM account WHERE id = $1 FOR SHARE`, [hi.account.id]);
 				},
 				() =>
-					rpc(f, 'account_delete', { account_id: grantor.account.id }, f.create_session_headers()),
+					rpc(f, 'account_delete', { account_id: third.account.id }, f.create_session_headers()),
 				async (tx) => {
 					await tx.query(
-						`INSERT INTO role_grant (actor_id, role, granted_by) VALUES ($1, 'lock_pin', $2)`,
-						[grantor.actor.id, recipient.actor.id]
+						`INSERT INTO auth_session (id, account_id, expires_at)
+						 VALUES ($1, $2, NOW() + INTERVAL '1 day')`,
+						[session, lo.account.id]
 					);
 				}
 			);
 			assert.ok(answer.ok, `the removal: ${JSON.stringify(answer)}`);
 			assert.strictEqual(
-				await count(
-					`SELECT COUNT(*) AS n FROM role_grant WHERE actor_id = $1 AND role = 'lock_pin'`,
-					[grantor.actor.id]
-				),
+				await count(`SELECT COUNT(*) AS n FROM auth_session WHERE id = $1`, [session]),
 				1,
 				'the writer committed'
 			);
 			assert.strictEqual(
 				await count(`SELECT COUNT(*) AS n FROM account WHERE id = $1 AND deleted_at IS NOT NULL`, [
-					grantor.account.id
+					third.account.id
 				]),
 				1,
-				'the grantor is deleted'
+				'the third admin is deleted'
 			);
 		});
 
@@ -1297,8 +1293,8 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 
 		// -- an admin-offer accept against a removal of its grantor --------------
 
-		// The removal played: its guard locks the grantor's account, actor and
-		// admin grant, and its write runs; the accept is sent; once the accept
+		// The removal played: its guard locks the grantor's account, and its
+		// write runs; the accept is sent; once the accept
 		// waits, the removal ends the grantor's pending offers (a delete or revoke
 		// supersedes them, a purge's cascade deletes them) and commits. An accept
 		// that takes the grantor's account row before reading the grantor's
@@ -1434,11 +1430,9 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 		// delete played: its rows up to the lower admin's; once the purge waits or
 		// has answered, the rest of it and the delete. The purge's cascade never
 		// writes the admins' grants — neither `granted_by` nor `source_offer_id`
-		// (the accepted offers the cascade deletes) carries a foreign key — so it
-		// meets the guard nowhere and both commit, the grants keeping the purged
-		// ids. A cascade that set them null reached the higher one, then waited
-		// on the lower one the guard holds, while the guard reached for the
-		// higher.
+		// (the accepted offers the cascade deletes) carries a foreign key — and
+		// takes no admin's account, so it meets the guard nowhere and both
+		// commit, the grants keeping the purged ids.
 		for (const shape of ['direct', 'accepted'] as const) {
 			test(`a purge across another removal's guard over the admins its account granted (${shape}): both commit`, async () => {
 				const f = await setup_test();

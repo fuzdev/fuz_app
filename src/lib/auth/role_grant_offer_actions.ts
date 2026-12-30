@@ -1084,14 +1084,14 @@ export const create_role_grant_offer_actions = (
 		// another admin to grant it back), and the
 		// grant goes only when an active admin account remains without it — the
 		// count leaves this grant out, so a second admin actor on the same
-		// account still counts. The count locks what it counted, so a concurrent
+		// account still counts. The count locks the accounts it counts, so a concurrent
 		// revoke or account removal can't pass the same guard.
 		//
 		// Whether the revokee is an active admin is read under its account row:
 		// read unlocked, a tombstoned revokee would skip the guard, and an
 		// undelete committing before the revoke's write would leave it the last
 		// admin with its grant gone. So the count runs first, its value unused,
-		// locking the active admins' rows in id order; then the revokee's row is
+		// locking the active admins' account rows in id order; then the revokee's row is
 		// taken (an undelete's `UPDATE` holds it), the read runs under it, and the
 		// count runs again, now counting a revokee undeleted since. A revokee
 		// active at the first count is among the rows it locked; one undeleted in

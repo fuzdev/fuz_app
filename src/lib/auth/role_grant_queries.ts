@@ -515,9 +515,8 @@ export const query_actor_has_active_global_role = async (
 };
 
 /**
- * Count the live accounts with a live actor holding an active global grant of
- * `role`, and **lock** every `role_grant`, `actor`, and `account` row counted,
- * until the transaction ends.
+ * Lock the account row of every live account with a live actor holding an active global
+ * grant of `role`, until the transaction ends, then count those accounts.
  *
  * The count behind the last-admin guards. A soft delete revokes no grant, so
  * counting tombstoned holders would let the last usable admin be removed.
@@ -528,44 +527,38 @@ export const query_actor_has_active_global_role = async (
  * `docs/security.md` §Last-admin guard has the protocol, and the deadlock that is
  * left (one transaction rolls back whole).
  *
- * The lock is `FOR NO KEY UPDATE`. It conflicts with another guard and with
- * every write that lowers the count, so of two guards racing to remove the last
- * two admins, the second waits, re-reads, and no longer counts the one removed.
- * It doesn't conflict with a foreign key's `FOR KEY SHARE`, whose write only adds
- * a reference and never lowers the count.
+ * It orders only writers that hold the account row. A write that ends an actor or a
+ * grant takes its account's row first (`query_account_lock_for_revoke`), or this count
+ * can miss it.
  *
- * The rows are locked as the sort returns them, by account, then actor, then
- * grant id, the id order `docs/security.md` §Row Locks requires. Twin of the
- * Rust `query_count_active_accounts_with_global_role_locked`.
+ * The lock is `FOR NO KEY UPDATE`, taken in id order (`docs/security.md` §Row Locks), so
+ * of two guards racing to remove the last two admins, the second waits, then no longer
+ * counts the one removed. Twin of the Rust
+ * `query_count_active_accounts_with_global_role_locked`.
  *
- * @param exclude_role_grant_id - a grant to leave out of the count, the one being revoked. It is still locked, and an account holding the role through another grant still counts
+ * @param exclude_role_grant_id - a grant to leave out of the count, the one being revoked. Its account is still locked, and still counts when it holds the role through another grant
  */
 export const query_count_active_accounts_with_global_role_locked = async (
 	deps: QueryDeps,
 	role: string,
 	exclude_role_grant_id: Uuid | null = null
 ): Promise<number> => {
-	// A locking clause refuses an aggregate, so the rows come back and are
-	// counted here. The excluded grant is dropped in code, not SQL: filtering it in the
-	// WHERE would leave it unlocked, and two cross-revokes (each locking only the
-	// other's grant, then updating it) would deadlock instead of serializing
-	const rows = await deps.db.query<{ account_id: Uuid; role_grant_id: Uuid }>(
-		`SELECT a.id AS account_id, rg.id AS role_grant_id
-		 FROM account a
+	const holders = `FROM account a
 		 JOIN actor act ON act.account_id = a.id
 		 JOIN role_grant rg ON rg.actor_id = act.id
 		 WHERE rg.role = $1
 		   AND rg.scope_id IS NULL
-		   AND ${role_grant_live_sql('rg', 'act', 'a')}
-		 ORDER BY a.id, act.id, rg.id
-		 FOR NO KEY UPDATE`,
-		[role]
+		   AND ${role_grant_live_sql('rg', 'act', 'a')}`;
+	await deps.db.query(`SELECT a.id ${holders} ORDER BY a.id FOR NO KEY UPDATE OF a`, [role]);
+	// Counted in a statement of its own. A revoke writes the grant and not the
+	// account, so the statement that waited for its account lock would still
+	// return the grant as it was before the wait.
+	const row = await deps.db.query_one<{ count: number }>(
+		`SELECT COUNT(DISTINCT a.id)::int AS count ${holders}
+		   AND ($2::uuid IS NULL OR rg.id <> $2)`,
+		[role, exclude_role_grant_id]
 	);
-	const account_ids: Set<Uuid> = new Set();
-	for (const row of rows) {
-		if (row.role_grant_id !== exclude_role_grant_id) account_ids.add(row.account_id);
-	}
-	return account_ids.size;
+	return row?.count ?? 0;
 };
 
 /**

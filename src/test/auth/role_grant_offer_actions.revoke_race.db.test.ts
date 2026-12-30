@@ -4,7 +4,7 @@
  * Two admin accounts each revoke the other's grant at once: the last-admin
  * guard's locked count must serialize them, so exactly one revoke lands and
  * the other is refused 403 `cannot_revoke_last_admin` — never a deadlock
- * surfacing as a 500. A holder transaction locks both grants first so both
+ * surfacing as a 500. A holder transaction locks both accounts first so both
  * revokes park inside the guard's count, then releases them together.
  * Row-lock contention needs concurrent transactions on real `pg` connections
  * (the in-memory drivers run transactions serially), so this runs against
@@ -13,7 +13,7 @@
  *
  * And a revoke of a tombstoned admin's grant across its undelete: the guard
  * reads whether the revokee is an active admin under the revokee's account
- * row, taken after the count has locked the active admins' rows in id order.
+ * row, taken after the count has locked the active admins' account rows in id order.
  * Across an undelete that tombstones the caller with it, the revoke is refused
  * as the last admin's; across an undelete that leaves the revokee the last
  * admin — the caller removed after its authorization, its transaction held
@@ -126,12 +126,12 @@ describe_pg('role_grant_revoke concurrent cross-revoke', (get_db) => {
 		const one_admin = await admin_grant_of(db, one.actor.id);
 		const two_admin = await admin_grant_of(db, two.actor.id);
 
-		// hold both grants so each revoke parks inside the guard's locked count
+		// hold both accounts so each revoke parks inside the guard's locked count
 		const held = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		const holder = db.transaction(async (tx) => {
-			await tx.query(`SELECT id FROM role_grant WHERE id = ANY($1::uuid[]) FOR UPDATE`, [
-				[one_admin, two_admin]
+			await tx.query(`SELECT id FROM account WHERE id = ANY($1::uuid[]) FOR UPDATE`, [
+				[one.account.id, two.account.id]
 			]);
 			held.resolve();
 			await release.promise;

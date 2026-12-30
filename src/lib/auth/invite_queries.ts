@@ -81,8 +81,8 @@ export class InviteIssuerNotActiveError extends Error {
  * Run it inside the caller's transaction: on the pool the lock ends with its
  * statement and orders nothing. Call it before the transaction locks any actor
  * or `role_grant` row, or lock the issuer's account row first yourself
- * (`query_account_lock_live_many`). The other order can deadlock with the
- * last-admin guard (`query_count_active_accounts_with_global_role_locked`).
+ * (`query_account_lock_live_many`). The other order can deadlock with a revoke of
+ * the grant or a removal of the account, which take the account row first.
  *
  * It doesn't refuse an email or username that an account already has: check that
  * before. Twin of the Rust `query_create_invite`.

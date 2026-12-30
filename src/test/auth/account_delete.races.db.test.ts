@@ -40,8 +40,8 @@
  * And a delete of a tombstoned admin, refused at its row lock, which finds no
  * live account (its Rust twin is in `tests/account_delete.rs`).
  *
- * And an `invite_delete` against a revoke of an admin, or its account's removal: the
- * call waits at its caller's account, holding no invite (real `pg` only).
+ * And an `invite_delete` against a revoke of its caller's `admin` grant: the call waits
+ * at its caller's account, holding no invite (real `pg` only).
  *
  * Twin of the Rust `fuz_auth` `tests/account_delete_races.rs`.
  *
@@ -251,10 +251,11 @@ describe_db('a create in flight across a delete', (get_db) => {
 	});
 });
 
-describe_pg('an invite_delete across the removal of an admin', (get_db) => {
-	// A revoke of an admin, or its account's removal, holds every admin's account and
-	// grants when it reaches that admin's invites, and an `invite_delete` locks its
-	// caller's grants at its commit. Holding the invite there, the two would deadlock.
+describe_pg("an invite_delete across a revoke of its caller's admin grant", (get_db) => {
+	// The revoke holds the grant when it reaches the caller's invites, and an
+	// `invite_delete` locks its caller's grants at its commit. Holding the invite there,
+	// the two would deadlock. The guard's lock on the caller's account stands in for the
+	// revoke's.
 	test("the call waits at its caller's account, holding no invite", async () => {
 		const gated = create_gated_db(get_db());
 		const s = await setup(gated);
@@ -271,7 +272,7 @@ describe_pg('an invite_delete across the removal of an admin', (get_db) => {
 				params: { invite_id },
 				headers: s.test_app.create_session_headers()
 			});
-			await until_lock_waiters(db, 1, "the invite_delete waits on the guard's rows");
+			await until_lock_waiters(db, 1, "the invite_delete waits on the guard's row");
 			await removal.query(`SELECT id FROM invite WHERE id = $1 FOR UPDATE NOWAIT`, [invite_id]);
 		});
 		assert_ok(await deleted, 'the invite_delete, once the removal ended');

@@ -476,8 +476,8 @@ export const refresh_role_grants = async (
  * unless each still stands.
  *
  * Run it last in the transaction, after every lock the handler takes. Grants come last
- * in the lock order: taken at the start, they could deadlock with the last-admin guard,
- * which locks accounts before grants.
+ * in the lock order: taken at the start, they could deadlock with a revoke, which locks
+ * its revokee's account before the grant.
  *
  * The snapshot is read on the pool before the transaction opens. Without this, a revoke
  * could commit while the handler runs, and the writes the revoked grant authorized would

@@ -398,10 +398,10 @@ export const create_admin_actions = (
 		ctx: ActionActorContext
 	): Promise<InviteDeleteOutput> => {
 		const auth = ctx.auth;
-		// The caller's account row before the invite. A revoke of an admin, or its
-		// account's removal, holds every admin's account and grants while it deletes
-		// that admin's invites, and this call locks its own grants at its commit, so
-		// with the invite alone the two could deadlock.
+		// The caller's account row before the invite. A revoke of the caller's own
+		// `admin` grant holds the grant while it deletes the caller's invites, and
+		// this call locks that grant at its commit, so with the invite alone the two
+		// could deadlock.
 		await query_account_lock_live_many(ctx, [auth.account.id]);
 		const deleted = await query_invite_delete_unclaimed(ctx, input.invite_id);
 		if (!deleted) {
@@ -432,7 +432,8 @@ export const create_admin_actions = (
 	 * (`ERROR_CANNOT_DELETE_KEEPER`, `ERROR_CANNOT_DELETE_LAST_ADMIN`). An account that
 	 * doesn't exist passes, and the caller's own not-found refusal answers it.
 	 *
-	 * For an admin target it locks every active admin's rows until the transaction ends.
+	 * For an admin target it locks every active admin's account row until the transaction
+	 * ends.
 	 * `docs/security.md` §Last-admin guard has when to run it.
 	 */
 	const assert_account_removable = async (

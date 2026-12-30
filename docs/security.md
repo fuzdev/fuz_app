@@ -2142,7 +2142,7 @@ later waits for the request's commit.
   conflicts with that.
 - **Last, after every lock the handler took.** Grants come last in the class
   order (§Row Locks); taken at the transaction's start, the lock would
-  deadlock the last-admin guard, which locks accounts before grants.
+  deadlock a revoke, which locks its revokee's account before the grant.
 - **The request's own revoke stands.** A grant whose `revoked_by` is the
   acting actor and whose `revoked_at` is `NOW()` — the transaction's start,
   which every revoke writer stamps — was revoked by this request (an admin
@@ -3140,8 +3140,8 @@ guard).
   themselves (a caller that locks an actor or grant row first takes the
   account row before it, `query_account_lock_live_many`),
   `invite_delete` on its caller's (`query_account_lock_live_many`), since a
-  revoke of an admin, or its account's removal, deletes that admin's invites
-  holding every admin's account and grants,
+  revoke of the caller's own `admin` grant holds that grant while it deletes the
+  caller's invites,
   `role_grant_assign` takes it on its recipient and its caller, refusing
   either one removed, and `cell_grant_create` on an actor grantee's account,
   refusing a missing or removed actor — and an accept
@@ -3236,16 +3236,24 @@ guard).
 
 The last-admin guards (`ERROR_CANNOT_DELETE_LAST_ADMIN` on `account_delete` /
 `account_purge`, `ERROR_CANNOT_REVOKE_LAST_ADMIN` on `role_grant_revoke`) count
-the active admins with `SELECT … FOR NO KEY UPDATE` inside the removal's
-transaction, locking the counted account, actor and grant rows, account by
-account in id order, each with its actors and grants. Two concurrent removals
-targeting the last two active admins serialize: the second waits for the first
-to commit, re-reads the rows it changed, no longer counts the one removed, and is refused. The lock conflicts
-with another guard and with every write that can lower the count (a revoke's or a soft delete's
-`UPDATE`, a purge's `DELETE`), and not with the foreign-key key share of an
-insert naming a counted row, which can only add an admin — the count fails
-closed. No web path grants admin back once the last active admin is gone, so
-the guard holds as an invariant rather than a recoverable foot-gun stop.
+the active admins inside the removal's transaction in two statements: the first
+locks every active admin's account row `FOR NO KEY UPDATE` in id order, the
+second counts. Two concurrent removals targeting the last two active admins
+serialize: the second waits for the first to commit, no longer counts the one
+removed, and is refused. The count is a statement of its own because a revoke
+writes the grant and not the account: the statement that waited would still
+return the grant as it was before the wait. No web path grants admin back once
+the last active admin is gone, so the guard holds as an invariant rather than a
+recoverable foot-gun stop.
+
+The account rows are enough because every write that can lower the count holds
+its target's account row before the count it is judged by: a delete and a purge
+through their own lock of the row, a revoke through
+`query_account_lock_for_revoke`. The guard takes no actor or grant row, so an
+admin's mutation, which holds rows of another admin's and then locks its own
+grants at its commit, commits beside that admin's removal. A consumer's own path
+that ends an `admin` grant, an actor or an account takes the account row first
+too, then runs the count.
 
 Whether a delete's or purge's target is an admin — what decides that the
 count runs — is read unlocked. A removal holds no row of a non-admin target before its own, so an
@@ -3257,7 +3265,7 @@ taken after the first guard, never before it: taken first, an admin target's
 row would sit ahead of the lower admins' rows the guard then locks, and two
 deletes of two admins would deadlock. For a target that was an admin, the
 second count re-locks only rows the first holds, unless an admin was made in
-between — the target or another — whose rows it then takes out of id order.
+between — the target or another — whose row it then takes out of id order.
 A deadlock error then rolls one of the two transactions back whole, removing
 nothing: the removal, or the other transaction — which may be a removal that
 would have committed, and answers 503 (`database unavailable`).
@@ -3267,7 +3275,7 @@ admin under the revokee's account row (`query_account_lock_for_revoke`): read
 unlocked, a tombstoned revokee would skip the guard, and an undelete
 committing before the revoke's write would leave it the last admin with its
 grant gone. So the count runs first, its value unused, locking the active
-admins' rows in id order; then the revoke takes the revokee's row, and the read
+admins' account rows in id order; then the revoke takes the revokee's row, and the read
 and a second count run under it. A revokee undeleted between the first count
 and the row lock is taken out of id order, and a deadlock then rolls one of the
 two transactions back, as above.
