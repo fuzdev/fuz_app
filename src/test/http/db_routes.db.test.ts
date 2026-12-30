@@ -10,6 +10,7 @@ import { describe, assert, test, beforeAll, afterAll, beforeEach } from 'vitest'
 import { Hono } from 'hono';
 import { parse_or_throw } from '@fuzdev/fuz_schema/schema.ts';
 import { Logger } from '@fuzdev/fuz_util/log.ts';
+import { RecordingLogger } from '@fuzdev/fuz_util/recording_logger.ts';
 
 import {
 	create_db_route_specs,
@@ -839,7 +840,8 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 			);
 			assert.strictEqual(pg_error_code(raw), sqlstate, `a ${action} constraint raises ${sqlstate}`);
 
-			const specs = create_specs();
+			const recording = new RecordingLogger();
+			const specs = create_specs({ log: recording });
 			const app = create_test_app(specs);
 			const res = await app.request(`/tables/fk_test_parent/rows/${parent_id}`, {
 				method: 'DELETE'
@@ -847,6 +849,10 @@ describe('DELETE /tables/:name/rows/:id handler', () => {
 			assert.strictEqual(res.status, 409);
 			const body = await res.json();
 			assert.strictEqual(body.error, 'foreign_key_violation');
+			// the log names the constraint, and not the row's key
+			const logged = recording.texts('warn').join('\n');
+			assert.include(logged, 'fk_test_child_parent_id_fkey');
+			assert.notInclude(logged, parent_id);
 			// Regression guard: PG detail/constraint must not leak to client
 			assert.strictEqual(body.detail, undefined, 'PG detail must not leak to client');
 			assert.strictEqual(body.constraint, undefined, 'PG constraint must not leak to client');

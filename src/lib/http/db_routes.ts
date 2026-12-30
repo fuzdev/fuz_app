@@ -630,8 +630,9 @@ export const create_db_route_specs = (
 						if (uncoercible) {
 							return route_fail(REST_ROW_NOT_FOUND);
 						}
-						const pg_err = err as Error & { detail?: string; constraint?: string };
-						log?.warn('Foreign key violation:', pg_err.detail, pg_err.constraint);
+						// not the error's `detail`, which quotes the row's key
+						const { constraint } = err as Error & { constraint?: string };
+						log?.warn('Foreign key violation:', name, constraint);
 						return route_fail(REST_FOREIGN_KEY_VIOLATION);
 					}
 
