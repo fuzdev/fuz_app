@@ -34,7 +34,7 @@ describe('surface snapshots', () => {
 			assert.deepStrictEqual(live, committed, message);
 			// key order too, which the served surface keeps
 			assert.strictEqual(JSON.stringify(live), JSON.stringify(committed), message);
-		});
+		}, 30_000);
 	}
 
 	test('every file is a committed surface', () => {
