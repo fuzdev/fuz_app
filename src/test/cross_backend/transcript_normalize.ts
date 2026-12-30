@@ -22,7 +22,7 @@
  *   keeps the anchor independent of key order, which differs between spines.
  * - **find-page cursors** — a cursor's micros (`v1.<tag>.<micros>.<id>`) are
  *   a row's timestamp, so they read as the same offset; its tag and id are
- *   compared as written.
+ *   compared as written, and so is `FIND_PAGE_MICROS_MAX`, which is no row's.
  * - **audit `seq`** — an audit row's `seq` (an object carrying `seq` and
  *   `event_type`) becomes a number, its distance from the smallest `seq` the
  *   transcript holds, so gaps and order are compared and a `seq` that is not
@@ -53,6 +53,7 @@
  * @module
  */
 
+import { FIND_PAGE_MICROS_MAX } from '#lib/db/find_page.ts';
 import {
 	diff_differential_responses,
 	normalize_differential_response,
@@ -243,10 +244,10 @@ export const normalize_transcript = (
 	const { ms: anchor_ms, seq: seq_base } = anchors;
 	const on_response_string = (s: string): string =>
 		s
-			.replace(
-				FIND_PAGE_CURSOR_PATTERN,
-				(_m, tag: string, micros: string) =>
-					`v1.${tag}${anchor_ms === null ? '<t>' : format_offset(Number(micros) / MICROS_PER_MS - anchor_ms)}.`
+			.replace(FIND_PAGE_CURSOR_PATTERN, (m, tag: string, micros: string) =>
+				micros === FIND_PAGE_MICROS_MAX
+					? m
+					: `v1.${tag}${anchor_ms === null ? '<t>' : format_offset(Number(micros) / MICROS_PER_MS - anchor_ms)}.`
 			)
 			.replace(TIMESTAMP_PATTERN, (m) =>
 				anchor_ms === null ? '<t>' : format_offset(Date.parse(m) - anchor_ms)

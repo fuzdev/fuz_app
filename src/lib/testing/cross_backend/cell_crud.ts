@@ -57,6 +57,7 @@ import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './c
 import { assert_iso8601_seconds, assert_iso8601_seconds_nullable } from './wire_shapes.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions, SetupTest } from './setup.ts';
+import { FIND_PAGE_MICROS_MAX } from '../../db/find_page.ts';
 import { ERROR_CURSOR_INVALID } from '../../http/error_schemas.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
 
@@ -1531,6 +1532,48 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 					[ids[0], added, ...desc.slice(0, 3)],
 					'the edited cell first, then the never-edited ones by creation'
 				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'cell_find reads a page after the largest cursor: every row newest first, none oldest first',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_page_largest' });
+				const h = owner.create_session_headers();
+				const t = fixture.fresh_transport();
+				const kind = 'page_largest_probe';
+				// a row to compare with the cursor, whose instant a find of none never computes
+				const id = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', { kind, data: {} }, h),
+					CellCreateOutput
+				).cell.id;
+				for (const order_by of ['created_at', 'updated_at']) {
+					for (const [order_direction, expected] of [
+						['desc', [id]],
+						['asc', []]
+					] as const) {
+						const tag = `cell_${order_by[0]}${order_direction[0]}`;
+						const cursor = `v1.${tag}.${FIND_PAGE_MICROS_MAX}.${id}`;
+						const out = expect_output(
+							await cross_rpc_call(
+								t,
+								rpc_path,
+								'cell_find',
+								{ kind, order_by, order_direction, cursor },
+								h
+							),
+							CellFindOutput
+						);
+						assert.deepStrictEqual(
+							out.rows.map((c) => c.id),
+							[...expected],
+							tag
+						);
+						assert.strictEqual(out.next_cursor, null, tag);
+					}
+				}
 			}
 		);
 

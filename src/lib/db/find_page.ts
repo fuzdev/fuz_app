@@ -431,8 +431,23 @@ export const find_page_order_sql = (alias: string): string =>
 	find_page_key_order_sql(`${alias}.created_at`, `${alias}.id`, 'desc');
 
 /**
+ * The instant a cursor's micros name, as a `timestamptz` expression. The whole seconds
+ * and the micros left over are added apart: PostgreSQL multiplies an interval by a double,
+ * and a double doesn't hold every integer past 2^53, which is the year 2255 in micros.
+ *
+ * @param micros_param - the 1-based placeholder bound to the position's `micros`
+ */
+const find_page_instant_sql = (micros_param: number): string => {
+	const micros = `$${micros_param}::bigint`;
+	return `('1970-01-01T00:00:00Z'::timestamptz + ${micros} / 1000000 * interval '1 second' + ${micros} % 1000000 * interval '1 microsecond')`;
+};
+
+/**
  * The predicate admitting the rows after a cursor's position in
  * `find_page_key_order_sql`'s order over the same key, id, and direction.
+ *
+ * The bound stands before the `OR` so PostgreSQL can start a scan of an index on the key at
+ * the position, where an `OR` alone can read every row before it.
  *
  * @param key - the sort key's SQL expression
  * @param id - the id column's SQL expression
@@ -448,9 +463,11 @@ export const find_page_key_after_sql = (
 	direction: FindPageDirection
 ): string => {
 	const op = direction === 'asc' ? '>' : '<';
-	const at = `('1970-01-01T00:00:00Z'::timestamptz + $${micros_param}::bigint * interval '1 microsecond')`;
-	// the row-value comparison `(key, id) < ($1, $2)` spelled out: pglet has none
-	return `(${key} ${op} ${at} OR (${key} = ${at} AND ${id} ${op} $${id_param}${ID_SQL_CAST[id_kind]}))`;
+	const at = find_page_instant_sql(micros_param);
+	// The row-value comparison `(key, id) < ($1, $2)` spelled out: pglet has none. A row
+	// within the bound and not past the instant is at it, and the `OR` doesn't say so again:
+	// PostgreSQL would count the bound twice, and plan a page near the end for too few rows.
+	return `(${key} ${op}= ${at} AND (${key} ${op} ${at} OR ${id} ${op} $${id_param}${ID_SQL_CAST[id_kind]}))`;
 };
 
 /**
@@ -549,7 +566,7 @@ export const find_page_natural_collate_sql = (key: string): string => `${key} CO
  * The predicate admitting the rows after a natural cursor's position: for a find
  * keyed by its key alone, the keys after `$key` in `direction`'s order, bytewise;
  * for an edge find, the rows after `(created_at, far id, key)` in
- * `find_page_natural_order_sql`'s order.
+ * `find_page_natural_order_sql`'s order, bounded as `find_page_key_after_sql` is.
  *
  * @param columns - the edge's `created_at` and far-end id SQL (for an edge find) and its key's
  * @param params - the 1-based placeholders: the edge's micros and id (for an edge find) and the key
@@ -566,9 +583,9 @@ export const find_page_natural_after_sql = (
 	if (params.micros === undefined || params.id === undefined) {
 		throw new Error('an edge find position binds its micros and id');
 	}
-	const at = `('1970-01-01T00:00:00Z'::timestamptz + $${params.micros}::bigint * interval '1 microsecond')`;
+	const at = find_page_instant_sql(params.micros);
 	const id_param = `$${params.id}::text::uuid`;
-	return `(${columns.created_at} ${op} ${at} OR (${columns.created_at} = ${at} AND (${columns.id} ${op} ${id_param} OR (${columns.id} = ${id_param} AND ${key_after}))))`;
+	return `(${columns.created_at} ${op}= ${at} AND (${columns.created_at} ${op} ${at} OR ${columns.id} ${op} ${id_param} OR (${columns.id} = ${id_param} AND ${key_after})))`;
 };
 
 /**

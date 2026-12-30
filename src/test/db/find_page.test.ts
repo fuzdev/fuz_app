@@ -16,6 +16,8 @@ import {
 	FIND_PAGE_MICROS_MAX,
 	find_page_cursor_length_max,
 	find_page_cursor_schema,
+	find_page_key_after_sql,
+	find_page_natural_after_sql,
 	parse_find_page_cursor,
 	parse_find_page_cursor_admitted,
 	parse_find_page_natural_cursor,
@@ -276,4 +278,22 @@ test('a cursor its schema admitted parses, and one that does not throws', () => 
 	assert.throws(() =>
 		parse_find_page_cursor_admitted('v1.invite_cd.1.x', CELL_FIND_CURSOR_GRAMMAR)
 	);
+});
+
+test('a position is a bound on the sort key, then the ties', () => {
+	const at = `('1970-01-01T00:00:00Z'::timestamptz + $1::bigint / 1000000 * interval '1 second' + $1::bigint % 1000000 * interval '1 microsecond')`;
+	const columns = { created_at: 'e.created_at', id: 'e.far_id', key: 'e.name' };
+	for (const [direction, op] of [
+		['desc', '<'],
+		['asc', '>']
+	] as const) {
+		assert.strictEqual(
+			find_page_key_after_sql('g.key', 'g.id', 1, 2, 'uuid', direction),
+			`(g.key ${op}= ${at} AND (g.key ${op} ${at} OR g.id ${op} $2::text::uuid))`
+		);
+		assert.strictEqual(
+			find_page_natural_after_sql(columns, { micros: 1, id: 2, key: 3 }, direction),
+			`(e.created_at ${op}= ${at} AND (e.created_at ${op} ${at} OR e.far_id ${op} $2::text::uuid OR (e.far_id = $2::text::uuid AND e.name COLLATE "C" ${op} $3)))`
+		);
+	}
 });

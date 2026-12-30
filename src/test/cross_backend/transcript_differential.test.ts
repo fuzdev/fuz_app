@@ -1,5 +1,6 @@
 import { afterEach, assert, beforeEach, describe, test } from 'vitest';
 
+import { FIND_PAGE_MICROS_MAX } from '#lib/db/find_page.ts';
 import type { TestFixture } from '#lib/testing/cross_backend/setup.ts';
 import type { TestAccount } from '#lib/testing/test_app.ts';
 import { create_fetch_transport } from '#lib/testing/transports/fetch_transport.ts';
@@ -471,6 +472,11 @@ describe('normalize_transcript: find-page cursors', () => {
 		// a cursor a test bends to send refused reads the same way
 		const untagged = normalized(page(`v1.1767225600000000.${ID}`, '2026-01-01T00:00:00Z'));
 		assert.match(untagged.response.body.result.next_cursor, /^v1\.<t\+0m>\./);
+		// no row's timestamp, so it is the same in every run
+		const largest = normalized(
+			page(`v1.cell_cd.${FIND_PAGE_MICROS_MAX}.${ID}`, '2026-01-01T00:00:00Z')
+		);
+		assert.ok(largest.request.body.cursor.startsWith(`v1.cell_cd.${FIND_PAGE_MICROS_MAX}.<uuid:`));
 	});
 });
 
