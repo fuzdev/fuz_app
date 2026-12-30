@@ -53,7 +53,7 @@
     "hono": ">=4",
     "pg": ">=8",
     "svelte": "^5.63.0",
-    "ws": ">=8"
+    "ws": ">=8.23.1"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {

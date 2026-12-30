@@ -963,11 +963,11 @@ frames, notifications, broadcasts, server-initiated requests.
   hold pongs the budget never sees. The Rust spine reads nothing more from a client
   while 60 of its pongs are unwritten, and drops one whose pongs aren't written
   within the write deadline, with no close frame. On Node the bound is the `ws`
-  package's own (`maxPendingAutoPongs`, 60 by default), so it depends on the
-  version installed: 8.23.1 drops a client that sends another ping while 60 pongs
-  are unsent, which a client that reads can also meet by sending more than 60
-  pings in one write. **8.22.0 and earlier have no limit, and one such client can
-  grow the server's memory until it runs out.** Bun 1.5.0 doesn't drop the client:
+  package's own (`maxPendingAutoPongs`, 60 by default): it drops a client that
+  sends another ping while 60 pongs are unsent, which a client that reads can
+  also meet by sending more than 60 pings in one write. **`ws` 8.22.0 and earlier
+  have no limit, and one such client can grow the server's memory until it runs
+  out**, so the peer range starts at 8.23.1. Bun 1.5.0 doesn't drop the client:
   it holds up to its `backpressureLimit` of pongs for each socket, about 16 MiB by
   default, so one account's sockets together can hold hundreds of megabytes.
 
