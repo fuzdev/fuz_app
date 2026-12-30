@@ -63,7 +63,9 @@ const DECLARED_SKIPS: Record<
 	},
 	[CROSS_PROJECT_RESOURCES.cross_backend_ts_bun.bun.name]: {
 		expected_skips: {},
-		expected_capability_skips: {}
+		expected_capability_skips: {
+			ws_unread_ping_cut: 'Bun keeps the connection of a client that pings and reads nothing'
+		}
 	},
 	[CROSS_PROJECT_RESOURCES.cross_backend_rust_spine_stub.stub.name]: {
 		expected_skips: {},

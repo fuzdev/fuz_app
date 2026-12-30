@@ -132,6 +132,14 @@ export interface BackendCapabilities {
 	 */
 	readonly ws_handshake_pipelining: boolean;
 	/**
+	 * The backend drops the connection of a client that sends pings and reads
+	 * nothing, within 20 seconds of its pongs backing up.
+	 *
+	 * `true` for Node, whose `ws` has a limit on unsent pongs (8.23.1 does, 8.22.0
+	 * doesn't), and for the Rust spine. `false` for Bun, which keeps the connection.
+	 */
+	readonly ws_unread_ping_cut: boolean;
+	/**
 	 * The backend's WebSocket endpoint mounts the self-service account actions
 	 * (`account_verify` and `account_session_revoke_all` among them), so a socket
 	 * can revoke the session it runs on. A consumer's endpoint carries whatever
@@ -392,6 +400,8 @@ export const in_process_capabilities: BackendCapabilities = Object.freeze({
 	peer_request: false,
 	// needs raw bytes written to a real socket
 	ws_handshake_pipelining: false,
+	// needs a real socket whose client stops reading
+	ws_unread_ping_cut: false,
 	// needs a real socket's frames in wire order
 	ws_account_actions: false,
 	// the default app mounts no test cell policy

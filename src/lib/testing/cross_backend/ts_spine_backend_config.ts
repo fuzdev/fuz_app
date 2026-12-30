@@ -70,6 +70,7 @@ const ts_spine_capabilities: BackendCapabilities = to_reference_spine_capabiliti
 
 /**
  * What the **Bun** spine binary declares — the Node binary's with
+ * `ws_unread_ping_cut: false` (Bun keeps a client that pings and reads nothing),
  * `ws_refusal_body: true` (`Bun.serve` sends a refused upgrade's response as
  * built) and `runtime_refusals: ['repeated_host']`: from Bun 1.5.0, the tested
  * floor, its parser answers a second `Host` line with a bodiless `400`, and the
@@ -77,6 +78,7 @@ const ts_spine_capabilities: BackendCapabilities = to_reference_spine_capabiliti
  */
 const ts_spine_bun_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...ts_spine_declared_capabilities,
+	ws_unread_ping_cut: false,
 	ws_refusal_body: true,
 	runtime_refusals: Object.freeze(['repeated_host'] as const)
 });

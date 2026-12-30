@@ -4,14 +4,14 @@ import '../assert_dev_env.ts';
  * A raw-socket WebSocket client for tests that need to misbehave, or to
  * control exactly which bytes reach the server when.
  *
- * A client library answers a close frame itself and sends nothing until its
- * `open` event, so two server behaviors can't be reached through one: what
- * the server does with a client that **withholds its close frame**, and what
- * it does with frames that arrive **with the handshake**, before the
- * connection can have been admitted. This speaks just enough RFC 6455 over
- * `node:net` to do both — the upgrade request, masked client text frames, and
- * unmasked server frames — and deliberately never replies to a close, nor to
- * a ping.
+ * A client library answers a close frame itself, sends nothing until its
+ * `open` event, and reads whatever arrives, so three server behaviors can't be
+ * reached through one: what the server does with a client that **withholds its
+ * close frame**, with frames that arrive **with the handshake**, before the
+ * connection can have been admitted, and with a client that **stops reading**.
+ * This speaks just enough RFC 6455 over `node:net` to do all three — the upgrade
+ * request, masked client text frames and pings, and unmasked server frames — and
+ * deliberately never replies to a close, nor to a ping.
  *
  * Small unfragmented frames only: a server frame of 64 KiB or more throws from
  * the socket's handler, where no caller can catch it.
@@ -26,6 +26,10 @@ import { connect } from 'node:net';
 export const RAW_WS_OPCODE_TEXT = 0x1;
 /** RFC 6455 opcode of a close frame. */
 const RAW_WS_OPCODE_CLOSE = 0x8;
+/** RFC 6455 opcode of a ping. */
+const RAW_WS_OPCODE_PING = 0x9;
+/** RFC 6455 opcode of a pong. */
+export const RAW_WS_OPCODE_PONG = 0xa;
 
 /**
  * The headers that make a request a WebSocket upgrade, for a probe of how a
@@ -61,6 +65,22 @@ export interface RawWsClient {
 	 * On a closed connection it sends nothing and doesn't throw.
 	 */
 	send_text: (text: string) => void;
+	/**
+	 * Send one masked ping for each payload, all in one TCP write. Throws when a
+	 * payload is over 125 bytes in UTF-8, the most a ping may carry. On a closed
+	 * connection it sends nothing and doesn't throw.
+	 */
+	send_pings: (payloads: ReadonlyArray<string>) => void;
+	/**
+	 * Stop reading the connection, for good: `frames` stays as it is, and what the
+	 * server sends backs up in the kernel's buffers and then in the server.
+	 */
+	stop_reading: () => void;
+	/**
+	 * Resolves once the TCP connection has closed. A client that has stopped
+	 * reading learns of it only by a write that fails, so keep sending.
+	 */
+	closed: Promise<void>;
 	/**
 	 * Resolves with the first frame, already received or not, matching
 	 * `predicate`. Rejects after `timeout_ms`, 2000 by default.
@@ -107,11 +127,11 @@ export const is_raw_ws_close = (frame: RawWsFrame): boolean => frame.opcode === 
 export const raw_ws_close_code = (frame: RawWsFrame): number | null =>
 	frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : null;
 
-/** Encode one masked client text frame. */
-const encode_client_text = (text: string): Buffer => {
+/** Encode one masked, final client frame. */
+const encode_client_frame = (opcode: number, text: string): Buffer => {
 	const payload = Buffer.from(text, 'utf-8');
 	if (payload.length >= 65_536) throw new Error('raw ws: payload too large for this test client');
-	const first = 0x80 | RAW_WS_OPCODE_TEXT;
+	const first = 0x80 | opcode;
 	const header =
 		payload.length < 126
 			? Buffer.from([first, 0x80 | payload.length])
@@ -120,6 +140,17 @@ const encode_client_text = (text: string): Buffer => {
 	const masked = Buffer.from(payload);
 	for (let i = 0; i < masked.length; i++) masked[i]! ^= mask[i % 4]!;
 	return Buffer.concat([header, mask, masked]);
+};
+
+/** Encode one masked client text frame. */
+const encode_client_text = (text: string): Buffer => encode_client_frame(RAW_WS_OPCODE_TEXT, text);
+
+/** Encode one masked client ping. */
+const encode_client_ping = (text: string): Buffer => {
+	if (Buffer.byteLength(text, 'utf-8') > 125) {
+		throw new Error('raw ws: a ping carries at most 125 bytes');
+	}
+	return encode_client_frame(RAW_WS_OPCODE_PING, text);
 };
 
 /** Split complete server frames off the front of `buffer` (server frames are unmasked). */
@@ -179,6 +210,13 @@ export const connect_raw_ws = (options: RawWsConnectOptions): Promise<RawWsClien
 			send_text: (text) => {
 				socket.write(encode_client_text(text));
 			},
+			send_pings: (payloads) => {
+				socket.write(Buffer.concat(payloads.map(encode_client_ping)));
+			},
+			stop_reading: () => {
+				socket.pause();
+			},
+			closed: new Promise((resolve_closed) => socket.once('close', () => resolve_closed())),
 			wait_for: (predicate, timeout_ms = 2000) => {
 				const found = frames.find(predicate);
 				if (found) return Promise.resolve(found);

@@ -412,7 +412,7 @@ backdoor, or a mounted method. One in parentheses gates only some of its cases.
 | `ws_connection_cap` | the cap on an account's sockets closing the oldest | `ws` |
 | `ws_envelope` | what each malformed or unanswerable frame gets | `ws` (`peer_request`) |
 | `ws_inbound_dispatch` | a reused id, and too much in flight on one socket | `peer_request` |
-| `ws_outbound_overflow` | a socket closed when its client falls too far behind | `ws` + `_testing_flood_notifications` |
+| `ws_outbound_overflow` | a socket closed when its client falls too far behind, or reads none of its pongs | `ws` + `_testing_flood_notifications` (`ws_unread_ping_cut`) |
 | `ws_role_gated` | a revoked role closing the sockets it admitted, and no others | `ws` + `ws_role_gated` |
 | `ws_round_trip` | a real upgrade, and the revocations that close it | `ws` (`ws_handshake_pipelining`, `ws_account_actions`, `account_lifecycle`) |
 
@@ -464,7 +464,7 @@ Talking to it:
 - `testing/transports/raw_http.ts` — request bytes `fetch` won't send. Use `raw_http_send` for the one response a request must get, `raw_http_send_head` for a request the server refuses on its declared `Content-Length` alone, and `raw_http_exchange` when there may be no response or several.
 - `testing/transports/ws_transport.ts` — `create_admitted_ws_transport` and `create_ws_transport`, a socket through the `ws` package.
 - `testing/transports/ws_client.ts` — `WsClient`, the interface that socket shares with the in-process harness, and the frame predicates such as `is_notification`. Behavior both clients need goes here.
-- `testing/transports/ws_raw_client.ts` — `connect_raw_ws`, for a client that withholds its close frame or sends frames with the handshake. `RAW_WS_UPGRADE_HEADERS` probes an upgrade's refusal through `raw_http_send`.
+- `testing/transports/ws_raw_client.ts` — `connect_raw_ws`, for a client that withholds its close frame, sends frames with the handshake, or pings and stops reading. `RAW_WS_UPGRADE_HEADERS` probes an upgrade's refusal through `raw_http_send`.
 - `testing/cross_backend/socket_tab.ts` — `SocketTab`, one browser tab's socket, to drive a frontend client such as `RoomClient` against a spawned backend.
 - `testing/transports/sse_transport.ts` — `create_sse_transport`, a stream over `fetch`. Its framing, shared with the in-process suite, is `testing/transports/sse_frame_reader.ts`.
 

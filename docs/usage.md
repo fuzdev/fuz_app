@@ -340,7 +340,9 @@ On Node, `@hono/node-server`'s helper upgrades only on a server given a `ws`
 `WebSocketServer` built with `noServer: true`. Set its `maxPayload` to a small
 multiple of the endpoint's `max_message_bytes` — `ws` defaults to 100 MiB — so
 a message just over the limit reaches the per-message check and gets its close
-reason, while a grossly oversized one is refused at the frame layer:
+reason, while a grossly oversized one is refused at the frame layer. Install `ws`
+8.23.1 or later: 8.22.0 and earlier have no limit on the pongs held for a client
+that doesn't read them (./security.md §Outbound Bounds):
 
 ```typescript
 import { serve, upgradeWebSocket } from '@hono/node-server';

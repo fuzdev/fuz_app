@@ -954,6 +954,18 @@ frames, notifications, broadcasts, server-initiated requests.
   `ws`'s `perMessageDeflate` off, its default: the write deadline can't be
   relied on with it.
   The deadlines and the pump are `actions/ws_outbound_writer.ts`'s TSDoc.
+- **Pongs are bounded apart from the budget.** The runtime answers a client's
+  pings itself, so a client that sends pings and reads nothing makes the server
+  hold pongs the budget never sees. The Rust spine reads nothing more from a client
+  while 60 of its pongs are unwritten, and drops one whose pongs aren't written
+  within the write deadline, with no close frame. On Node the bound is the `ws`
+  package's own (`maxPendingAutoPongs`, 60 by default), so it depends on the
+  version installed: 8.23.1 drops a client that sends another ping while 60 pongs
+  are unsent, which a client that reads can also meet by sending more than 60
+  pings in one write. **8.22.0 and earlier have no limit, and one such client can
+  grow the server's memory until it runs out.** Bun 1.5.0 doesn't drop the client:
+  it holds up to its `backpressureLimit` of pongs for each socket, about 16 MiB by
+  default, so one account's sockets together can hold hundreds of megabytes.
 
 What the WebSocket bound leaves, the first two on the TS spine alone (the Rust
 spine's endpoint hands out no socket, and waits on each write itself):

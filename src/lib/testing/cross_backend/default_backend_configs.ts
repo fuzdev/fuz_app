@@ -170,6 +170,9 @@ export const ts_default_capabilities: FamilyDefaultCapabilities = Object.freeze(
 	// Node (`ws`) hands frames pipelined with the upgrade request to the
 	// socket, and so does Bun from 1.5.0, the tested floor.
 	ws_handshake_pipelining: true,
+	// `ws` terminates a socket with too many pongs unsent, in 8.23.1 though not in
+	// 8.22.0. A Bun-served backend overrides to `false`.
+	ws_unread_ping_cut: true,
 	// `@hono/node-server` drops a refused upgrade's body, so a Node-served backend
 	// sends none. A Bun-served one overrides to `true`.
 	ws_refusal_body: false,
@@ -203,6 +206,8 @@ export const rust_default_capabilities: FamilyDefaultCapabilities = Object.freez
 	// hyper hands bytes pipelined after the upgrade request to the upgraded
 	// stream, where they wait for the read loop that starts at admission.
 	ws_handshake_pipelining: true,
+	// The read loop gives pongs the write deadline every frame has.
+	ws_unread_ping_cut: true,
 	// axum sends a refused upgrade's response as built, body included.
 	ws_refusal_body: true,
 	// hyper hands an empty or a repeated `Host` to the host gate.

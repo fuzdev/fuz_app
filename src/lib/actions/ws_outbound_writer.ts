@@ -23,6 +23,10 @@
  * is waiting. A frame handed to the socket is no longer charged — the budget
  * bounds what waits, and the write deadline bounds what is in flight.
  *
+ * A pong never comes through here: the runtime answers a ping itself, and what
+ * bounds the pongs a client doesn't read is the runtime's (`docs/security.md`
+ * §Outbound Bounds).
+ *
  * ## Closing
  *
  * `close` sends the close frame and takes nothing more. With `'flush'` it

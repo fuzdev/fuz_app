@@ -16,6 +16,11 @@ import '../assert_dev_env.ts';
  * The bursts are sized for the default budget: one of 3 MiB has to fit, and one
  * of 32 MiB has to overflow.
  *
+ * Pongs are outside that budget: the runtime answers a ping itself. A client that
+ * pings and reads nothing is dropped where the backend declares
+ * `capabilities.ws_unread_ping_cut`, and on every backend a burst of pings from a
+ * client that reads is answered whole.
+ *
  * What the suite does **not** assert, because it is each implementation's own:
  * how many frames accepted before the overflow reach the client (the Rust
  * spine discards them all; the TS spine may deliver the first), and the exact
@@ -29,11 +34,12 @@ import '../assert_dev_env.ts';
  * The flood action is gated on the daemon token, so the flooding socket
  * upgrades with it and no `Origin` (both spines discard a daemon token
  * presented in a browser context). Cross-process only (`create_ws_transport`
- * needs a real bound socket).
+ * and `connect_raw_ws` need a real bound socket).
  *
  * @module
  */
 
+import { wait } from '@fuzdev/fuz_util/async.ts';
 import { assert, describe } from 'vitest';
 
 import { create_jsonrpc_request } from '../../http/jsonrpc_helpers.ts';
@@ -42,6 +48,13 @@ import {
 	WS_CLOSE_OUTBOUND_OVERFLOW_REASON
 } from '../../actions/transports.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
+import {
+	connect_raw_ws,
+	is_raw_ws_close,
+	RAW_WS_OPCODE_PONG,
+	RAW_WS_OPCODE_TEXT,
+	type RawWsClient
+} from '../transports/ws_raw_client.ts';
 import {
 	is_notification,
 	is_response_for,
@@ -54,7 +67,7 @@ import { type BackendCapabilities, requires, test_if } from './capabilities.ts';
 import { cross_rpc_call } from './cross_rpc.ts';
 import { create_rpc_request_text } from '../rpc_helpers.ts';
 import type { SetupTest, TestFixture } from './setup.ts';
-import { open_session_ws, type WsEndpointTarget } from './ws_endpoint.ts';
+import { open_session_ws, to_session_cookie, type WsEndpointTarget } from './ws_endpoint.ts';
 
 const FLOOD_METHOD = '_testing_flood_notifications';
 const FLOOD_NOTIFICATION_METHOD = '_testing_flood';
@@ -145,6 +158,31 @@ const FLOOD_SPELLING_CASES: ReadonlyArray<{
 	{ params_json: '{"count":-1.0,"size":0}', within: false }
 ];
 
+/**
+ * How many pings a client that reads sends in one write. Under the count of
+ * unsent pongs `ws` cuts a socket at (60): it counts them as it parses a chunk,
+ * before the client can have read one.
+ */
+const READ_PINGS = 50;
+/** The most a ping may carry, so each pong costs the server the most it can. */
+const PING_PAYLOAD_BYTES = 125;
+/** One mebibyte of pings on the wire, or just under: 6 bytes of header and mask each. */
+const PINGS_PER_MIB = Math.floor(MIB / (PING_PAYLOAD_BYTES + 6));
+/**
+ * What the client that reads nothing sends at once, in mebibytes: about what the
+ * kernel's buffers of one loopback connection hold, so the server's pongs soon
+ * have nowhere to go.
+ */
+const UNREAD_PINGS_MIB = 16;
+/**
+ * What it goes on sending each second after that, until it is dropped. A trickle,
+ * so a backend that holds every pong is found out by this test's timeout, not by
+ * running out of memory.
+ */
+const UNREAD_PINGS_MIB_PER_SECOND = 2;
+/** Twice the 10 s write deadline both spines have. */
+const UNREAD_PINGS_TIMEOUT_MS = 20_000;
+
 const LARGE_BURST_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 15_000;
 
@@ -165,7 +203,9 @@ export interface WsOutboundOverflowCrossTestOptions extends WsEndpointTarget {
  * within the budget arrives whole, one past it closes the socket with
  * `WS_CLOSE_OUTBOUND_OVERFLOW` and no response, and the account's other
  * connection is unaffected. A burst past the flood action's own limits is
- * refused, and the socket stays open.
+ * refused, and the socket stays open. A client that pings and reads its pongs
+ * gets them all, and one that reads none is dropped
+ * (`capabilities.ws_unread_ping_cut`).
  *
  * The backend must mount `_testing_flood_notifications` on `ws_path`: without it
  * the cases fail, they don't skip.
@@ -185,6 +225,17 @@ export const describe_ws_outbound_overflow_cross_tests = (
 			headers: fixture.create_daemon_token_headers(),
 			default_timeout_ms: WS_CROSS_PROCESS_TIMEOUT_MS
 		});
+
+	/** A session socket that answers nothing itself, and can stop reading. */
+	const open_pinger = (fixture: TestFixture): Promise<RawWsClient> => {
+		const url = new URL(base_url);
+		return connect_raw_ws({
+			hostname: url.hostname,
+			port: url.port ? Number(url.port) : 80,
+			path: ws_path,
+			headers: { Cookie: to_session_cookie(fixture), Origin: options.origin ?? base_url }
+		});
+	};
 
 	/** The `index` of every flood notification `client` received, in arrival order. */
 	const flood_indices = (client: WsClient): Array<number> =>
@@ -330,6 +381,66 @@ export const describe_ws_outbound_overflow_cross_tests = (
 					await assert_open_and_answering(client, 'after_refused', 'the socket stays open');
 				} finally {
 					await client.close().catch(() => {});
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['ws']),
+			'a burst of pings from a client that reads is answered whole and in order',
+			async () => {
+				const client = await open_pinger(await setup_test());
+				try {
+					const payloads = Array.from({ length: READ_PINGS }, (_, i) => `ping ${i}`);
+					client.send_pings(payloads);
+					client.send_text(
+						JSON.stringify(create_jsonrpc_request(HEARTBEAT_METHOD, {}, 'after_pings'))
+					);
+					const response = await client.wait_for(
+						(frame) => frame.opcode === RAW_WS_OPCODE_TEXT,
+						WS_CROSS_PROCESS_TIMEOUT_MS
+					);
+					assert.deepStrictEqual(JSON.parse(response.payload.toString('utf-8')), {
+						jsonrpc: '2.0',
+						id: 'after_pings',
+						result: {}
+					});
+					assert.deepStrictEqual(
+						client.frames
+							.filter((frame) => frame.opcode === RAW_WS_OPCODE_PONG)
+							.map((frame) => frame.payload.toString('utf-8')),
+						payloads
+					);
+					assert.ok(!client.frames.some(is_raw_ws_close), 'the socket stays open');
+				} finally {
+					client.destroy();
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['ws', 'ws_unread_ping_cut']),
+			'a client that pings and reads nothing is dropped',
+			async () => {
+				const client = await open_pinger(await setup_test());
+				try {
+					let dropped = false;
+					void client.closed.then(() => {
+						dropped = true;
+					});
+					client.stop_reading();
+					const mebibyte = Array.from({ length: PINGS_PER_MIB }, () =>
+						'x'.repeat(PING_PAYLOAD_BYTES)
+					);
+					for (let i = 0; i < UNREAD_PINGS_MIB; i++) client.send_pings(mebibyte);
+					const deadline = performance.now() + UNREAD_PINGS_TIMEOUT_MS;
+					while (!dropped && performance.now() < deadline) {
+						await Promise.race([client.closed, wait(1000 / UNREAD_PINGS_MIB_PER_SECOND)]);
+						if (!dropped) client.send_pings(mebibyte);
+					}
+					assert.ok(dropped, `still connected after ${UNREAD_PINGS_TIMEOUT_MS}ms of unread pongs`);
+				} finally {
+					client.destroy();
 				}
 			}
 		);
