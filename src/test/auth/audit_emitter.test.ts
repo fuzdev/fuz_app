@@ -593,6 +593,33 @@ describe('create_audit_emitter — a dropped pool write', () => {
 			reset_audit_write_failures();
 		}
 	});
+	test('a character that does not print is logged escaped, the row still JSON', async () => {
+		reset_audit_write_failures();
+		const lines: Array<string> = [];
+		const capture = {
+			error: (...args: Array<unknown>) => lines.push(args.map(String).join(' '))
+		} as unknown as Logger;
+		// DEL, a one-character CSI, a bidi override, a no-break space, a tag past the
+		// BMP, a combining mark, two blanks that are a letter and a symbol by category,
+		// then what prints as it is, a halfwidth sound mark included
+		const label = 'a\u{7f}\u{9b}2J\u{202e}\u{a0}\u{e0041}e\u{301}\u{3164}\u{2800}\n"\\ é\u{ff9e}';
+		const db = create_mock_db(vi.fn(() => Promise.reject(new Error('bad "\u{9b}2J\nforged"'))));
+		const audit_log_config = create_audit_log_config({ extra_events: { probe_event: null } });
+		const audit = create_audit_emitter({ db, log: capture, audit_log_config });
+		try {
+			await audit.emit_pool({ event_type: 'probe_event', outcome: 'failure', metadata: { label } });
+			assert.strictEqual(lines.length, 1, 'one line');
+			const [, row_json, error] = /^audit row dropped: (.*) error: (.*)$/.exec(lines[0]!)!;
+			assert.include(
+				row_json,
+				'"a\\u007f\\u009b2J\\u202e\\u00a0\\udb40\\udc41e\\u0301\\u3164\\u2800\\n\\"\\\\ é\u{ff9e}"'
+			);
+			assert.strictEqual(JSON.parse(row_json!).metadata.label, label);
+			assert.strictEqual(error, 'bad "\\u009b2J\\u000aforged"');
+		} finally {
+			reset_audit_write_failures();
+		}
+	});
 	test('a metadata key that is an inherited name is logged, masked by the schema alone', async () => {
 		// `JSON.parse` makes `__proto__` an own key, as a request body would; a
 		// mask that reads `constructor` and the rest through a prototype throws,

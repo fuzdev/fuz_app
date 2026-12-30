@@ -318,6 +318,29 @@ export const to_dropped_audit_row = <T extends string>(
 };
 
 /**
+ * What doesn't print, or prints as a gap other than the plain space: the set the
+ * Rust twin escapes (`fuz_sys::text::needs_escape`), so the two halfwidth sound
+ * marks are out. A code point is unassigned by the runtime's own Unicode version,
+ * so the twins can differ on one added lately.
+ */
+const UNPRINTABLE =
+	/(?![ \uff9e\uff9f])[\p{C}\p{Z}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+
+/**
+ * `text` with each unprintable character as JSON's `\uXXXX`, so JSON in it stays
+ * the same JSON. `JSON.stringify` alone leaves DEL, the C1 controls and the bidi
+ * characters as they are.
+ */
+const escape_unprintable = (text: string): string =>
+	text.replace(UNPRINTABLE, (c) => {
+		let escaped = '';
+		for (let i = 0; i < c.length; i++) {
+			escaped += '\\u' + c.charCodeAt(i).toString(16).padStart(4, '0');
+		}
+		return escaped;
+	});
+
+/**
  * Success rows emitted outside a transaction since process start: an `emit` of
  * one with no transaction open (which throws as well), and every `emit_pool` of
  * one. `install_audit_drift_guard` asserts this zero per test, so such a row
@@ -384,7 +407,9 @@ export const create_audit_emitter = (options: CreateAuditEmitterOptions): AuditE
 			// TODO: metadata `JSON.stringify` refuses (a bigint, a cycle) throws again
 			// here, so this rejects with the row not logged
 			log.error(
-				`audit row dropped: ${JSON.stringify(to_dropped_audit_row(input, audit_log_config))} error: ${to_error_message(err)}`
+				escape_unprintable(
+					`audit row dropped: ${JSON.stringify(to_dropped_audit_row(input, audit_log_config))} error: ${to_error_message(err)}`
+				)
 			);
 			return null;
 		}
