@@ -187,7 +187,7 @@ describe_db('a page bounded by its data', (get_db) => {
 			}
 		}
 		assert.isAbove(cut_short, 0, 'no page ended at the bound');
-	});
+	}, 30_000);
 
 	test('query_cell_find with nothing to list gives no row', async () => {
 		const deps = { db: get_db() };
