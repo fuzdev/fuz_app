@@ -115,6 +115,11 @@ describe('format_auth_error', () => {
 			'a signup conflict',
 			{ kind: 'username_or_email_taken' },
 			'Username or email is already in use.'
+		],
+		[
+			'a wrong current password',
+			{ kind: 'invalid_current_password' },
+			"That isn't your current password."
 		]
 	];
 	test.each(cases)('%s', (_label, error, expected) => {
@@ -608,6 +613,137 @@ describe('logout', () => {
 		const opts = fetch_mock.mock.calls[0]![1] as RequestInit;
 		assert.strictEqual(opts.method, 'POST');
 		assert.strictEqual(opts.credentials, 'include');
+	});
+});
+
+describe('change_password', () => {
+	test('success signs the tab out, says so, and asks the server nothing more', async () => {
+		const state = await signed_in_with([make_grant('admin', null)]);
+		fetch_mock.mockResolvedValueOnce(
+			json_response({ ok: true, sessions_revoked: 2, tokens_revoked: 1 })
+		);
+		assert.strictEqual(await state.change_password('old password', 'a new password'), true);
+		assert.strictEqual(fetch_mock.mock.calls.length, 2);
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.account, null);
+		assert.strictEqual(state.is_admin, false);
+		assert.strictEqual(state.password_changed, true);
+		assert.strictEqual(state.verify_error, null);
+		assert.strictEqual(state.verifying, false);
+	});
+
+	test('sends the passwords in the body alone', async () => {
+		const state = await signed_in_with([]);
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		await state.change_password('old password', 'a new password');
+		const [url, init] = fetch_mock.mock.calls[1]! as [string, RequestInit];
+		assert.strictEqual(url, '/api/account/password');
+		assert.strictEqual(init.method, 'POST');
+		assert.strictEqual(init.credentials, 'include');
+		assert.deepEqual(JSON.parse(init.body as string), {
+			current_password: 'old password',
+			new_password: 'a new password'
+		});
+	});
+
+	test('a wrong current password is its own kind, and the live session stays', async () => {
+		const state = await signed_in_with([]);
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'invalid_credentials' }, 401));
+		fetch_mock.mockResolvedValueOnce(json_response({ account: ALICE }));
+		assert.strictEqual(await state.change_password('wrong', 'a new password'), false);
+		assert.deepEqual(state.verify_error, { kind: 'invalid_current_password' });
+		assert.strictEqual(state.verified, true);
+		assert.strictEqual(state.password_changed, false);
+		assert.strictEqual(state.verifying, false);
+	});
+
+	test.each(['invalid_credentials', 'authentication_required'])(
+		'a 401 %s for a session that ended signs the tab out',
+		async (error) => {
+			const state = await signed_in_with([]);
+			fetch_mock.mockResolvedValueOnce(json_response({ error }, 401));
+			fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
+			assert.strictEqual(await state.change_password('old password', 'a new password'), false);
+			assert.strictEqual(state.verified, false);
+			assert.strictEqual(state.account, null);
+			assert.strictEqual(state.password_changed, false);
+			assert.strictEqual(shown(state), 'You need to log in.');
+		}
+	);
+
+	test('a 401 after another recheck signed the tab out does not blame the password', async () => {
+		const state = await signed_in_with([]);
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		const change = state.change_password('old password', 'a new password');
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
+		assert.strictEqual(await state.recheck_session(), 'invalid');
+		release(json_response({ error: 'invalid_credentials' }, 401));
+		assert.strictEqual(await change, false);
+		assert.strictEqual(shown(state), 'You need to log in.');
+	});
+
+	test('a rate limit reads as its wait, and any other failure leaves the tab signed in', async () => {
+		const state = await signed_in_with([]);
+		fetch_mock.mockResolvedValueOnce(json_response({ retry_after: 120 }, 429));
+		assert.strictEqual(await state.change_password('old password', 'a new password'), false);
+		assert.strictEqual(shown(state), 'Too many attempts. Try again in 2 minutes.');
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'internal_error' }, 500));
+		assert.strictEqual(await state.change_password('old password', 'a new password'), false);
+		assert.strictEqual(shown(state), 'Something went wrong.');
+		fetch_mock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		assert.strictEqual(await state.change_password('old password', 'a new password'), false);
+		assert.strictEqual(shown(state), 'Connection failed');
+		assert.strictEqual(fetch_mock.mock.calls.length, 4, 'no status read');
+		assert.strictEqual(state.verified, true);
+		assert.deepEqual(state.account, ALICE);
+	});
+
+	test('a status read sent before it and landing after it is dropped', async () => {
+		const state = await signed_in_with([]);
+		let release!: (response: Response) => void;
+		fetch_mock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+		const recheck = state.recheck_session();
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		await state.change_password('old password', 'a new password');
+		release(json_response({ account: ALICE }));
+		assert.strictEqual(await recheck, 'unknown');
+		assert.strictEqual(state.verified, false);
+		assert.strictEqual(state.password_changed, true);
+	});
+
+	/** An `AuthState` a password change left signed out. */
+	const after_change = async (): Promise<AuthState> => {
+		const state = await signed_in_with([]);
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		await state.change_password('old password', 'a new password');
+		assert.strictEqual(state.password_changed, true);
+		return state;
+	};
+
+	test('password_changed lasts through a signed-out read and a refused login', async () => {
+		const state = await after_change();
+		await apply_status(state, { error: 'authentication_required' }, 401);
+		assert.strictEqual(state.password_changed, true);
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'invalid_credentials' }, 401));
+		await state.login('alice', 'old password');
+		assert.strictEqual(state.password_changed, true);
+	});
+
+	test('password_changed ends at a login, a signed-in read, and a logout', async () => {
+		const logged_in = await after_change();
+		fetch_mock.mockResolvedValueOnce(json_response({ ok: true }));
+		fetch_mock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		await logged_in.login('alice', 'a new password');
+		assert.strictEqual(logged_in.password_changed, false);
+
+		const read = await apply_status(await after_change(), { account: ALICE });
+		assert.strictEqual(read.password_changed, false);
+
+		const logged_out = await after_change();
+		fetch_mock.mockResolvedValueOnce(json_response({ error: 'authentication_required' }, 401));
+		await logged_out.logout();
+		assert.strictEqual(logged_out.password_changed, false);
 	});
 });
 

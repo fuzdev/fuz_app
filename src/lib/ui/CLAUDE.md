@@ -17,7 +17,7 @@ is its `@component` comment. The rest:
 
 - `ui/auth_state.svelte.ts` — `AuthState`, the browser session as the tab knows it, and `create_session_recheck` for a hint that it ended, such as a socket closed as revoked. A page picks its signed-in or signed-out view only after `session_checked`.
 - `ui/session_socket.svelte.ts` — `bind_session_socket`, which opens and closes the app's `FrontendWebsocketClient` with the session, and rechecks the session when the socket is revoked, closed for a lost role, or can't reconnect.
-- `ui/LoginForm.svelte`, `ui/BootstrapForm.svelte`, `ui/SignupForm.svelte`, `ui/LogoutButton.svelte` — each over one `AuthState` method.
+- `ui/LoginForm.svelte`, `ui/BootstrapForm.svelte`, `ui/SignupForm.svelte`, `ui/PasswordChangeForm.svelte`, `ui/LogoutButton.svelte` — each over one `AuthState` method.
 - `ui/form_state.svelte.ts` — `FormState`, for any form: when a field's error shows, Enter to advance and submit, focus on an invalid field.
 - `ui/backend_probe.svelte.ts` — `BackendProbe`, to tell a backend that is down from a logged-out caller.
 - `ui/AccountSessions.svelte`, `ui/account_sessions_state.svelte.ts` — the account's own sessions.

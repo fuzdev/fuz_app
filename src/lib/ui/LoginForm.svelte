@@ -1,7 +1,8 @@
 <!--
 @component
 
-A username and password login form (`AuthState.login`), which shows why a login failed.
+A username and password login form (`AuthState.login`), which shows why a login failed. After a
+password change it says to log in with the new one (`AuthState.password_changed`).
 
 Needs `auth_state_context`.
 -->
@@ -39,6 +40,7 @@ Needs `auth_state_context`.
 	const texts = $derived(get_texts());
 	const username_label = $derived(username_label_prop ?? texts.username_or_email());
 	const form_state = new FormState<'username' | 'password'>();
+	const id = $props.id();
 
 	let username = $state.raw('');
 	let password = $state.raw('');
@@ -82,6 +84,9 @@ Needs `auth_state_context`.
 	}}
 	{@attach form_state.form()}
 >
+	{#if auth_state.password_changed}
+		<p id="{id}-password-changed">{texts.password_changed()}</p>
+	{/if}
 	<label>
 		<div class="title">{username_label}</div>
 		<input
@@ -91,6 +96,7 @@ Needs `auth_state_context`.
 			placeholder={username_label}
 			autocomplete="username"
 			readonly={auth_state.verifying}
+			aria-describedby={auth_state.password_changed ? `${id}-password-changed` : undefined}
 			{@attach autofocus()}
 		/>
 	</label>
@@ -115,7 +121,7 @@ Needs `auth_state_context`.
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}
-		<p class="negative_60 font_size_sm mt_xs mb_0">
+		<p role="alert" class="negative_60 font_size_sm mt_xs mb_0">
 			{format_auth_error(auth_state.verify_error, texts)}
 		</p>
 	{/if}

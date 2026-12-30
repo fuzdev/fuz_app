@@ -158,7 +158,7 @@ Needs `auth_state_context`.
 		</PendingButton>
 	</div>
 	{#if auth_state.verify_error}
-		<p class="negative_60 font_size_sm mt_xs mb_0">
+		<p role="alert" class="negative_60 font_size_sm mt_xs mb_0">
 			{format_auth_error(auth_state.verify_error, texts)}
 		</p>
 	{/if}

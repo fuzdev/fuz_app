@@ -23,7 +23,8 @@
  * - A variant carrying more than a bare form is suffixed by what it adds
  *   (`response_error`, `response_error_code`).
  * - A server refusal's text is its error code (`role_grant_offer_self_target`),
- *   except `invalid_bootstrap_token` (`invalid_token`) and
+ *   except `invalid_bootstrap_token` (`invalid_token`),
+ *   `invalid_current_password` (`invalid_credentials`) and
  *   `username_or_email_taken` (`signup_conflict`).
  * - A failure category's text is its JSON-RPC error code name prefixed
  *   `request_` (`request_forbidden`), except `rate_limited` and
@@ -63,6 +64,18 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	password_too_short: { en: 'password must be at least {min} characters' },
 	confirm_password: { en: 'confirm password' },
 	passwords_do_not_match: { en: 'passwords do not match' },
+	password_too_long: { en: 'password must be at most {max} characters' },
+	/** `PasswordChangeForm`'s field for the password in use now. */
+	current_password: { en: 'current password' },
+	/** `PasswordChangeForm`'s field for the password that replaces it, naming its minimum length. */
+	replacement_password: { en: 'new password (min {min} characters)' },
+	replacement_password_placeholder: { en: 'new password' },
+	/** What a password change does, above `PasswordChangeForm`'s fields. */
+	password_change_note: {
+		en: 'Changing your password logs you out everywhere, here too.'
+	},
+	/** After a password change, on `LoginForm`, and on `PasswordChangeForm` where it stays. */
+	password_changed: { en: 'Your password is changed. Log in with the new one.' },
 	bootstrap_token: { en: 'bootstrap token' },
 	bootstrap_token_placeholder: { en: 'paste token' },
 	/** `BootstrapForm`'s username placeholder, an example name for the first keeper. */
@@ -71,6 +84,8 @@ export const FUZ_APP_TEXT_SET = define_texts({
 	log_in: { en: 'log in' },
 	log_out: { en: 'log out' },
 	sign_up: { en: 'sign up' },
+	/** `PasswordChangeForm`'s submit. */
+	change_password: { en: 'change password' },
 	/** `BootstrapForm`'s submit. */
 	create_account: { en: 'create account' },
 	cancel: { en: 'cancel' },
@@ -506,7 +521,9 @@ export const FUZ_APP_TEXT_SET = define_texts({
 		en: "The token is right, but the server couldn't delete its token file, so nothing was created. Give the server write access to the token's directory, then try the same token again."
 	},
 	no_matching_invite: { en: 'No matching invite found for these credentials.' },
-	username_or_email_taken: { en: 'Username or email is already in use.' }
+	username_or_email_taken: { en: 'Username or email is already in use.' },
+	/** `PasswordChangeForm`'s `401`. */
+	invalid_current_password: { en: "That isn't your current password." }
 });
 
 /**

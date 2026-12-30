@@ -16,6 +16,7 @@ import { AuthState, auth_state_context, format_auth_error } from '#lib/ui/auth_s
 import { FUZ_APP_TEXTS_EN } from '#lib/ui/fuz_app_texts.ts';
 import BootstrapForm from '#lib/ui/BootstrapForm.svelte';
 import LoginForm from '#lib/ui/LoginForm.svelte';
+import PasswordChangeForm from '#lib/ui/PasswordChangeForm.svelte';
 import SignupForm from '#lib/ui/SignupForm.svelte';
 import AuthGateHarness from './AuthGateHarness.svelte';
 import ContextHarness from './ContextHarness.svelte';
@@ -60,7 +61,8 @@ describe('a form that mounts shows no earlier failure', () => {
 	const forms: Array<[name: string, component: Component<any>]> = [
 		['LoginForm', LoginForm],
 		['SignupForm', SignupForm],
-		['BootstrapForm', BootstrapForm]
+		['BootstrapForm', BootstrapForm],
+		['PasswordChangeForm', PasswordChangeForm]
 	];
 	test.each(forms)('%s', async (_name, component) => {
 		const { state, words } = await refused_login();
@@ -78,8 +80,8 @@ test('a mounted form shows its own failure', async () => {
 	answer(401, { error: 'invalid_credentials' });
 	await state.login('alice', 'wrong password');
 	await settle();
-	assert.include(
-		target.textContent,
+	assert.strictEqual(
+		target.querySelector('[role="alert"]')?.textContent.trim(),
 		format_auth_error({ kind: 'invalid_credentials' }, FUZ_APP_TEXTS_EN)
 	);
 });

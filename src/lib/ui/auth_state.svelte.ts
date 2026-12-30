@@ -64,7 +64,7 @@ import type {
 } from '../http/error_schemas.ts';
 
 /**
- * Why a login, signup, or bootstrap failed, as data, worded by
+ * Why a login, signup, bootstrap, or password change failed, as data, worded by
  * `format_auth_error`: a `RequestError`, or one of the auth refusals, each a
  * kind of its own.
  */
@@ -94,7 +94,12 @@ export type AuthError =
 	/** A signup's `403 no_matching_invite`: no invite matches, or signup is closed. */
 	| { kind: 'no_matching_invite' }
 	/** A signup's `409 signup_conflict`. */
-	| { kind: 'username_or_email_taken' };
+	| { kind: 'username_or_email_taken' }
+	/**
+	 * A password change's `401 invalid_credentials` with the session still live: the
+	 * current password was wrong.
+	 */
+	| { kind: 'invalid_current_password' };
 
 /**
  * An `AuthError` in the texts' language: its auth-only kinds here, the rest
@@ -118,6 +123,8 @@ export const format_auth_error = (error: AuthError, texts: FuzAppTexts): string 
 			return texts.no_matching_invite();
 		case 'username_or_email_taken':
 			return texts.username_or_email_taken();
+		case 'invalid_current_password':
+			return texts.invalid_current_password();
 		default:
 			return format_request_error(error, texts);
 	}
@@ -171,6 +178,14 @@ const SIGNUP_REFUSALS: ReadonlyArray<AuthRefusal> = [
 		status: 409,
 		code: 'signup_conflict' satisfies typeof ERROR_SIGNUP_CONFLICT,
 		error: { kind: 'username_or_email_taken' }
+	}
+];
+
+const PASSWORD_CHANGE_REFUSALS: ReadonlyArray<AuthRefusal> = [
+	{
+		status: 401,
+		code: 'invalid_credentials' satisfies typeof ERROR_INVALID_CREDENTIALS,
+		error: { kind: 'invalid_current_password' }
 	}
 ];
 
@@ -269,31 +284,33 @@ export class AuthState {
 	#role_grants: Array<RoleGrantSummaryJson> = $state.raw([]);
 	#needs_bootstrap = $state.raw(false);
 	#session_checked = $state.raw(false);
+	#password_changed = $state.raw(false);
 
 	/**
-	 * True while a `check_session`, `login`, `bootstrap`, or `signup` is in
-	 * flight. A `recheck_session` or a `logout` leaves it alone. A gate in front of
-	 * the auth forms must wait on `session_checked` instead, since unmounting a form
-	 * mid-submit loses the error of a refusal.
+	 * True while a `check_session`, `login`, `bootstrap`, `signup`, or
+	 * `change_password` is in flight. A `recheck_session` or a `logout` leaves it
+	 * alone. A gate in front of the auth forms must wait on `session_checked` instead,
+	 * since unmounting a form mid-submit loses the error of a refusal.
 	 */
 	get verifying(): boolean {
 		return this.#verifying;
 	}
 
 	/**
-	 * Whether the tab is signed in, as the last applied status read or `logout`
-	 * left it. A successful `login`, `bootstrap`, or `signup` turns it false, over a
-	 * tab already signed in too, and its own check then turns it true together with
-	 * `account`.
+	 * Whether the tab is signed in, as the last applied status read, `logout`, or
+	 * `change_password` left it. A successful `login`, `bootstrap`, or `signup` turns
+	 * it false, over a tab already signed in too, and its own check then turns it true
+	 * together with `account`.
 	 */
 	get verified(): boolean {
 		return this.#verified;
 	}
 
 	/**
-	 * Why the last `login`, `bootstrap`, or `signup` failed, as data (word it
-	 * with `format_auth_error`); `null` once one starts or `clear_verify_error`
-	 * runs. The auth forms share it, and each clears it when it mounts.
+	 * Why the last `login`, `bootstrap`, `signup`, or `change_password` failed, as data
+	 * (word it with `format_auth_error`); `null` once one starts or
+	 * `clear_verify_error` runs. The auth forms share it, and each clears it when it
+	 * mounts.
 	 */
 	get verify_error(): AuthError | null {
 		return this.#verify_error;
@@ -370,6 +387,15 @@ export class AuthState {
 	}
 
 	/**
+	 * True from a successful `change_password`, which signs the tab out, until the tab is
+	 * signed in again or a `logout` succeeds. `LoginForm` shows it, so the person learns why
+	 * they were logged out. A page load forgets it.
+	 */
+	get password_changed(): boolean {
+		return this.#password_changed;
+	}
+
+	/**
 	 * Clear `verify_error` — for an auth form that mounts, or whose input changed
 	 * since the failure it shows.
 	 */
@@ -380,7 +406,7 @@ export class AuthState {
 	/**
 	 * Order of the identity's sources: every status read takes the next
 	 * number when it is sent, and every other write of the identity (a
-	 * `login`/`bootstrap`/`signup` or a `logout` clearing it) takes one
+	 * `login`/`bootstrap`/`signup`, a `logout` or a `change_password` clearing it) takes one
 	 * when it lands, recorded in `#identity_written_by`. A read applies only
 	 * when nothing numbered after it has written, so the newest source wins
 	 * whatever order the answers land in. Every write but an applied read
@@ -393,11 +419,13 @@ export class AuthState {
 	/**
 	 * Record a write of the identity, not a read, that no read sent before it
 	 * may undo, and sign the tab out of the identity it supersedes: a sign-in's
-	 * own check says whose the new cookie is, and a logout leaves no one.
+	 * own check says whose the new cookie is, and a logout or a password change
+	 * leaves no one.
 	 */
 	#stamp_identity_write(): void {
 		this.#identity_written_by = ++this.#reads_sent;
 		this.#verified = false;
+		this.#password_changed = false;
 		this.#clear_identity();
 	}
 
@@ -516,6 +544,7 @@ export class AuthState {
 			this.#actor = status.body.actor ?? null;
 			this.#role_grants = status.body.role_grants ?? [];
 			this.#needs_bootstrap = false;
+			this.#password_changed = false;
 			return;
 		}
 		this.#verified = false;
@@ -639,6 +668,54 @@ export class AuthState {
 			}
 
 			this.#verify_error = await to_auth_error(response, SIGNUP_REFUSALS);
+			return false;
+		} catch (e) {
+			this.#verify_error = to_request_error(e);
+			return false;
+		} finally {
+			this.#end_call();
+		}
+	}
+
+	/**
+	 * Change the signed-in account's password. The server then ends every session of the
+	 * account, this browser's included, and every API token, so a success signs the tab out
+	 * and sets `password_changed`. A failure sets `verify_error`.
+	 *
+	 * A 401 also runs `recheck_session`, since the server answers a session that ended
+	 * meanwhile as it does a wrong password. When it has ended, the tab is signed out and
+	 * the error says to log in. Any other failure leaves the tab signed in, a dropped
+	 * connection included, though the password may have changed by then.
+	 *
+	 * @returns `true` once the server has changed the password
+	 */
+	async change_password(current_password: string, new_password: string): Promise<boolean> {
+		this.#begin_call();
+		this.#verify_error = null;
+
+		try {
+			const response = await ui_fetch('/api/account/password', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ current_password, new_password })
+			});
+
+			if (response.ok) {
+				this.#stamp_identity_write();
+				this.#password_changed = true;
+				return true;
+			}
+
+			let error = await to_auth_error(response, PASSWORD_CHANGE_REFUSALS);
+			if (response.status === 401) {
+				await this.recheck_session();
+				// not by what the recheck returned: another one, such as a closed socket's, may
+				// have signed the tab out before this answer landed
+				if (!this.#verified) error = { kind: 'response', status: 401, code: null, message: null };
+			}
+			// set after the read, as `bootstrap` does: the login form that a gate then shows
+			// clears the error as it mounts
+			this.#verify_error = error;
 			return false;
 		} catch (e) {
 			this.#verify_error = to_request_error(e);
