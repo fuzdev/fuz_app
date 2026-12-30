@@ -10,6 +10,7 @@ import { meta } from '@fuzdev/fuz_schema/meta.ts';
 import {
 	array,
 	boolean,
+	brand,
 	integer,
 	literal,
 	max_length,
@@ -22,6 +23,8 @@ import {
 	optional,
 	pipe,
 	record,
+	regex,
+	string,
 	with_default_fn,
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
@@ -122,6 +125,16 @@ export const ERROR_CELL_VISIBILITY_MANAGE_ONLY = 'cell_visibility_manage_only' a
  * answer was lost gets this too, when the first one landed and moved the revision.
  */
 export const ERROR_CELL_REVISION_CONFLICT = 'cell_revision_conflict' as const;
+
+/**
+ * Error reason — the `nonce` of a `cell_create` or `cell_clone` already made a cell,
+ * which has since been deleted or which the caller can no longer view. A **409**
+ * `conflict` that wrote nothing and doesn't say which of the two it is.
+ *
+ * The first request landed, so don't resend by yourself with a new nonce: that could
+ * bring back what someone deleted.
+ */
+export const ERROR_CELL_NONCE_SPENT = 'cell_nonce_spent' as const;
 
 /** Error reason — input shape for `cell_get` lacked both `id` and `path`. */
 export const ERROR_CELL_GET_REQUIRES_ID_OR_PATH = 'cell_get_requires_id_or_path' as const;
@@ -254,6 +267,25 @@ export const CELL_CLONE_DATA_BYTES_MAX = 1024 * 1024;
  */
 export const CELL_FIND_DATA_BYTES_MAX = 2 * 1024 * 1024;
 
+/**
+ * What makes a `cell_create` or a `cell_clone` safe to resend: 32 lowercase hex digits
+ * the client picks at random, one for each cell it means to make.
+ *
+ * The cell's id is derived from it (`auth/cell_derived_id.ts`), so a request resent with
+ * the same nonce, by the same actor to the same verb (and of the same original), finds
+ * the cell the first one made. It is no secret and no credential.
+ *
+ * Branded: get one with `parse_or_throw(CellNonce, crypto.randomUUID().replaceAll('-', ''))`.
+ */
+export const CellNonce = brand(pipe(string, regex(/^[0-9a-f]{32}$/)), 'CellNonce');
+export type CellNonce = Infer<typeof CellNonce>;
+
+/** The `created` of the two verbs that make a cell. */
+const CellCreated = meta(boolean, {
+	description:
+		'Whether this request made the cell. `false`: an earlier request with this `nonce` did, and `cell` is that cell as it is now, whatever this request asked for.'
+});
+
 // -- cell_create ------------------------------------------------------------
 
 /**
@@ -281,11 +313,15 @@ export const CellCreateInput = object({
 		description:
 			'Immediate container — the directory this cell is created in. Omit / null = a root (parentless). The handler resolves `root_id` from it and gates the create through the parent-aware authorizer; `root_id` is handler-derived, never wire input.'
 	}),
+	nonce: meta(optional(CellNonce), {
+		description:
+			'Makes the create safe to resend: 32 random lowercase hex digits, new for each cell. The id is derived from it and the acting actor. Omit for a random id.'
+	}),
 	acting: ActingActor
 });
 export type CellCreateInput = Infer<typeof CellCreateInput>;
 
-export const CellCreateOutput = object({ cell: CellJson });
+export const CellCreateOutput = object({ cell: CellJson, created: CellCreated });
 export type CellCreateOutput = Infer<typeof CellCreateOutput>;
 
 // -- cell_get ---------------------------------------------------------------
@@ -482,12 +518,13 @@ export type CellFindOutput = Infer<typeof CellFindOutput>;
 
 /**
  * Input for `cell_clone`. An original the caller can't view is a 404. The clone is
- * owned by the caller and keeps the original's `kind` and `visibility`, so a clone
- * of a public cell is public at once. It has no parent and no `path`.
+ * owned by the caller, keeps the original's `kind`, and is private, whatever the
+ * original's `visibility`. It has no parent and no `path`.
  *
  * The clone gets the original's fields, pointing at the same targets, and its
- * items: the same cells, or copies of them when `deep`. A copied item cell keeps
- * its own `kind` and `visibility`, but none of its fields or items. Edges to cells
+ * items: the same cells, or copies of them when `deep`. A copied item cell is private
+ * too and keeps its own `kind`, but none of its fields or items. So making a deep clone
+ * public shows nobody else its items until each is made public. Edges to cells
  * the caller can't view are left out, with nothing saying so. The original is
  * recorded only in the `cell_clone` audit row's `original_id`.
  */
@@ -501,11 +538,15 @@ export const CellCloneInput = object({
 		description:
 			"Optional shallow patch merged into the new root cell's `data` (patch-last semantics)."
 	}),
+	nonce: meta(optional(CellNonce), {
+		description:
+			"Makes the clone safe to resend: 32 random lowercase hex digits, new for each clone. The new root's id is derived from it, the acting actor and `original_id`. Omit for a random id."
+	}),
 	acting: ActingActor
 });
 export type CellCloneInput = Infer<typeof CellCloneInput>;
 
-export const CellCloneOutput = object({ cell: CellJson });
+export const CellCloneOutput = object({ cell: CellJson, created: CellCreated });
 export type CellCloneOutput = Infer<typeof CellCloneOutput>;
 
 // -- Action specs -----------------------------------------------------------
@@ -521,7 +562,7 @@ export const cell_create_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'Create a cell. Handler stamps `created_by` from auth.actor.id; `path` writes are admin-only. Per-account rate-limited to bound write-spam.'
+		'Create a cell. Handler stamps `created_by` from auth.actor.id; `path` writes are admin-only. A repeat of a `nonce` makes nothing and answers the cell the first request made, or 409 `cell_nonce_spent` when that cell is deleted or the caller can no longer view it. Per-account rate-limited to bound write-spam.'
 } satisfies RequestResponseActionSpec;
 
 export const cell_get_action_spec = {
@@ -591,7 +632,7 @@ export const cell_clone_action_spec = {
 	async: true,
 	rate_limit: 'account',
 	description:
-		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Bounded, over what the caller may view: a source past the relation bundle limit, or a clone that would write `data` past its byte bound, or a cell of more JSON tokens than one request may hold, is 400 `cell_clone_too_large`. Per-account rate-limited.'
+		'Clone a cell (optionally deep). New owner is the caller; `path` is always nulled, and every cell written is private, whatever its source. A repeat of a `nonce` over one original makes nothing and answers the clone the first request made, or 409 `cell_nonce_spent` when that clone is deleted or the caller can no longer view it. Provenance recorded only in the `cell_clone` audit row. Every cell a clone writes passes the mounted creation authorizer as a parentless create (a denial is 403 `cell_create_forbidden`). Bounded, over what the caller may view: a source past the relation bundle limit, or a clone that would write `data` past its byte bound, or a cell of more JSON tokens than one request may hold, is 400 `cell_clone_too_large`. Per-account rate-limited.'
 } satisfies RequestResponseActionSpec;
 
 /**

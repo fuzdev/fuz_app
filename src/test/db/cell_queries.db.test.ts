@@ -7,7 +7,7 @@
  * derived `grant_count` projection, the `id` tiebreak a page boundary
  * between rows on one timestamp rests on, `query_cell_id_by_path`'s
  * tombstone exclusion, the column check holding `visibility` to its two
- * states, and which stamps a direct write moves (the verbs' are
+ * states, the insert under a given id, and which stamps a direct write moves (the verbs' are
  * ../auth/cell_actions.revision.db.test.ts).
  *
  * @module
@@ -19,15 +19,19 @@ import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import {
 	CELL_COLUMNS,
 	query_cell_create,
+	query_cell_create_with_id,
 	query_cell_delete,
 	query_cell_get,
 	query_cell_id_by_path,
 	query_cell_find_by_kind,
 	query_cell_bump_revision,
 	query_cell_update,
+	type CellCreateQueryInput,
 	type CellUpdatePatch
 } from '#lib/db/cell_queries.ts';
+import { is_pg_unique_violation } from '#lib/db/pg_error.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
+import { create_test_account_with_actor } from '#lib/testing/db_entities.ts';
 
 import { describe_db } from '../cell_db_fixture.ts';
 
@@ -85,6 +89,46 @@ describe_db('CellQueries', (get_db) => {
 			null,
 			'a deleted cell answers no id'
 		);
+	});
+
+	test('query_cell_create_with_id writes the row query_cell_create does under its id, and null for a taken one', async () => {
+		const deps = { db: get_db() };
+		const { actor } = await create_test_account_with_actor(deps.db, { username: 'with_id' });
+		const id = '424fb17c-005e-8e92-a431-ffca38ac081c' as Uuid;
+		const parent = await query_cell_create(deps, { data: {} });
+		const input: CellCreateQueryInput = {
+			data: { label: 'given', cover: `blake3:${'e'.repeat(64)}` },
+			kind: 'note',
+			visibility: 'public',
+			path: 'docs/with_id',
+			parent_id: parent.id,
+			root_id: parent.id,
+			created_by: actor.id
+		};
+		const created = await query_cell_create_with_id(deps, id, input);
+		assert.ok(created);
+		assert.strictEqual(created.id, id);
+		const { id: _, created_at: __, ...rest } = created;
+		const twin = await query_cell_create(deps, { ...input, path: 'docs/with_id_twin' });
+		const { id: _id, created_at: _created_at, ...twin_rest } = twin;
+		assert.deepEqual(rest, { ...twin_rest, path: 'docs/with_id' });
+
+		// taken, live and then deleted: nothing written, whatever the input
+		for (const deleted of [false, true]) {
+			if (deleted) assert.ok(await query_cell_delete(deps, id));
+			const stored = await query_cell_get(deps, id, { include_deleted: true });
+			assert.strictEqual(await query_cell_create_with_id(deps, id, { data: { label: 'b' } }), null);
+			assert.deepEqual(await query_cell_get(deps, id, { include_deleted: true }), stored);
+		}
+
+		// a taken `path` still throws: the clause covers the id alone
+		const err = await assert_rejects(() =>
+			query_cell_create_with_id(deps, '01fb9559-096b-8c9b-9aa6-fc109d5d8f76' as Uuid, {
+				data: {},
+				path: 'docs/with_id_twin'
+			})
+		);
+		assert.ok(is_pg_unique_violation(err));
 	});
 
 	// no foreign key holds the stamp, so the writers need no actor row

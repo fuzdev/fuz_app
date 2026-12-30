@@ -18,7 +18,7 @@
  *   sees public cells only, and is refused the `created_by` and `shared_with` filters.
  * - `cell_clone` — an acting actor who can view the source. Each cell it writes passes
  *   `validate_data` and `authorize_create` as a parentless `cell_create` does, and one
- *   refused refuses the whole clone.
+ *   refused refuses the whole clone. Each is private, whatever its source.
  *
  * Rules the verbs share:
  *
@@ -33,6 +33,10 @@
  * - `cell_update`, whatever it patches, and the field and item writes refuse an
  *   `expected_revision` that isn't the revision of the cell they write (409
  *   `cell_revision_conflict`), once the caller is known to edit it.
+ * - A `cell_create` or `cell_clone` with a `nonce` derives its cell's id
+ *   (`auth/cell_derived_id.ts`) and looks for it before its other checks. A repeat makes
+ *   and audits nothing, and answers the cell the first one made with `created: false`, or
+ *   the 409 `cell_nonce_spent` when the caller can't view it now.
  * - A cell is answered as the caller's level sees it (`to_cell_json`).
  * - A fact ref that `data` introduces has to be one the acting actor holds, unless a
  *   global admin writes it (`auth/cell_ref_admission.ts`).
@@ -70,6 +74,7 @@ import {
 	cell_find_action_spec,
 	cell_clone_action_spec,
 	ERROR_CELL_PATH_ADMIN_ONLY,
+	ERROR_CELL_NONCE_SPENT,
 	ERROR_CELL_PATH_TAKEN,
 	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
 	ERROR_CELL_GET_REQUIRES_ID_OR_PATH,
@@ -102,6 +107,7 @@ import {
 import { type CellJson, type CellPath } from './cell_json_schema.ts';
 import {
 	query_cell_create,
+	query_cell_create_with_id,
 	query_cell_for_caller,
 	query_cell_get,
 	query_cell_id_by_path,
@@ -113,6 +119,7 @@ import {
 	query_cell_load_many_in_order,
 	query_cell_load_many_within,
 	cell_find_order_tag,
+	type CellCreateQueryInput,
 	type CellRow
 } from '../db/cell_queries.ts';
 import { encode_find_page_cursor, parse_find_page_cursor } from '../db/find_page.ts';
@@ -132,6 +139,7 @@ import {
 } from '../db/cell_access_sql.ts';
 import type { QueryDeps } from '../db/query_deps.ts';
 import {
+	cell_nonce_is_used,
 	cell_not_found_error,
 	emit_cell_audit,
 	reject_kind_in_data,
@@ -141,6 +149,7 @@ import {
 	validate_cell_data,
 	type CellDataValidator
 } from './cell_action_helpers.ts';
+import { derive_cell_clone_id, derive_cell_create_id } from './cell_derived_id.ts';
 import { require_new_refs_held } from './cell_ref_admission.ts';
 import { to_cell_grant_json } from './cell_grant_actions.ts';
 import { to_cell_field_json } from './cell_field_actions.ts';
@@ -171,9 +180,11 @@ export type CellActionDeps = ActionFactoryDeps & {
 
 /**
  * Translate the `idx_cell_path_unique` violation into a clean `conflict`
- * (409) reason. `path` is the only unique constraint a cell write can hit
- * (the id is a server-generated UUID), so a `23505` on a path-bearing
- * write is unambiguously a path collision.
+ * (409) reason. `path` is the only unique constraint a cell write can violate
+ * (a random id doesn't collide, and `query_cell_create_with_id` answers a taken
+ * derived one), so a `23505` on a path-bearing write is unambiguously a path
+ * collision. With a `nonce`, the cell that has the path can be the request's own, made
+ * by a copy of it in flight at once: a resend answers that cell.
  */
 const path_taken_error = (): ReturnType<typeof jsonrpc_errors.conflict> =>
 	jsonrpc_errors.conflict('cell.path is already taken', { reason: ERROR_CELL_PATH_TAKEN });
@@ -268,11 +279,49 @@ export const create_cell_actions = (
 	const validate_data_or_throw = (kind: string | null, data: CellData): void =>
 		validate_cell_data(validate_data, kind, data);
 
+	/**
+	 * What a repeat of a `nonce` answers, on a create and on a clone: the cell as any
+	 * reader of it would read it now, at the caller's level.
+	 *
+	 * A miss isn't the `cell_not_found` 404, which on a create or a clone says that
+	 * nothing was made. The id takes in the caller's actor, so the 409 tells them of no
+	 * cell but one they made.
+	 */
+	const answer_repeat = async (
+		ctx: ActionActorContext,
+		auth: RequestActorContext,
+		id: Uuid
+	): Promise<{ cell: CellJson; created: false }> => {
+		const read = await query_cell_for_caller(ctx, auth, id);
+		if (!read || read.access === 'none') {
+			throw jsonrpc_errors.conflict('cell nonce is already used', {
+				reason: ERROR_CELL_NONCE_SPENT
+			});
+		}
+		return { cell: to_cell_json(read.cell, read.access), created: false };
+	};
+
+	/** Insert the cell, answering `null` when `derived_id` is one a cell already has. */
+	const insert_cell = (
+		ctx: ActionActorContext,
+		derived_id: Uuid | null,
+		row: CellCreateQueryInput
+	): Promise<CellRow | null> =>
+		derived_id === null
+			? query_cell_create(ctx, row)
+			: query_cell_create_with_id(ctx, derived_id, row);
+
 	const create_handler = async (
 		input: CellCreateInput,
 		ctx: ActionActorContext
 	): Promise<CellCreateOutput> => {
 		const auth = ctx.auth;
+		// Before every check below: they decide whether a cell may be made.
+		const derived_id =
+			input.nonce !== undefined ? derive_cell_create_id(auth.actor.id, input.nonce) : null;
+		if (derived_id !== null && (await cell_nonce_is_used(ctx, derived_id))) {
+			return answer_repeat(ctx, auth, derived_id);
+		}
 		// Path writes are admin-only. Reject before the insert so the audit
 		// + DB are clean.
 		if (
@@ -328,9 +377,9 @@ export const create_cell_actions = (
 		// Possession-gated ref admission, the last gate before the write — every
 		// ref is new on a create.
 		await require_new_refs_held(ctx, auth, null, cell_data_to_json(input.data));
-		let row: CellRow;
+		let row: CellRow | null;
 		try {
-			row = await query_cell_create(ctx, {
+			row = await insert_cell(ctx, derived_id, {
 				data: cell_data_to_json(input.data),
 				kind,
 				visibility: input.visibility,
@@ -343,9 +392,11 @@ export const create_cell_actions = (
 			if (input.path != null && is_pg_unique_violation(err)) throw path_taken_error();
 			throw err;
 		}
+		// a request with the same nonce was in flight beside this one, and won
+		if (row === null) return answer_repeat(ctx, auth, derived_id!);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_create', cell_mutation_metadata(row));
 		// the creator owns the cell it made
-		return { cell: to_cell_json(row, 'manage') };
+		return { cell: to_cell_json(row, 'manage'), created: true };
 	};
 
 	const get_handler = async (input: CellGetInput, ctx: ActionContext): Promise<CellGetOutput> => {
@@ -515,28 +566,28 @@ export const create_cell_actions = (
 	};
 
 	/**
-	 * Insert one cloned cell row, owned by the caller, parentless and with no `path`.
-	 * It copies no fields or items: `clone_handler` does.
+	 * Gate one cell a clone writes, and answer what to insert: a private cell owned by
+	 * the caller, with its source's `kind`, no parent and no `path`. The insert is
+	 * `clone_handler`'s. `data` is the source's, with the root's patch merged.
 	 *
 	 * The row passes `validate_data`, `authorize_create`, and the ref gate, in
 	 * `cell_create`'s order, so a caller denied creating a kind can't clone a cell of it
 	 * into one they own. The ref gate admits the refs of the row's own source, so only a
 	 * ref the patch adds has to be held.
 	 */
-	const clone_one_cell_row = async (
+	const admit_cloned_cell = async (
 		ctx: ActionContext | ActionActorContext,
 		source: CellRow,
 		auth: RequestActorContext,
-		options: { patch_data?: CellData }
-	): Promise<CellRow> => {
-		const merged_data = merge_clone_data(source, options.patch_data);
-		validate_data_or_throw(source.kind, merged_data);
+		data: CellData
+	): Promise<CellCreateQueryInput> => {
+		validate_data_or_throw(source.kind, data);
 		if (authorize_create) {
 			const verdict = await authorize_create.authorize(
 				auth,
 				{
 					kind: source.kind,
-					data: merged_data,
+					data,
 					parent_id: null,
 					parent_kind: null,
 					root_id: null
@@ -549,14 +600,15 @@ export const create_cell_actions = (
 				});
 			}
 		}
-		await require_new_refs_held(ctx, auth, source.refs, cell_data_to_json(merged_data));
-		return query_cell_create(ctx, {
-			data: cell_data_to_json(merged_data),
+		await require_new_refs_held(ctx, auth, source.refs, cell_data_to_json(data));
+		return {
+			data: cell_data_to_json(data),
 			kind: source.kind,
-			visibility: source.visibility,
+			// never the source's: the caller opens a copy with a `cell_update`
+			visibility: 'private',
 			path: null,
 			created_by: auth.actor.id
-		});
+		};
 	};
 
 	/** The data a clone of `source` stores: a shallow merge, the patch's keys winning. */
@@ -582,6 +634,14 @@ export const create_cell_actions = (
 		ctx: ActionActorContext
 	): Promise<CellCloneOutput> => {
 		const auth = ctx.auth;
+		// Before every check below: they decide whether a clone may be made.
+		const derived_id =
+			input.nonce !== undefined
+				? derive_cell_clone_id(auth.actor.id, input.original_id, input.nonce)
+				: null;
+		if (derived_id !== null && (await cell_nonce_is_used(ctx, derived_id))) {
+			return answer_repeat(ctx, auth, derived_id);
+		}
 		const { cell: source } = await require_viewable_cell(ctx, auth, input.original_id);
 
 		// A patch is wire-supplied `data` — reject a stray `kind` (kind is the
@@ -634,9 +694,14 @@ export const create_cell_actions = (
 
 		// The dispatcher runs the handler in one transaction (the spec's `side_effects`),
 		// so a failure below rolls back every write.
-		const cloned_root = await clone_one_cell_row(ctx, source, auth, {
-			patch_data: input.with_data_patch
-		});
+		const cloned_root = await insert_cell(
+			ctx,
+			derived_id,
+			await admit_cloned_cell(ctx, source, auth, root_data)
+		);
+		// a request with the same nonce was in flight beside this one, and won: it wrote
+		// the fields and the items too
+		if (cloned_root === null) return answer_repeat(ctx, auth, derived_id!);
 
 		// Copy outgoing fields shallowly: the clone points at the same
 		// targets the source did (fields are JSON references, not
@@ -661,7 +726,9 @@ export const create_cell_actions = (
 				// Dropped silently, as a hidden item is.
 				const cell = item_cells.get(item.item_id);
 				if (cell === undefined) continue;
-				item_id = (await clone_one_cell_row(ctx, cell, auth, {})).id;
+				item_id = (
+					await query_cell_create(ctx, await admit_cloned_cell(ctx, cell, auth, cell.data))
+				).id;
 				cloned_item_count++;
 			}
 			await query_cell_item_insert(ctx, {
@@ -679,7 +746,7 @@ export const create_cell_actions = (
 			...(source.kind !== null ? { kind: source.kind } : {})
 		} satisfies CellCloneAuditMetadata);
 		// the caller owns the clone it made
-		return { cell: to_cell_json(cloned_root, 'manage') };
+		return { cell: to_cell_json(cloned_root, 'manage'), created: true };
 	};
 
 	const find_handler = async (

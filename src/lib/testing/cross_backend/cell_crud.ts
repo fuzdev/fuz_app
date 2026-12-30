@@ -35,18 +35,21 @@ import {
 	ERROR_CELL_FIND_IDS_TOO_LARGE,
 	ERROR_CELL_FIND_IDS_UNPAGED,
 	ERROR_CELL_FIND_SHARED_WITH_REQUIRES_AUTH,
+	ERROR_CELL_NONCE_SPENT,
 	ERROR_CELL_REVISION_CONFLICT,
 	CellCreateOutput,
 	CellDeleteOutput,
 	CellGetOutput,
 	CellFindOutput,
-	CellUpdateOutput
+	CellUpdateOutput,
+	type CellNonce
 } from '../../auth/cell_action_specs.ts';
 import {
 	CELL_KIND_LENGTH_MAX,
 	CELL_PATH_LENGTH_MAX,
 	CELL_REVISION_MAX
 } from '../../auth/cell_json_schema.ts';
+import { derive_cell_create_id } from '../../auth/cell_derived_id.ts';
 import { CellGrantCreateOutput } from '../../auth/cell_grant_action_specs.ts';
 import { create_rpc_request_text } from '../rpc_helpers.ts';
 import { requires, test_if } from './capabilities.ts';
@@ -98,6 +101,27 @@ const SPECIAL_JSON_KEYS: ReadonlyArray<string> = [
 const PAST_TOKEN_CAP_COUNT = 40_000;
 
 const BACKSLASH = String.fromCharCode(92);
+
+/** A nonce of the `cell_create` cases, fixed so that two backends' transcripts compare. */
+const NONCE = '5d1f0c3b9a7e4826b0c4d2e6f8a13579' as CellNonce;
+
+/** Another. */
+const OTHER_NONCE = '5d1f0c3b9a7e4826b0c4d2e6f8a1357a' as CellNonce;
+
+/** Values that are no `CellNonce`. */
+const MALFORMED_NONCES: ReadonlyArray<unknown> = [
+	null,
+	'',
+	NONCE.slice(1),
+	`${NONCE}0`,
+	NONCE.toUpperCase(),
+	`${NONCE.slice(1)}g`,
+	`${NONCE.slice(1)} `,
+	`${NONCE}\n`,
+	'5d1f0c3b-9a7e-4826-b0c4-d2e6f8a13579',
+	0,
+	[NONCE]
+];
 
 /** The message every schema refusal answers, naming no field. */
 const INVALID_PARAMS_MESSAGE = jsonrpc_error_messages.invalid_params().message;
@@ -497,6 +521,210 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 							await cross_rpc_call(t, rpc_path, 'cell_update', { ...params, expected_revision }, h),
 							`${what}, expected ${JSON.stringify(expected_revision)}`
 						);
+					}
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'a cell_create resent with its nonce answers the cell the first one made, as it is now, whatever it asks for',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_nonce_owner' });
+				const other = await fixture.create_account({ username: 'cell_nonce_other' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const kind = 'nonce_probe';
+				const create = async (
+					params: Record<string, unknown>,
+					headers: Record<string, string> = h
+				) =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_create', params, headers),
+						CellCreateOutput
+					);
+
+				// no nonce: two cells
+				const plain = await create({ kind: 'nonce_plain', data: {} });
+				assert.strictEqual(plain.created, true);
+				const plain_again = await create({ kind: 'nonce_plain', data: {} });
+				assert.strictEqual(plain_again.created, true);
+				assert.notStrictEqual(plain_again.cell.id, plain.cell.id);
+
+				const first = await create({ kind, data: { label: 'v0' }, nonce: NONCE });
+				assert.strictEqual(first.created, true);
+				assert.strictEqual(
+					first.cell.id,
+					derive_cell_create_id(owner.actor.id, NONCE),
+					'the id a client derives'
+				);
+				assert.deepStrictEqual(await create({ kind, data: { label: 'v0' }, nonce: NONCE }), {
+					cell: first.cell,
+					created: false
+				});
+
+				const { cell: edited } = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: first.cell.id, data: { label: 'v1' } },
+						h
+					),
+					CellUpdateOutput
+				);
+				// each past the grammar, and refused of a create that isn't a repeat
+				for (const params of [
+					{ kind, data: { label: 'v2' }, visibility: 'public' },
+					{ kind: 'nonce_other', data: {} },
+					{ kind: '', data: {} },
+					{ kind, data: { kind } },
+					{ kind, data: {}, path: 'parity/nonce' },
+					{ kind, data: {}, parent_id: plain.cell.id },
+					{ kind, data: {}, parent_id: crypto.randomUUID() }
+				]) {
+					assert.deepStrictEqual(
+						await create({ ...params, nonce: NONCE }),
+						{ cell: edited, created: false },
+						JSON.stringify(params)
+					);
+				}
+
+				// another nonce, and another actor's use of this one, make cells of their own
+				const second = await create({ kind, data: {}, nonce: OTHER_NONCE });
+				assert.strictEqual(second.created, true);
+				assert.notStrictEqual(second.cell.id, first.cell.id);
+				const others = await create(
+					{ kind, data: {}, nonce: NONCE },
+					other.create_session_headers()
+				);
+				assert.strictEqual(others.created, true);
+				assert.strictEqual(others.cell.id, derive_cell_create_id(other.actor.id, NONCE));
+
+				const { rows } = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_find', { kind }, h),
+					CellFindOutput
+				);
+				assert.deepStrictEqual(
+					rows.map((c) => c.id).sort(),
+					[first.cell.id, second.cell.id].sort(),
+					'a repeat makes no cell'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'a cell_create resent after its cell was deleted is a 409 cell_nonce_spent, never the 404 of a create that made nothing',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_nonce_spent' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const create = (params: Record<string, unknown>) =>
+					cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {}, ...params }, h);
+				const { cell: parent } = expect_output(await create({}), CellCreateOutput);
+				const child = { parent_id: parent.id, nonce: NONCE };
+				const { cell } = expect_output(await create(child), CellCreateOutput);
+
+				// the parent gone, the repeat still answers its cell, and a new create doesn't
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id: parent.id }, h),
+					CellDeleteOutput
+				);
+				assert.deepStrictEqual(expect_output(await create(child), CellCreateOutput), {
+					cell,
+					created: false
+				});
+				assert_cell_not_found(
+					await create({ ...child, nonce: OTHER_NONCE }),
+					'a create under a deleted parent'
+				);
+
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id: cell.id }, h),
+					CellDeleteOutput
+				);
+				for (const params of [child, { nonce: NONCE }]) {
+					const spent = await create(params);
+					assert.strictEqual(spent.status, 409, JSON.stringify(spent));
+					assert.deepStrictEqual(spent.error, {
+						code: JSONRPC_ERROR_CODES.conflict,
+						message: 'cell nonce is already used',
+						data: { reason: ERROR_CELL_NONCE_SPENT }
+					});
+				}
+
+				// the refused create spent no nonce
+				const after = expect_output(await create({ nonce: OTHER_NONCE }), CellCreateOutput);
+				assert.strictEqual(after.created, true);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'a nonce that is no CellNonce is invalid_params, before the path gate; the rest of the grammar holds on a repeat',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_nonce_bad' });
+				const t = fixture.fresh_transport();
+				const h = owner.create_session_headers();
+				const create = (params: Record<string, unknown>) =>
+					cross_rpc_call(t, rpc_path, 'cell_create', { data: {}, ...params }, h);
+				for (const nonce of MALFORMED_NONCES) {
+					assert_schema_refusal(await create({ nonce }), `nonce ${JSON.stringify(nonce)}`);
+					assert_schema_refusal(
+						await create({ nonce, path: 'parity/nonce_bad' }),
+						`a non-admin's path, nonce ${JSON.stringify(nonce)}`
+					);
+				}
+				for (const nonce of ['0'.repeat(32), 'f'.repeat(32), NONCE]) {
+					assert.strictEqual(
+						expect_output(await create({ nonce }), CellCreateOutput).created,
+						true,
+						nonce
+					);
+				}
+				for (const params of [
+					{ kind: 'a'.repeat(CELL_KIND_LENGTH_MAX + 1) },
+					{ path: '' },
+					{ path: 'a'.repeat(CELL_PATH_LENGTH_MAX + 1) },
+					{ data: 'not_an_object' },
+					{ no_such_key: 1 }
+				]) {
+					assert_schema_refusal(
+						await create({ ...params, nonce: NONCE }),
+						`a repeat with ${JSON.stringify(params).slice(0, 40)}`
+					);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud'], setup_test_multi_actor !== undefined),
+			"a nonce makes a cell for each of an account's actors",
+			async () => {
+				const fixture = await setup_test_multi_actor!();
+				const t = fixture.fresh_transport();
+				const h = fixture.create_session_headers();
+				const sibling = fixture.extra_actors[0];
+				assert.ok(sibling, 'multi-actor setup seeded no second actor');
+				for (const created of [true, false]) {
+					for (const actor of [fixture.actor, sibling]) {
+						const r = expect_output(
+							await cross_rpc_call(
+								t,
+								rpc_path,
+								'cell_create',
+								{ data: {}, nonce: NONCE, acting: actor.id },
+								h
+							),
+							CellCreateOutput
+						);
+						assert.strictEqual(r.created, created);
+						assert.strictEqual(r.cell.id, derive_cell_create_id(actor.id, NONCE));
+						assert.strictEqual(r.cell.created_by, actor.id);
 					}
 				}
 			}

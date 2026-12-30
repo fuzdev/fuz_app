@@ -1,15 +1,16 @@
 {
 	"baselines": {
 		"in_process": {
-			"auth/cell_action_deps.test.ts": 1,
-			"auth/cell_action_specs.outputs.test.ts": 17,
-			"auth/cell_action_specs.test.ts": 31,
-			"auth/cell_action_specs.verb_table.test.ts": 3,
-			"auth/cell_field_audit_metadata.test.ts": 1,
-			"auth/cell_relation_find_limit.test.ts": 4,
 			"db/cell_queries.prepared.test.ts": 1,
 			"db/cell_queries.refs.test.ts": 4,
 			"cross_backend/conformance_cell_cases.test.ts": 2,
+			"auth/cell_action_deps.test.ts": 1,
+			"auth/cell_action_specs.outputs.test.ts": 17,
+			"auth/cell_action_specs.test.ts": 33,
+			"auth/cell_action_specs.verb_table.test.ts": 3,
+			"auth/cell_derived_id.test.ts": 13,
+			"auth/cell_field_audit_metadata.test.ts": 1,
+			"auth/cell_relation_find_limit.test.ts": 4,
 			"testing/cross_backend/id_seeding.test.ts": 51,
 			"testing/cross_backend/test_cell_gated_create_authorize.test.ts": 3,
 			"db/cell_access_sql.db.test.ts": 8,
@@ -18,7 +19,7 @@
 			"db/cell_field_queries.db.test.ts": 4,
 			"db/cell_grant_queries.db.test.ts": 2,
 			"db/cell_item_queries.db.test.ts": 6,
-			"db/cell_queries.db.test.ts": 14,
+			"db/cell_queries.db.test.ts": 16,
 			"db/cell_queries.for_caller.db.test.ts": 10,
 			"db/cell_queries.load_within.db.test.ts": 2,
 			"db/cell_queries.page_bytes.db.test.ts": 6,
@@ -33,11 +34,12 @@
 			"auth/cell_actions.find.db.test.ts": 42,
 			"auth/cell_actions.global_admin.db.test.ts": 6,
 			"auth/cell_actions.hooks.db.test.ts": 6,
+			"auth/cell_actions.nonce.db.test.ts": 8,
 			"auth/cell_actions.revision.db.test.ts": 14,
 			"auth/cell_actions.scope_teardown.db.test.ts": 12,
 			"auth/cell_audit.db.test.ts": 18,
 			"auth/cell_create_authorize.db.test.ts": 30,
-			"auth/cell_crud_parity.db.test.ts": 34,
+			"auth/cell_crud_parity.db.test.ts": 38,
 			"auth/cell_grant_actions.authz.db.test.ts": 36,
 			"auth/cell_grant_role_parity.db.test.ts": 5,
 			"auth/cell_item_actions.hidden_slots.db.test.ts": 8,
@@ -46,11 +48,11 @@
 			"auth/cell_relation_find.paging.db.test.ts": 20,
 			"auth/cell_relation_reverse.db.test.ts": 16,
 			"auth/cell_relation_visibility.db.test.ts": 16,
-			"auth/cell_relations_parity.db.test.ts": 30,
+			"auth/cell_relations_parity.db.test.ts": 33,
 			"auth/cell_rules_parity.db.test.ts": 12
 		},
 		"cross": {
-			"cross_backend/spine_suites.cross.test.ts": 130
+			"cross_backend/spine_suites.cross.test.ts": 138
 		}
 	},
 	"faults": {
@@ -2938,6 +2940,26 @@
 				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity cell_update at another expected_revision is a 409 with current_revision, whatever the patch, and writes nothing",
 				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity cell_update's expected_revision is checked after the path gate and the 404 mask, before `data`",
 				"cross_backend/spine_suites.cross.test.ts > cell relations parity a field or item write answers its cell's revision, and at another expected_revision is a 409 that writes nothing"
+			]
+		},
+		"wire_nonce_lookup_dropped": {
+			"in_process": [
+				"auth/cell_actions.nonce.db.test.ts > cell nonce (pglet-wasm) a clone is answered after each gate that let it through closed",
+				"auth/cell_actions.nonce.db.test.ts > cell nonce (pglet-wasm) a create at a path is answered to an admin who no longer is one",
+				"auth/cell_actions.nonce.db.test.ts > cell nonce (pglet-wasm) a create is answered after each gate that let it through closed",
+				"auth/cell_actions.nonce.db.test.ts > cell nonce (pglite) a clone is answered after each gate that let it through closed",
+				"auth/cell_actions.nonce.db.test.ts > cell nonce (pglite) a create at a path is answered to an admin who no longer is one",
+				"auth/cell_actions.nonce.db.test.ts > cell nonce (pglite) a create is answered after each gate that let it through closed",
+				"auth/cell_crud_parity.db.test.ts > cell CRUD parity a cell_create resent after its cell was deleted is a 409 cell_nonce_spent, never the 404 of a create that made nothing",
+				"auth/cell_crud_parity.db.test.ts > cell CRUD parity a cell_create resent with its nonce answers the cell the first one made, as it is now, whatever it asks for",
+				"auth/cell_relations_parity.db.test.ts > cell relations parity a cell_clone resent after its source was hidden or deleted answers the clone, and 409 cell_nonce_spent once the clone is deleted",
+				"auth/cell_relations_parity.db.test.ts > cell relations parity a cell_clone resent with its nonce answers the clone the first one made and writes nothing"
+			],
+			"cross": [
+				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity a cell_create resent after its cell was deleted is a 409 cell_nonce_spent, never the 404 of a create that made nothing",
+				"cross_backend/spine_suites.cross.test.ts > cell CRUD parity a cell_create resent with its nonce answers the cell the first one made, as it is now, whatever it asks for",
+				"cross_backend/spine_suites.cross.test.ts > cell relations parity a cell_clone resent after its source was hidden or deleted answers the clone, and 409 cell_nonce_spent once the clone is deleted",
+				"cross_backend/spine_suites.cross.test.ts > cell relations parity a cell_clone resent with its nonce answers the clone the first one made and writes nothing"
 			]
 		}
 	}

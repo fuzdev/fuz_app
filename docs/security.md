@@ -2067,6 +2067,20 @@ clones could otherwise build, and which costs far more memory to read than its
 bytes. Only edges the caller may view are counted, so a refusal doesn't reveal
 that some are hidden. Nothing bounds the total one account stores.
 
+**A clone starts private.** Every cell `cell_clone` writes is `private`, a copied item
+included, whatever its source's visibility. Opening one is a `cell_update`, at manage.
+
+**A repeated create says nothing of anyone else's cell.** The `nonce` of a `cell_create`
+or a `cell_clone` derives the cell's id with the acting actor in it, always an actor of the
+caller's own account, so no caller can name an id another account's nonce makes, or
+learn from an answer that it is taken. A repeat is looked up ahead of the
+verb's own gates, which decide whether a cell may be made, and answered through the
+view rule: a cell its maker can no longer view, or a deleted one, is 409
+`cell_nonce_spent`, which doesn't say which. It writes no row and no audit event, counts
+against the rate limit, and commits on the caller's authority as any mutation does
+(below). A nonce is no credential, and a guessable one harms only its sender, whose own
+creates then collide. An id is no secret either: never rest a share on knowing one.
+
 **A content write re-checks its gate on the locked row.** A content write,
 and any `cell_update` patch, reads the caller's level again after it locks
 the cell's row, so a grant revoked between the gate and the write refuses,

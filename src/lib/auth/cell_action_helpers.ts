@@ -10,7 +10,9 @@
  * read. A write to an existing cell's content gates and locks
  * (`lock_editable_cell`), then checks a link's far end under that lock
  * (`require_link_end_viewable`). A grant change decides on an unlocked read, then
- * locks and reads the level again (`lock_cell_for_grant_change`).
+ * locks and reads the level again (`lock_cell_for_grant_change`). A create or a clone
+ * sent with a `nonce` first looks for the cell an earlier one made
+ * (`cell_nonce_is_used`).
  *
  * Twins of the Rust `fuz_cell_actions` helpers; `require_viewable_cell`
  * covers both of Rust's authenticated and `_optional_auth` read gates.
@@ -26,6 +28,7 @@ import {
 	query_cell_access_for_caller,
 	query_cell_bump_revision,
 	query_cell_for_caller,
+	query_cell_get,
 	query_cell_lock_for_grant,
 	query_cell_lock_for_write,
 	type CellRow
@@ -137,6 +140,22 @@ export const require_manageable_cell = (
 	cell_id: Uuid
 ): Promise<{ cell: CellRow; access: CellAccess }> =>
 	require_cell_access(deps, auth, cell_id, (access) => access === 'manage');
+
+/**
+ * Whether a `cell_create` or `cell_clone` is a repeat: some cell has the id its `nonce`
+ * derives, a deleted one included.
+ *
+ * Ask before every other check of the handler. The checks decide whether a cell may be
+ * made. Asked again on a resend they could refuse one that was made (its parent hidden
+ * since, a role lost), and the client would believe that it wasn't.
+ *
+ * A `false` can be out of date by the time the row is written, so the insert is
+ * `query_cell_create_with_id`, and its `null` is a repeat too.
+ *
+ * @param id - from `derive_cell_create_id` or `derive_cell_clone_id`
+ */
+export const cell_nonce_is_used = async (deps: QueryDeps, id: Uuid): Promise<boolean> =>
+	(await query_cell_get(deps, id, { include_deleted: true })) !== null;
 
 /**
  * Gate the caller on edit of a write's target cell, then lock it and gate

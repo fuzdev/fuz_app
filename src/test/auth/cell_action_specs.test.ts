@@ -3,7 +3,7 @@
  * `cell_create` and on the `cell_find` filter, and the verdicts and issues of
  * the spots with a form of their own: the grant principal's `tagged_union`, the item
  * position's pipe, and `cell_find`'s omitted input; the grant principal's
- * `RoleName`; and that every cell
+ * `RoleName`; the `nonce` grammar; and that every cell
  * input is strict and `cell_find`'s paging bounds hold.
  *
  * @module
@@ -15,9 +15,11 @@ import { is, parse } from '@fuzdev/fuz_schema/schema.ts';
 import { FRACTIONAL_INDEX_LENGTH_MAX } from '@fuzdev/fuz_util/fractional_index.ts';
 
 import {
+	CellCloneInput,
 	CellCreateInput,
 	CellGetInput,
 	CellFindInput,
+	CellNonce,
 	all_cell_action_specs
 } from '#lib/auth/cell_action_specs.ts';
 import { CELL_KIND_LENGTH_MAX } from '#lib/auth/cell_json_schema.ts';
@@ -57,6 +59,35 @@ describe('cell kind length cap', () => {
 		assert.ok(!is(CellFindInput, { kind: 'a'.repeat(CELL_KIND_LENGTH_MAX + 1) }));
 		// the empty filter is admitted: it matches nothing
 		assert.ok(is(CellFindInput, { kind: '' }));
+	});
+});
+
+describe('CellNonce', () => {
+	const NONCE = '000102030405060708090a0b0c0d0e0f';
+
+	test('takes 32 lowercase hex digits, on a create and a clone', () => {
+		for (const nonce of [NONCE, '0'.repeat(32), 'f'.repeat(32)]) {
+			assert.ok(is(CellNonce, nonce), nonce);
+			assert.ok(is(CellCreateInput, { data: {}, nonce }), nonce);
+			assert.ok(is(CellCloneInput, { original_id: ID, nonce }), nonce);
+		}
+	});
+
+	test('refuses any other spelling, and null', () => {
+		for (const nonce of [
+			null,
+			'',
+			NONCE.slice(1),
+			`${NONCE}0`,
+			NONCE.toUpperCase(),
+			`${NONCE.slice(1)}g`,
+			`${NONCE}\n`,
+			crypto.randomUUID()
+		]) {
+			assert.ok(!is(CellNonce, nonce), String(nonce));
+			assert.ok(!is(CellCreateInput, { data: {}, nonce }), String(nonce));
+			assert.ok(!is(CellCloneInput, { original_id: ID, nonce }), String(nonce));
+		}
 	});
 });
 

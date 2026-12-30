@@ -115,6 +115,12 @@
  *   A view check before the lock would admit the link. And a content write the
  *   edit gate refuses answers 404 while the row is held, taking no lock: one
  *   that waited would wait only when the row exists.
+ * - **A `cell_create` or `cell_clone` beside another with its nonce** — the
+ *   request finds no row at the id its nonce derives, waits at its insert on
+ *   the other's, and answers the cell that one committed with `created: false`,
+ *   writing no row, edge or audit row of its own; or 409 `cell_nonce_spent` when
+ *   the caller can't view that cell. A plain insert would answer an internal
+ *   error, and an answer without a read of its own would show what was sent.
  *
  * Runs in `cross_backend_parity` alone, where both spines are on PostgreSQL
  * (`cross_backend_projects.ts` lists it there, which keeps it out of every
@@ -150,16 +156,20 @@ import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import { ACCOUNT_PURGE_ADVISORY_LOCK_KEY } from '#lib/auth/account_queries.ts';
 import { ERROR_CANNOT_DELETE_LAST_ADMIN } from '#lib/auth/admin_action_specs.ts';
 import {
+	ERROR_CELL_NONCE_SPENT,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_REVISION_CONFLICT,
-	ERROR_CELL_VISIBILITY_MANAGE_ONLY
+	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
+	type CellNonce
 } from '#lib/auth/cell_action_specs.ts';
+import { derive_cell_clone_id, derive_cell_create_id } from '#lib/auth/cell_derived_id.ts';
 import { ERROR_CELL_GRANT_NOT_FOUND } from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	ERROR_CANNOT_REVOKE_LAST_ADMIN,
 	ERROR_ROLE_GRANT_OFFER_TERMINAL
 } from '#lib/auth/role_grant_offer_action_specs.ts';
 import { ERROR_AUTHENTICATION_REQUIRED, ERROR_ROLE_REVOKED } from '#lib/http/error_schemas.ts';
+import type { Uuid } from '#lib/primitive_schemas.ts';
 
 const PASSWORD = 'lock-pin-password-1';
 
@@ -2258,6 +2268,88 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				'the cell is deleted'
 			);
 		});
+
+		// -- a create or a clone beside another with its nonce --------------------
+
+		const NONCE = '0f1e2d3c4b5a69788796a5b4c3d2e1f0' as CellNonce;
+		for (const method of ['cell_create', 'cell_clone'] as const) {
+			for (const viewable of [true, false]) {
+				test(`a ${method} waiting on another with its nonce answers ${viewable ? 'the cell that one made' : 'cell_nonce_spent when the caller can’t view it'}`, async () => {
+					const f = await setup_test();
+					const maker = await f.create_account({ username: 'pin_nonce_maker' });
+					const other = await f.create_account({ username: 'pin_nonce_other' });
+					const h = maker.create_session_headers();
+					const source = cell_of(await rpc(f, 'cell_create', { kind: 'note', data: {} }, h));
+					// an item and a field, which a clone that went on would copy
+					for (const [edge_method, params] of [
+						['cell_item_insert', { list_id: source.id, item_id: source.id, position: 'a1' }],
+						['cell_field_set', { source_id: source.id, name: 'link', target_id: source.id }]
+					] as const) {
+						const edge = await rpc(f, edge_method, params, h);
+						assert.ok(edge.ok, JSON.stringify(edge));
+					}
+					const [id, params] =
+						method === 'cell_create'
+							? [
+									derive_cell_create_id(maker.actor.id, NONCE),
+									{ kind: 'note', data: { label: 'second' } }
+								]
+							: [
+									derive_cell_clone_id(maker.actor.id, source.id as Uuid, NONCE),
+									{ original_id: source.id, deep: true, with_data_patch: { label: 'second' } }
+								];
+					const answer = await against_held(
+						async (tx) => {
+							await tx.query(
+								`INSERT INTO cell (id, data, kind, created_by)
+								 VALUES ($1, '{"label": "first"}', 'note', $2)`,
+								[id, viewable ? maker.actor.id : other.actor.id]
+							);
+						},
+						() => rpc(f, method, { ...params, nonce: NONCE }, h)
+					);
+					if (viewable) {
+						assert.ok(answer.ok, JSON.stringify(answer));
+						const { cell, created } = answer.result as {
+							cell: { id: string; data: unknown };
+							created: boolean;
+						};
+						assert.strictEqual(created, false);
+						assert.strictEqual(cell.id, id);
+						assert.deepStrictEqual(cell.data, { label: 'first' });
+					} else {
+						assert.strictEqual(answer.status, 409, JSON.stringify(answer));
+						assert.deepStrictEqual(answer.error?.data, { reason: ERROR_CELL_NONCE_SPENT });
+					}
+					assert.deepStrictEqual((await cell_state(id)).data, { label: 'first' });
+					assert.strictEqual(
+						await count(`SELECT COUNT(*) AS n FROM cell WHERE id = ANY($1)`, [[source.id, id]]),
+						await count(`SELECT COUNT(*) AS n FROM cell WHERE created_by = ANY($1)`, [
+							[maker.actor.id, other.actor.id]
+						]),
+						'no other cell made'
+					);
+					assert.strictEqual(
+						await count(
+							`SELECT (SELECT COUNT(*) FROM cell_item WHERE list_id = $1)
+							      + (SELECT COUNT(*) FROM cell_field WHERE source_id = $1) AS n`,
+							[id]
+						),
+						0,
+						'no edge copied'
+					);
+					assert.strictEqual(
+						await count(
+							`SELECT COUNT(*) AS n FROM audit_log
+							 WHERE metadata->>'new_id' = $1 OR metadata->>'cell_id' = $1`,
+							[id]
+						),
+						0,
+						'no audit row'
+					);
+				});
+			}
+		}
 	});
 };
 

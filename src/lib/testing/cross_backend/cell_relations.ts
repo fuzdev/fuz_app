@@ -28,6 +28,7 @@ import {
 	CELL_CLONE_DATA_BYTES_MAX,
 	CELL_RELATIONS_BUNDLE_LIMIT,
 	ERROR_CELL_CLONE_TOO_LARGE,
+	ERROR_CELL_NONCE_SPENT,
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_REVISION_CONFLICT,
 	ERROR_CELL_VISIBILITY_MANAGE_ONLY,
@@ -36,8 +37,10 @@ import {
 	CellUpdateOutput,
 	CellCloneOutput,
 	CellGetOutput,
-	CellFindOutput
+	CellFindOutput,
+	type CellNonce
 } from '../../auth/cell_action_specs.ts';
+import { derive_cell_clone_id, derive_cell_create_id } from '../../auth/cell_derived_id.ts';
 import {
 	ERROR_CELL_GRANT_PRINCIPAL_IS_OWNER,
 	CellGrantCreateOutput,
@@ -60,6 +63,8 @@ import {
 	CellAuditFindOutput
 } from '../../auth/cell_audit_action_specs.ts';
 import { CELL_REVISION_MAX } from '../../auth/cell_json_schema.ts';
+import { ROLE_ADMIN } from '../../auth/role_schema.ts';
+import type { Uuid } from '../../primitive_schemas.ts';
 import type { FetchTransport } from '../transports/fetch_transport.ts';
 import { JSONRPC_INVALID_PARAMS } from '../../http/jsonrpc.ts';
 import { JSONRPC_ERROR_CODES } from '../../http/jsonrpc_errors.ts';
@@ -73,6 +78,9 @@ import { requires, test_if } from './capabilities.ts';
 import { cross_rpc_call, error_reason, expect_output, type RpcResult } from './cross_rpc.ts';
 import type { RpcPathCapabilityGatedCrossSuiteOptions } from './setup.ts';
 import { SPINE_RPC_PATH } from './spine_surface_constants.ts';
+
+/** The nonce of the `cell_clone` cases, fixed so that two backends' transcripts compare. */
+const NONCE = '7e2a9d4c1b6f48035a8c0e2d4f6b8190' as CellNonce;
 
 /** Creates a cell over the wire and returns its id. */
 const create_cell = async (
@@ -1741,6 +1749,264 @@ export const describe_cell_relations_cross_tests = (
 				);
 				assert.strictEqual(deep_fields.rows.length, 1);
 				assert.strictEqual(deep_fields.rows[0]!.target_id, field_target);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			'clone: every cell a clone of public cells writes is private, shallow and deep',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_clone_priv_owner' });
+				const cloner = await fixture.create_account({ username: 'cell_clone_priv_cloner' });
+				const admin = await fixture.create_account({
+					username: 'cell_clone_priv_admin',
+					roles: [ROLE_ADMIN]
+				});
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const cloner_h = cloner.create_session_headers();
+				const params = { kind: 'note', data: {}, visibility: 'public' };
+				const source = await create_cell(t, rpc_path, owner_h, params);
+				// told apart by its kind: a deep clone's two cells share a `created_at`
+				const child = await create_cell(t, rpc_path, owner_h, { ...params, kind: 'note_item' });
+				expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_item_insert',
+						{
+							list_id: source,
+							item_id: child,
+							position: fractional_index_between(null, null, { jitter: false })
+						},
+						owner_h
+					),
+					CellItemInsertOutput
+				);
+				const visibility_of = async (
+					id: string,
+					headers: Record<string, string>
+				): Promise<string> =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_get', { id }, headers),
+						CellGetOutput
+					).cell.visibility;
+				// the source's own owner and a global admin get no other default
+				for (const [who, h] of [
+					['another account', cloner_h],
+					['the owner', owner_h],
+					['an admin', admin.create_session_headers()]
+				] as const) {
+					for (const deep of [undefined, false, true]) {
+						const { cell } = expect_output(
+							await cross_rpc_call(t, rpc_path, 'cell_clone', { original_id: source, deep }, h),
+							CellCloneOutput
+						);
+						assert.strictEqual(cell.visibility, 'private', `${who}: the answer, deep ${deep}`);
+						assert.strictEqual(
+							await visibility_of(cell.id, h),
+							'private',
+							`${who}: the root, deep ${deep}`
+						);
+						const { rows } = expect_output(
+							await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id: cell.id }, h),
+							CellItemFindOutput
+						);
+						assert.strictEqual(rows.length, 1);
+						// a shallow clone's item is the source's own, still public
+						assert.strictEqual(rows[0]!.item_id === child, deep !== true);
+						assert.strictEqual(
+							await visibility_of(rows[0]!.item_id, h),
+							deep === true ? 'private' : 'public',
+							`${who}: the item, deep ${deep}`
+						);
+					}
+				}
+				assert.strictEqual(
+					await visibility_of(source, owner_h),
+					'public',
+					'the source is left alone'
+				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			'a cell_clone resent with its nonce answers the clone the first one made and writes nothing',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_clone_nonce_owner' });
+				const cloner = await fixture.create_account({ username: 'cell_clone_nonce_cloner' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const cloner_h = cloner.create_session_headers();
+				const kind = 'clone_nonce_probe';
+				const item_kind = 'clone_nonce_item';
+				const params = { kind, data: { label: 'v0' }, visibility: 'public' };
+				const source = await create_cell(t, rpc_path, owner_h, params);
+				const other_source = await create_cell(t, rpc_path, owner_h, params);
+				const pub_child = await create_cell(t, rpc_path, owner_h, { ...params, kind: item_kind });
+				const priv_child = await create_cell(t, rpc_path, owner_h, { kind: item_kind, data: {} });
+				await wire_children(t, rpc_path, owner_h, source, pub_child, priv_child);
+				const send = (
+					clone_params: Record<string, unknown>,
+					headers: Record<string, string> = cloner_h
+				) => cross_rpc_call(t, rpc_path, 'cell_clone', clone_params, headers);
+				const clone = async (
+					clone_params: Record<string, unknown>,
+					headers: Record<string, string> = cloner_h
+				) => expect_output(await send(clone_params, headers), CellCloneOutput);
+				const items_of = async (list_id: string) =>
+					expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_item_find', { list_id }, cloner_h),
+						CellItemFindOutput
+					).rows;
+				// a kind at a time: a deep clone's cells share a `created_at`, so the order
+				// of its root and its item is their random ids'
+				const cells_of_cloner = async (): Promise<Array<Array<string>>> => {
+					const by_kind: Array<Array<string>> = [];
+					for (const k of [kind, item_kind]) {
+						const { rows } = expect_output(
+							await cross_rpc_call(
+								t,
+								rpc_path,
+								'cell_find',
+								{ created_by: cloner.actor.id, kind: k },
+								cloner_h
+							),
+							CellFindOutput
+						);
+						by_kind.push(rows.map((c) => c.id));
+					}
+					return by_kind;
+				};
+
+				// no nonce: two clones
+				const plain = await clone({ original_id: source });
+				assert.strictEqual(plain.created, true);
+				const plain_again = await clone({ original_id: source });
+				assert.strictEqual(plain_again.created, true);
+				assert.notStrictEqual(plain_again.cell.id, plain.cell.id);
+
+				const request = { original_id: source, deep: true, nonce: NONCE };
+				const first = await clone(request);
+				assert.strictEqual(first.created, true);
+				assert.strictEqual(
+					first.cell.id,
+					derive_cell_clone_id(cloner.actor.id, source as Uuid, NONCE),
+					'the id a client derives'
+				);
+				const items = await items_of(first.cell.id);
+				assert.strictEqual(items.length, 1);
+				const cells = await cells_of_cloner();
+				assert.deepStrictEqual(
+					cells.map((ids) => ids.length),
+					[3, 1]
+				);
+
+				// each past the grammar; the last is refused of a clone that isn't a repeat
+				for (const repeat of [
+					request,
+					{ original_id: source.toUpperCase(), deep: true, nonce: NONCE },
+					{ original_id: source, nonce: NONCE },
+					{ ...request, with_data_patch: { label: 'v1' } },
+					{ ...request, with_data_patch: { kind } }
+				]) {
+					assert.deepStrictEqual(
+						await clone(repeat),
+						{ cell: first.cell, created: false },
+						JSON.stringify(repeat)
+					);
+				}
+				assert.deepStrictEqual(await items_of(first.cell.id), items, 'no item copied again');
+				assert.deepStrictEqual(await cells_of_cloner(), cells, 'a repeat makes no cell');
+
+				// the same nonce of another source, of another actor, and on a create
+				const of_other = await clone({ original_id: other_source, nonce: NONCE });
+				assert.strictEqual(of_other.created, true);
+				assert.notStrictEqual(of_other.cell.id, first.cell.id);
+				const by_other = await clone(request, owner_h);
+				assert.strictEqual(by_other.created, true);
+				assert.notStrictEqual(by_other.cell.id, first.cell.id);
+				const create_params = { kind, data: {}, nonce: NONCE };
+				for (const created of [true, false]) {
+					const r = expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_create', create_params, cloner_h),
+						CellCreateOutput
+					);
+					assert.strictEqual(r.created, created);
+					assert.strictEqual(r.cell.id, derive_cell_create_id(cloner.actor.id, NONCE));
+				}
+
+				// one audit row a cell made, and none a repeat
+				for (const [event_type, key, id] of [
+					['cell_clone', 'new_id', first.cell.id],
+					['cell_create', 'cell_id', derive_cell_create_id(cloner.actor.id, NONCE)]
+				] as const) {
+					const events = await find_audit_events(fixture, { event_type }, rpc_path);
+					assert.strictEqual(
+						events.filter((e) => (e.metadata as Record<string, unknown> | null)?.[key] === id)
+							.length,
+						1,
+						event_type
+					);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
+			'a cell_clone resent after its source was hidden or deleted answers the clone, and 409 cell_nonce_spent once the clone is deleted',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_clone_spent_owner' });
+				const cloner = await fixture.create_account({ username: 'cell_clone_spent_cloner' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const cloner_h = cloner.create_session_headers();
+				const original_id = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
+				const clone = (params: Record<string, unknown> = { nonce: NONCE }) =>
+					cross_rpc_call(t, rpc_path, 'cell_clone', { original_id, ...params }, cloner_h);
+				for (const nonce of [null, '', NONCE.slice(1), `${NONCE}0`, NONCE.toUpperCase(), 0]) {
+					const refused = await clone({ nonce });
+					assert.strictEqual(refused.status, 400, JSON.stringify(nonce));
+					assert.strictEqual(refused.error?.code, JSONRPC_INVALID_PARAMS, JSON.stringify(nonce));
+					assert.strictEqual(error_reason(refused), undefined, JSON.stringify(nonce));
+				}
+				const { cell } = expect_output(await clone(), CellCloneOutput);
+
+				for (const [method, params, schema] of [
+					['cell_update', { cell_id: original_id, visibility: 'private' }, CellUpdateOutput],
+					['cell_delete', { cell_id: original_id }, CellDeleteOutput]
+				] as const) {
+					const changed = await cross_rpc_call(t, rpc_path, method, params, owner_h);
+					expect_output<unknown>(changed, schema);
+					assert.deepStrictEqual(
+						expect_output(await clone(), CellCloneOutput),
+						{ cell, created: false },
+						`after the source's ${method}`
+					);
+					const missing = await clone({});
+					assert.strictEqual(missing.status, 404, method);
+					assert.strictEqual(error_reason(missing), ERROR_CELL_NOT_FOUND, method);
+				}
+
+				expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_delete', { cell_id: cell.id }, cloner_h),
+					CellDeleteOutput
+				);
+				const spent = await clone();
+				assert.strictEqual(spent.status, 409, JSON.stringify(spent));
+				assert.deepStrictEqual(spent.error, {
+					code: JSONRPC_ERROR_CODES.conflict,
+					message: 'cell nonce is already used',
+					data: { reason: ERROR_CELL_NONCE_SPENT }
+				});
 			}
 		);
 

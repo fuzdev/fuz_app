@@ -25,9 +25,10 @@
  *   `can_edit` / `can_grant` projection in `auth/cell_actions.ts`, a link write's
  *   far-end view check (`require_link_end_viewable` in
  *   `auth/cell_action_helpers.ts`), the grant revoke's self check and
- *   `still_admitted`, the visibility write's manage check, and the content
- *   writes' `expected_revision` check (`lock_editable_cell`), which guards a
- *   write against another rather than access. No other form states these, so
+ *   `still_admitted`, the visibility write's manage check, and two rules on
+ *   something other than access: the content writes' `expected_revision` check
+ *   (`lock_editable_cell`), and the lookup that finds a resent create or clone
+ *   before the gates (`cell_nonce_is_used`). No other form states these, so
  *   they never take part in a shared fault.
  * - `shared` — one mistake planted in every SQL text that states the rule at
  *   once (the Rust twins are never planted), the mistake a comparison of one
@@ -771,6 +772,15 @@ export const CELL_FAULTS_SINGLE: ReadonlyArray<CellFault> = [
 		file: AH,
 		find: 'const revision_moved = expected_revision !== undefined && cell.revision !== expected_revision;',
 		replace: 'const revision_moved = expected_revision !== undefined && false;',
+		killed_by: ['auth/cell_crud_parity.db.test.ts', 'auth/cell_relations_parity.db.test.ts']
+	}),
+	single({
+		name: 'wire_nonce_lookup_dropped',
+		form: 'wire',
+		direction: 'too_little',
+		file: AH,
+		find: '(await query_cell_get(deps, id, { include_deleted: true })) !== null;',
+		replace: '(await query_cell_get(deps, id, { include_deleted: true })) !== null && false;',
 		killed_by: ['auth/cell_crud_parity.db.test.ts', 'auth/cell_relations_parity.db.test.ts']
 	})
 ];

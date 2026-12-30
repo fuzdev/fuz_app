@@ -1700,6 +1700,55 @@ cell again, compare, and send the revision of that read. Sending
 form that sends it with every save can put an old one back, so send it only when
 it was changed.
 
+### Resending a create
+
+A create whose answer was lost may have landed, and sending it again would make a
+second cell. `cell_create` and `cell_clone` take a `nonce` that makes the resend
+safe. Pick one when the user asks for the cell, not when the request is sent, and
+send the same one until an answer comes:
+
+```ts
+const nonce = parse_or_throw(CellNonce, crypto.randomUUID().replaceAll('-', ''));
+const { cell, created } = await api.cell_create({ kind: 'note', data, nonce });
+```
+
+The cell's id is derived from the verb, the acting actor and the nonce, and on a
+clone the original's id. A repeat finds that cell before the checks on whether
+one may be made, so it is answered even when its parent has been hidden since,
+or the caller lost the role that let them create it. It makes nothing, and
+answers the cell as the caller reads it now, with `created: false`. A client can
+derive the id before it has the answer, with `derive_cell_create_id` and
+`derive_cell_clone_id` (`auth/cell_derived_id.ts`; in a browser, await
+`blake3_ready` first).
+
+What the client still has to do:
+
+- **Take a new nonce for each new cell.** Sent again with another body, the old
+  nonce answers the first cell and drops the new body.
+- **Resend as the same actor.** With another `acting`, the same nonce makes a second
+  cell.
+- **A refusal can come from your own first request.** While that one is still running, a
+  repeat meets every check it passed, and an admin's create with a `path` can be refused
+  `cell_path_taken` by the cell the first one is making. Send it again with the same
+  nonce.
+- **Read `created`.** On `false`, `cell` may not hold what this request sent: the form
+  changed between the two sends, or someone edited the cell. Compare, and send what
+  is missing as a `cell_update`.
+- **Don't answer a `409` `cell_nonce_spent` by sending again.** The first request landed,
+  and its cell has been deleted, or the caller can no longer view it. A new nonce
+  would bring back what someone deleted, so leave that to the user.
+- **Keep the nonce as long as the form.** A page reloaded without it makes a second
+  cell.
+
+An id is never a secret: whoever has the nonce and the actor's id can derive it, and
+nothing is shared by knowing it.
+
+### Publishing a clone
+
+A clone is private, whatever its original's `visibility`, and so is each item a deep
+clone copies. To publish a deep clone, make the clone and its items public, each with
+a `cell_update`: until then, others see it with no items.
+
 ### Authorization model
 
 Access control is SQL (`db/cell_access_sql.ts`), one level per caller and

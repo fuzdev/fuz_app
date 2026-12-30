@@ -121,8 +121,8 @@ export const cell_row_projection = (alias: string): string =>
 	`${qualify_columns(CELL_COLUMNS, alias, cell_expr(alias))}, (SELECT COUNT(*)::int FROM cell_grant WHERE cell_id = ${alias}.id) AS grant_count`;
 
 /**
- * Input for `query_cell_create`. `kind`, `parent_id`, and `root_id` are set here or
- * never: `query_cell_update` doesn't take them.
+ * Input for `query_cell_create` and `query_cell_create_with_id`. `kind`, `parent_id`,
+ * and `root_id` are set here or never: `query_cell_update` doesn't take them.
  */
 export interface CellCreateQueryInput {
 	data: Json;
@@ -152,8 +152,21 @@ export interface CellFindOptions {
 	include_deleted?: boolean;
 }
 
+/** The parameters `$1` to `$8` of both inserts. */
+const cell_create_params = (input: CellCreateQueryInput): Array<unknown> => [
+	JSON.stringify(input.data),
+	input.kind ?? null,
+	input.visibility ?? null,
+	input.path ?? null,
+	derive_cell_refs(input.data),
+	input.parent_id ?? null,
+	input.root_id ?? null,
+	input.created_by ?? null
+];
+
 /**
- * Insert a cell, at `revision` `0` with `updated_at` and `updated_by` NULL.
+ * Insert a cell with a random id, at `revision` `0` with `updated_at` and `updated_by`
+ * NULL.
  *
  * Throws the driver's unique violation (`is_pg_unique_violation`) when a live cell has the
  * `path`.
@@ -162,24 +175,43 @@ export const query_cell_create = async (
 	deps: QueryDeps,
 	input: CellCreateQueryInput
 ): Promise<CellRow> => {
-	const refs = derive_cell_refs(input.data);
 	const row = await deps.db.query_one<CellRow>(
 		`INSERT INTO cell
 		   (data, kind, visibility, path, refs, parent_id, root_id, created_by)
 		 VALUES ($1::jsonb, $2, COALESCE($3::text, 'private'), $4, $5::text[], $6, $7, $8)
 		 RETURNING ${cell_row_projection('cell')}`,
-		[
-			JSON.stringify(input.data),
-			input.kind ?? null,
-			input.visibility ?? null,
-			input.path ?? null,
-			refs,
-			input.parent_id ?? null,
-			input.root_id ?? null,
-			input.created_by ?? null
-		]
+		cell_create_params(input)
 	);
 	return assert_row(row, 'INSERT INTO cell');
+};
+
+/**
+ * Insert a cell under `id`, as `query_cell_create` does, or answer `null` and write
+ * nothing when a cell has the id, a soft-deleted one included.
+ *
+ * It waits for another transaction's uncommitted insert of the same id. After a `null`, a
+ * new statement at READ COMMITTED reads the row that won.
+ *
+ * Never pass an id a client picked: a `null` would tell it that someone's cell exists.
+ * `auth/cell_derived_id.ts` derives one that no other actor's request can name.
+ *
+ * Throws the driver's unique violation (`is_pg_unique_violation`) when a live cell has the
+ * `path`.
+ */
+export const query_cell_create_with_id = async (
+	deps: QueryDeps,
+	id: Uuid,
+	input: CellCreateQueryInput
+): Promise<CellRow | null> => {
+	const row = await deps.db.query_one<CellRow>(
+		`INSERT INTO cell
+		   (data, kind, visibility, path, refs, parent_id, root_id, created_by, id)
+		 VALUES ($1::jsonb, $2, COALESCE($3::text, 'private'), $4, $5::text[], $6, $7, $8, $9)
+		 ON CONFLICT (id) DO NOTHING
+		 RETURNING ${cell_row_projection('cell')}`,
+		[...cell_create_params(input), id]
+	);
+	return row ?? null;
 };
 
 /**

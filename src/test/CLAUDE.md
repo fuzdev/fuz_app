@@ -136,12 +136,12 @@ is a decision with a reason, so fix the code first.
 
 ### Twin files
 
-Most conformance tables, the migrations, `cell_role_scope_cases.json` and the
-generated SQL have a byte-identical copy in the fuz repo's crates, paired in
-`cross_backend/conformance_twin_tables.ts`. Edit both. **`gro test` doesn't compare
-them**: `npm run test:cross:rust-spine-stub` does. A new JSON table or `.sql` file
-fails `cross_backend/conformance_table_census.test.ts` until it is paired or
-exempted.
+Most conformance tables, the migrations, `cell_role_scope_cases.json`,
+`cell_derived_id_vectors.json` and the generated SQL have a byte-identical copy
+in the fuz repo's crates, paired in `cross_backend/conformance_twin_tables.ts`.
+Edit both. **`gro test` doesn't compare them**:
+`npm run test:cross:rust-spine-stub` does. A new JSON table or `.sql` file fails
+`cross_backend/conformance_table_census.test.ts` until it is paired or exempted.
 
 ## Composable Test Suites
 

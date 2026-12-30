@@ -198,6 +198,7 @@ the verbs share, are the module comments of the handler modules.
 - `auth/all_cell_actions.ts` — `create_all_cell_actions`. Mount this, not the factories, so that HTTP and WebSocket serve the same verbs.
 - `auth/cell_action_helpers.ts` — the gates and locks every handler goes through. Start here for a new verb.
 - `auth/cell_create_authorize.ts`, `auth/cell_ref_admission.ts` — who may create what, and which fact refs a write may introduce.
+- `auth/cell_derived_id.ts` — the id a `nonce` gives a new cell. It loads WASM, so no schema or spec module imports it (`src/test/auth/cell_derived_id.test.ts`).
 - `auth/cell_data_schema.ts`, `auth/cell_json_schema.ts`, `auth/cell_relation_find_limit.ts` — the base of a kind's `data`, the wire row, the relation finds' page inputs.
 - `auth/cell_audit_events.ts` — `cell_audit_events`, the metadata schemas of the `auth/cell_*audit_metadata.ts` modules. The cell events are not builtin: a consumer spreads this into `create_audit_log_config`'s `extra_events`, and a new one is added here.
 
@@ -206,6 +207,7 @@ Rules for a cell handler:
 - **Never decide access in TS.** The rule is SQL (`db/cell_access_sql.ts`), and a gate reads the caller's level through the helpers. What each verb needs of each id is a table in ../../../docs/security.md §Authorization, and `src/test/auth/cell_action_specs.verb_table.test.ts` holds the specs' `id_access` to it.
 - **Don't add a 403 where the caller can't view the cell**: a miss and a denial are the same 404.
 - **A content write to an existing cell starts with `lock_editable_cell`**, passing it the input's `expected_revision`, and moves `revision`, `updated_at` and `updated_by` with `bump_cell_revision` unless its query does. A relation write answers the cell's `revision`. A grant change locks with `lock_cell_for_grant_change`.
+- **A verb that creates a cell takes a `nonce`**, and asks `cell_nonce_is_used` before its own checks. With one, the insert is `query_cell_create_with_id`, whose `null` is a repeat too.
 - **A verb that writes `data` runs `validate_data` and the fact-ref gate**, and one that creates cells `authorize_create` too, for each cell, as `cell_clone` does.
 
 ## Cleanup
