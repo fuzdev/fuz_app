@@ -99,6 +99,9 @@ export type DescribeDb = (
 	options?: DescribeDbOptions
 ) => void;
 
+/** How long creating or closing a suite's database may take: PostgreSQL waits on the disk for each. */
+const DB_HOOK_TIMEOUT_MS = 60_000;
+
 /**
  * Create a `describe_db` function, which runs a suite once per factory.
  *
@@ -146,7 +149,7 @@ export const create_describe_db = (
 				let db: Db | undefined;
 				beforeAll(async () => {
 					db = await factory.create();
-				});
+				}, DB_HOOK_TIMEOUT_MS);
 				beforeEach(async () => {
 					if (!db) return;
 					if (truncate_sql) await db.query(truncate_sql);
@@ -164,7 +167,7 @@ export const create_describe_db = (
 				});
 				afterAll(async () => {
 					if (db) await factory.close(db);
-				});
+				}, DB_HOOK_TIMEOUT_MS);
 				fn(() => db!);
 			});
 		}
