@@ -1825,6 +1825,16 @@ refuses one whose revoke would leave no active admin account, under the same
 locked count less the revoked grant: only a global `admin` can confer `admin`,
 so no one left could grant it again from inside the app.
 
+**A revoked `admin` takes its unclaimed invites with it.** An invite records no
+authority, so one that outlived its issuer's `admin` would still admit a signup.
+`role_grant_revoke` of a global `admin` grant deletes the invites that actor
+issued and nobody has claimed, in the revoke's transaction, each with an
+`invite_delete` audit row as the revoker's, and answers how many
+(`invites_deleted`). Revoking one's own does the same. An invite created in
+flight is refused, or commits first and is deleted. An `admin` granted again
+brings none back. What an actor made another way stays: a role it granted, a
+cell it shared.
+
 ### Masks and id access
 
 **IDOR guard**: `query_revoke_role_grant()` requires an `actor_id` constraint. The
@@ -3129,6 +3139,9 @@ guard).
   — `query_role_grant_offer_create` and `query_create_invite` take it
   themselves (a caller that locks an actor or grant row first takes the
   account row before it, `query_account_lock_live_many`),
+  `invite_delete` on its caller's (`query_account_lock_live_many`), since a
+  revoke of an admin, or its account's removal, deletes that admin's invites
+  holding every admin's account and grants,
   `role_grant_assign` takes it on its recipient and its caller, refusing
   either one removed, and `cell_grant_create` on an actor grantee's account,
   refusing a missing or removed actor — and an accept

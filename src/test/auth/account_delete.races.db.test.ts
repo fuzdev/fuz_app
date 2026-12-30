@@ -40,6 +40,9 @@
  * And a delete of a tombstoned admin, refused at its row lock, which finds no
  * live account (its Rust twin is in `tests/account_delete.rs`).
  *
+ * And an `invite_delete` against a revoke of an admin, or its account's removal: the
+ * call waits at its caller's account, holding no invite (real `pg` only).
+ *
  * Twin of the Rust `fuz_auth` `tests/account_delete_races.rs`.
  *
  * @module
@@ -245,6 +248,33 @@ describe_db('a create in flight across a delete', (get_db) => {
 		assert.strictEqual(await s.invites(), 1);
 		assert_ok(await s.del(s.issuer.account.id), 'the delete');
 		assert.strictEqual(await s.invites(), 0, 'the delete deleted it');
+	});
+});
+
+describe_pg('an invite_delete across the removal of an admin', (get_db) => {
+	// A revoke of an admin, or its account's removal, holds every admin's account and
+	// grants when it reaches that admin's invites, and an `invite_delete` locks its
+	// caller's grants at its commit. Holding the invite there, the two would deadlock.
+	test("the call waits at its caller's account, holding no invite", async () => {
+		const gated = create_gated_db(get_db());
+		const s = await setup(gated);
+		assert_ok(await s.invite(), 'the invite');
+		const db = s.test_app.backend.deps.db;
+		const invite_id = (await db.query<{ id: Uuid }>(`SELECT id FROM invite`))[0]!.id;
+		let deleted!: Promise<RpcAnswer>;
+		await db.transaction(async (removal) => {
+			await query_count_active_accounts_with_global_role_locked({ db: removal }, ROLE_ADMIN);
+			deleted = rpc_call({
+				app: s.test_app.app,
+				path: RPC_PATH,
+				method: 'invite_delete',
+				params: { invite_id },
+				headers: s.test_app.create_session_headers()
+			});
+			await until_lock_waiters(db, 1, "the invite_delete waits on the guard's rows");
+			await removal.query(`SELECT id FROM invite WHERE id = $1 FOR UPDATE NOWAIT`, [invite_id]);
+		});
+		assert_ok(await deleted, 'the invite_delete, once the removal ended');
 	});
 });
 

@@ -178,7 +178,14 @@ const samples: ReadonlyArray<[string, AnySchema, ReadonlyArray<unknown>]> = [
 		RoleGrantOfferHistoryInput,
 		[{}, { limit: ROLE_GRANT_OFFER_HISTORY_LIMIT_MAX, offset: Number.MAX_SAFE_INTEGER }]
 	],
-	['RoleGrantRevokeOutput', RoleGrantRevokeOutput, [{ ok: true, revoked: true }]],
+	[
+		'RoleGrantRevokeOutput',
+		RoleGrantRevokeOutput,
+		[
+			{ ok: true, revoked: true },
+			{ ok: true, revoked: true, invites_deleted: 2 }
+		]
+	],
 	['RoleGrantAssignOutput', RoleGrantAssignOutput, [{ ok: true, role_grant_id: ID }]],
 	[
 		'RoleGrantRevokedParams',

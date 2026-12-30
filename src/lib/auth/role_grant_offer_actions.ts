@@ -137,6 +137,7 @@ import {
 } from './request_context.ts';
 import type { RevokingActionFactoryDeps } from './deps.ts';
 import type { AuditEmitter } from './audit_emitter.ts';
+import { void_unclaimed_invites } from './invite_voiding.ts';
 import {
 	build_role_grant_offer_accepted_notification,
 	build_role_grant_offer_declined_notification,
@@ -1029,8 +1030,8 @@ export const create_role_grant_offer_actions = (
 		ctx: ActionActorContext
 	): Promise<RoleGrantRevokeOutput> => {
 		const locked = await role_grant_revoke_lock(ctx, input.role_grant_id, input.actor_id);
-		await role_grant_revoke_apply(ctx, locked, input.reason ?? null);
-		return { ok: true, revoked: true };
+		const invites_deleted = await role_grant_revoke_apply(ctx, locked, input.reason ?? null);
+		return { ok: true, revoked: true, ...(invites_deleted !== null && { invites_deleted }) };
 	};
 
 	// The first phase of a revoke: its checks and everything it locks before
@@ -1143,13 +1144,14 @@ export const create_role_grant_offer_actions = (
 	};
 
 	// The second phase of a revoke, after `role_grant_revoke_lock` in the same
-	// transaction: the revoke and its record. Twin of the Rust spine's
-	// `role_grant_revoke_apply`.
+	// transaction: the revoke and its record. Returns how many unclaimed invites
+	// went with a global `admin` grant, `null` for any other grant. Twin of the
+	// Rust spine's `role_grant_revoke_apply`.
 	const role_grant_revoke_apply = async (
 		ctx: ActionActorContext,
 		{ role_grant_id, actor_id, role_grant_row, dependent_roles }: RoleGrantRevokeLocked,
 		reason: string | null
-	): Promise<void> => {
+	): Promise<number | null> => {
 		const auth = ctx.auth;
 		const target_account_id = role_grant_row.account_id;
 		const target_actor_id = actor_id;
@@ -1200,6 +1202,12 @@ export const create_role_grant_offer_actions = (
 				});
 			}
 		}
+
+		// Only a global `admin` mints invites, so the ones this actor left open end
+		// with its grant, as an account's end with its removal. Under the revokee's
+		// account row, taken above.
+		if (role_grant_row.role !== ROLE_ADMIN || role_grant_row.scope_id !== null) return null;
+		return void_unclaimed_invites(ctx, audit, [actor_id]);
 	};
 
 	// The immediate admin-only conferral, the consent-free sibling of

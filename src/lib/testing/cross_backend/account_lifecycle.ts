@@ -7,7 +7,8 @@ import '../assert_dev_env.ts';
  *
  * It drives them in sequences the generated round trip can't: what each verb
  * refuses and audits, which credentials, offers and invites a delete ends for
- * good, and that the account's role grants confer again after an undelete.
+ * good, that the account's role grants confer again after an undelete, and that
+ * a revoked `admin` takes the invites it left open with it.
  *
  * The password case runs on every backend. The others are gated on
  * `capabilities.account_lifecycle`.
@@ -28,7 +29,8 @@ import {
 import {
 	ERROR_ROLE_GRANT_OFFER_TERMINAL,
 	RoleGrantOfferHistoryOutput,
-	RoleGrantOfferFindOutput
+	RoleGrantOfferFindOutput,
+	RoleGrantRevokeOutput
 } from '../../auth/role_grant_offer_action_specs.ts';
 import { ROLE_ADMIN } from '../../auth/role_schema.ts';
 import { JSONRPC_INVALID_REQUEST } from '../../http/jsonrpc.ts';
@@ -936,6 +938,54 @@ export const describe_account_lifecycle_cross_tests = (
 					no_invite,
 					'and a signup with it is still refused'
 				);
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['account_lifecycle']),
+			"a revoked admin's unclaimed invites are void, and the revoke says how many",
+			async () => {
+				const fixture = await setup_test();
+				const inviter = await fixture.create_account({
+					username: 'lifecycle_demoted',
+					roles: [ROLE_ADMIN]
+				});
+				const created = await rpc(
+					fixture,
+					'invite_create',
+					{ username: 'lifecycle_demoted_invitee' },
+					inviter.create_session_headers()
+				);
+				if (!created.ok) assert.fail(`invite_create: ${JSON.stringify(created)}`);
+				const invite_id = (created.result as { invite: { id: string } }).invite.id;
+				const listed = expect_output(
+					await rpc(fixture, 'admin_account_find', {}, fixture.create_session_headers()),
+					AdminAccountFindOutput
+				);
+				const grant = listed.accounts
+					.find((a) => a.account.id === inviter.account.id)
+					?.role_grants.find((g) => g.role === ROLE_ADMIN && g.scope_id === null);
+				assert.ok(grant, "the inviter's global admin grant");
+
+				const revoked = expect_output(
+					await rpc(
+						fixture,
+						'role_grant_revoke',
+						{ actor_id: inviter.actor.id, role_grant_id: grant.id },
+						fixture.create_session_headers()
+					),
+					RoleGrantRevokeOutput
+				);
+				assert.deepStrictEqual(revoked, { ok: true, revoked: true, invites_deleted: 1 });
+				assert.deepStrictEqual(
+					await signup(fixture, 'lifecycle_demoted_invitee'),
+					await signup(fixture, 'lifecycle_demoted_none'),
+					"a signup with the revoked admin's invite answers as one with none"
+				);
+				const voided = (
+					await find_audit_events(fixture, { event_type: 'invite_delete' }, rpc_path)
+				).filter((e) => (e.metadata as { invite_id?: unknown } | null)?.invite_id === invite_id);
+				assert.strictEqual(voided.length, 1, 'one invite_delete row for the voided invite');
 			}
 		);
 

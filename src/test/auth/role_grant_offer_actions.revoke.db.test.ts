@@ -59,7 +59,7 @@ describe_db('role_grant_offer_actions.revoke', (get_db) => {
 			});
 			assert.ok(res.ok);
 			assert.strictEqual(res.status, 200);
-			assert.deepStrictEqual(res.result, { ok: true, revoked: true });
+			assert.deepStrictEqual(res.result, { ok: true, revoked: true, invites_deleted: 0 });
 
 			const after = await db.query<{ revoked_at: string | null }>(
 				`SELECT revoked_at FROM role_grant WHERE id = $1`,

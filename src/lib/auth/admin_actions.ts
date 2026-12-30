@@ -55,6 +55,7 @@ import {
 	query_account_purge_advisory_lock,
 	query_account_lock_for_purge,
 	query_account_lock_live,
+	query_account_lock_live_many,
 	query_account_soft_delete,
 	query_account_undelete,
 	query_actor_soft_delete,
@@ -78,9 +79,9 @@ import {
 	InviteIssuerNotActiveError,
 	query_create_invite,
 	query_invite_delete_unclaimed,
-	query_invite_delete_unclaimed_by_creators,
 	query_invite_find_all_with_usernames
 } from './invite_queries.ts';
+import { void_unclaimed_invites } from './invite_voiding.ts';
 import { parse_find_page_cursor_admitted } from '../db/find_page.ts';
 import { ADMIN_SESSION_FIND_CURSOR_GRAMMAR } from './account_schema.ts';
 import { INVITE_FIND_CURSOR_GRAMMAR } from './invite_schema.ts';
@@ -397,6 +398,11 @@ export const create_admin_actions = (
 		ctx: ActionActorContext
 	): Promise<InviteDeleteOutput> => {
 		const auth = ctx.auth;
+		// The caller's account row before the invite. A revoke of an admin, or its
+		// account's removal, holds every admin's account and grants while it deletes
+		// that admin's invites, and this call locks its own grants at its commit, so
+		// with the invite alone the two could deadlock.
+		await query_account_lock_live_many(ctx, [auth.account.id]);
 		const deleted = await query_invite_delete_unclaimed(ctx, input.invite_id);
 		if (!deleted) {
 			// a uuid probe leaks nothing, unlike the email or username of a refused
@@ -531,29 +537,6 @@ export const create_admin_actions = (
 		});
 	};
 
-	/**
-	 * Delete the unclaimed invites the removed account's actors issued, which would still
-	 * admit a signup. Each gets an `invite_delete` row, as the remover's.
-	 */
-	const void_unclaimed_invites = async (
-		ctx: ActionActorContext,
-		actors: ReadonlyArray<{ id: Uuid }>
-	): Promise<void> => {
-		const invite_ids = await query_invite_delete_unclaimed_by_creators(
-			ctx,
-			actors.map((a) => a.id)
-		);
-		for (const invite_id of invite_ids) {
-			await deps.audit.emit(ctx, {
-				event_type: 'invite_delete',
-				actor_id: ctx.auth.actor.id,
-				account_id: ctx.auth.account.id,
-				ip: ctx.client_ip,
-				metadata: { invite_id }
-			});
-		}
-	};
-
 	const account_delete_handler = async (
 		input: AccountDeleteInput,
 		ctx: ActionActorContext
@@ -622,7 +605,11 @@ export const create_admin_actions = (
 		}
 		await query_session_revoke_all_for_account(ctx, target_account_id);
 		await query_revoke_all_api_tokens_for_account(ctx, target_account_id);
-		await void_unclaimed_invites(ctx, actors);
+		await void_unclaimed_invites(
+			ctx,
+			deps.audit,
+			actors.map((a) => a.id)
+		);
 		// The tombstone ends every credential of the account; its connections
 		// close once that has committed.
 		queue_connection_close(ctx, connection_closer, {
@@ -687,7 +674,11 @@ export const create_admin_actions = (
 		await cancel_incoming_offers(ctx, target_account_id);
 		// The cascade reaches no invite, so it would leave the account's unclaimed
 		// ones usable.
-		await void_unclaimed_invites(ctx, actors);
+		await void_unclaimed_invites(
+			ctx,
+			deps.audit,
+			actors.map((a) => a.id)
+		);
 		// Before the cascade as well, which would lock the sessions and tokens in
 		// its plan's order and could deadlock with a revoke or a sweep. These lock
 		// them in id order.

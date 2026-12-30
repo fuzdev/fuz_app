@@ -1566,6 +1566,10 @@
 					"revoked": {
 						"type": "boolean",
 						"const": true
+					},
+					"invites_deleted": {
+						"type": "integer",
+						"minimum": 0
 					}
 				},
 				"required": [
@@ -1575,7 +1579,7 @@
 				"additionalProperties": false
 			},
 			"side_effects": true,
-			"description": "Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and each pending offer the target actor made that its remaining grants no longer authorize. An admin revoke of a global grant also revokes the actor's grants of every role declared revoked with its role. Fires role_grant_revoke + role_grant_offer_supersede notifications.",
+			"description": "Revoke an active role_grant on a target actor. Admin-only. Refuses the keeper account's global admin grant and the last active admin's. Supersedes any pending offers for the same (account, role, scope), and each pending offer the target actor made that its remaining grants no longer authorize. Revoking a global admin grant also deletes the target actor's unclaimed invites. An admin revoke of a global grant also revokes the actor's grants of every role declared revoked with its role. Fires role_grant_revoke + role_grant_offer_supersede notifications.",
 			"rate_limit_key": "account"
 		},
 		{
