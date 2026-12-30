@@ -38,8 +38,9 @@
 
 import { test, assert, afterEach, describe } from 'vitest';
 import { mkdtemp, rm, writeFile, mkdir, utimes, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getSystemErrorName } from 'node:util';
 
 import { assert_rejects } from '@fuzdev/fuz_util/testing.ts';
 import { fact_hash_bytes } from '@fuzdev/fuz_util/fact_hash.ts';
@@ -543,6 +544,21 @@ describe('a full disk', () => {
 			}
 		});
 	}
+
+	test('a used-up quota is FactStorageFullError too', async () => {
+		// the runtime's own `code` for it, which on Node isn't `EDQUOT`
+		const errno = -constants.errno.EDQUOT;
+		const quota = Object.assign(new Error('quota'), { errno, code: getSystemErrorName(errno) });
+		const store = new PgFactStore({
+			deps: { db: no_db },
+			disk_root: await make_facts_dir(),
+			fs: { ...runtime, fsync: () => Promise.reject(quota) },
+			embedded_threshold: 64
+		});
+		const thrown = await assert_rejects(() => store.put(bytes, { holder: null }));
+		assert.instanceOf(thrown, FactStorageFullError);
+		assert.strictEqual(thrown.cause, quota);
+	});
 
 	test('any other disk failure is thrown as it is, and not logged', async () => {
 		const denied = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });

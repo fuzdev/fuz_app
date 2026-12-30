@@ -49,7 +49,7 @@ import {
 	type FileFactUrl
 } from './file_fact_url.ts';
 import {
-	is_enospc_error,
+	is_storage_full_error,
 	FactPayloadTooLargeError,
 	FactStorageFullError
 } from './fact_store_errors.ts';
@@ -85,7 +85,7 @@ export interface StreamFactToDiskResult {
 
 /** Options of the disk writes, `stream_fact_to_disk` and `write_fact_bytes_to_disk`. */
 export interface FactDiskWriteOptions {
-	/** Logs a full disk at `error`, with the filesystem's error, once per failed write. */
+	/** Logs a disk with no room at `error`, with the filesystem's error, once per failed write. */
 	log?: Pick<Logger, 'error'>;
 }
 
@@ -107,7 +107,7 @@ export interface FactDiskWriteOptions {
  * @param max_bytes - the cap on the whole body, checked as each chunk arrives
  * @throws FactPayloadTooLargeError when the body passes `max_bytes`, or passes
  *   `embedded_threshold` with no `facts_dir`
- * @throws FactStorageFullError on an `ENOSPC` from any step on disk
+ * @throws FactStorageFullError on an `ENOSPC` or `EDQUOT` from any step on disk
  */
 export const stream_fact_to_disk = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'write_file_stream' | 'fsync'>,
@@ -229,7 +229,7 @@ export const stream_fact_to_disk = async (
  * `external_url`. The buffering twin of `stream_fact_to_disk`.
  *
  * @param hash - the hash of `bytes`, which is not checked against them
- * @throws FactStorageFullError on an `ENOSPC` from any step on disk
+ * @throws FactStorageFullError on an `ENOSPC` or `EDQUOT` from any step on disk
  */
 export const write_fact_bytes_to_disk = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'write_file' | 'fsync'>,
@@ -324,8 +324,8 @@ export const sweep_orphan_temps = async (
  * Publish a written temp file into the CAS at `<facts_dir>/<shard>/<rest>`:
  * `fsync`, then an atomic `rename` over a file already there (the module
  * comment has why). A reader holding the old file open keeps reading the old
- * inode. On any failure the temp is removed, and an `ENOSPC` is thrown as
- * `FactStorageFullError`.
+ * inode. On any failure the temp is removed, and an `ENOSPC` or `EDQUOT` is
+ * thrown as `FactStorageFullError`.
  */
 const commit_temp_to_cas = async (
 	deps: Pick<FactDiskStorageDeps, 'mkdir' | 'rename' | 'remove' | 'fsync'>,
@@ -348,11 +348,11 @@ const commit_temp_to_cas = async (
 };
 
 /**
- * What a failed disk write throws: `FactStorageFullError` for an `ENOSPC`, logged
- * here so that a route answering 507 needn't, and any other error as it is.
+ * What a failed disk write throws: `FactStorageFullError` for an `ENOSPC` or `EDQUOT`,
+ * logged here so that a route answering 507 needn't, and any other error as it is.
  */
 const to_disk_write_error = (err: unknown, log: FactDiskWriteOptions['log']): unknown => {
-	if (!is_enospc_error(err)) return err;
+	if (!is_storage_full_error(err)) return err;
 	log?.error('fact storage is full', err);
 	return new FactStorageFullError(err);
 };

@@ -6,6 +6,8 @@
  * @module
  */
 
+import { constants } from 'node:os';
+
 /**
  * A streamed body passed a byte cap. Thrown by `PgFactStore.put_stream` once the
  * bytes read pass its `max_bytes` or, with no `disk_root`, the store's embedded
@@ -25,10 +27,10 @@ export class FactPayloadTooLargeError extends Error {
 }
 
 /**
- * The disk is full (`ENOSPC`). Thrown by `PgFactStore.put` and `put_stream` when
- * any step of the disk write fails for lack of space, with the filesystem's error
- * as its `cause`. A consumer route maps this to `507`, and needn't log it: the store
- * has, when it was given a `log`.
+ * The disk is full (`ENOSPC`), or a quota on it is used up (`EDQUOT`). Thrown by
+ * `PgFactStore.put` and `put_stream` when any step of the disk write fails for lack of
+ * space, with the filesystem's error as its `cause`. A consumer route maps this to `507`,
+ * and needn't log it: the store has, when it was given a `log`.
  */
 export class FactStorageFullError extends Error {
 	constructor(cause?: unknown) {
@@ -37,9 +39,13 @@ export class FactStorageFullError extends Error {
 	}
 }
 
-/** Whether a thrown value is a Node filesystem `ENOSPC` (no space left on device), by its `code`. */
-export const is_enospc_error = (err: unknown): boolean =>
-	typeof err === 'object' &&
-	err !== null &&
-	'code' in err &&
-	(err as { code?: unknown }).code === 'ENOSPC';
+/**
+ * Whether a thrown value is a Node filesystem error for lack of room: an `ENOSPC` by its
+ * `code` (the disk is full), or an `EDQUOT` by its `errno` (a quota on it is used up).
+ */
+export const is_storage_full_error = (err: unknown): boolean => {
+	if (typeof err !== 'object' || err === null) return false;
+	const { code, errno } = err as { code?: unknown; errno?: unknown };
+	// Node has no name for `EDQUOT`: its `code` is `Unknown system error -122`
+	return code === 'ENOSPC' || errno === -constants.errno.EDQUOT;
+};

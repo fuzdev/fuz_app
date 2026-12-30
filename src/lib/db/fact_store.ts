@@ -116,7 +116,7 @@ export interface PgFactStoreDeps {
 	 */
 	fs?: FactDiskStorageDeps;
 	/**
-	 * Receives an error when a put finds the disk full, with the filesystem's error, so
+	 * Receives an error when a put finds no room on the disk, with the filesystem's error, so
 	 * the route that answers 507 needn't log it. Also receives why `get` returned `null`
 	 * for a fact that has a row: an error when the row's URL names another fact's file,
 	 * otherwise a warning. Without a `log`, neither is reported.
@@ -153,7 +153,7 @@ export class PgFactStore implements HeldFactStore {
 	 *
 	 * @mutates fact_holder - records `options.holder` (when non-null) in the transaction that writes the `fact` row
 	 * @throws Error when the bytes are over `embedded_threshold` and `disk_root` or `fs` is unset
-	 * @throws FactStorageFullError when the disk is full
+	 * @throws FactStorageFullError when the disk has no room
 	 */
 	async put(bytes: Uint8Array, options: HeldFactPutOptions): Promise<FactHash> {
 		const hash = fact_hash_bytes(bytes);
@@ -209,7 +209,7 @@ export class PgFactStore implements HeldFactStore {
 	 * @mutates fact_holder - records `options.holder` (when non-null) in the transaction that writes the `fact` row
 	 * @throws Error when `fs` is unset, before the stream is read
 	 * @throws FactPayloadTooLargeError when the body passes `max_bytes`, or passes `embedded_threshold` with no `disk_root`
-	 * @throws FactStorageFullError when the disk is full
+	 * @throws FactStorageFullError when the disk has no room
 	 */
 	async put_stream(
 		stream: ReadableStream<Uint8Array>,
