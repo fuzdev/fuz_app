@@ -59,7 +59,7 @@ export const CELL_KIND_LENGTH_MAX = 64;
 /** The largest `cell.revision`: the column is a PostgreSQL `integer`. */
 export const CELL_REVISION_MAX = 2_147_483_647;
 
-/** A cell's content version on the wire, `CellJson.revision`. */
+/** A cell's content version on the wire, `CellJson.revision`. `updated_at` moves with it. */
 export const CellRevision = pipe(number, safe_integer, min_value(0), max_value(CELL_REVISION_MAX));
 export type CellRevision = Infer<typeof CellRevision>;
 
@@ -70,8 +70,9 @@ export type CellRevision = Infer<typeof CellRevision>;
  * `updated_by` is `null` to a caller below edit on the cell, and `grant_count` to one
  * below manage (`to_cell_json`).
  *
- * `updated_by` and `updated_at` move on a `cell_update`, and not on a field or item
- * write, which moves `revision` alone.
+ * A content write moves `revision`, `updated_at` and `updated_by` together: a
+ * `cell_update` with `data` or `path`, a field write on the cell, an item write under
+ * it. A visibility change, a grant change and a delete move none of them.
  */
 export const CellJson = object({
 	id: Uuid,
@@ -96,12 +97,12 @@ export const CellJson = object({
 	}),
 	revision: meta(CellRevision, {
 		description:
-			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it); visibility and grant writes leave it.'
+			'Content version — `0` at birth, `+ 1` on every applied content write (a `data` or `path` update, a field write on the cell, an item write under it). `updated_at` moves with it, and `updated_by` when an actor made the write; visibility and grant writes leave all three.'
 	}),
 	created_by: nullable(Uuid),
 	updated_by: meta(nullable(Uuid), {
 		description:
-			'The last editor, `null` until a first edit — and `null` to a caller below edit on the cell.'
+			"The actor that last wrote the cell's content, a field or item write included; `null` until one does — and `null` to a caller below edit on the cell."
 	}),
 	created_at: Timestamp,
 	updated_at: nullable(Timestamp),

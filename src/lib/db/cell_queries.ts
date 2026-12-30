@@ -65,9 +65,14 @@ export interface CellRow {
 	 */
 	revision: number;
 	created_at: string;
+	/** When `revision` last moved, or `null` at `0`. A delete leaves it. */
 	updated_at: string | null;
 	deleted_at: string | null;
 	created_by: Uuid | null;
+	/**
+	 * Who made the last content write. `null` before one, and after a `query_cell_update`
+	 * that cleared it. One that left it out keeps the writer before.
+	 */
 	updated_by: Uuid | null;
 	/** How many `cell_grant` rows the cell has. */
 	grant_count: number;
@@ -137,6 +142,7 @@ export interface CellUpdatePatch {
 	data?: Json;
 	visibility?: CellVisibility;
 	path?: string | null;
+	/** Who is writing `data` or `path`. Omit it for a write no actor made, to keep the last writer. */
 	updated_by?: Uuid | null;
 }
 
@@ -448,8 +454,10 @@ export const query_cell_lock_for_grant = async (
 };
 
 /**
- * Update a live cell. A patch with `data` or `path` adds one to `revision`, even when
- * the value is the same. Every call sets `updated_at`, even with an empty patch.
+ * Update a live cell. A patch with `data` or `path` is a content write: it adds one to
+ * `revision` and sets `updated_at`, even when the value is the same. Any other patch moves
+ * neither. `updated_by` is written whenever the patch has it, so leave it out of a patch
+ * with neither `data` nor `path`.
  *
  * Throws the driver's unique violation (`is_pg_unique_violation`) when another live cell
  * has the `path`.
@@ -473,7 +481,7 @@ export const query_cell_update = async (
 		   updated_by = CASE WHEN $7::bool THEN $8 ELSE updated_by END,
 		   visibility = CASE WHEN $9::bool THEN $10::text ELSE visibility END,
 		   revision   = CASE WHEN $11::bool THEN revision + 1 ELSE revision END,
-		   updated_at = NOW()
+		   updated_at = CASE WHEN $11::bool THEN NOW() ELSE updated_at END
 		 WHERE id = $1 AND deleted_at IS NULL
 		 RETURNING ${cell_row_projection('cell')}`,
 		[
@@ -494,28 +502,33 @@ export const query_cell_update = async (
 };
 
 /**
- * Add one to a cell's `revision`, for a content write made in another table: a field
- * or an item of the cell. It leaves `updated_at` and `updated_by`. Lock the row first
+ * Add one to a cell's `revision` and set its `updated_at` and `updated_by`, for a content
+ * write made in another table: a field or an item of the cell. Lock the row first
  * (`query_cell_lock_for_write`).
  *
+ * @param updated_by - the actor that made the write
  * @returns the row as written, or `null` when no live cell has the id
  */
 export const query_cell_bump_revision = async (
 	deps: QueryDeps,
-	id: Uuid
+	id: Uuid,
+	updated_by: Uuid
 ): Promise<CellRow | null> => {
 	const row = await deps.db.query_one<CellRow>(
-		`UPDATE cell SET revision = revision + 1
+		`UPDATE cell SET
+		   revision   = revision + 1,
+		   updated_at = NOW(),
+		   updated_by = $2
 		 WHERE id = $1 AND deleted_at IS NULL
 		 RETURNING ${cell_row_projection('cell')}`,
-		[id]
+		[id, updated_by]
 	);
 	return row ?? null;
 };
 
 /**
- * Soft-delete a cell. It also sets `updated_at`, and `updated_by` to `deleted_by` or
- * NULL. The cells under it stay live.
+ * Soft-delete a cell. It sets `deleted_at` alone, so the row keeps its last edit and
+ * doesn't say who deleted it: write an audit row for that. The cells under it stay live.
  *
  * It ends no role grants. For a cell that is a role-grant scope
  * (`create_cell_scope_kind`), do what the `cell_delete` action does, in this order:
@@ -530,19 +543,12 @@ export const query_cell_bump_revision = async (
  *
  * @returns `false` when no live cell has the id
  */
-export const query_cell_delete = async (
-	deps: QueryDeps,
-	id: Uuid,
-	options?: { deleted_by?: Uuid | null }
-): Promise<boolean> => {
+export const query_cell_delete = async (deps: QueryDeps, id: Uuid): Promise<boolean> => {
 	const row = await deps.db.query_one<{ id: Uuid }>(
-		`UPDATE cell
-		 SET deleted_at = NOW(),
-		     updated_at = NOW(),
-		     updated_by = $2
+		`UPDATE cell SET deleted_at = NOW()
 		 WHERE id = $1 AND deleted_at IS NULL
 		 RETURNING id`,
-		[id, options?.deleted_by ?? null]
+		[id]
 	);
 	return row !== undefined;
 };
@@ -580,9 +586,9 @@ export const cell_find_order_tag = (
 	`cell_${order_by === 'updated_at' ? 'u' : 'c'}${order_direction === 'asc' ? 'a' : 'd'}`;
 
 /**
- * The SQL sort key over the alias `c`. `updated_at` is NULL until the first
- * `query_cell_update` or delete, and until then the cell sorts by its creation, so the key is
- * never NULL. Twin of the Rust `CellFindOrderBy::key_sql`.
+ * The SQL sort key over the alias `c`. `updated_at` is NULL until the first content write,
+ * and until then the cell sorts by its creation, so the key is never NULL. Twin
+ * of the Rust `CellFindOrderBy::key_sql`.
  */
 const cell_find_key_sql = (order_by: CellFindOrderBy): string =>
 	order_by === 'updated_at' ? 'COALESCE(c.updated_at, c.created_at)' : 'c.created_at';
@@ -692,8 +698,8 @@ ${FIND_FILTERS_SQL}
 	   AND ${cell_shared_with_caller_sql('c', '$7')}${find_tail(order_by, order_direction, has_after)}`;
 
 /**
- * The sort field of a cell find. `updated_at` falls back to `created_at` while the cell has
- * none. A field or item write doesn't set it.
+ * The sort field of a cell find. `updated_at` is the last content write, a field or item
+ * write included, and falls back to `created_at` while the cell has none.
  */
 export type CellFindOrderBy = 'created_at' | 'updated_at';
 

@@ -16,8 +16,8 @@
  * A miss and a level too low answer the same 404, as in `auth/cell_actions.ts`.
  *
  * A set, and a remove that removes a field, is a content write to the source: it moves
- * the source's `revision` under its row lock (`lock_editable_cell`) and writes an
- * audit row (`auth/cell_field_audit_metadata.ts`).
+ * the source's `revision`, `updated_at` and `updated_by` under its row lock
+ * (`lock_editable_cell`) and writes an audit row (`auth/cell_field_audit_metadata.ts`).
  *
  * @module
  */
@@ -102,7 +102,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 			name: input.name,
 			target_id: input.target_id
 		});
-		await bump_cell_revision(ctx, input.source_id);
+		await bump_cell_revision(ctx, auth, input.source_id);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_set', {
 			source_id: row.source_id,
 			name: row.name,
@@ -119,7 +119,7 @@ export const create_cell_field_actions = (deps: ActionFactoryDeps): Array<RpcAct
 		await lock_editable_cell(ctx, auth, input.source_id);
 		const removed = await query_cell_field_remove(ctx, input.source_id, input.name);
 		if (removed) {
-			await bump_cell_revision(ctx, input.source_id);
+			await bump_cell_revision(ctx, auth, input.source_id);
 			await emit_cell_audit(ctx, deps.audit, auth, 'cell_field_remove', {
 				source_id: removed.source_id,
 				name: removed.name,

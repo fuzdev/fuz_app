@@ -143,6 +143,124 @@ export const describe_cell_relations_cross_tests = (
 	describe('cell relations parity', () => {
 		test_if(
 			requires(capabilities, ['cell_relations']),
+			'a field or item write moves its cell by updated_at, with revision and updated_by; a removal of nothing and a grant move none',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_relclock_owner' });
+				const editor = await fixture.create_account({ username: 'cell_relclock_editor' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				const editor_h = editor.create_session_headers();
+				const kind = 'relclock_probe';
+				const call = async (method: string, params: Record<string, unknown>): Promise<void> => {
+					const r = await cross_rpc_call(t, rpc_path, method, params, editor_h);
+					assert.ok(r.ok, `${method}: ${JSON.stringify(r.error)}`);
+				};
+				/** The cells of `kind` newest first by `updated_at`, as the owner reads them. */
+				const by_updated_at = async () =>
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_find',
+							{ kind, order_by: 'updated_at' },
+							owner_h
+						),
+						CellFindOutput
+					).rows;
+				const target = await create_cell(t, rpc_path, owner_h, {
+					kind: 'note',
+					data: {},
+					visibility: 'public'
+				});
+				const [p1, p2] = fractional_indices_between(null, null, 2, { jitter: false });
+
+				// Each case writes to a cell that no write has touched, since wire
+				// stamps have second precision, and a newer cell is made after it, so
+				// the write alone brings it to the front.
+				const cases: ReadonlyArray<{
+					what: string;
+					revision: number;
+					write: (cell: string) => Promise<void>;
+				}> = [
+					{ what: 'a grant', revision: 0, write: async () => {} },
+					{
+						what: 'a field set twice to one target',
+						revision: 2,
+						write: async (source_id) => {
+							await call('cell_field_set', { source_id, name: 'tag', target_id: target });
+							await call('cell_field_set', { source_id, name: 'tag', target_id: target });
+						}
+					},
+					{
+						what: 'a field set and removed',
+						revision: 2,
+						write: async (source_id) => {
+							await call('cell_field_set', { source_id, name: 'tag', target_id: target });
+							await call('cell_field_remove', { source_id, name: 'tag' });
+						}
+					},
+					{
+						what: 'a missing field removed',
+						revision: 0,
+						write: (source_id) => call('cell_field_remove', { source_id, name: 'tag' })
+					},
+					{
+						what: 'an item inserted',
+						revision: 1,
+						write: (list_id) => call('cell_item_insert', { list_id, item_id: target, position: p1 })
+					},
+					{
+						what: 'an item inserted, moved, moved in place and removed',
+						revision: 4,
+						write: async (list_id) => {
+							await call('cell_item_insert', { list_id, item_id: target, position: p1 });
+							await call('cell_item_move', { list_id, position: p1, new_position: p2 });
+							await call('cell_item_move', { list_id, position: p2, new_position: p2 });
+							await call('cell_item_remove', { list_id, position: p2 });
+						}
+					},
+					{
+						what: 'a missing item removed',
+						revision: 0,
+						write: (list_id) => call('cell_item_remove', { list_id, position: p1 })
+					}
+				];
+				for (const { what, revision, write } of cases) {
+					const cell = await create_cell(t, rpc_path, owner_h, { kind, data: {} });
+					expect_output(
+						await cross_rpc_call(
+							t,
+							rpc_path,
+							'cell_grant_create',
+							{
+								cell_id: cell,
+								level: 'editor',
+								principal: { kind: 'actor', actor_id: editor.actor.id }
+							},
+							owner_h
+						),
+						CellGrantCreateOutput
+					);
+					const newer = await create_cell(t, rpc_path, owner_h, { kind, data: {} });
+					await write(cell);
+					const [first, second] = await by_updated_at();
+					const moves = revision > 0;
+					assert.deepStrictEqual(
+						[first?.id, second?.id],
+						moves ? [cell, newer] : [newer, cell],
+						`${what}: the order`
+					);
+					const row = moves ? first! : second!;
+					assert.strictEqual(row.revision, revision, `${what}: revision`);
+					assert.strictEqual(row.updated_at !== null, moves, `${what}: updated_at`);
+					assert.strictEqual(row.updated_by, moves ? editor.actor.id : null, `${what}: updated_by`);
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_relations']),
 			'grant lifecycle: editor grant enables edit; grant_find is manage-tier; revoke drops it',
 			async () => {
 				const fixture = await setup_test();

@@ -230,15 +230,20 @@ export const lock_cell_for_grant_change = async (
 };
 
 /**
- * Move a cell's `revision` after a direct content write through another
- * table (a field or item write), under the row lock `lock_editable_cell`
- * took.
+ * Move a cell's `revision`, with `updated_at` and `updated_by`, after a content
+ * write through another table (a field or item write), under the row lock
+ * `lock_editable_cell` took.
  *
+ * @param auth - the caller, whose acting actor is the writer
  * @throws ThrownJsonrpcError the `cell_not_found` 404 when no live row matched (unreachable under the lock)
- * @mutates `cell` - moves `revision` on one row
+ * @mutates `cell` - moves `revision`, `updated_at` and `updated_by` on one row
  */
-export const bump_cell_revision = async (ctx: ActionContext, cell_id: Uuid): Promise<void> => {
-	const row = await query_cell_bump_revision(ctx, cell_id);
+export const bump_cell_revision = async (
+	ctx: ActionContext,
+	auth: RequestActorContext,
+	cell_id: Uuid
+): Promise<void> => {
+	const row = await query_cell_bump_revision(ctx, cell_id, auth.actor.id);
 	if (!row) throw cell_not_found_error();
 };
 

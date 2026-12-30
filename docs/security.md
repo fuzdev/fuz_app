@@ -1949,7 +1949,10 @@ caller can do.
   cell answers `updated_by` as `null` to a caller below edit on it, and
   `grant_count` as `null` to one below manage: who edits a cell is usually a
   grant's holder, and who holds grants is the manager's to list.
-  `created_by` stays, as the byline.
+  `created_by` stays, as the byline. `updated_by` names the last actor to
+  write the content: a visibility change, a grant change and a delete leave
+  it. A delete is in the audit log alone, as `cell_delete`. So is a visibility
+  change, as a `cell_update` that doesn't say what changed.
 - **`shared_with: 'me'` lists what a grant lets the caller view and it
   doesn't own.** `cell_find` leaves out every cell the caller owns, even one
   carrying a grant of a role it holds. Each listed cell comes with the grants

@@ -202,6 +202,109 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 
 		test_if(
 			requires(capabilities, ['cell_crud']),
+			'a data or path write moves revision, updated_at and updated_by; a visibility change alone moves none',
+			async () => {
+				const fixture = await setup_test();
+				const owner = await fixture.create_account({ username: 'cell_clock_owner' });
+				const t = fixture.fresh_transport();
+				const owner_h = owner.create_session_headers();
+				// the keeper, a global admin, who alone may write a `path`
+				const admin_h = fixture.create_session_headers();
+				// A fresh cell each time: wire stamps have second precision, so only
+				// a first write's stamp shows, by no longer being null.
+				const cases: ReadonlyArray<{
+					what: string;
+					headers: Record<string, string>;
+					patches: ReadonlyArray<Record<string, unknown>>;
+					revision: number;
+					updated_by: string | null;
+				}> = [
+					{
+						what: 'data',
+						headers: owner_h,
+						patches: [{ data: { label: 'a' } }],
+						revision: 1,
+						updated_by: owner.actor.id
+					},
+					{
+						what: 'the same data twice',
+						headers: owner_h,
+						patches: [{ data: { label: 'a' } }, { data: { label: 'a' } }],
+						revision: 2,
+						updated_by: owner.actor.id
+					},
+					{
+						what: 'a path',
+						headers: admin_h,
+						patches: [{ path: '/cell_clock' }],
+						revision: 1,
+						updated_by: fixture.actor.id
+					},
+					{
+						what: 'a path set and cleared',
+						headers: admin_h,
+						patches: [{ path: '/cell_clock_cleared' }, { path: null }],
+						revision: 2,
+						updated_by: fixture.actor.id
+					},
+					{
+						what: 'data, then a visibility change by another',
+						headers: admin_h,
+						patches: [{ data: { label: 'a' } }, { visibility: 'public' }],
+						revision: 1,
+						updated_by: fixture.actor.id
+					},
+					{
+						what: 'a visibility change',
+						headers: owner_h,
+						patches: [{ visibility: 'public' }],
+						revision: 0,
+						updated_by: null
+					},
+					{
+						what: 'the same visibility',
+						headers: owner_h,
+						patches: [{ visibility: 'private' }],
+						revision: 0,
+						updated_by: null
+					},
+					{ what: 'an empty patch', headers: owner_h, patches: [{}], revision: 0, updated_by: null }
+				];
+				for (const { what, headers, patches, revision, updated_by } of cases) {
+					const { cell } = expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_create', { kind: 'note', data: {} }, owner_h),
+						CellCreateOutput
+					);
+					assert.strictEqual(cell.revision, 0, what);
+					assert.strictEqual(cell.updated_at, null, what);
+					let written = cell;
+					for (const patch of patches) {
+						written = expect_output(
+							await cross_rpc_call(
+								t,
+								rpc_path,
+								'cell_update',
+								{ cell_id: cell.id, ...patch },
+								headers
+							),
+							CellUpdateOutput
+						).cell;
+					}
+					const read = expect_output(
+						await cross_rpc_call(t, rpc_path, 'cell_get', { id: cell.id }, owner_h),
+						CellGetOutput
+					).cell;
+					for (const answered of [written, read]) {
+						assert.strictEqual(answered.revision, revision, what);
+						assert.strictEqual(answered.updated_by, updated_by, what);
+						assert.strictEqual(answered.updated_at !== null, revision > 0, what);
+					}
+				}
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
 			'refs are deduped and lexicographically sorted (deterministic, cross-impl-identical)',
 			async () => {
 				const fixture = await setup_test();
@@ -489,6 +592,49 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 				);
 				assert.ok(!update_path.ok, 'non-admin set a path on update');
 				assert.strictEqual(error_reason(update_path), 'cell_path_admin_only');
+
+				// `null` clears a path, so it is a write as well
+				const clear_path = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_update',
+					{ cell_id: owned.id, path: null },
+					owner_headers
+				);
+				assert.ok(!clear_path.ok, 'non-admin cleared a path');
+				assert.strictEqual(error_reason(clear_path), 'cell_path_admin_only');
+			}
+		);
+
+		test_if(
+			requires(capabilities, ['cell_crud']),
+			'a null path clears it, and leaves it free to take again',
+			async () => {
+				const fixture = await setup_test();
+				const t = fixture.fresh_transport();
+				// `path` writes are admin-only; the keeper is admin.
+				const headers = fixture.create_session_headers();
+				const params = { kind: 'note', data: {}, path: 'parity/cleared' };
+				const { cell } = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', params, headers),
+					CellCreateOutput
+				);
+				const cleared = expect_output(
+					await cross_rpc_call(
+						t,
+						rpc_path,
+						'cell_update',
+						{ cell_id: cell.id, path: null },
+						headers
+					),
+					CellUpdateOutput
+				);
+				assert.strictEqual(cleared.cell.path, null);
+				const next = expect_output(
+					await cross_rpc_call(t, rpc_path, 'cell_create', params, headers),
+					CellCreateOutput
+				);
+				assert.strictEqual(next.cell.path, 'parity/cleared');
 			}
 		);
 
@@ -683,8 +829,17 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 					'the added row is not on a page after the cursor'
 				);
 
-				// `updated_at` orders by the last edit, the creation until one: an
-				// edit moves the oldest cell to the front
+				// `updated_at` orders by the last content write, the creation until
+				// one: an edit moves the oldest cell to the front, and a visibility
+				// change moves none
+				const published = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_update',
+					{ cell_id: ids[1], visibility: 'public' },
+					h
+				);
+				assert.ok(published.ok, JSON.stringify(published.error));
 				const updated = await cross_rpc_call(
 					t,
 					rpc_path,
@@ -693,6 +848,14 @@ export const describe_cell_crud_cross_tests = (options: CellCrudCrossTestOptions
 					h
 				);
 				assert.ok(updated.ok, JSON.stringify(updated.error));
+				const republished = await cross_rpc_call(
+					t,
+					rpc_path,
+					'cell_update',
+					{ cell_id: ids[1], visibility: 'private' },
+					h
+				);
+				assert.ok(republished.ok, JSON.stringify(republished.error));
 				const by_edit = await list({ order_by: 'updated_at', limit: 50 });
 				assert.deepStrictEqual(
 					by_edit.rows.map((c) => c.id),

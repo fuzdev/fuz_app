@@ -1611,10 +1611,11 @@ For typed-client codegen, the matching specs are aggregated as
 pass the previous `next_cursor` back as `cursor` under the same `order_by` /
 `order_direction`. A cursor names its find and order (`v1.cell_cd.…`), so one
 from another order, or from another find such as `invite_find`, is refused
-(`cursor_invalid`). `order_by: 'updated_at'` reads a cell's creation until its
-first edit. An `ids` batch is never paged — it answers every live cell named
-that the caller may view, up to `CELL_FIND_LIMIT_MAX`, with `next_cursor:
-null` — so `limit`, `cursor` and the order fields beside it are refused.
+(`cursor_invalid`). `order_by: 'updated_at'` orders by the last content
+write (§Revision), a cell's creation until its first. An `ids` batch is never
+paged — it answers every live cell named that the caller may view, up to
+`CELL_FIND_LIMIT_MAX`, with `next_cursor: null` — so `limit`, `cursor` and the
+order fields beside it are refused.
 
 `cell_item_find`, `cell_field_find` and `cell_grant_find` answer keyset pages
 the same way. A relation find pages either direction: forward in its key's
@@ -1656,9 +1657,10 @@ the second holds role-shaped grants to its roles.
 
 `cell.revision` is a cell's content version: `0` at birth, `+ 1` per content
 write (`cell_update` with `data` or `path`, a field or item write on the
-cell). The edit gate runs before the cell's row lock and again on the locked
-row, so an edit authority lost while the write waited refuses as the gate
-does.
+cell). `updated_at` and `updated_by` move with it. A visibility change, a grant
+change and a delete move none of the three. The edit gate runs before the
+cell's row lock and again on the locked row, so an edit authority lost while
+the write waited refuses as the gate does.
 
 ### Authorization model
 

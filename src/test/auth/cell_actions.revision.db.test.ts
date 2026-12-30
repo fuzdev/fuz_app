@@ -1,11 +1,13 @@
 /**
- * `cell.revision` and the content writes: which writes move the revision,
- * what a create is born with, and the edit gate a content write runs.
+ * `cell.revision` and the content writes: which writes move the revision, with
+ * `updated_at` and `updated_by`, what a create is born with, and the edit gate a
+ * content write runs.
  *
  * Every content write moves `revision` — `cell_update` with `data` or
  * `path`, a field set or remove on the cell, an item insert, move or remove
  * under it — and nothing else does (visibility, grant and soft delete writes
- * leave it; a create and a clone are born at `0`). A gated create keeps the
+ * leave it; a create and a clone are born at `0`). `updated_at` and `updated_by`
+ * move exactly when it does. A gated create keeps the
  * visibility asked for; an edit doesn't ask the authorizer. A content write
  * gates on the caller's level before the cell's row lock and reads it again
  * under the lock, so a grant gone refuses either way; the read under the lock
@@ -16,6 +18,7 @@
  */
 
 import { describe, test, assert } from 'vitest';
+import type { Infer } from '@fuzdev/fuz_schema/schema.ts';
 import { fractional_indices_between } from '@fuzdev/fuz_util/fractional_index.ts';
 
 import {
@@ -26,7 +29,10 @@ import {
 	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
 import { type CellJson, type CellPath } from '#lib/auth/cell_json_schema.ts';
-import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
+import {
+	cell_grant_create_action_spec,
+	cell_grant_revoke_action_spec
+} from '#lib/auth/cell_grant_action_specs.ts';
 import {
 	cell_field_remove_action_spec,
 	cell_field_set_action_spec,
@@ -46,6 +52,7 @@ import { lock_editable_cell } from '#lib/auth/cell_action_helpers.ts';
 import { build_request_context } from '#lib/auth/request_context.ts';
 import { query_actor_by_id } from '#lib/auth/account_queries.ts';
 import type { ActionContext } from '#lib/actions/action_types.ts';
+import type { RequestResponseActionSpec } from '#lib/actions/action_spec.ts';
 import { to_thrown_jsonrpc_error } from '#lib/http/jsonrpc_errors.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { TestApp, TestAccount } from '#lib/testing/test_app.ts';
@@ -236,6 +243,189 @@ describe_db('cell revision', (get_db) => {
 			);
 			assert.ok(cloned.ok, JSON.stringify(cloned));
 			assert.strictEqual(cloned.result.cell.revision, 0);
+		});
+
+		test('updated_at and updated_by move with it, and only with it', async () => {
+			const { app, author: owner } = await setup();
+			const editor = await app.create_account({ username: 'rev_clock_editor' });
+			const cell = await create(app, owner, { kind: 'note' });
+			const target = await create(app, owner, { kind: 'note', visibility: 'public' });
+			type Writer = Pick<TestAccount, 'actor' | 'create_session_headers'>;
+			// the keeper, for the admin-only `path`
+			const admin: Writer = {
+				actor: app.backend.actor,
+				create_session_headers: app.create_session_headers
+			};
+			const run = async <TSpec extends RequestResponseActionSpec>(
+				who: Writer,
+				spec: TSpec,
+				params: Infer<TSpec['input']>
+			) => {
+				const res = await call(app, spec, params, who.create_session_headers());
+				assert.ok(res.ok, `${spec.method}: ${JSON.stringify(res)}`);
+				return res.result;
+			};
+			const { grant } = await run(owner, cell_grant_create_action_spec, {
+				cell_id: cell.id,
+				level: 'editor',
+				principal: { kind: 'actor', actor_id: editor.actor.id }
+			});
+
+			// before each write the stamps are an old edit's, by an actor that is none of the callers
+			const last_writer = '0b000000-0000-4000-8000-00000000000b' as Uuid;
+			const reset = () =>
+				get_db().query(
+					`UPDATE cell SET updated_at = '2001-01-01T00:00:00Z', updated_by = $2 WHERE id = $1`,
+					[cell.id, last_writer]
+				);
+			const clock = async () =>
+				(await get_db().query_one<{ revision: number; moved: boolean; updated_by: Uuid | null }>(
+					`SELECT revision, updated_at >= created_at AS moved, updated_by FROM cell WHERE id = $1`,
+					[cell.id]
+				))!;
+
+			const cell_id = cell.id;
+			const field = { source_id: cell_id, name: 'tag' as CellFieldName };
+			const [p1, p2] = fractional_indices_between(null, null, 2) as [
+				CellItemPosition,
+				CellItemPosition
+			];
+			const path = '/rev_clock' as CellPath;
+			const data = { label: 'a' };
+			const writes: Array<[what: string, who: Writer, moves: boolean, () => Promise<unknown>]> = [
+				['data', editor, true, () => run(editor, cell_update_action_spec, { cell_id, data })],
+				[
+					'the same data',
+					editor,
+					true,
+					() => run(editor, cell_update_action_spec, { cell_id, data })
+				],
+				['a path', admin, true, () => run(admin, cell_update_action_spec, { cell_id, path })],
+				[
+					'the same path',
+					admin,
+					true,
+					() => run(admin, cell_update_action_spec, { cell_id, path })
+				],
+				[
+					'a path cleared',
+					admin,
+					true,
+					() => run(admin, cell_update_action_spec, { cell_id, path: null })
+				],
+				[
+					'data with a visibility',
+					owner,
+					true,
+					() => run(owner, cell_update_action_spec, { cell_id, data, visibility: 'public' })
+				],
+				[
+					'a field set',
+					editor,
+					true,
+					() => run(editor, cell_field_set_action_spec, { ...field, target_id: target.id })
+				],
+				[
+					'the same field target',
+					editor,
+					true,
+					() => run(editor, cell_field_set_action_spec, { ...field, target_id: target.id })
+				],
+				['a field removed', editor, true, () => run(editor, cell_field_remove_action_spec, field)],
+				[
+					'a field that is not there removed',
+					editor,
+					false,
+					() => run(editor, cell_field_remove_action_spec, field)
+				],
+				[
+					'an item inserted',
+					editor,
+					true,
+					() =>
+						run(editor, cell_item_insert_action_spec, {
+							list_id: cell_id,
+							item_id: target.id,
+							position: p1
+						})
+				],
+				[
+					'an item moved',
+					editor,
+					true,
+					() =>
+						run(editor, cell_item_move_action_spec, {
+							list_id: cell_id,
+							position: p1,
+							new_position: p2
+						})
+				],
+				[
+					'an item moved to its own position',
+					editor,
+					true,
+					() =>
+						run(editor, cell_item_move_action_spec, {
+							list_id: cell_id,
+							position: p2,
+							new_position: p2
+						})
+				],
+				[
+					'an item removed',
+					editor,
+					true,
+					() => run(editor, cell_item_remove_action_spec, { list_id: cell_id, position: p2 })
+				],
+				[
+					'an item that is not there removed',
+					editor,
+					false,
+					() => run(editor, cell_item_remove_action_spec, { list_id: cell_id, position: p2 })
+				],
+				['an empty patch', editor, false, () => run(editor, cell_update_action_spec, { cell_id })],
+				[
+					'the same visibility',
+					editor,
+					false,
+					() => run(editor, cell_update_action_spec, { cell_id, visibility: 'public' })
+				],
+				[
+					'a visibility change',
+					owner,
+					false,
+					() => run(owner, cell_update_action_spec, { cell_id, visibility: 'private' })
+				],
+				[
+					'a grant',
+					owner,
+					false,
+					() =>
+						run(owner, cell_grant_create_action_spec, {
+							cell_id,
+							level: 'viewer',
+							principal: { kind: 'actor', actor_id: admin.actor.id }
+						})
+				],
+				[
+					'a grant revoked',
+					owner,
+					false,
+					() => run(owner, cell_grant_revoke_action_spec, { grant_id: grant.id })
+				],
+				['a delete', owner, false, () => run(owner, cell_delete_action_spec, { cell_id })]
+			];
+			let revision = 0;
+			for (const [what, who, moves, write] of writes) {
+				await reset();
+				await write();
+				if (moves) revision++;
+				assert.deepEqual(
+					await clock(),
+					{ revision, moved: moves, updated_by: moves ? who.actor.id : last_writer },
+					what
+				);
+			}
 		});
 	});
 

@@ -1856,8 +1856,8 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 			return { owner, editor, owner_headers, cell, grant_id };
 		};
 		const cell_state = (cell_id: string) =>
-			read<{ data: { label?: string }; revision: number; updated_at: string }>(
-				`SELECT data, revision, updated_at::text AS updated_at FROM cell WHERE id = $1`,
+			read<{ data: { label?: string }; revision: number; xmin: string }>(
+				`SELECT data, revision, xmin::text AS xmin FROM cell WHERE id = $1`,
 				[cell_id]
 			);
 		const grant_level = async (grant_id: string): Promise<string | null> =>
@@ -1870,10 +1870,12 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 		const HOLD_AS_WRITE = (cell_id: string) => async (tx: pg.Client) => {
 			await tx.query(`SELECT id FROM cell WHERE id = $1 FOR NO KEY UPDATE`, [cell_id]);
 		};
-		const WRITE_V1 = (cell_id: string) => async (tx: pg.Client) => {
+		const WRITE_V1 = (cell_id: string, writer: string) => async (tx: pg.Client) => {
 			await tx.query(
-				`UPDATE cell SET data = '{"label": "v1"}', revision = revision + 1 WHERE id = $1`,
-				[cell_id]
+				`UPDATE cell SET data = '{"label": "v1"}', revision = revision + 1,
+				   updated_at = NOW(), updated_by = $2
+				 WHERE id = $1`,
+				[cell_id, writer]
 			);
 		};
 
@@ -1903,7 +1905,8 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 				const after = await cell_state(cell.id);
 				assert.strictEqual(after.data.label, 'v0', 'nothing written');
 				assert.strictEqual(after.revision, before.revision, 'the revision unmoved');
-				assert.strictEqual(after.updated_at, before.updated_at, 'the row untouched');
+				// the row's last writing transaction, since a patch with no content moves no stamp
+				assert.strictEqual(after.xmin, before.xmin, 'the row untouched');
 			});
 		}
 
@@ -2000,7 +2003,7 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 
 		test(`a revoke waits on a content write holding the cell's row and answers after it`, async () => {
 			const f = await setup_test();
-			const { owner_headers, cell, grant_id } = await shared_note(f, 'pin_rv_wait');
+			const { editor, owner_headers, cell, grant_id } = await shared_note(f, 'pin_rv_wait');
 			const answer = await against_held(
 				HOLD_AS_WRITE(cell.id),
 				() => rpc(f, 'cell_grant_revoke', { grant_id }, owner_headers),
@@ -2010,7 +2013,7 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 						'editor',
 						'the revoke waits on the write rather than committing ahead of it'
 					);
-					await WRITE_V1(cell.id)(tx);
+					await WRITE_V1(cell.id, editor.actor.id)(tx);
 				}
 			);
 			assert.ok(answer.ok, JSON.stringify(answer));
@@ -2079,7 +2082,7 @@ const describe_lock_pins = (side: string, handle: ReconstructedBootstrappedBacke
 						'editor',
 						'the downgrade waits on the write rather than committing ahead of it'
 					);
-					await WRITE_V1(cell.id)(tx);
+					await WRITE_V1(cell.id, editor.actor.id)(tx);
 				}
 			);
 			assert.ok(answer.ok, JSON.stringify(answer));

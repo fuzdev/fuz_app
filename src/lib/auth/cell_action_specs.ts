@@ -348,8 +348,9 @@ export type CellDeleteOutput = Infer<typeof CellDeleteOutput>;
  * `COALESCE(updated_at, created_at)` so a cell with no `updated_at` sorts by its
  * creation; newest first by default; the id breaks ties. A cursor names the
  * order that minted it, so one sent under another order is refused
- * (`cursor_invalid`). Under `updated_at`, a `cell_update` moves its row: newest
- * first, a row not yet read that is updated between two fetches jumps ahead of
+ * (`cursor_invalid`). Under `updated_at`, a content write (a `cell_update` with
+ * `data` or `path`, a field or item write on the cell) moves its row: newest
+ * first, a row not yet read that is written between two fetches jumps ahead of
  * the cursor and is missed until the find is read again from the start;
  * oldest first, a row already read comes again at the end, so a client keys
  * by id.
@@ -504,7 +505,7 @@ export const cell_update_action_spec = {
 	output: CellUpdateOutput,
 	async: true,
 	description:
-		'Update a cell. Per-row edit check (admin / owner / editor-grant). `visibility` writes require the manage tier (admin / owner). `path` writes are admin-only. Stamps `updated_by`. A `data` or `path` write moves `revision`.',
+		'Update a cell. Per-row edit check (admin / owner / editor-grant). Changing `visibility` needs the manage tier (admin / owner). `path` writes are admin-only. A `data` or `path` write moves `revision`, `updated_at` and `updated_by`; a `visibility` change alone moves none of them.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -518,7 +519,7 @@ export const cell_delete_action_spec = {
 	output: CellDeleteOutput,
 	async: true,
 	description:
-		'Soft-delete a cell. Per-row manage check (admin / owner); an editor-grant holder is refused with the 404 mask. On a scope cell the delete tears the scope down.',
+		'Soft-delete a cell. Per-row manage check (admin / owner); an editor-grant holder is refused with the 404 mask. Leaves `revision`, `updated_at` and `updated_by`; the `cell_delete` audit row records who deleted it. On a scope cell the delete tears the scope down.',
 	rate_limit: 'mutation'
 } satisfies RequestResponseActionSpec;
 
@@ -533,7 +534,7 @@ export const cell_find_action_spec = {
 	async: true,
 	rate_limit: 'ip',
 	description:
-		'List cells with optional filters, a keyset page (`cursor`, `next_cursor`). SQL-side visibility predicate: admin sees all; authed see owned + public + grant-admitted; a caller with no acting actor sees public-only. `created_by` and `shared_with` are rejected for a caller with no acting actor (account-id enumeration guard). An `ids` batch is never paged. Per-IP rate-limited to bound the public-enumeration surface (paired with `actor_lookup` it would be a scrape primitive).'
+		'List cells with optional filters, a keyset page (`cursor`, `next_cursor`). SQL-side visibility predicate: admin sees all; authed see owned + public + grant-admitted; a caller with no acting actor sees public-only. `created_by` and `shared_with` are rejected for a caller with no acting actor (actor-id enumeration guard). An `ids` batch is never paged. Per-IP rate-limited to bound the public-enumeration surface (paired with `actor_lookup` it would be a scrape primitive).'
 } satisfies RequestResponseActionSpec;
 
 export const cell_clone_action_spec = {

@@ -1,8 +1,9 @@
 /**
  * Handlers for the cell-item RPC actions of `auth/cell_item_action_specs.ts`.
  *
- * Insert, move and remove each need edit on the list. Each one that changes a row
- * moves the list's `revision`, under the list's row lock (`lock_editable_cell`), and
+ * Insert, move and remove each need edit on the list. Each is a content write to the
+ * list, but for a remove that finds no item: it moves the list's `revision`,
+ * `updated_at` and `updated_by`, under the list's row lock (`lock_editable_cell`), and
  * writes an audit row (`auth/cell_item_audit_metadata.ts`).
  *
  * To those three, a list the caller can't edit answers as a missing one, and so does an
@@ -120,7 +121,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 			if (is_pg_unique_violation(err)) throw position_taken_error();
 			throw err;
 		}
-		await bump_cell_revision(ctx, input.list_id);
+		await bump_cell_revision(ctx, auth, input.list_id);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_insert', {
 			list_id: row.list_id,
 			position: row.position,
@@ -153,7 +154,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 			// or holding an item cell hidden from the caller or tombstoned — one answer.
 			throw jsonrpc_errors.not_found('cell_item', { reason: ERROR_CELL_NOT_FOUND });
 		}
-		await bump_cell_revision(ctx, input.list_id);
+		await bump_cell_revision(ctx, auth, input.list_id);
 		await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_move', {
 			list_id: row.list_id,
 			position_old: input.position,
@@ -170,7 +171,7 @@ export const create_cell_item_actions = (deps: ActionFactoryDeps): Array<RpcActi
 		await lock_editable_cell(ctx, auth, input.list_id);
 		const removed = await query_cell_item_remove(ctx, input.list_id, input.position);
 		if (removed) {
-			await bump_cell_revision(ctx, input.list_id);
+			await bump_cell_revision(ctx, auth, input.list_id);
 			await emit_cell_audit(ctx, deps.audit, auth, 'cell_item_remove', {
 				list_id: removed.list_id,
 				position: removed.position,

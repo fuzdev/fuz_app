@@ -94,7 +94,7 @@ describe_db('query_cell_for_caller', (get_db) => {
 		const stranger = await seed_actor(deps, 'fv_stranger');
 		const hidden = await create(deps, owner);
 		const deleted = await create(deps, owner, { visibility: 'public' });
-		assert.ok(await query_cell_delete(deps, deleted, { deleted_by: owner }));
+		assert.ok(await query_cell_delete(deps, deleted));
 		const viewer = ctx(stranger);
 		const missing = '0f000000-0000-4000-8000-00000000000f' as Uuid;
 		assert.isNull(await query_cell_for_caller(deps, viewer, missing), 'missing');

@@ -25,9 +25,11 @@
  * - A missing cell and one below the level the verb needs answer the same
  *   `cell_not_found` 404, so a private cell's existence doesn't leak. The narrower
  *   refusals (a `path`, a `visibility` change, a denied create, a fact ref) are 403s.
- * - A `cell_update` with `data` or `path` moves the cell's `revision`, under its row
- *   lock (`lock_editable_cell`), as the field and item verbs do for the cell they
- *   write.
+ * - A `cell_update` with `data` or `path` is a content write: it moves the cell's
+ *   `revision`, `updated_at` and `updated_by` together, under its row lock
+ *   (`lock_editable_cell`), as the field and item verbs do for the cell they write.
+ *   A patch of `visibility` alone and a delete move none of the three. The audit row
+ *   names who made one; a `cell_update` row doesn't say what it changed.
  * - A cell is answered as the caller's level sees it (`to_cell_json`).
  * - A fact ref that `data` introduces has to be one the acting actor holds, unless a
  *   global admin writes it (`auth/cell_ref_admission.ts`).
@@ -408,13 +410,16 @@ export const create_cell_actions = (
 			// refs and reads no holders.
 			await require_new_refs_held(ctx, auth, cell.refs, cell_data_to_json(input.data));
 		}
+		// A patch of `visibility` alone, or of nothing, is no content write, so it
+		// leaves the last writer.
+		const content_write = input.data !== undefined || path_provided;
 		let updated: CellRow | null;
 		try {
 			updated = await query_cell_update(ctx, input.cell_id, {
 				data: input.data && cell_data_to_json(input.data),
 				visibility: input.visibility,
 				path: input.path,
-				updated_by: auth.actor.id
+				updated_by: content_write ? auth.actor.id : undefined
 			});
 		} catch (err) {
 			if (path_provided && input.path != null && is_pg_unique_violation(err)) {
@@ -465,7 +470,7 @@ export const create_cell_actions = (
 						ROLE_GRANT_SCOPE_DESTROYED_REASON
 					)
 				: null;
-		const deleted = await query_cell_delete(ctx, input.cell_id, { deleted_by: auth.actor.id });
+		const deleted = await query_cell_delete(ctx, input.cell_id);
 		if (!deleted) {
 			// The row is locked above, so no other delete lands first; the 404
 			// mask if one ever does.
