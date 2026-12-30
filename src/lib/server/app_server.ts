@@ -1307,7 +1307,9 @@ const assemble_app_server = async (
 	});
 
 	if (log.level !== 'off') {
-		app.use(logger((msg) => log.info(msg)));
+		// the path without its query, which holds a `GET`'s params: a search term, an
+		// email. A URL has no space, so the query ends at the first one
+		app.use(logger((msg) => log.info(msg.replace(/\?[^ ]*/, ''))));
 	}
 
 	// body size limit, built with the option checks above

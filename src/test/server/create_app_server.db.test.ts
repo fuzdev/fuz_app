@@ -428,6 +428,26 @@ describe('create_app_server', () => {
 		assert.match(failed[0]!, /^Checking for a live keeper failed: /);
 	});
 
+	test('the request log has the path without its query', async () => {
+		const config = await create_config();
+		const recording = new RecordingLogger();
+		config.backend.deps.log = recording;
+		const server = await create_app_server(config);
+		try {
+			for (const target of ['/health?email=a%40b.fuz.dev', '/missing?q=one?two&x=/three']) {
+				recording.records.length = 0;
+				await server.app.request(target);
+				const path = target.slice(0, target.indexOf('?'));
+				const lines = recording.texts('info');
+				assert.strictEqual(lines.length, 2, target);
+				assert.strictEqual(lines[0], `<-- GET ${path}`);
+				assert.match(lines[1]!, new RegExp(`^--> GET ${path} \\S+ \\d+m?s$`));
+			}
+		} finally {
+			await server.close();
+		}
+	});
+
 	test('on_effect_error is called when a pending effect rejects', async () => {
 		expect_logged_error('pending effect rejected: Error: effect failed');
 		const errors: Array<{ error: unknown; transport: string; method: string; path: string }> = [];

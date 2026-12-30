@@ -1227,7 +1227,8 @@ JsonrpcErrorObject}>`. Both share one transport; pick per call site.
 The HTTP transport sends a read (`side_effects: false`) as a `GET` — unless
 its input carries a sensitive value or its path and query exceed
 `max_get_url_length`, which go as `POST`. A read's params ride in the URL,
-which proxies and server logs record, so tag a credential-like read
+which a proxy's log records (the server's own request log leaves the query
+out), so tag a credential-like read
 input `meta(…, {sensitivity: 'secret'})`, or `'personal'` for personal data
 such as a search term about people, and this client sends it in a `POST`
 body. The tag binds this client alone: the server still answers a `GET` from
