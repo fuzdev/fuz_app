@@ -846,7 +846,7 @@ endpoints sharing one registry share one count.
   in turn and clients past the cap would close each other in a loop. It stays
   closed with `superseded` set until the app calls `connect()`.
 
-The Rust spine applies the same cap, policy, close code, and reason.
+The Rust spine applies the same cap, policy, close code, and reason; a server sets the cap with `SpineBackendOptions::max_connections_per_account`.
 
 ## WebSocket Request Bounds
 
