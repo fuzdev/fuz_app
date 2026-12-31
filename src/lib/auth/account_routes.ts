@@ -291,7 +291,7 @@ export const create_account_route_specs = (
 			let success_reservation: RateLimitReservation | null = null;
 			try {
 				// `username` is already canonical (`UsernameProvided`), so the
-				// rate-limit key, the lookup, and the audit row see one form.
+				// rate-limit key and the lookup see one form.
 				const { username, password: pw } = route.input;
 
 				// Started before the account lookup and awaited on each 401, so the
@@ -347,8 +347,7 @@ export const create_account_route_specs = (
 					await deps.audit.emit(route, {
 						event_type: 'login',
 						outcome: 'failure',
-						ip: route.client_ip,
-						metadata: { username }
+						ip: route.client_ip
 					});
 					await delay;
 					return route_fail(REST_INVALID_CREDENTIALS);
@@ -430,8 +429,7 @@ export const create_account_route_specs = (
 						event_type: 'login',
 						outcome: 'failure',
 						account_id: account.id,
-						ip: route.client_ip,
-						metadata: { username }
+						ip: route.client_ip
 					});
 					await delay;
 					return route_fail(REST_INVALID_CREDENTIALS);

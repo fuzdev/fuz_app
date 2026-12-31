@@ -161,11 +161,7 @@ export const create_signup_route_specs = (
 								event_type: 'signup',
 								outcome: 'failure',
 								ip: route.client_ip,
-								metadata: {
-									username,
-									reason: 'internal_error',
-									...(email != null && { email })
-								}
+								metadata: { reason: 'internal_error' }
 							});
 						} catch (err) {
 							log_failure_audit_error(err);
@@ -210,10 +206,8 @@ export const create_signup_route_specs = (
 								outcome: 'failure',
 								ip: route.client_ip,
 								metadata: {
-									username,
 									reason,
 									...(invite && { invite_id: invite.id }),
-									...(email != null && { email }),
 									...(open_signup && { open_signup: true })
 								}
 							});

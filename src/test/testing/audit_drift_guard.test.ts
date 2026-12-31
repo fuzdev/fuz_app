@@ -285,7 +285,7 @@ describe('assert_audit_event_metadata', () => {
 		const event = {
 			event_type: 'login',
 			outcome: 'success' as const,
-			metadata: { username: 'keeper', extra: 1 }
+			metadata: { extra: 1 }
 		};
 		assert_audit_event_metadata(event);
 		assert.throws(() => assert_audit_event_metadata(event, { reject_unknown_keys: true }), /extra/);

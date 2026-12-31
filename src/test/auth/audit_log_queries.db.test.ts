@@ -495,8 +495,8 @@ describe_db('AuditLogQueries', (get_db) => {
 		try {
 			const before = get_audit_metadata_validation_failures();
 			await query_audit_log(deps, {
-				event_type: 'login',
-				// `login` metadata schema doesn't include `bogus_field`
+				event_type: 'logout',
+				// `logout` metadata requires `session_id`
 				metadata: { bogus_field: 42 } as any
 			});
 			const after = get_audit_metadata_validation_failures();
@@ -504,9 +504,9 @@ describe_db('AuditLogQueries', (get_db) => {
 			// Audit row was still written.
 			const events = await query_audit_log_find_with_usernames(deps);
 			assert.strictEqual(events.length, 1);
-			assert.strictEqual(events[0]!.event_type, 'login');
+			assert.strictEqual(events[0]!.event_type, 'logout');
 			assert.strictEqual(error_spy.mock.calls.length, 1);
-			assert.match(String(error_spy.mock.calls[0]![0]), /metadata mismatch for 'login'/);
+			assert.match(String(error_spy.mock.calls[0]![0]), /metadata mismatch for 'logout'/);
 		} finally {
 			error_spy.mockRestore();
 			reset_audit_metadata_validation_failures();
@@ -626,12 +626,12 @@ describe_db('AuditLogQueries', (get_db) => {
 			// builtin metadata mismatch should still fire
 			await query_audit_log(
 				deps,
-				{ event_type: 'login', metadata: { bogus_field: 42 } as any },
+				{ event_type: 'logout', metadata: { bogus_field: 42 } as any },
 				config
 			);
 			const after = get_audit_metadata_validation_failures();
 			assert.strictEqual(after - before, 1);
-			assert.match(String(error_spy.mock.calls[0]![0]), /metadata mismatch for 'login'/);
+			assert.match(String(error_spy.mock.calls[0]![0]), /metadata mismatch for 'logout'/);
 		} finally {
 			error_spy.mockRestore();
 			reset_audit_metadata_validation_failures();

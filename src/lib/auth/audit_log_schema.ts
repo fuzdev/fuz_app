@@ -43,7 +43,7 @@ import {
 	type Infer
 } from '@fuzdev/fuz_schema/schema.ts';
 
-import { bounded_string, Email, Timestamp, Uuid } from '../primitive_schemas.ts';
+import { bounded_string, Timestamp, Uuid } from '../primitive_schemas.ts';
 import { assert_validation_schema } from '../schema_issues.ts';
 import { AuthSessionJson, SessionId } from './account_schema.ts';
 import { ApiTokenId } from './api_token.ts';
@@ -231,11 +231,7 @@ export type AuditOutcome = Infer<typeof AuditOutcome>;
  * stub schema throws.
  */
 export const audit_metadata_schemas = Object.freeze({
-	login: nullable(
-		loose_object({
-			username: meta(string, { description: 'Username submitted with the login attempt.' })
-		})
-	),
+	login: nullable(loose_object({})),
 	logout: loose_object({
 		session_id: meta(SessionId, {
 			description: 'Blake3 hash identifying the session row the logout ended.'
@@ -247,10 +243,13 @@ export const audit_metadata_schemas = Object.freeze({
 		})
 	),
 	signup: loose_object({
-		username: meta(string, { description: 'Username submitted at signup.' }),
+		username: meta(optional(string), {
+			description:
+				'Username of the account the signup made. Absent on a failure row, which holds nothing that was typed.'
+		}),
 		invite_id: meta(optional(Uuid), {
 			description:
-				'Invite consumed by this signup. Set on success and on `signup_conflict` failure rows when an invite was matched at attempt time.'
+				'Invite matched by this signup. Set on success, and on a failure row when an invite had matched.'
 		}),
 		open_signup: meta(optional(boolean), {
 			description:
@@ -258,11 +257,7 @@ export const audit_metadata_schemas = Object.freeze({
 		}),
 		reason: meta(optional(string), {
 			description:
-				'Failure category: `no_match` (no unclaimed invite matched), `signup_conflict` (username/email already exists, raised by the DB unique constraint), `internal_error` (catch-all for non-classified tx failures — Argon2 fault, session create error, DB outage mid-tx). Set only on `outcome=failure`.'
-		}),
-		email: meta(optional(Email), {
-			description:
-				'Email submitted at signup — recorded on failure rows for forensic correlation. Omitted on success rows because the email is already tied to the resulting account.'
+				'Failure category: `no_match` (no unclaimed invite matched), `signup_conflict` (another account holds the username or email), `internal_error` (catch-all for non-classified tx failures — Argon2 fault, session create error, DB outage mid-tx). Set only on `outcome=failure`.'
 		})
 	}),
 	password_change: nullable(

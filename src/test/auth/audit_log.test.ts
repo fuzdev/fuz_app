@@ -290,7 +290,8 @@ describe('account route audit logging', () => {
 		assert.strictEqual(audit_log_calls[0]!.account_id, ACC_TEST);
 		assert.strictEqual(audit_log_calls[0]!.actor_id, undefined); // no actor on failed login
 		assert.strictEqual(audit_log_calls[0]!.ip, TEST_CONNECTION_IP);
-		assert.strictEqual((audit_log_calls[0]!.metadata as any).username, 'testuser');
+		// nothing that was typed: the account is named by its id alone
+		assert.strictEqual(audit_log_calls[0]!.metadata, undefined);
 	});
 
 	test('failed login (nonexistent user) creates failure entry without account_id', async () => {
@@ -310,7 +311,7 @@ describe('account route audit logging', () => {
 		assert.strictEqual(audit_log_calls[0]!.account_id, undefined);
 		assert.strictEqual(audit_log_calls[0]!.actor_id, undefined);
 		assert.strictEqual(audit_log_calls[0]!.ip, TEST_CONNECTION_IP);
-		assert.strictEqual((audit_log_calls[0]!.metadata as any).username, 'noone');
+		assert.strictEqual(audit_log_calls[0]!.metadata, undefined);
 	});
 
 	test('logout creates audit entry', async () => {

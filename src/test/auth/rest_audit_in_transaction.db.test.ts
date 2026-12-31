@@ -207,7 +207,7 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
 			{
 				outcome: 'failure',
-				metadata: { username: 'newcomer', reason: 'internal_error', open_signup: true }
+				metadata: { reason: 'internal_error', open_signup: true }
 			}
 		]);
 	});
@@ -228,7 +228,7 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 		// no `open_signup` (the load is what failed) and no `invite_id`, as
 		// the Rust spine's pre-transaction failure row
 		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
-			{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
+			{ outcome: 'failure', metadata: { reason: 'internal_error' } }
 		]);
 	});
 
@@ -245,7 +245,7 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 
 		assert.strictEqual(res.status, 503);
 		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
-			{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
+			{ outcome: 'failure', metadata: { reason: 'internal_error' } }
 		]);
 	});
 
@@ -266,7 +266,7 @@ describe_db('REST success audit rows are written in the change transaction', (ge
 		// no `open_signup`, though signup is open: the transaction never
 		// began, which the Rust spine reads as a pre-transaction failure
 		assert.deepStrictEqual(await audit_rows(db, 'signup'), [
-			{ outcome: 'failure', metadata: { username: 'newcomer', reason: 'internal_error' } }
+			{ outcome: 'failure', metadata: { reason: 'internal_error' } }
 		]);
 	});
 

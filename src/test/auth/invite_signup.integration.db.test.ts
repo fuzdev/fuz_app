@@ -1047,6 +1047,46 @@ describe_db('invite + signup integration', (get_db) => {
 		// `no_match`, `signup_conflict`, and `internal_error` failure reasons
 		// are the entire denial taxonomy.
 
+		test('a failed signup or sign-in stores nothing that was typed', async () => {
+			// a password typed into the wrong box, in every box of each form
+			const typed = 'hunter2-typed-here';
+			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
+			const post = (path: string, body: Record<string, unknown>): Promise<Response> =>
+				json_request(test_app.app, path, body, create_test_request_headers());
+			const typed_signup = {
+				username: typed,
+				password: `${typed}-123`,
+				email: `${typed}@example.com`
+			};
+			// no invite matches, then the name is taken
+			assert.strictEqual((await post('/api/account/signup', typed_signup)).status, 403);
+			await get_db().query(`UPDATE app_settings SET open_signup = true WHERE id = 1`);
+			const taken = await post('/api/account/signup', {
+				...typed_signup,
+				username: test_app.backend.account.username
+			});
+			assert.strictEqual(taken.status, 409);
+			// an unknown account, then a wrong password for a real one
+			for (const username of [typed, test_app.backend.account.username]) {
+				const res = await post('/api/account/login', { username, password: typed });
+				assert.strictEqual(res.status, 401);
+			}
+
+			const rows = await get_db().query<{ event_type: string; metadata: unknown }>(
+				`SELECT event_type, metadata FROM audit_log
+				 WHERE outcome = 'failure' AND event_type IN ('signup', 'login') ORDER BY seq`
+			);
+			assert.deepStrictEqual(rows, [
+				{ event_type: 'signup', metadata: { reason: 'no_match' } },
+				{ event_type: 'signup', metadata: { reason: 'signup_conflict', open_signup: true } },
+				{ event_type: 'login', metadata: null },
+				{ event_type: 'login', metadata: null }
+			]);
+			// the line logged for a row that can't be written is the row itself
+			const all = await get_db().query<{ metadata: unknown }>('SELECT metadata FROM audit_log');
+			assert.notInclude(JSON.stringify(all), typed);
+		});
+
 		test('signup failure with no matching invite emits outcome=failure audit row', async () => {
 			const test_app = await create_test_app({ ...test_app_options, db: get_db() });
 			const res = await json_request(
@@ -1072,10 +1112,8 @@ describe_db('invite + signup integration', (get_db) => {
 			assert.strictEqual(row.account_id, null);
 			assert.strictEqual(row.actor_id, null);
 			const metadata = row.metadata as any;
-			assert.strictEqual(metadata.reason, 'no_match');
-			assert.strictEqual(metadata.username, 'nomatch');
-			assert.strictEqual(metadata.email, 'nomatch@example.com');
-			assert.strictEqual(metadata.invite_id, undefined);
+			// the reason alone: nothing that was typed is kept
+			assert.deepStrictEqual(metadata, { reason: 'no_match' });
 		});
 
 		test('signup_conflict (invite-gated) emits outcome=failure audit row with invite_id', async () => {
@@ -1111,10 +1149,7 @@ describe_db('invite + signup integration', (get_db) => {
 			assert.strictEqual(row.account_id, null);
 			assert.strictEqual(row.actor_id, null);
 			const metadata = row.metadata as any;
-			assert.strictEqual(metadata.reason, 'signup_conflict');
-			assert.strictEqual(metadata.username, test_app.backend.account.username);
-			assert.strictEqual(metadata.invite_id, invite_id);
-			assert.strictEqual(metadata.open_signup, undefined);
+			assert.deepStrictEqual(metadata, { reason: 'signup_conflict', invite_id });
 		});
 
 		test('open-signup conflict emits outcome=failure with open_signup=true', async () => {
@@ -1281,7 +1316,7 @@ describe_db('invite + signup integration', (get_db) => {
 			assert.strictEqual(row.account_id, null);
 			const metadata = row.metadata as any;
 			assert.strictEqual(metadata.reason, 'internal_error');
-			assert.strictEqual(metadata.username, 'internalerr');
+			assert.strictEqual(metadata.username, undefined);
 			// `invite` is assigned inside the tx body, which never executed
 			// (we mocked `transaction` to throw before invoking the callback),
 			// so no invite_id is recorded.

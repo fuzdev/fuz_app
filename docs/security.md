@@ -3035,6 +3035,14 @@ is required and each intermediate proxy must be in `trusted_proxies`.
 Where each row is written and when listeners hear it: `auth/audit_emitter.ts`'s
 module TSDoc.
 
+A failed sign-in or signup stores nothing the caller typed. A `login` failure
+row has no metadata, and names the account by `account_id` when the identifier
+matched one. A `signup` failure row holds its `reason`, the invite it matched,
+and whether signup was open. So a password typed into the username or email
+box reaches neither `audit_log` nor the line logged for a row that couldn't be
+written, which is the row itself. A row an earlier version stored keeps what
+was typed until the retention deletes it.
+
 The audit log's identity columns (`actor_id`, `account_id`, `target_account_id`,
 `target_actor_id`) carry **no foreign key**: a historical record
 keeps a purged account's raw id for forensic correlation rather than nulling

@@ -1,12 +1,8 @@
 /**
  * The builtin `audit_metadata_schemas`: a valid metadata value of each event
- * type, and the issue shapes that differ from the schemas they were ported
- * from, pinned case by case.
- *
- * - **the object kind**: a value that is no object gets an issue of kind
- *   `loose_object`, its `expected` `object`.
- * - **the email bound**: a `signup` `email` past `EMAIL_LENGTH_MAX` code
- *   units gets one `max_length` issue, with `EMAIL_LENGTH_MESSAGE`.
+ * type, and the issue shape that differs from the schemas they were ported
+ * from: a value that is no object gets an issue of kind `loose_object`, its
+ * `expected` `object`.
  *
  * Insert-time validation is fail-open, so these reach only the drift counter
  * and its log line.
@@ -17,7 +13,6 @@
 import { describe, test, assert } from 'vitest';
 import { is_schema, parse } from '@fuzdev/fuz_schema/schema.ts';
 
-import { EMAIL_LENGTH_MAX, EMAIL_LENGTH_MESSAGE } from '#lib/primitive_schemas.ts';
 import {
 	AUDIT_EVENT_TYPES,
 	audit_metadata_schemas,
@@ -31,7 +26,7 @@ const TOKEN = 'tok_abcdefghijkl';
 
 /** A valid metadata value of each builtin event type. */
 const BASES: Record<AuditEventType, unknown> = {
-	login: { username: 'alice' },
+	login: {},
 	logout: { session_id: HASH },
 	bootstrap: { error: 'x' },
 	signup: { username: 'alice' },
@@ -116,20 +111,5 @@ describe('the builtin audit metadata schemas', () => {
 		// the nullable ones take null
 		assert.isNull(issues_of('login', null));
 		assert.isNull(issues_of('password_change', null));
-	});
-
-	test('a signup email past the code-unit bound gets one max_length issue', () => {
-		assert.isNull(issues_of('signup', { username: 'alice', email: 'user@example.com' }));
-		for (const email of ['a'.repeat(EMAIL_LENGTH_MAX + 1), `${'a'.repeat(300)}@example.com`]) {
-			assert.deepStrictEqual(issues_of('signup', { username: 'alice', email }), [
-				{
-					kind: 'max_length',
-					path: ['email'],
-					expected: `length <= ${EMAIL_LENGTH_MAX}`,
-					received: 'string',
-					message: `email: ${EMAIL_LENGTH_MESSAGE}`
-				}
-			]);
-		}
 	});
 });
