@@ -74,6 +74,7 @@ import { create_auth_middleware_specs } from '../auth/middleware.ts';
 import { fuz_auth_guard_resolver } from '../auth/auth_guard_resolver.ts';
 import { create_fuz_authorization_handler } from '../auth/request_context.ts';
 import { create_body_limit_middleware_spec } from '../http/body_limit.ts';
+import { bind_inbound_json_budget } from '../http/json_text.ts';
 import {
 	assert_inbound_cap_fits_process_budget,
 	InboundBytesBudget
@@ -1311,6 +1312,17 @@ const assemble_app_server = async (
 		// email. A URL has no space, so the query ends at the first one
 		app.use(logger((msg) => log.info(msg.replace(/\?[^ ]*/, ''))));
 	}
+
+	// ahead of the body limit, which charges a body it buffers;
+	// `apply_route_specs` finds the request already bound
+	app.use('*', async (c, next) => {
+		const release = bind_inbound_json_budget(c.req.raw, inbound_budget);
+		try {
+			await next();
+		} finally {
+			release();
+		}
+	});
 
 	// body size limit, built with the option checks above
 	if (body_limit_spec) {

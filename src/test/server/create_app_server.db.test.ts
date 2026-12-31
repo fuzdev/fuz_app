@@ -642,7 +642,7 @@ describe('create_app_server', () => {
 		);
 
 		// A ReadableStream body carries no Content-Length, so the request is
-		// chunked and takes Hono's *streaming* bodyLimit branch — it reads and
+		// chunked and takes the limit's *streaming* branch — it reads and
 		// counts chunks, rejecting once the cumulative size crosses the cap. The
 		// test above exercises the Content-Length-header reject; this one pins the
 		// streaming path (the branch that buffers up to the cap before forwarding).

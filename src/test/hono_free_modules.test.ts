@@ -31,7 +31,6 @@ import { LIB_DIR, MODULE_EXTENSION, walk_value_imports } from './import_graph.ts
 
 /** `src/lib` modules that reach hono by design, relative to `src/lib`. */
 const HONO_SIDE: ReadonlySet<string> = new Set([
-	'http/body_limit.ts',
 	'http/dev_route_error_check.ts',
 	'http/proxy.ts',
 	'realtime/sse.ts',

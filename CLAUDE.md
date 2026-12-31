@@ -172,7 +172,7 @@ Individual factories take narrower deps, which `ctx.deps` satisfies.
 1. **Hono context augmentation** — side-effect import of `hono_context.ts`
 2. **Pending effects** (`*`) — the request's two effect queues, flushed once its handler is over (`http/pending_effects.ts`); the request is held on `deps.request_tracker` from here (503 `service_unavailable` once `AppServer.close` starts draining)
 3. **Logging** — each request's method, path without its query, and status, controlled by `deps.log` level
-4. **Body size limit** (`http/body_limit.ts`) — `max_body_size`, ahead of every gate and of auth (./docs/security.md §Body Size Limiting)
+4. **Body size limit** (`http/body_limit.ts`) — `max_body_size`, ahead of every gate and of auth (./docs/security.md §Body Size Limiting). Just ahead of it, limit or not, the request is bound to the in-flight budget on inbound JSON (`bind_inbound_json_budget`)
 5. **Host gate** (`*`, `http/host.ts`) — refuses a `Host` that is neither loopback nor named by `allowed_origins` (./docs/security.md §DNS Rebinding (Host Gate)); on by default, `host_gate: false` to turn off
 6. **Trusted proxy** (`*`, `http/proxy.ts`) — resolves client IP from XFF; must run before auth/rate-limiting
 7. **Origin verification** (`*`, `ORIGIN_MIDDLEWARE_PATH`) — every path, the static fallback included; a request with no `Origin` passes. A path leaves the check only through a named `origin_carve_outs` entry with its reason; assembly throws on a carve-out overlapping `/api/*` (the auth middleware's scope), and on a route outside `/api/*` that reads or mints a credential

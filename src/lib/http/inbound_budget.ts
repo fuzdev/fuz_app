@@ -15,7 +15,8 @@
  * - `INBOUND_BYTES_BUDGET_PER_PROCESS` holds those same requests and HTTP's:
  *   one `InboundBytesBudget` per server (`AppServerContext.inbound_budget`),
  *   shared by the WebSocket endpoints, `POST` and `GET /rpc`, and the REST
- *   JSON bodies.
+ *   JSON bodies. An HTTP body's bytes are charged as they arrive
+ *   (`read_json_body`, `buffer_inbound_body`) and its tokens once it is read.
  *
  * It never waits: a refused charge is shed at once — `queue_overflow` on a
  * WebSocket frame, 503 over HTTP (the JSON-RPC `service_unavailable` with
@@ -107,6 +108,12 @@ export const assert_inbound_cap_fits_process_budget = (
 
 /** A charge held against an `InboundBytesBudget`. */
 export interface InboundBytesCharge {
+	/**
+	 * Charge `more` bytes on top, given back with the rest.
+	 *
+	 * @returns `false` when the budget can't hold them now, or the charge was released, with nothing changed
+	 */
+	try_grow: (more: number) => boolean;
 	/** Give the charge back. Idempotent: only the first call credits. */
 	release: () => void;
 }
@@ -133,12 +140,19 @@ export class InboundBytesBudget {
 	try_charge(charge: number): InboundBytesCharge | null {
 		if (!(charge >= 0) || charge > this.#available) return null;
 		this.#available -= charge;
-		let held = true;
+		let held = charge;
+		let released = false;
 		return {
+			try_grow: (more) => {
+				if (released || !(more >= 0) || more > this.#available) return false;
+				this.#available -= more;
+				held += more;
+				return true;
+			},
 			release: () => {
-				if (!held) return;
-				held = false;
-				this.#available += charge;
+				if (released) return;
+				released = true;
+				this.#available += held;
 			}
 		};
 	}

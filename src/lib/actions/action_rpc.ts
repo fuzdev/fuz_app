@@ -216,10 +216,10 @@ export const create_rpc_endpoint = (options: CreateRpcEndpointOptions): Array<Ro
 
 	// POST handler — parse JSON-RPC envelope from body
 	const post_handler = async (route: RouteContext): Promise<RouteRaw> => {
-		// the token scan, the charge to the server's in-flight budget, then the
-		// parse (`read_json_body`): past the token cap the answer an unparseable
-		// body gets, past the budget `service_unavailable` at 503, id null as
-		// nothing is parsed yet
+		// the read, charged to the server's in-flight budget as the body arrives, the
+		// token scan and the tokens' charge, then the parse (`read_json_body`):
+		// past the budget `service_unavailable` at 503, id null as nothing is
+		// parsed yet, past the token cap the answer an unparseable body gets
 		const read = await route.read_json_body();
 		if (!read.ok) {
 			if (read.refusal === 'server_busy') return inbound_budget_exhausted_response(null);

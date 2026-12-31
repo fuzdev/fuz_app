@@ -279,26 +279,28 @@ describe('read_json_body', () => {
 		assert.throws(() => read_json_body(req), /bound to no in-flight budget/);
 	});
 
-	test('the scan, then the charge, then the parse; the charge held until the release', async () => {
+	test('its bytes are charged, then the scan, then its tokens, then the parse; the charge held until the release', async () => {
 		const budget = new InboundBytesBudget();
 		const hog = budget.try_charge(INBOUND_BYTES_BUDGET_PER_PROCESS);
 		assert.ok(hog);
 		const over_cap = `[${Array(MAX_JSON_TOKENS).fill('0').join(',')}]`;
-		// with the budget spent, a body past the token cap is still invalid, while
-		// an unparseable one and a valid one are both busy
+		// with the budget spent, every body is busy, one past the token cap included
+		for (const text of [over_cap, 'nope', '{"a":1}']) {
+			assert.deepStrictEqual(await read_json_body(request(text, budget)), {
+				ok: false,
+				refusal: 'server_busy'
+			});
+		}
+		hog.release();
+		// with room for its bytes and not its tokens, one past the cap is invalid
+		const most = budget.try_charge(INBOUND_BYTES_BUDGET_PER_PROCESS - over_cap.length);
+		assert.ok(most);
 		assert.deepStrictEqual(await read_json_body(request(over_cap, budget)), {
 			ok: false,
 			refusal: 'invalid_json'
 		});
-		assert.deepStrictEqual(await read_json_body(request('nope', budget)), {
-			ok: false,
-			refusal: 'server_busy'
-		});
-		assert.deepStrictEqual(await read_json_body(request('{"a":1}', budget)), {
-			ok: false,
-			refusal: 'server_busy'
-		});
-		hog.release();
+		assert.strictEqual(budget.available, over_cap.length, 'a refusal holds nothing');
+		most.release();
 
 		const req = request('{"a":1}', budget);
 		assert.deepStrictEqual(await read_json_body(req), { ok: true, value: { a: 1 } });

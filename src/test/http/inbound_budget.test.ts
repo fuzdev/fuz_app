@@ -109,6 +109,24 @@ describe('InboundBytesBudget', () => {
 		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
 	});
 
+	test('a charge grows by what fits, and is released whole', () => {
+		const budget = new InboundBytesBudget();
+		const held = budget.try_charge(INBOUND_BYTES_BUDGET_PER_PROCESS - 10);
+		assert.ok(held);
+		assert.isTrue(held.try_grow(0));
+		assert.isTrue(held.try_grow(4));
+		assert.strictEqual(budget.available, 6);
+		for (const more of [7, -1, Number.NaN]) {
+			assert.isFalse(held.try_grow(more), String(more));
+			assert.strictEqual(budget.available, 6);
+		}
+		assert.isTrue(held.try_grow(6));
+		held.release();
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+		assert.isFalse(held.try_grow(1), 'a released charge holds nothing more');
+		assert.strictEqual(budget.available, INBOUND_BYTES_BUDGET_PER_PROCESS);
+	});
+
 	test('never holds more than the whole budget, nor a malformed charge', () => {
 		const budget = new InboundBytesBudget();
 		assert.isNull(budget.try_charge(INBOUND_BYTES_BUDGET_PER_PROCESS + 1));

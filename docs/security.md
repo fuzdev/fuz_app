@@ -902,18 +902,42 @@ caller is bounded too:
   message's worst charge at its cap where that is more; past it a request is
   answered `queue_overflow` and the socket stays open.
 - **Per process**: one 128 MiB budget per server, shared by the WebSocket
-  endpoints, `/rpc` and REST bodies, charged after the scan (over HTTP before
-  the parse, on a WebSocket after it) and held until the response; past it the
+  endpoints, `/rpc` and REST bodies, held until the response; past it the
   request is shed, never queued: `queue_overflow` on a frame, 503
   `service_unavailable` over HTTP.
   Assembly throws on a body or message cap whose one message couldn't fit.
+- **When it is charged**: an HTTP body's bytes as they arrive, each piece before
+  it is kept, and its tokens after the scan and before the parse. A WebSocket
+  request is charged after its parse. Nothing is reserved, so a request is charged
+  what it has sent, and one whose body never comes holds nothing. The buffer a
+  body is read into grows by doubling, so during the read it can be up to twice
+  the charge. A body is
+  refused at the first piece the budget can't hold, the rest unread, and unread
+  altogether when it declares a length the budget can't hold at that moment. A
+  wrong content type or a foreign origin still gets its own answer first, and so
+  does a missing credential on a REST route. `/rpc` reads its body ahead of the
+  credential walk, so there the 503 comes first.
 
-The twins differ in two places:
+Clients that together send the whole budget and stall can still hold it full,
+for as long as the bullet on time below allows, and a request carrying JSON is
+refused meanwhile. A reverse proxy that buffers request bodies closes this on
+both.
+
+The twins differ in four places:
 
 - **Credentials before the charge on TypeScript.** The TS auth middleware
   resolves the session or bearer credential before any route reads a body, so
-  the charge comes after the credential walk; the Rust RPC handler charges
-  before its own.
+  a declared length is charged after the credential walk; the Rust RPC handler
+  charges before its own. A body with no declared length is charged ahead of
+  both, by the body limit that buffers it.
+- **What is charged without a declared length.** The TS body limit buffers every
+  such body under its cap, so it charges one no route reads as JSON too, an
+  upload included, until the response. Past what the budget can hold it stops
+  buffering, and a handler that streams the body itself still gets all of it.
+  Rust charges only what a JSON handler reads.
+- **How long a body may take.** Rust gives a JSON body 30 seconds to arrive. TS
+  sets no time of its own, so a request that stalls holds what it sent until the
+  runtime's own request timeout or the client is gone.
 - **When a WebSocket request is credited.** TypeScript runs every accepted
   message to completion, so both charges are credited when the handler
   returns, a socket's close included. Rust credits the socket's count when the
@@ -1589,7 +1613,7 @@ host gate, the origin check and auth: default 1 MiB
 (`DEFAULT_BODY_LIMIT_BYTES`), `max_body_size` on `AppServerOptions` to
 change it, `null` to disable (a security warning in the startup diagnostics).
 An oversized body answers 413 `payload_too_large`; a `Content-Length` that isn't a plain run of ASCII digits — which a cap can't
-compare and Hono's `bodyLimit` would pass uncounted — answers 400
+compare — answers 400
 `invalid_content_length`. Every route's error map declares both.
 
 **A refusal closes the connection, the rest of the body unread.** A request whose
@@ -1624,7 +1648,11 @@ Two cases differ, the outcome (nothing past the cap reaches a handler) the same:
   applies.** The TS spine reads the body up to the cap before later
   middleware, so its 413 comes first; the Rust spine counts the body as the
   handler reads it, so the origin check's 403, or a handler's own status, can
-  answer first.
+  answer first. When the in-flight budget runs out before the cap is
+  reached, a JSON route answers 503 on both
+  ([Inbound JSON Bounds](#inbound-json-bounds)); on the TS spine a route of any
+  other kind then gets the body unbuffered, up to the cap, and answers for
+  itself.
 - **A repeated `Content-Length` with equal values.** The TS spine answers 400
   `invalid_content_length` where the runtime hands the repeat to the
   application (Bun); hyper folds it into one value and accepts the request.
@@ -1633,9 +1661,9 @@ Two cases differ, the outcome (nothing past the cap reaches a handler) the same:
 bodies (content uploads) should not be served by raising or disabling the
 global cap, which strips the protection from every other route, the RPC
 surface included — and a chunked request is buffered up to the cap, so a cap
-raised to upload sizes buffers that much per request. Give such a route a
-bounded **streaming** handler that enforces its own ceiling (the fact store's
-`put_stream` is the in-stack example).
+raised to upload sizes buffers, and charges to the in-flight budget, up to that
+much per request. Give such a route a bounded **streaming** handler that enforces its
+own ceiling (the fact store's `put_stream` is the in-stack example).
 
 **WebSocket messages.** The body limit doesn't see WebSocket frames:
 `register_action_ws` caps each inbound message at

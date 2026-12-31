@@ -3,7 +3,7 @@ import { REST_INVALID_CONTENT_LENGTH, REST_PAYLOAD_TOO_LARGE } from './error_sch
 
 /**
  * The body limit's middleware spec minus its handler, for a surface builder that
- * never mounts the limit and shouldn't import `hono/body-limit`. A live app mounts
+ * never mounts the limit. A live app mounts
  * `create_body_limit_middleware_spec` (`http/body_limit.ts`), which adds one.
  */
 export const body_limit_middleware_shape = {

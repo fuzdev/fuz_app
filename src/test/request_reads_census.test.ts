@@ -72,6 +72,13 @@ const ALLOWED: ReadonlyMap<string, { reads: ReadonlyArray<RequestRead>; reason: 
 			}
 		],
 		[
+			'http/json_text.ts',
+			{
+				reads: ['request.headers'],
+				reason: '`Content-Length`, to refuse unread a body the in-flight budget has no room for'
+			}
+		],
+		[
 			'http/dev_set_cookie_check.ts',
 			{ reads: ['c.req.header'], reason: '`Upgrade`, DEV only, to skip an accepted upgrade' }
 		],

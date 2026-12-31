@@ -206,7 +206,8 @@ export interface RouteContext<
 	/**
 	 * The raw request, for what the pipeline neither validates nor reads, such as a
 	 * `raw_body` route's body stream or the undecoded URL. Its body is already used on a route
-	 * with a JSON input, and after `read_json_body`.
+	 * with a JSON input, and after `read_json_body`, but for a body with no declared length, which
+	 * the body limit buffered and the request still carries.
 	 */
 	request: Request;
 	/**
@@ -1415,7 +1416,8 @@ export const apply_route_specs = (
 	const { authorize, open_sse, inbound_budget, record_role_snapshot_refusal } = options;
 	// first on every route: the request's JSON is charged to the server's
 	// in-flight budget from its first read, and credited once the response is
-	// produced, whichever stage answers
+	// produced, whichever stage answers. A request `create_app_server` bound
+	// keeps that binding
 	const bind_inbound_budget: MiddlewareHandler = async (c, next): Promise<void> => {
 		const release = bind_inbound_json_budget(c.req.raw, inbound_budget);
 		try {
@@ -1680,7 +1682,8 @@ export interface ApplyRouteSpecsOptions {
 	/**
 	 * The server's in-flight budget on inbound JSON (`http/inbound_budget.ts`). Each JSON
 	 * text the spine reads off a request, its body or the `?params=` of a `GET /rpc`, is
-	 * charged to it before the parse and credited once the response is produced.
+	 * charged to it before the parse, a body as it arrives, and credited once the response
+	 * is produced.
 	 *
 	 * One per server, since each further one adds to the process's cap. `create_app_server`
 	 * passes `AppServerContext.inbound_budget`, and a hand mount beside it passes the same one.

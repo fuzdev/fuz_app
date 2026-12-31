@@ -1,8 +1,8 @@
 /**
  * Tests for the inbound JSON budget on the HTTP sites — `POST /rpc`, `GET /rpc`
  * `?params=`, and a REST JSON body: the token cap refused with each site's
- * unparseable answer, the process budget's 503, the order scan → charge →
- * parse, and the charge held until the response.
+ * unparseable answer, the process budget's 503, the order of a body's charge,
+ * its scan and its parse, and the charge held until the response.
  *
  * @module
  */
@@ -90,11 +90,16 @@ const create_app = (
 	return app;
 };
 
-const post_json = (app: Hono, path: string, body: string): Promise<Response> =>
+const post_json = (
+	app: Hono,
+	path: string,
+	body: string,
+	headers: Record<string, string> = {}
+): Promise<Response> =>
 	Promise.resolve(
 		app.request(path, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: { 'Content-Type': 'application/json', ...headers },
 			body
 		})
 	);
@@ -162,7 +167,7 @@ describe('the process budget', () => {
 		return { budget, release: hog.release };
 	};
 
-	test('POST /rpc: spent, a valid body is 503 service_unavailable with id null; past the cap still parse_error', async () => {
+	test('POST /rpc: spent, a body is 503 service_unavailable with id null, valid or not, past the token cap too', async () => {
 		const { budget } = exhausted();
 		const app = create_app(budget);
 		const busy = await post_json(app, '/api/rpc', rpc_body('{}'));
@@ -176,11 +181,10 @@ describe('the process budget', () => {
 			}
 		});
 		assert.strictEqual(INBOUND_BUDGET_EXHAUSTED_MESSAGE, 'server busy');
-		// an unparseable body is charged before it is parsed, so it is busy too
+		// a body is charged before it is scanned or parsed, so these are busy too
 		assert.strictEqual((await post_json(app, '/api/rpc', '{')).status, 503);
 		const past = await post_json(app, '/api/rpc', rpc_body(object_of(MAX_JSON_TOKENS)));
-		assert.strictEqual(past.status, 400);
-		assert.strictEqual((await past.json()).error.code, JSONRPC_ERROR_CODES.parse_error);
+		assert.strictEqual(past.status, 503);
 	});
 
 	test('GET /rpc: spent, ?params= is 503 with the request id; past the cap still invalid_params', async () => {
@@ -199,17 +203,47 @@ describe('the process budget', () => {
 		assert.strictEqual((await app.request('/api/rpc?method=probe&id=7')).status, 200);
 	});
 
-	test('REST: spent, a valid body is the flat 503; past the cap still invalid_json_body', async () => {
+	test('REST: spent, a body is the flat 503, past the token cap too', async () => {
 		const { budget, release } = exhausted();
 		const app = create_app(budget);
 		const busy = await post_json(app, '/api/thing', '{"name":"a"}');
 		assert.strictEqual(busy.status, 503);
 		assert.deepStrictEqual(await busy.json(), { error: ERROR_SERVICE_UNAVAILABLE });
 		const past = await post_json(app, '/api/thing', object_of(MAX_JSON_TOKENS));
-		assert.strictEqual(past.status, 400);
-		assert.deepStrictEqual(await past.json(), { error: ERROR_INVALID_JSON_BODY });
+		assert.strictEqual(past.status, 503);
+		assert.deepStrictEqual(await past.json(), { error: ERROR_SERVICE_UNAVAILABLE });
 		release();
 		assert.strictEqual((await post_json(app, '/api/thing', '{"name":"a"}')).status, 200);
+	});
+
+	test('spent, a declared body past the cap is 503 at both sites, and a wrong content type still 415', async () => {
+		const { budget } = exhausted();
+		const app = create_app(budget);
+		const past = object_of(MAX_JSON_TOKENS);
+		const declare = (body: string) => ({ 'Content-Length': String(body.length) });
+
+		const rpc_past = rpc_body(past);
+		const rpc = await post_json(app, '/api/rpc', rpc_past, declare(rpc_past));
+		assert.strictEqual(rpc.status, 503);
+		assert.deepStrictEqual(await rpc.json(), {
+			jsonrpc: '2.0',
+			id: null,
+			error: {
+				code: JSONRPC_ERROR_CODES.service_unavailable,
+				message: INBOUND_BUDGET_EXHAUSTED_MESSAGE
+			}
+		});
+		const rest = await post_json(app, '/api/thing', past, declare(past));
+		assert.strictEqual(rest.status, 503);
+		assert.deepStrictEqual(await rest.json(), { error: ERROR_SERVICE_UNAVAILABLE });
+
+		for (const path of ['/api/rpc', '/api/thing']) {
+			const res = await post_json(app, path, '{}', {
+				...declare('{}'),
+				'Content-Type': 'text/plain'
+			});
+			assert.strictEqual(res.status, 415, path);
+		}
 	});
 
 	test('a charge is held while the request runs and released after its response', async () => {
