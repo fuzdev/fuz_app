@@ -212,7 +212,7 @@ for (const framing of FRAMINGS) {
 describe('the in-flight budget, stalled bodies', () => {
 	test('hold what they sent, whatever they declare, and a request beside them is served', async () => {
 		const { server, budget } = await assemble();
-		const answers: Array<Response | Promise<Response>> = [];
+		const answers: Array<Promise<Response>> = [];
 		const bodies: Array<ReadableStreamDefaultController<Uint8Array>> = [];
 		/** Sends `sent`, then nothing until its body is ended below. */
 		const stall = (path: string, sent: string, framing: Record<string, string>): void => {
@@ -223,12 +223,14 @@ describe('the in-flight budget, stalled bodies', () => {
 				}
 			});
 			answers.push(
-				server.app.request(path, {
-					method: 'POST',
-					headers: { ...create_test_request_headers({ 'content-type': JSON_TYPE }), ...framing },
-					body,
-					duplex: 'half'
-				} as RequestInit)
+				Promise.resolve(
+					server.app.request(path, {
+						method: 'POST',
+						headers: { ...create_test_request_headers({ 'content-type': JSON_TYPE }), ...framing },
+						body,
+						duplex: 'half'
+					} as RequestInit)
+				)
 			);
 		};
 		const declared = { 'content-length': String(MAX_BODY_SIZE) };

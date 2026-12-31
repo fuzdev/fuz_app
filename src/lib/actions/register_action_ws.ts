@@ -73,7 +73,7 @@ import { query_first, read_request_query_pairs } from '../http/request_target.ts
 import type { EffectErrorContext, RequestTracker } from '../http/pending_effects.ts';
 import { has_test_context_preset } from '../hono_context.ts';
 import type { Db } from '../db/db.ts';
-import { type Action } from './action_types.ts';
+import type { Action } from './action_types.ts';
 import { compile_action_registry } from './compile_action_registry.ts';
 import type { ActionDispatchDeps } from './perform_action.ts';
 import type { RealtimeCloser } from './connection_closer.ts';

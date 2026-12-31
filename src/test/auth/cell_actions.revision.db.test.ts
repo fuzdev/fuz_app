@@ -28,7 +28,7 @@ import {
 	cell_update_action_spec,
 	ERROR_CELL_NOT_FOUND
 } from '#lib/auth/cell_action_specs.ts';
-import { type CellJson, type CellPath } from '#lib/auth/cell_json_schema.ts';
+import type { CellJson, CellPath } from '#lib/auth/cell_json_schema.ts';
 import {
 	cell_grant_create_action_spec,
 	cell_grant_revoke_action_spec

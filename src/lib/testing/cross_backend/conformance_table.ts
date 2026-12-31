@@ -52,10 +52,10 @@ import type { JsonrpcErrorCode } from '../../http/jsonrpc.ts';
 import { TEST_ORIGIN } from '../test_origin.ts';
 import { create_admitted_ws_transport } from '../transports/ws_transport.ts';
 import { is_response_for, WS_CROSS_PROCESS_TIMEOUT_MS } from '../transports/ws_client.ts';
-import {
-	type ConformanceActingBinding,
-	type ConformanceCase,
-	type ConformancePrincipal
+import type {
+	ConformanceActingBinding,
+	ConformanceCase,
+	ConformancePrincipal
 } from './conformance_case.ts';
 import {
 	classify_session_cookie_effect,

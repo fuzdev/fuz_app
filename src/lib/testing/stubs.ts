@@ -30,7 +30,7 @@ import { Db, no_nested_transaction } from '../db/db.ts';
 import { attach_route_handler, type RouteShape, type RouteSpec } from '../http/route_spec.ts';
 import { route_raw, type RouteRaw } from '../http/route_result.ts';
 import { bootstrap_route_shape } from '../auth/bootstrap_route_schema.ts';
-import { type AppSurfaceSpec, type RpcEndpointSpec } from '../http/surface.ts';
+import type { AppSurfaceSpec, RpcEndpointSpec } from '../http/surface.ts';
 import type { WsEndpointSpec } from '../actions/ws_endpoint_spec.ts';
 import type { EventSpec, SseNotification } from '../realtime/sse.ts';
 import { AUDIT_LOG_SSE_MAX_PER_SCOPE, type AuditLogSse } from '../realtime/audit_log_sse.ts';

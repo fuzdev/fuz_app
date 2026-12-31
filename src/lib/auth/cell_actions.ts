@@ -104,7 +104,7 @@ import {
 	type CellCloneInput,
 	type CellCloneOutput
 } from './cell_action_specs.ts';
-import { type CellJson, type CellPath } from './cell_json_schema.ts';
+import type { CellJson, CellPath } from './cell_json_schema.ts';
 import {
 	query_cell_create,
 	query_cell_create_with_id,

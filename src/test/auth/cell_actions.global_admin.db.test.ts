@@ -30,7 +30,7 @@ import {
 	ERROR_CELL_NOT_FOUND,
 	ERROR_CELL_PATH_ADMIN_ONLY
 } from '#lib/auth/cell_action_specs.ts';
-import { type CellPath } from '#lib/auth/cell_json_schema.ts';
+import type { CellPath } from '#lib/auth/cell_json_schema.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import {
 	SPACE_CELL_KIND,

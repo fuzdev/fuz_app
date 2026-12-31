@@ -38,7 +38,7 @@ import {
 	type CellCreateInput,
 	type CellFindInput
 } from '#lib/auth/cell_action_specs.ts';
-import { type CellPath } from '#lib/auth/cell_json_schema.ts';
+import type { CellPath } from '#lib/auth/cell_json_schema.ts';
 import { ERROR_CURSOR_INVALID } from '#lib/http/error_schemas.ts';
 import { create_uuid, type Uuid } from '#lib/primitive_schemas.ts';
 import type { TestApp } from '#lib/testing/test_app.ts';

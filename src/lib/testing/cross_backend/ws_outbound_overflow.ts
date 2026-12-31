@@ -434,9 +434,10 @@ export const describe_ws_outbound_overflow_cross_tests = (
 					);
 					for (let i = 0; i < UNREAD_PINGS_MIB; i++) client.send_pings(mebibyte);
 					const deadline = performance.now() + UNREAD_PINGS_TIMEOUT_MS;
-					while (!dropped && performance.now() < deadline) {
+					while (performance.now() < deadline) {
 						await Promise.race([client.closed, wait(1000 / UNREAD_PINGS_MIB_PER_SECOND)]);
-						if (!dropped) client.send_pings(mebibyte);
+						if (dropped) break;
+						client.send_pings(mebibyte);
 					}
 					assert.ok(dropped, `still connected after ${UNREAD_PINGS_TIMEOUT_MS}ms of unread pongs`);
 				} finally {

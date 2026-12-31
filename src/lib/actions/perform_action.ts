@@ -65,11 +65,11 @@ import {
 	read_role_snapshot_refusal,
 	type RoleSnapshotRefusalRecorder
 } from '../http/role_snapshot_refusal.ts';
-import {
-	type JsonrpcRequestId,
-	type JsonrpcErrorObject,
-	type JsonrpcErrorResponse,
-	type JsonrpcResponse
+import type {
+	JsonrpcRequestId,
+	JsonrpcErrorObject,
+	JsonrpcErrorResponse,
+	JsonrpcResponse
 } from '../http/jsonrpc.ts';
 import { create_jsonrpc_error_response, create_jsonrpc_response } from '../http/jsonrpc_helpers.ts';
 import {

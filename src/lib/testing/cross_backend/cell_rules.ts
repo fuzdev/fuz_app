@@ -19,7 +19,7 @@ import {
 	CellUpdateOutput,
 	ERROR_CELL_NOT_FOUND
 } from '../../auth/cell_action_specs.ts';
-import { type CellJson } from '../../auth/cell_json_schema.ts';
+import type { CellJson } from '../../auth/cell_json_schema.ts';
 import {
 	CellGrantCreateOutput,
 	CellGrantRevokeOutput,

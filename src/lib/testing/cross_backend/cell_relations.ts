@@ -1945,12 +1945,7 @@ export const describe_cell_relations_cross_tests = (
 					['cell_create', 'cell_id', derive_cell_create_id(cloner.actor.id, NONCE)]
 				] as const) {
 					const events = await find_audit_events(fixture, { event_type }, rpc_path);
-					assert.strictEqual(
-						events.filter((e) => (e.metadata as Record<string, unknown> | null)?.[key] === id)
-							.length,
-						1,
-						event_type
-					);
+					assert.strictEqual(events.filter((e) => e.metadata?.[key] === id).length, 1, event_type);
 				}
 			}
 		);

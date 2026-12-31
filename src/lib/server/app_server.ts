@@ -47,11 +47,7 @@ import { create_unmatched_route_handler } from './unmatched_route.ts';
 import { get_request_path } from '../http/request_target.ts';
 import { log_startup_summary } from './startup.ts';
 import { create_app_error_handler } from './app_error_handler.ts';
-import {
-	type AppSurfaceSpec,
-	type AppSurfaceDiagnostic,
-	type RpcEndpointSpec
-} from '../http/surface.ts';
+import type { AppSurfaceSpec, AppSurfaceDiagnostic, RpcEndpointSpec } from '../http/surface.ts';
 import { create_dev_route_error_check } from '../http/dev_route_error_check.ts';
 import { create_dev_set_cookie_check } from '../http/dev_set_cookie_check.ts';
 import { apply_middleware_specs, apply_route_specs, type RouteSpec } from '../http/route_spec.ts';
@@ -82,7 +78,7 @@ import {
 import { admit_origin_wildcards, ALLOWED_ORIGINS_VAR } from '../http/origin_wildcard.ts';
 import { create_host_gate_middleware_spec } from '../http/host.ts';
 import { register_action_ws } from '../actions/register_action_ws.ts';
-import { type ResolvedWsEndpointSpec, type WsEndpointSpec } from '../actions/ws_endpoint_spec.ts';
+import type { ResolvedWsEndpointSpec, WsEndpointSpec } from '../actions/ws_endpoint_spec.ts';
 import { create_revocation_guard } from '../actions/connection_closer.ts';
 import type { ConnectionRegistry } from '../actions/connection_registry.ts';
 import {

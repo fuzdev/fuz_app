@@ -26,7 +26,7 @@ import {
 	ERROR_CELL_PATH_ADMIN_ONLY,
 	type CellUpdateInput
 } from '#lib/auth/cell_action_specs.ts';
-import { type CellPath } from '#lib/auth/cell_json_schema.ts';
+import type { CellPath } from '#lib/auth/cell_json_schema.ts';
 import type { CellCreateAuthorize } from '#lib/auth/cell_create_authorize.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
 import type { TestApp } from '#lib/testing/test_app.ts';

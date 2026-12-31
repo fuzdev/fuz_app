@@ -32,7 +32,7 @@ import {
 	type CellUpdateOutput
 } from '#lib/auth/cell_action_specs.ts';
 import { create_cell_actions } from '#lib/auth/cell_actions.ts';
-import { type CellPath } from '#lib/auth/cell_json_schema.ts';
+import type { CellPath } from '#lib/auth/cell_json_schema.ts';
 import { cell_grant_create_action_spec } from '#lib/auth/cell_grant_action_specs.ts';
 import { ROLE_ADMIN } from '#lib/auth/role_schema.ts';
 import type { Uuid } from '#lib/primitive_schemas.ts';
