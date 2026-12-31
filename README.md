@@ -26,9 +26,9 @@ fuz_app is part of the [Fuz stack](https://www.fuz.dev/stack)
 AI disclosure: this codebase is LLM-generated with uneven human review.
 
 > ⚠️ This is a pre-alpha release, not ready for production.
-> There are no known security vulnerabilities,
-> and security has been \_the\_ primary focus for the initial release,
+> Security has been \_the\_ primary focus for the initial release,
 > but it shouldn't be trusted until audited.
+> See its [known limitations](docs/security.md#known-limitations).
 
 ## Usage
 

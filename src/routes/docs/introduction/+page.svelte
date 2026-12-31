@@ -29,9 +29,11 @@
 			</a>).
 		</p>
 		<aside>
-			⚠️ This is a pre-alpha release, not ready for production. There are no known security
-			vulnerabilities, and security has been _the_ primary focus for the initial release, but it
-			shouldn't be trusted until audited.
+			⚠️ This is a pre-alpha release, not ready for production. Security has been _the_ primary
+			focus for the initial release, but it shouldn't be trusted until audited. See its
+			<a href="https://github.com/fuzdev/fuz_app/blob/main/docs/security.md#known-limitations">
+				known limitations
+			</a>.
 		</aside>
 	</section>
 </TomeContent>
