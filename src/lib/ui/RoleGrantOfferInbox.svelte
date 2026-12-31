@@ -14,7 +14,7 @@ It fetches nothing: call `RoleGrantOffersState.fetch` on the state in
 
 	import { role_grant_offers_state_context } from './role_grant_offers_state.svelte.ts';
 	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
-	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error, type RequestErrorReasons } from './request_error.ts';
 	import { ROLE_GRANT_OFFER_MESSAGE_LENGTH_MAX } from '../auth/role_grant_offer_schema.ts';
@@ -89,7 +89,7 @@ It fetches nothing: call `RoleGrantOffersState.fetch` on the state in
 						</span>
 						<span
 							class="text_50 font_size_sm ml_auto"
-							title={format_datetime_local(offer.expires_at)}
+							title={format_datetime_utc(offer.expires_at)}
 						>
 							{texts.offer_expires({
 								time: texts.relative_time({ timestamp: offer.expires_at })

@@ -17,7 +17,7 @@ Needs `account_sessions_rpc_context` and `auth_state_context`.
 		AccountSessionsState,
 		account_sessions_rpc_context
 	} from './account_sessions_state.svelte.ts';
-	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
 	import Datatable from './Datatable.svelte';
@@ -100,11 +100,11 @@ Needs `account_sessions_rpc_context` and `auth_state_context`.
 					{/if}
 					<code class="text_50">{truncate_uuid(row.id)}</code>
 				{:else if column.key === 'created_at'}
-					<span title={format_datetime_local(row.created_at)}>
+					<span title={format_datetime_utc(row.created_at)}>
 						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'expires_at'}
-					<span title={format_datetime_local(row.expires_at)}>
+					<span title={format_datetime_utc(row.expires_at)}>
 						{texts.relative_time({ timestamp: row.expires_at })}
 					</span>
 				{:else if column.key === 'account_id'}

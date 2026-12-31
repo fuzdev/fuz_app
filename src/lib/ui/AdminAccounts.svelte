@@ -25,7 +25,7 @@ Needs `admin_accounts_rpc_context`. Labels scopes through `format_scope_context`
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { AdminAccountEntryJson } from '../auth/account_schema.ts';
-	import { format_datetime_local } from './ui_format.ts';
+	import { format_datetime_utc } from './ui_format.ts';
 	import { format_scope_context, resolve_scope_label } from './format_scope.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
@@ -95,13 +95,13 @@ Needs `admin_accounts_rpc_context`. Labels scopes through `format_scope_context`
 							{/if}
 						</span>
 					{/if}
-					<div class="text_50 font_size_sm" title={format_datetime_local(row.account.created_at)}>
+					<div class="text_50 font_size_sm" title={format_datetime_utc(row.account.created_at)}>
 						{texts.admin_joined({
 							time: texts.relative_time({ timestamp: row.account.created_at })
 						})}
 					</div>
 					{#if row.account.updated_at !== row.account.created_at}
-						<div class="text_50 font_size_sm" title={format_datetime_local(row.account.updated_at)}>
+						<div class="text_50 font_size_sm" title={format_datetime_utc(row.account.updated_at)}>
 							{texts.admin_updated({
 								time: texts.relative_time({ timestamp: row.account.updated_at })
 							})}
@@ -120,7 +120,7 @@ Needs `admin_accounts_rpc_context`. Labels scopes through `format_scope_context`
 							{#if role_grant.expires_at}
 								<span
 									class="text_50 font_size_sm"
-									title={format_datetime_local(role_grant.expires_at)}
+									title={format_datetime_utc(role_grant.expires_at)}
 								>
 									{texts.admin_expires({
 										time: texts.relative_time({ timestamp: role_grant.expires_at })
@@ -215,7 +215,7 @@ Needs `admin_accounts_rpc_context`. Labels scopes through `format_scope_context`
 						{@const undelete_error = admin_accounts.undelete.error(row.account.id)}
 						<span
 							class="chip font_size_sm palette_c"
-							title={format_datetime_local(row.account.deleted_at)}
+							title={format_datetime_utc(row.account.deleted_at)}
 						>
 							{texts.admin_deleted({
 								time: texts.relative_time({ timestamp: row.account.deleted_at })

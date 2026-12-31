@@ -98,11 +98,11 @@ export const format_value = (value: unknown): string => {
 
 /**
  * Format a timestamp as an absolute datetime string for title attributes, in
- * UTC despite the name.
+ * UTC.
  *
  * @returns a datetime like `"2026-03-21 14:30:00 UTC"`, or `''` for a date that doesn't parse
  */
-export const format_datetime_local = (timestamp: string | number | Date): string => {
+export const format_datetime_utc = (timestamp: string | number | Date): string => {
 	const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
 	if (Number.isNaN(date.getTime())) return '';
 	return date

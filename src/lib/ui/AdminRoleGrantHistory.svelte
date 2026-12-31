@@ -8,7 +8,7 @@ Needs `audit_log_rpc_context`. Labels scopes through `format_scope_context`.
 -->
 <script lang="ts">
 	import { AuditLogState, audit_log_rpc_context } from './audit_log_state.svelte.ts';
-	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, truncate_uuid } from './ui_format.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { RoleGrantHistoryEventJson } from '../auth/audit_log_schema.ts';
@@ -95,7 +95,7 @@ Needs `audit_log_rpc_context`. Labels scopes through `format_scope_context`.
 							truncate_uuid(row.target_actor_id ?? row.target_account_id ?? '?')}
 					</span>
 				{:else if column.key === 'created_at'}
-					<span title={format_datetime_local(row.created_at)}>
+					<span title={format_datetime_utc(row.created_at)}>
 						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.format}

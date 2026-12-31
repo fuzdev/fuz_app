@@ -16,7 +16,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import type { InviteWithUsernamesJson } from '../auth/invite_schema.ts';
-	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, truncate_uuid } from './ui_format.ts';
 	import OpenSignupToggle from './OpenSignupToggle.svelte';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
@@ -130,7 +130,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 				{#if column.key === 'claimed_at'}
 					{#if row.claimed_at}
 						<span class="chip palette_b">{texts.admin_invite_claimed()}</span>
-						<span class="text_50 font_size_sm" title={format_datetime_local(row.claimed_at)}>
+						<span class="text_50 font_size_sm" title={format_datetime_utc(row.claimed_at)}>
 							{#if row.claimed_by_username}
 								{texts.admin_claimed_by({ username: row.claimed_by_username })}
 							{/if}
@@ -140,7 +140,7 @@ Needs `admin_invites_rpc_context` and `app_settings_rpc_context`.
 						<span class="chip">{texts.admin_invite_unclaimed()}</span>
 					{/if}
 				{:else if column.key === 'created_at'}
-					<span title={format_datetime_local(row.created_at)}>
+					<span title={format_datetime_utc(row.created_at)}>
 						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'created_by'}

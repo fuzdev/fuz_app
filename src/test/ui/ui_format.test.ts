@@ -10,7 +10,7 @@ import {
 	format_relative_time,
 	format_uptime,
 	format_value,
-	format_datetime_local,
+	format_datetime_utc,
 	format_audit_metadata,
 	count_in_window,
 	truncate_middle,
@@ -268,35 +268,29 @@ describe('truncate_uuid', () => {
 	});
 });
 
-describe('format_datetime_local', () => {
+describe('format_datetime_utc', () => {
 	test('formats ISO string to readable UTC datetime', () => {
-		assert.strictEqual(
-			format_datetime_local('2026-03-21T14:30:00.000Z'),
-			'2026-03-21 14:30:00 UTC'
-		);
+		assert.strictEqual(format_datetime_utc('2026-03-21T14:30:00.000Z'), '2026-03-21 14:30:00 UTC');
 	});
 
 	test('formats Date object', () => {
 		assert.strictEqual(
-			format_datetime_local(new Date('2026-01-15T08:00:00.000Z')),
+			format_datetime_utc(new Date('2026-01-15T08:00:00.000Z')),
 			'2026-01-15 08:00:00 UTC'
 		);
 	});
 
 	test('formats numeric timestamp', () => {
 		const ms = new Date('2026-06-01T12:00:00.000Z').getTime();
-		assert.strictEqual(format_datetime_local(ms), '2026-06-01 12:00:00 UTC');
+		assert.strictEqual(format_datetime_utc(ms), '2026-06-01 12:00:00 UTC');
 	});
 
 	test('returns empty string for invalid date', () => {
-		assert.strictEqual(format_datetime_local('garbage'), '');
+		assert.strictEqual(format_datetime_utc('garbage'), '');
 	});
 
 	test('strips sub-second precision', () => {
-		assert.strictEqual(
-			format_datetime_local('2026-03-21T14:30:45.123Z'),
-			'2026-03-21 14:30:45 UTC'
-		);
+		assert.strictEqual(format_datetime_utc('2026-03-21T14:30:45.123Z'), '2026-03-21 14:30:45 UTC');
 	});
 });
 

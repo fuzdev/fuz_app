@@ -11,7 +11,7 @@ It fetches nothing: call `RoleGrantOffersState.fetch_history` on the state in
 	import { role_grant_offers_state_context } from './role_grant_offers_state.svelte.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
-	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, truncate_uuid } from './ui_format.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
 	import { is_iso8601_seconds_live } from '../timestamp.ts';
@@ -128,7 +128,7 @@ It fetches nothing: call `RoleGrantOffersState.fetch_history` on the state in
 					{@const status = status_of(row)}
 					<span class={status_chip_class(status)}>{texts[`offer_status_${status}`]()}</span>
 				{:else if column.key === 'expires_at'}
-					<span title={format_datetime_local(row.created_at)}>
+					<span title={format_datetime_utc(row.created_at)}>
 						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{/if}

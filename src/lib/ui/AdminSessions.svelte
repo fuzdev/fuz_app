@@ -11,7 +11,7 @@ Needs `admin_accounts_rpc_context`.
 
 	import { AdminSessionsState } from './admin_sessions_state.svelte.ts';
 	import { admin_accounts_rpc_context } from './admin_accounts_state.svelte.ts';
-	import { format_datetime_local, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, truncate_uuid } from './ui_format.ts';
 	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
@@ -57,11 +57,11 @@ Needs `admin_accounts_rpc_context`.
 				{#if column.key === 'id'}
 					<code class="font_size_sm text_50">{truncate_uuid(row.id)}</code>
 				{:else if column.key === 'created_at'}
-					<span title={format_datetime_local(row.created_at)}>
+					<span title={format_datetime_utc(row.created_at)}>
 						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'expires_at'}
-					<span title={format_datetime_local(row.expires_at)}>
+					<span title={format_datetime_utc(row.expires_at)}>
 						{texts.relative_time({ timestamp: row.expires_at })}
 					</span>
 				{:else if column.key === 'account_id'}

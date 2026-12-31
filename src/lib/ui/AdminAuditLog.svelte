@@ -23,7 +23,7 @@ loaded, a message says to refresh.
 		AUDIT_EVENT_TYPES,
 		type AuditLogEventWithUsernamesJson
 	} from '../auth/audit_log_schema.ts';
-	import { format_datetime_local, format_audit_metadata, truncate_uuid } from './ui_format.ts';
+	import { format_datetime_utc, format_audit_metadata, truncate_uuid } from './ui_format.ts';
 	import Datatable from './Datatable.svelte';
 	import type { DatatableColumn } from './datatable.ts';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
@@ -140,7 +140,7 @@ loaded, a message says to refresh.
 		<Datatable {columns} rows={audit_log.events} row_key={(row) => row.id} height="500px">
 			{#snippet cell(column, row)}
 				{#if column.key === 'created_at'}
-					<span title={format_datetime_local(row.created_at)}>
+					<span title={format_datetime_utc(row.created_at)}>
 						{texts.relative_time({ timestamp: row.created_at })}
 					</span>
 				{:else if column.key === 'event_type'}

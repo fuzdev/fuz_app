@@ -28,7 +28,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 	import { AuditLogState, audit_log_rpc_context } from './audit_log_state.svelte.ts';
 	import { AppSettingsState, app_settings_rpc_context } from './app_settings_state.svelte.ts';
 	import { AUDIT_LOG_FIND_LIMIT_MAX } from '../auth/admin_action_specs.ts';
-	import { format_datetime_local, count_in_window } from './ui_format.ts';
+	import { format_datetime_utc, count_in_window } from './ui_format.ts';
 	import ConfirmButton from '@fuzdev/fuz_ui/ConfirmButton.svelte';
 	import { fuz_app_texts_context } from './fuz_app_texts.ts';
 	import { format_request_error } from './request_error.ts';
@@ -201,7 +201,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 						{#if piece.slot === 'username'}
 							<strong>{most_recent.username}</strong>
 						{:else if piece.slot === 'time'}
-							<span class="text_50" title={format_datetime_local(most_recent.created_at)}>
+							<span class="text_50" title={format_datetime_utc(most_recent.created_at)}>
 								{texts.relative_time({ timestamp: most_recent.created_at })}
 							</span>
 						{:else}
@@ -287,7 +287,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 			<ul class="compact-list">
 				{#each recent_events as event (event.id)}
 					<li>
-						<span class="text_50 font_size_sm" title={format_datetime_local(event.created_at)}>
+						<span class="text_50 font_size_sm" title={format_datetime_utc(event.created_at)}>
 							{texts.relative_time({ timestamp: event.created_at })}
 						</span>
 						<code class="font_size_sm">{event.event_type}</code>
@@ -325,7 +325,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				{#if failed_logins[0]}
 					<span
 						class="text_50 font_size_sm"
-						title={format_datetime_local(failed_logins[0].created_at)}
+						title={format_datetime_utc(failed_logins[0].created_at)}
 					>
 						{texts.admin_latest({
 							time: texts.relative_time({ timestamp: failed_logins[0].created_at })
@@ -354,7 +354,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 				<ul class="compact-list">
 					{#each role_grant_changes.slice(0, 4) as event (event.id)}
 						<li class="font_size_sm">
-							<span class="text_50" title={format_datetime_local(event.created_at)}>
+							<span class="text_50" title={format_datetime_utc(event.created_at)}>
 								{texts.relative_time({ timestamp: event.created_at })}
 							</span>
 							<code>
@@ -394,7 +394,7 @@ Needs the four contexts of `provide_admin_rpc_contexts`, and `auth_state_context
 						: split_text(texts.admin_last_changed, ['time'])
 					as piece, i (i)}
 						{#if piece.slot === 'time'}
-							<span title={format_datetime_local(app_settings.settings.updated_at)}>
+							<span title={format_datetime_utc(app_settings.settings.updated_at)}>
 								{texts.relative_time({ timestamp: app_settings.settings.updated_at })}
 							</span>
 						{:else if piece.slot === 'username'}
