@@ -395,9 +395,16 @@ specs mounted once, at its path, in its order — assembly throws otherwise
 transform_middleware: (specs) => [
 	{ name: 'body_cap', path: '*', handler: body_cap },
 	...specs,
-	{ name: 'token_policy', path: '/api/*', handler: token_policy }
+		{ name: 'token_policy', path: '/api/*', handler: token_policy }
 ],
 ```
+
+A middleware that needs a JSON route's body reads it ahead of the route,
+through Hono (`c.req.text()`, `c.req.json()`), and the route's own read then
+takes it from Hono's cache. After the route it can't: `read_json_body` reads
+the request's stream, so a later read through Hono throws on a body that
+declared its length (`http/json_text.ts`).
+
 
 ### Rate limiters
 
