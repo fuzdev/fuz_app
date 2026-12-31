@@ -935,9 +935,11 @@ The twins differ in four places:
   upload included, until the response. Past what the budget can hold it stops
   buffering, and a handler that streams the body itself still gets all of it.
   Rust charges only what a JSON handler reads.
-- **How long a body may take.** Rust gives a JSON body 30 seconds to arrive. TS
-  sets no time of its own, so a request that stalls holds what it sent until the
-  runtime's own request timeout or the client is gone.
+- **How long a body may take.** Rust gives a JSON body 30 seconds to arrive, and
+  answers one that takes longer as a body it couldn't read, a plain-text 400 from
+  the extractor, so ahead of the handler's own 415 or 401. TS sets no time of
+  its own, so a request that stalls holds what it sent until the runtime's own
+  request timeout or the client is gone.
 - **When a WebSocket request is credited.** TypeScript runs every accepted
   message to completion, so both charges are credited when the handler
   returns, a socket's close included. Rust credits the socket's count when the
