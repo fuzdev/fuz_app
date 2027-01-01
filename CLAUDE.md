@@ -193,7 +193,7 @@ The app routes on the raw path (`new Hono({getPath: get_request_path})`):
 nothing is percent-decoded before the router, so `/%61pi/x` is not `/api/x`,
 here as on the Rust spine, and every path-keyed scope above reads that same path.
 A runtime's own URL handling still runs first — Node and Bun resolve dot segments
-before the app sees the request, which the Rust spine does not
+before the app sees the request (Node refuses a percent-encoded one), which the Rust spine does not
 (./docs/security.md §CSRF Protection, "One spelling per path").
 
 `transform_middleware` receives shallow copies of the host gate (5), the

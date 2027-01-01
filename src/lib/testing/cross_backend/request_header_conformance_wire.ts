@@ -7,10 +7,8 @@ import '../assert_dev_env.ts';
  * credential authenticated it.
  *
  * Where the unit legs read the lines with each spine's readers, this sends
- * them: the runtime's HTTP parser, its view of repeated and empty lines (on
- * `@hono/node-server` a WebSocket upgrade's `Headers` are rebuilt from Node's
- * deduplicated view), and the whole middleware chain sit between the bytes
- * and the answer.
+ * them: the runtime's HTTP parser, its view of repeated and empty lines, and
+ * the whole middleware chain sit between the bytes and the answer.
  *
  * Every wire row is sent:
  *
@@ -63,6 +61,7 @@ import {
 	type RuntimeRefusal
 } from './capabilities.ts';
 import {
+	check_runtime_refusal,
 	CREDENTIAL_SESSION_ACCOUNT_USERNAME,
 	credential_of_verify_response,
 	format_authenticated_credential,
@@ -149,9 +148,6 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
 	[ERROR_FORBIDDEN_ORIGIN]: 403,
 	[ERROR_UNSUPPORTED_CONTENT_TYPE]: 415
 };
-
-/** The status a runtime answers a `RuntimeRefusal` with, before the app runs. */
-const RUNTIME_REFUSAL_STATUS = 400;
 
 /** One wire row with its placeholders filled. */
 interface WireCheck {
@@ -249,18 +245,6 @@ export const describe_request_header_conformance_wire_cross_tests = (
 				(send === 'upgrade' || refusal !== 'empty_host') &&
 				capabilities.runtime_refusals.includes(refusal)
 		);
-
-	/** A response against the runtime's own bodiless refusal. */
-	const check_runtime_refusal = (
-		response: RawHttpResponse,
-		refusal: RuntimeRefusal
-	): Array<string> =>
-		response.status === RUNTIME_REFUSAL_STATUS && response.body === ''
-			? []
-			: [
-					`expected the runtime's bodiless ${RUNTIME_REFUSAL_STATUS} (${refusal}, declared by ` +
-						`runtime_refusals), got ${response.status} (${response.body.slice(0, 80)})`
-				];
 
 	/** Send one row as an RPC `POST`. */
 	const check_post = async (

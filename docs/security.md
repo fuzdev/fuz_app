@@ -2773,9 +2773,10 @@ unmatched path outside the auth scope — and every path-keyed scope (the auth
 middleware, the origin check's carve-outs, the invalid-cookie clear) reads
 that same raw path, as the Rust spine's do. Dot segments are the one
 difference that remains, and it is the runtime's: Node and Bun resolve
-`/api/../health` to `/health` (the encoded `%2e%2e` included) before the app
-sees the request, while the Rust spine matches the path as sent and answers
-404. Neither reading crosses a scope, since each spine routes and scopes on
+`/api/../health` to `/health` before the app sees the request, while the Rust
+spine matches the path as sent and answers 404. Written with a `%2e`, Bun
+resolves the segment too, and `@hono/node-server` answers a bodiless 400 of its
+own. No reading crosses a scope, since each spine routes and scopes on
 the one path it has.
 
 The query and path params decode the same way on both spines: every read

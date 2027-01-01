@@ -999,8 +999,8 @@ const check_header_lines = (lines: unknown, label: string): ReadonlyArray<string
  * A success's `Set-Cookie` lines follow the middleware's.
  *
  * A `HEAD` gets the status and headers of the `GET`, but an SSE answer's without
- * `Connection`. Hono drops a `HEAD` body without cancelling it, so a stream is released
- * here: an SSE stream is closed, and a raw stream body is cancelled.
+ * `Connection`. Its stream is released here: an SSE stream is closed, and a raw stream
+ * body is cancelled.
  *
  * @throws TypeError when the runtime refuses the body, which the prepare doesn't always
  *   see, such as a stream that was read from and released, on some runtimes

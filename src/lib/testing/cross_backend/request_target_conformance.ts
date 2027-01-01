@@ -53,7 +53,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 
 import { PERCENT_DECODE_ERRORS } from '../../http/request_target.ts';
-import type { GatingCapability } from './capabilities.ts';
+import { RUNTIME_REFUSALS, type GatingCapability } from './capabilities.ts';
 
 /** A refusal in the table: the reader's `PercentDecodeError`. */
 export const RequestTargetConformanceRefused = object({ refused: literals(PERCENT_DECODE_ERRORS) });
@@ -161,6 +161,12 @@ export const RequestTargetConformanceWireRow = object({
 	 * `expect` is then the answer where the path reaches the router raw.
 	 */
 	expect_where_dot_segments_resolved: optional(RequestTargetConformanceExpect),
+	/**
+	 * The runtime traits the row meets before the app runs: a backend declaring
+	 * one (`BackendCapabilities.runtime_refusals`) answers the runtime's bodiless
+	 * `400` in place of either answer above.
+	 */
+	runtime_refusals: optional(pipe(array(literals(RUNTIME_REFUSALS)), min_length(1))),
 	note: optional(string)
 });
 export type RequestTargetConformanceWireRow = Infer<typeof RequestTargetConformanceWireRow>;

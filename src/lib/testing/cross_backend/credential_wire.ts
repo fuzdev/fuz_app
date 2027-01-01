@@ -43,6 +43,7 @@ import {
 	RAW_WS_OPCODE_TEXT,
 	type RawWsClient
 } from '../transports/ws_raw_client.ts';
+import type { RuntimeRefusal } from './capabilities.ts';
 import type { CrossProcessSetupOptions, TestFixture } from './setup.ts';
 
 /**
@@ -259,6 +260,25 @@ export const credential_of_verify_response = (
 	if (response.status !== 200) return { unexpected: `status ${response.status}` };
 	return credential;
 };
+
+/** The status a runtime answers a `RuntimeRefusal` with, before the app runs. */
+const RUNTIME_REFUSAL_STATUS = 400;
+
+/**
+ * Hold a response to the runtime's own bodiless refusal.
+ *
+ * @returns what disagrees, empty when nothing does
+ */
+export const check_runtime_refusal = (
+	response: RawHttpResponse,
+	refusal: RuntimeRefusal
+): Array<string> =>
+	response.status === RUNTIME_REFUSAL_STATUS && response.body === ''
+		? []
+		: [
+				`expected the runtime's bodiless ${RUNTIME_REFUSAL_STATUS} (${refusal}, declared by ` +
+					`runtime_refusals), got ${response.status} (${response.body.slice(0, 80)})`
+			];
 
 /**
  * Send a WebSocket upgrade to `ws_path` carrying `header_lines` after the

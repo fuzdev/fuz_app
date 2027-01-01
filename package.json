@@ -35,7 +35,7 @@
     "#routes/*": "./src/routes/*"
   },
   "engines": {
-    "node": ">=24.14"
+    "node": ">=26.15"
   },
   "peerDependencies": {
     "@electric-sql/pglite": ">=0.4",
@@ -46,11 +46,11 @@
     "@fuzdev/fuz_util": ">=0.89.0",
     "@fuzdev/pglet-wasm": ">=0.3.0",
     "@hono/bun": ">=1",
-    "@hono/node-server": ">=2.1.9",
+    "@hono/node-server": ">=2.2.0",
     "@node-rs/argon2": ">=2",
     "@sveltejs/kit": "^3",
     "esm-env": "^1",
-    "hono": ">=4",
+    "hono": ">=5",
     "pg": ">=8",
     "svelte": "^5.63.0",
     "vitest": "^5",
@@ -95,7 +95,7 @@
     }
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.8",
+    "@electric-sql/pglite": "^0.6.4",
     "@fuzdev/blake3-wasm": "^0.2.1",
     "@fuzdev/fuz_code": "^0.63.0",
     "@fuzdev/fuz_css": "^0.89.0",
@@ -105,8 +105,8 @@
     "@fuzdev/gro": "^0.248.0",
     "@fuzdev/mdz": "^0.15.0",
     "@fuzdev/pglet-wasm": "^0.4.0",
-    "@hono/bun": "^1.0.1",
-    "@hono/node-server": "^2.1.9",
+    "@hono/bun": "^1.0.3",
+    "@hono/node-server": "^2.2.0",
     "@node-rs/argon2": "^2.0.2",
     "@ryanatkn/eslint-config": "^0.13.2",
     "@sveltejs/adapter-static": "^4.0.1",
@@ -119,9 +119,9 @@
     "eslint": "^9.39.4",
     "eslint-plugin-svelte": "^3.15.1",
     "esm-env": "^1.2.2",
-    "hono": "^4.13.19",
+    "hono": "^5.0.7",
     "jsdom": "^28.1.0",
-    "pg": "^8.20.0",
+    "pg": "^8.23.1",
     "svelte": "^5.63.0",
     "svelte-check": "^4.7.8",
     "svelte-docinfo": "^0.24.0",
@@ -131,7 +131,7 @@
     "typescript-eslint": "^8.71.1",
     "vite": "^8.3.8",
     "vitest": "^5.0.0",
-    "ws": "^8.20.1"
+    "ws": "^8.23.4"
   },
   "sideEffects": [
     "**/*.css"

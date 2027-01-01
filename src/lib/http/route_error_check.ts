@@ -227,7 +227,7 @@ const to_route_path_source = (template: string): string => {
 
 /**
  * Compile a Hono path template to an anchored `RegExp` over raw request paths,
- * reading it as Hono 4's RegExpRouter does. A segment is one of:
+ * reading it as Hono's RegExpRouter does. A segment is one of:
  *
  * - `:name`, one non-empty segment
  * - `:name{re}`, the pattern `re`, which may span segments

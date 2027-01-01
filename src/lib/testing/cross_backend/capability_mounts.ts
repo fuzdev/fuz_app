@@ -106,7 +106,7 @@ export const UNPROBED_CAPABILITIES: Readonly<Record<UnprobedCapability, string>>
 		"a trait of the backend's WebSocket runtime, not a mount; the outbound overflow suite fails a `true` the backend doesn't honor",
 	ws_refusal_body: "a trait of the backend's HTTP runtime, not a mount",
 	runtime_refusals:
-		"a trait of the backend's HTTP runtime, not a mount; the request header wire leg fails a declaration the runtime doesn't honor",
+		"a trait of the backend's HTTP runtime, not a mount; the request header and request target wire legs fail a declaration the runtime doesn't honor",
 	runtime_resolves_dot_segments:
 		"a trait of the backend's HTTP runtime, not a mount; the request target wire leg fails a declaration the runtime doesn't honor",
 	spine_fallback:

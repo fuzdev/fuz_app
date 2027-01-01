@@ -43,9 +43,10 @@ import {
  * The refusals a runtime makes before the app runs, which
  * `BackendCapabilities.runtime_refusals` declares: `empty_host`, a WebSocket
  * upgrade whose first `Host` line is empty; `repeated_host`, any request with
- * more than one `Host` line.
+ * more than one `Host` line; `encoded_dot_segment`, any request whose path has a
+ * `.` or `..` segment written with a `%2e`.
  */
-export const RUNTIME_REFUSALS = ['empty_host', 'repeated_host'] as const;
+export const RUNTIME_REFUSALS = ['empty_host', 'repeated_host', 'encoded_dot_segment'] as const;
 
 /** One of `RUNTIME_REFUSALS`. */
 export type RuntimeRefusal = (typeof RUNTIME_REFUSALS)[number];
@@ -190,13 +191,15 @@ export interface BackendCapabilities {
 	readonly ws_refusal_body: boolean;
 	/**
 	 * The requests the runtime refuses itself, before the app runs. Not a gate:
-	 * the request header wire leg
-	 * (`describe_request_header_conformance_wire_cross_tests`) expects the
+	 * the request header and request target wire legs
+	 * (`describe_request_header_conformance_wire_cross_tests`,
+	 * `describe_request_target_conformance_wire_cross_tests`) expect the
 	 * runtime's bodiless `400` for a row naming a refusal the backend declares
 	 * (`empty_host` on the upgrade alone), and the table's own answer otherwise.
 	 *
-	 * `['empty_host']` on Node, `['repeated_host']` on Bun, and `[]` on the Rust
-	 * spine, whose host gate answers both.
+	 * `['empty_host', 'encoded_dot_segment']` on Node, `['repeated_host']` on Bun,
+	 * and `[]` on the Rust spine, whose host gate answers both `Host` cases and
+	 * whose router reads the segment as text.
 	 */
 	readonly runtime_refusals: ReadonlyArray<RuntimeRefusal>;
 	/**
@@ -208,6 +211,7 @@ export interface BackendCapabilities {
 	 * raw-path `expect` otherwise.
 	 *
 	 * `true` on Node and Bun, and in-process, where a `Request` does the same.
+	 * Node refuses the percent-encoded ones first (`runtime_refusals`).
 	 * `false` on the Rust spine, whose router matches the raw path.
 	 */
 	readonly runtime_resolves_dot_segments: boolean;

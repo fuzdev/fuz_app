@@ -6,6 +6,7 @@
 
 import { describe, test, assert } from 'vitest';
 import { Hono } from 'hono';
+import { RegExpRouter } from 'hono/router/reg-exp-router';
 import { TrieRouter } from 'hono/router/trie-router';
 import {
 	literal,
@@ -211,17 +212,16 @@ describe('resolve_valid_path — the template read as Hono reads it', () => {
 		);
 	});
 
-	test('the {re} is grouped before it is anchored, as RegExpRouter reads an alternation, the stricter reading', async () => {
-		// `^a|b$` would take `ab` by its first branch; RegExpRouter refuses it
+	test('the {re} is grouped before it is anchored, as Hono reads an alternation', async () => {
+		// `^a|b$` would take `ab` by its first branch, which each of Hono's routers refuses
 		const template = '/f/:n{a|b}';
 		assert.throws(() => resolve_valid_path(template, undefined, { n: 'ab' }));
-		const app = new Hono();
-		app.get(template, (c) => c.text('hit'));
-		assert.strictEqual((await app.request('/f/ab')).status, 404);
-		// TrieRouter leaves the alternation ungrouped and takes it, so refusing is the stricter side
-		const trie_app = new Hono({ router: new TrieRouter() });
-		trie_app.get(template, (c) => c.text('hit'));
-		assert.strictEqual(await (await trie_app.request('/f/ab')).text(), 'hit');
+		for (const router of [new RegExpRouter<any>(), new TrieRouter<any>()]) {
+			const app = new Hono({ router });
+			app.get(template, (c) => c.text('hit'));
+			assert.strictEqual((await app.request('/f/ab')).status, 404);
+			assert.strictEqual((await app.request('/f/b')).status, 200);
+		}
 		assert.strictEqual(resolve_valid_path(template, undefined, { n: 'a' }), '/f/a');
 	});
 

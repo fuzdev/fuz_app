@@ -177,9 +177,10 @@ export const ts_default_capabilities: FamilyDefaultCapabilities = Object.freeze(
 	// sends none. A Bun-served one overrides to `true`.
 	ws_refusal_body: false,
 	// `@hono/node-server` answers an upgrade whose first `Host` line is empty
-	// with a bodiless 400 before the app runs. A Bun-served one overrides to
+	// with a bodiless 400 before the app runs, and from 2.2.0, the peer floor, a
+	// path with an encoded dot segment. A Bun-served one overrides to
 	// `['repeated_host']`.
-	runtime_refusals: Object.freeze(['empty_host'] as const),
+	runtime_refusals: Object.freeze(['empty_host', 'encoded_dot_segment'] as const),
 	// Node builds the request's URL by the WHATWG parser, dot segments resolved;
 	// Bun does the same.
 	runtime_resolves_dot_segments: true,
@@ -210,7 +211,8 @@ export const rust_default_capabilities: FamilyDefaultCapabilities = Object.freez
 	ws_unread_ping_cut: true,
 	// axum sends a refused upgrade's response as built, body included.
 	ws_refusal_body: true,
-	// hyper hands an empty or a repeated `Host` to the host gate.
+	// hyper hands an empty or a repeated `Host` to the host gate, and an encoded
+	// dot segment to the router.
 	runtime_refusals: Object.freeze([]),
 	// axum routes the raw path, dot segments kept.
 	runtime_resolves_dot_segments: false,

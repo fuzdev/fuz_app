@@ -183,7 +183,7 @@ export const split_request_url = (url: string): { path: string; query: string | 
  * the origin carve-outs, the session-cookie clear, the unmatched-route
  * handler) reads the spelling the router matched. Dot segments are the
  * runtime's: Node and Bun resolve them while building the request's URL,
- * before this runs.
+ * before this runs, and Node refuses a percent-encoded one.
  *
  * @param request - the request, its `url` as the runtime serialized it
  */

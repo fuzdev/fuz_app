@@ -307,8 +307,8 @@ describe('bearer token sent as two header lines', () => {
 			name: 'repeated Authorization',
 			expected_status: 'next'
 		});
-		// the raw header list `@hono/node-server` hands over — on a WebSocket
-		// upgrade the Fetch headers beside it hold the first line alone — and the
+		// the raw header list `@hono/node-server` hands over, the Fetch headers
+		// beside it holding the first line alone so only the list can tell, and the
 		// join a runtime with no per-line view hands over instead
 		const requests: Array<[label: string, init: RequestInit, env: object | undefined]> = [
 			[

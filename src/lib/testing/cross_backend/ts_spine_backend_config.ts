@@ -74,7 +74,7 @@ const ts_spine_capabilities: BackendCapabilities = to_reference_spine_capabiliti
  * `ws_refusal_body: true` (`Bun.serve` sends a refused upgrade's response as
  * built) and `runtime_refusals: ['repeated_host']`: from Bun 1.5.0, the tested
  * floor, its parser answers a second `Host` line with a bodiless `400`, and the
- * host gate still answers an empty `Host`.
+ * host gate still answers an empty `Host`. It resolves an encoded dot segment.
  */
 const ts_spine_bun_declared_capabilities: ConsumerCapabilities = Object.freeze({
 	...ts_spine_declared_capabilities,

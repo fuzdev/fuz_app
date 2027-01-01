@@ -139,6 +139,8 @@ afterAll(() => cleanup());
 
 **Limitations:**
 
+- A new PGlite can carry a new PostgreSQL major, which can't open the old one's data directory:
+  0.5 is PostgreSQL 18 and 0.6 is 19. Dump the data with the old version and load it with the new
 - PGlite's WASM cold start adds a noticeable delay to the first connection
   (cached after)
 - No WAL-based replication or point-in-time recovery

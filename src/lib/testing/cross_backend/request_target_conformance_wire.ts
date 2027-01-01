@@ -46,8 +46,13 @@ import {
 	type RawHttpResponse
 } from '../transports/raw_http.ts';
 import { connect_raw_ws } from '../transports/ws_raw_client.ts';
-import { requires, test_if, type BackendCapabilities } from './capabilities.ts';
-import { send_raw_upgrade } from './credential_wire.ts';
+import {
+	requires,
+	test_if,
+	type BackendCapabilities,
+	type RuntimeRefusal
+} from './capabilities.ts';
+import { check_runtime_refusal, send_raw_upgrade } from './credential_wire.ts';
 import {
 	fill_request_target_conformance_placeholders,
 	load_request_target_conformance,
@@ -71,7 +76,8 @@ export interface RequestTargetConformanceWireCrossTestOptions {
 	 * `ws`, `sse`, `account_status`, `fact_serving`,
 	 * `fact_serving_admin_hash` and `spine_fallback` gate the rows that require
 	 * them, `ws_refusal_body` whether a refused upgrade's code is read, and
-	 * `runtime_resolves_dot_segments` which answer a dot-segment row expects.
+	 * `runtime_resolves_dot_segments` and `runtime_refusals` which answer a
+	 * dot-segment row expects.
 	 */
 	readonly capabilities: BackendCapabilities;
 	/** Base URL the spawned backend is reachable at (e.g. `http://localhost:1178`). */
@@ -260,6 +266,10 @@ export const describe_request_target_conformance_wire_cross_tests = (
 			? row.expect_where_dot_segments_resolved
 			: row.expect;
 
+	/** The refusal the backend's runtime declares for this row, if any. */
+	const find_runtime_refusal = (row: RequestTargetConformanceWireRow): RuntimeRefusal | undefined =>
+		row.runtime_refusals?.find((refusal) => capabilities.runtime_refusals.includes(refusal));
+
 	/** The session cookie's `name=value` the fixture sends. */
 	const session_cookie = (fixture: TestFixture): string => {
 		const cookie = fixture.create_session_headers().cookie;
@@ -303,6 +313,8 @@ export const describe_request_target_conformance_wire_cross_tests = (
 		const head_request = row.method === 'HEAD';
 		const response = raw_http_parse_response(received, { head_request });
 		if (!response) return [`no whole response (${received.slice(0, 80)})`];
+		const runtime = find_runtime_refusal(row);
+		if (runtime !== undefined) return check_runtime_refusal(response, runtime);
 		return check_answer(response, expected(row), {
 			body_optional: false,
 			head_request,
@@ -318,7 +330,8 @@ export const describe_request_target_conformance_wire_cross_tests = (
 		const target = fill_request_target_conformance_placeholders(row.target, placeholders);
 		const host = row.host ?? url.host;
 		const header_lines = principal_lines(row, fixture);
-		if (expected(row).status === 101) {
+		const runtime = find_runtime_refusal(row);
+		if (runtime === undefined && expected(row).status === 101) {
 			let client;
 			try {
 				client = await connect_raw_ws({
@@ -341,6 +354,7 @@ export const describe_request_target_conformance_wire_cross_tests = (
 			header_lines
 		});
 		if ('failure' in response) return [response.failure];
+		if (runtime !== undefined) return check_runtime_refusal(response, runtime);
 		return check_answer(response, expected(row), {
 			body_optional: !capabilities.ws_refusal_body,
 			head_request: false,
@@ -361,7 +375,7 @@ export const describe_request_target_conformance_wire_cross_tests = (
 		);
 		const failures: Array<string> = [];
 		for (const row of rows) {
-			const label = `${row.name} [${row.method} ${row.target} as ${row.as}${row.origin ? ` from ${row.origin}` : ''}, expected ${format_expect(expected(row))}]`;
+			const label = `${row.name} [${row.method} ${row.target} as ${row.as}${row.origin ? ` from ${row.origin}` : ''}, expected ${find_runtime_refusal(row) ?? format_expect(expected(row))}]`;
 			const row_failures = upgrade
 				? await check_upgrade(row, fixture)
 				: await check_request(row, fixture);

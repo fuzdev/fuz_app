@@ -84,4 +84,19 @@ describe('request target conformance', () => {
 			}
 		}
 	});
+
+	test('the rows with an encoded dot segment are the ones naming its refusal', () => {
+		const named = table.wire.filter((r) => r.runtime_refusals?.includes('encoded_dot_segment'));
+		const encoded = table.wire.filter((r) =>
+			r.target
+				.split(/[?#]/)[0]!
+				.split('/')
+				.some((s) => s.includes('%') && /^\.{1,2}$/.test(s.replace(/%2e/gi, '.')))
+		);
+		assert.isNotEmpty(encoded);
+		assert.deepStrictEqual(
+			named.map((r) => r.name),
+			encoded.map((r) => r.name)
+		);
+	});
 });

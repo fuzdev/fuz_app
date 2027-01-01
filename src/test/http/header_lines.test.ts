@@ -49,8 +49,8 @@ describe('get_header_lines', () => {
 	});
 
 	test("with Node's raw header list, a repeated header is its lines", async () => {
-		// the Fetch headers here are what `@hono/node-server` builds for a
-		// WebSocket upgrade: Node's deduplicated view, the first line alone
+		// the Fetch headers here hold the first line alone, so the lines can
+		// only come from the raw list
 		const lines = await read(
 			['authorization', 'cookie', 'x-daemon-token', 'x-absent'],
 			{ Authorization: 'Bearer first' },

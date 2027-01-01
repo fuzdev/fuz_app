@@ -7,11 +7,7 @@
  * (`http/request_headers.ts`) decide on the lines: an `Authorization` or
  * `X-Daemon-Token` sent twice is discarded, an `Origin` or `Host` sent twice is
  * refused, and that takes knowing it was sent twice. `Headers.get` joins
- * repeated lines into one value. On a WebSocket upgrade it hides more:
- * `@hono/node-server` builds those `Headers` from Node's
- * `IncomingMessage.headers`, which keeps only the first line of some headers
- * (`Authorization` and `Host` among them), and it leaves out a header whose
- * value is empty.
+ * repeated lines into one value.
  *
  * @module
  */

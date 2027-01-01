@@ -67,7 +67,7 @@ export const create_route_lookup = <
 	const values = routes.map(to_value);
 	// `new Hono()`'s own router: a `RegExpRouter`, or a `TrieRouter` where the
 	// route set has a template the first can't compile — the two differ on an
-	// edge or two (`/w/*/c` on `/w//c`), so the lookup takes the one Hono would
+	// edge (a pattern starting with `^`, as `:n{^b}`), so the lookup takes the one Hono would
 	const router = new SmartRouter<number>({
 		routers: [new RegExpRouter(), new TrieRouter()]
 	});

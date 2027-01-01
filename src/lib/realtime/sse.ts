@@ -92,7 +92,7 @@ export interface SseStreamOptions {
  * evicting one that is.
  *
  * A handler may first read the signal after an `await`, once the client is gone. That read
- * is already aborted on `@hono/node-server` from 2.1.9, the peer floor, and on Bun.
+ * is already aborted on `@hono/node-server` from 2.1.9 and on Bun.
  */
 const watch_client_disconnect = (c: Context, on_gone: () => void): void => {
 	// TODO on Deno a signal first read after the client left reads as not aborted, and
