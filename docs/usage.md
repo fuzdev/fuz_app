@@ -7,29 +7,42 @@ see ../CLAUDE.md. For testing patterns, see ./testing.md.
 
 ## Writing Route Specs
 
-Every route requires `input` and `output` schemas, each a
-`@fuzdev/fuz_schema` schema (`params` and `query` too, each an object
-schema), and lists in `errors` the error definitions
-(`rest_error`, `REST_*`) its handler answers beyond the derived ones. Input is
-validated before the handler runs. A handler takes one argument, the route
-context, and reads the validated data as `route.input` (and `route.params`,
-`route.query`), typed from the spec's schemas. It never receives the Hono
-context: `route` also carries `auth` (non-null by type on a route that
-requires an account), `credential`, `client_ip`, `signal`, `db`, and readers
-for what the pipeline doesn't validate (`src/lib/http/CLAUDE.md`
-§`RouteContext` — what a handler gets).
+Every route declares an `input` and an `output` schema, each a
+`@fuzdev/fuz_schema` schema. `params` and `query` are schemas too, each an
+object schema. The framework validates the input before the handler runs.
 
-A handler returns a result and the framework builds the response:
-`route_ok(value)` answers `value` as JSON at 200, `route_fail(def, fields?)`
-the definition's body at its status with its headers (`Retry-After`),
-`route_raw({status, headers?, body?})` an answer the route spells itself (an
-empty body, text, bytes, a stream), and `route_sse(stream)` an event stream
-opened with `route.open_sse`. Each is data: the framework builds the response
-after the route's transaction commits (`route_ok`, `route_raw`, `route_sse`) or rolls back (`route_fail`), so a handler never returns a
-`Response`. `define_route` checks them against the route: the value
-against `output`, each failure against `errors` and the codes `auth` and
-`rate_limit` derive (the 401, the guards' 403s, the 429). A session cookie rides the
-success: `route_ok(value, {set_cookie: [await sign_session_cookie(…)]})`.
+The framework derives the errors it answers itself. In `errors`, list the
+error definitions (`rest_error`, `REST_*`) the handler answers beyond those.
+
+**What a handler gets.** A handler takes one argument, the route context. It
+reads the validated data as `route.input`, `route.params`, and `route.query`,
+typed from the spec's schemas. `route` also carries:
+
+- `auth`, non-null by type on a route that requires an account
+- `credential`, `client_ip`, `signal`, and `db`
+- readers for what the pipeline doesn't validate (`src/lib/http/CLAUDE.md`
+  §`RouteContext` — what a handler gets)
+
+It never receives the Hono context.
+
+**What a handler returns.** A handler returns a result, never a `Response`:
+
+- `route_ok(value)` — `value` as JSON, at 200
+- `route_fail(def, fields?)` — the definition's body at its status, with its
+  headers (`Retry-After`)
+- `route_raw({status, headers?, body?})` — an answer the route spells itself:
+  an empty body, text, bytes, a stream
+- `route_sse(stream)` — an event stream opened with `route.open_sse`
+
+Each is data. The framework builds the response once the route's transaction
+has ended: a `route_fail` rolls it back, and the others commit it.
+
+`define_route` checks the results against the route. The value has to match
+`output`. Each failure has to be in `errors`, or be one that `auth` and
+`rate_limit` derive: the 401, the guards' 403s, the 429.
+
+To set a session cookie, pass it with the success:
+`route_ok(value, {set_cookie: [await sign_session_cookie(…)]})`.
 
 ```typescript
 import { define_route } from '@fuzdev/fuz_app/http/route_spec.ts';
@@ -58,51 +71,67 @@ const my_route_spec = define_route({
 });
 ```
 
-- `literal(null)` for routes with no request body — a `GET` carries none, so
-  its fields go on `query` (`apply_route_specs` refuses any other `GET` input)
-- `object` for inputs — rejects unknown keys
-- `loose_object` for outputs with variable shapes
-- Input is validated in DEV and production: malformed input answers 400 with
-  `{error}`, plus `issues` (`WireIssue`s) in development. Output and declared
-  error schemas are validated in DEV only, logging a mismatch and returning
-  the response unchanged (./architecture.md §DEV-only Output Validation) — the
-  same on RPC and WebSocket actions.
+- Use `literal(null)` as the input of a route with no request body. A `GET`
+  carries none, so its fields go on `query`, and `apply_route_specs` refuses any
+  other `GET` input.
+- Use `object` for inputs: it rejects unknown keys.
+- Use `loose_object` for outputs with variable shapes.
+- Input is validated in DEV and production. Malformed input answers 400 with
+  `{error}`, plus `issues` (`WireIssue`s) in development.
+- Output and declared error schemas are validated in DEV only. A mismatch is
+  logged and the response returned unchanged (./architecture.md §DEV-only Output
+  Validation). RPC and WebSocket actions do the same.
 - Route specs compose into arrays: `[...account_routes, ...app_routes]`
 
-A mutation that resolves an acting actor is held to the role grants it was
-admitted on: last before its transaction commits, the grants are locked and
-reconfirmed, and one revoked since refuses 403 `role_revoked`, rolling the
-writes back (./security.md §Authorization). Such a route derives the 403, so
-its attack-surface snapshot lists it. A `transaction: false` route that
-writes opens its transaction through
-`transaction_with_post_commit_rollback(route, fn)`, which runs
-`route.before_commit` (the reconfirm) last before that commit; a write on the
-pool outside it is never reconfirmed. A handler that re-reads its own
-authority refuses through `role_revoked_refusal(route.auth, revoked_grant_ids)`
-(`auth/request_context.ts`), recorded like the reconfirm's refusal as one
-`role_snapshot_refused` audit row. A hand-written `AuthGuardResolver` returns
-`before_commit` too (`null` for none).
+**Mutations with an acting actor.** A mutation that resolves an acting actor is
+held to the role grants it was admitted on. As the last step before
+its transaction commits, the framework locks those grants and checks that each
+still stands. If any was revoked since, the request is refused with 403
+`role_revoked` and its writes roll back
+(./security.md §Authorization). Such a route derives the 403, so its
+attack-surface snapshot lists it.
 
-A shape kept apart from its handler (a hono-free module a cross-process suite
-builds its surface from) is a `define_route_shape(shape)`, and
-`attach_route_handler(shape, handler)` checks the handler as `define_route`
-does. A header every answer of a route carries is declared as
-`response_headers`. A route added outside the route system
-(`post_route_middleware`, a raw `app.get`) reads its query and params through
-`read_request_query_pairs(c)` / `read_request_route_params(c)`, not Hono's
-lenient decoders (`http/request_target.ts`).
+- A `transaction: false` route that writes opens its transaction through
+  `transaction_with_post_commit_rollback(route, fn)`. That runs
+  `route.before_commit` (the reconfirm) last before the commit. A write on the
+  pool outside it is never reconfirmed.
+- A handler that re-reads its own authority refuses by throwing
+  `role_revoked_refusal(route.auth, revoked_grant_ids)`
+  (`auth/request_context.ts`). Like the reconfirm's refusal, it is recorded as
+  one `role_snapshot_refused` audit row.
+- A hand-written `AuthGuardResolver` returns `before_commit` too (`null` for
+  none).
 
-Route spec factories for common patterns: `create_account_route_specs()`,
-`create_audit_log_route_specs()`, `create_signup_route_specs()`,
-`create_health_route_spec()`, `create_ready_route_spec()` (with
-`load_expected_schema()`), `create_server_status_route_spec()`,
-`create_account_status_route_spec()`, and `create_db_route_specs(deps,
-{db_type, db_name, browsable_tables, …})`, the keeper-only table browser
-gated by a required `browsable_tables` allowlist (`src/lib/http/CLAUDE.md`
-§DB Routes). The admin, role-grant-offer and account surfaces are RPC-only:
-mount `create_standard_rpc_actions(deps, options)`
-(`auth/standard_rpc_actions.ts`) or `create_admin_actions` alone through
-`create_app_server`'s `rpc_endpoints` (§Server Assembly).
+**A shape apart from its handler.** To keep a shape apart from its handler, as
+in a hono-free module that a cross-process suite builds its surface from, define
+it with `define_route_shape(shape)`. `attach_route_handler(shape, handler)`
+checks the handler as `define_route` does.
+
+**Headers on every answer.** Declare a header that every answer of a route
+carries as `response_headers`.
+
+**Routes outside the route system.** A route added with
+`post_route_middleware` or a raw `app.get` reads its query and params through
+`read_request_query_pairs(c)` and `read_request_route_params(c)`
+(`http/request_target.ts`), not Hono's lenient decoders.
+
+These factories return route specs for common patterns:
+
+- `create_account_route_specs()`
+- `create_audit_log_route_specs()`
+- `create_signup_route_specs()`
+- `create_health_route_spec()`
+- `create_ready_route_spec()`, with `load_expected_schema()`
+- `create_server_status_route_spec()`
+- `create_account_status_route_spec()`
+- `create_db_route_specs(deps, {db_type, db_name, browsable_tables, …})`, the
+  keeper-only table browser. Its `browsable_tables` allowlist is required
+  (`src/lib/http/CLAUDE.md` §DB Routes).
+
+The admin, role-grant-offer and account surfaces are RPC-only. Mount
+`create_standard_rpc_actions(deps, options)` (`auth/standard_rpc_actions.ts`),
+or `create_admin_actions` alone, through `create_app_server`'s `rpc_endpoints`
+(§Server Assembly).
 
 ## `/ready` schema-drift deploy gate
 
@@ -485,26 +514,43 @@ signal exits `1` at once. The backstop for the whole shutdown is `timeout_ms`
 (`DEFAULT_SHUTDOWN_TIMEOUT_MS`), after which the process exits `1` whatever is
 still running: keep it longer than `shutdown_drain_timeout_ms`.
 
-`AppServer.close` stops the auth cleanup schedule, closes every live connection
-(each WebSocket with `WS_CLOSE_GOING_AWAY`, so clients reconnect rather than
-treat their session as revoked), waits for the work still in flight — the auth
-cleanup's pass in progress, every request and WS message accepted, until its
-handler has returned and its effects have flushed, each WebSocket still opening
-(its admission re-read and `on_socket_open`), and the audit emitter's writes —
-bounded by `shutdown_drain_timeout_ms` (`DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS`),
-one bound for all of it, logging what it gives up on — then releases what
-assembly acquired and closes the database. It resolves what it gave up on, a
-`ShutdownDrainGivenUp` (`requests`, `audit_writes`, `upkeep`), every count `0`
-when it drained everything. The handler reports a give-up as a failed exit, as
-the Rust spine does (`StartupError::ShutdownGivenUp` exits `1`). Code that calls
-`close` itself reads the report with `shutdown_gave_up(report)` (test apps:
-./testing.md §Test apps close when their test finishes). From the drain on, an
-arriving HTTP request is refused with 503 `{"error": "service_unavailable"}`.
+`AppServer.close` takes these steps in order. Its TSDoc
+(`server/app_server.ts`) has each in full.
+
+1. It stops the auth cleanup schedule.
+2. It closes every live connection. Each WebSocket closes with
+   `WS_CLOSE_GOING_AWAY`, so clients reconnect rather than treat their session
+   as revoked.
+3. It waits for the work still in flight.
+4. It releases what assembly acquired.
+5. It closes the database.
+
+The wait in step 3 has one bound for all of it, `shutdown_drain_timeout_ms`
+(`DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS`), and `close` logs what it gives up on. It
+waits for:
+
+- the auth cleanup's pass in progress
+- every request and WS message accepted, until its handler has returned and its
+  effects have flushed
+- each WebSocket still opening (its admission re-read and `on_socket_open`)
+- the audit emitter's writes
+
+From that wait on, an arriving HTTP request is refused with 503
+`{"error": "service_unavailable"}`.
+
+`close` resolves what it gave up on, a `ShutdownDrainGivenUp` (`requests`,
+`audit_writes`, `upkeep`). Every count is `0` when it drained everything. The
+shutdown handler reports a give-up as a failed exit, as the Rust spine does
+(`StartupError::ShutdownGivenUp` exits `1`). Code that calls `close` itself
+reads the report with `shutdown_gave_up(report)` (test apps: ./testing.md §Test
+apps close when their test finishes).
+
+`close` is idempotent: a second call settles with the first one's outcome, a
+rejection included.
+
 The release leaves the backend's emitter, closer and sender as they were before
-assembly, so a backend whose `close` you own (a test harness) can host another
-server; a closed connection registry hosts nothing more. `close` is idempotent —
-a second call resolves the same report. Each step is in the `AppServer.close`
-TSDoc (`server/app_server.ts`).
+assembly. So a backend whose `close` you own, as in a test harness, can host
+another server. A closed connection registry hosts nothing more.
 
 ### Auth cleanup
 
@@ -662,18 +708,29 @@ const subscribe_spec = define_route({
 registry.broadcast('things', { method: 'thing_created', params: { id, name } });
 ```
 
-A subscription with `channels` receives only broadcasts to those channels
-(omit them for all). `scope` (one capped identity, typically the session
-hash) and `groups` (uncapped: the account id, and a bearer's API token id) are
-what a revocation's `close_by_identity` matches, on a registry that has joined
-`deps.connection_closer`. Expiry is not a revocation, so the route closes the
-stream at its credential's deadline itself. A stream is authorized once, at
-open, so a revocation ends it only by closing it, which is why the handler
-registers in two phases: `subscribe_pending` before the credential re-read,
-`admit` after it. A route that gates on a role re-reads the role there too
-(`refresh_role_grants`), as the audit-log stream does, and registers it in
-`required_roles`, which a revoked role's `close_by_role` matches beside the
+**What a stream receives.** A subscription with `channels` receives only
+broadcasts to those channels. Omit them to receive all.
+
+**What closes a stream.** A revocation closes the streams registered under what
+it revoked, on a registry that has joined `deps.connection_closer`. Its
+`close_by_identity` matches a subscription's:
+
+- `scope` — one capped identity, typically the session hash
+- `groups` — uncapped identities: the account id, and a bearer's API token id
+
+Expiry is not a revocation, so the route itself closes the stream at its
+credential's deadline.
+
+**Why it registers in two phases.** A stream is authorized once, at open, so a
+revocation ends it only by closing it. The handler therefore calls
+`subscribe_pending` before it re-reads the credential, and `admit` after.
+
+**Role gates.** A route that gates on a role also re-reads the role between
+`subscribe_pending` and `admit` (`refresh_role_grants`), as the audit-log stream
+does. It registers the role in
+`required_roles`. A revoked role's `close_by_role` matches that role beside the
 account id.
+
 `registry.subscribe(stream, options)` is the one-step form, for a stream with
 no revocable credential behind it. The rules are ./security.md §SSE Connection
 Security and §Connection Admission.
@@ -691,10 +748,14 @@ const { app, audit_sse } = await create_app_server({
 });
 ```
 
-With `audit_log_sse` set, `create_app_server` creates the registry and
-broadcaster, registers `audit_sse.on_audit_event` on `backend.deps.audit`,
-adds the registry to `backend.deps.connection_closer` so revocations close
-its streams, and appends `audit_log_event_specs` to the event specs.
+With `audit_log_sse` set, `create_app_server`:
+
+- creates the registry and broadcaster
+- registers `audit_sse.on_audit_event` on `backend.deps.audit`
+- adds the registry to `backend.deps.connection_closer`, so revocations close
+  its streams
+- appends `audit_log_event_specs` to the event specs
+
 `audit_sse` on `AppServerContext` and `AppServer` is `AuditLogSse | null`.
 
 For manual control, use `create_audit_log_sse()` directly:
@@ -735,21 +796,26 @@ event_specs: audit_log_event_specs,
 ```
 
 `on_audit_event` is the first-listener slot on `CreateAuditEmitterOptions`.
-Streams close two ways: the revocation handlers close them once their
-transaction commits, through the closer the registry joined, and the
-revocation guard on that closer repeats the close when the audit row is
-announced. What each revocation closes — a logout or `session_revoke` only
-that session's streams, the account-wide events every stream of the account
-— is the table in ./security.md §Closing on Revocation. For lower-level
-control, adapt an `SseRegistry` with `create_sse_connection_closer(registry)`
-and add it to the closer. A role-gated route registers its streams with
-`required_roles`, which is what a revoked role closes on.
 
-**Event specs** declare SSE event types with `EventSpec` (its `params` a
-`@fuzdev/fuz_schema` schema). The `event_specs` option of `create_app_server`
-lists them on the surface, and `describe_sse_route_tests` holds the frame a
-test triggers to the `event_specs` its route entry is given (./testing.md).
-Nothing checks a broadcast against its spec at runtime.
+Streams close two ways:
+
+- The revocation handlers close them once their transaction commits, through
+  the closer the registry joined.
+- The revocation guard on that closer repeats the close when the audit row is
+  announced.
+
+What each revocation closes is the table in ./security.md §Closing on
+Revocation. For example, a logout or `session_revoke` closes only that session's
+streams, and the account-wide events close every stream of the account.
+
+For lower-level control, adapt an `SseRegistry` with
+`create_sse_connection_closer(registry)` and add it to the closer.
+
+**Event specs** declare SSE event types with `EventSpec`, whose `params` is a
+`@fuzdev/fuz_schema` schema. The `event_specs` option of `create_app_server`
+lists them on the surface. Nothing checks a broadcast against its spec at
+runtime. In tests, `describe_sse_route_tests` holds the frame a test triggers to
+the `event_specs` its route entry is given (./testing.md).
 
 ```typescript
 import type { EventSpec } from '@fuzdev/fuz_app/realtime/sse.ts';
